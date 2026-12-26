@@ -2805,7 +2805,7 @@ def test_knows():
         time.sleep(1.5)
         q.shot("brought")
         gallery = next(w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets")
-        q.cmd("move", 1, gallery["x"] + 440, gallery["y"] + 422 + BAR)
+        q.cmd("move", 1, gallery["x"] + 440, gallery["y"] + 397 + BAR)
         q.cmd("button", 1, "left", "click")
         id = wait_for(lambda: q.run("list")["widgets"], "it to be added")[0]["id"]
         assert q.about(id)["shared"] and q.about(id)["qoo"] is True and not q.about(id)["agreed"], q.about(id) # (its address is none that is known here)
