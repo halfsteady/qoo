@@ -14215,6 +14215,35 @@ def test_an_agent_may_use_every_window(s):
     s.alive()
 
 
+def test_window_permissions_stay_under_the_keys(s):
+    """Changing permissions checks what is under every pointer. A pointer
+    that has not moved must not choose what the next Enter will do."""
+    admin = Own(s, "Admin", "390x844")
+    s.cmd("person", admin.who, "admin", "on")
+    alex = Own(s, "Alex")
+    w = s.spawn_window(alex.cursor, "foot -T report")["id"]
+    c = admin.cursor
+    s.cmd("sheet", c, "window", w)
+    full = sheet_row(s, "fullscreen", c)
+    admin.cmd("move", full["x"] + 50, full["y"] + 20)
+
+    def selected():
+        menu = sheet(s, c)
+        return menu["rows"][menu["selected"]]["id"] if menu["selected"] >= 0 else None
+
+    target = f"who-{alex.who}"
+    for _ in range(30):
+        if selected() == target:
+            break
+        admin.cmd("key", "Down")
+    assert selected() == target
+    admin.cmd("key", "Right")
+    admin.cmd("key", "Return")
+    assert sheet_row(s, target, c)["said"] and selected() == target, selected()
+    admin.cmd("key", "Return")
+    assert selected() == target and sheet_row(s, target, c)["cells"][0]["on"]
+
+
 def test_everyone_switches_show_their_start(s):
     """With different permissions below, each switch for Everyone still shows
     which way pressing it will go. Reset brings those starting values back."""
@@ -28511,6 +28540,7 @@ TESTS = [
     test_a_window_is_opened_to_an_agent,
     test_a_desktop_is_opened_to_agents,
     test_an_agent_may_use_every_window,
+    test_window_permissions_stay_under_the_keys,
     test_everyone_switches_show_their_start,
     test_the_menus_open_windows_to_agents,
     test_an_agents_dialogs_are_its_own,

@@ -163,6 +163,7 @@ struct qoo_sheet {
 	struct sheet_row rows[SHEET_MAX_ROWS];
 	int nrows;
 	int selected, hover;
+	bool switching; // while a permission switch is changing
 	int scroll, content_h;
 	int cx, cy, cw, ch; // where the rows go, inside the sheet
 	bool narrow;        // and there is no room for anything beside them,
@@ -4368,6 +4369,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		install_by_id(server, row.a) : NULL;
 	char text[300];
 
+	sheet->switching = row.levels != NO_LEVELS;
 	switch (action) {
 	/* The ones that open something else in this sheet's place. */
 	case ACT_DESK_RENAME:
@@ -4936,6 +4938,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	if (cursor->launcher != launcher) {
 		return false; // (doing it put this away: its desktop went, say)
 	}
+	sheet->switching = false;
 	if (!keep) {
 		qoo_launcher_close(cursor);
 		return false;
@@ -5293,6 +5296,11 @@ struct qoo_output *qoo_sheet_drag_at(struct qoo_launcher *launcher, double lx, d
 
 void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_sheet *sheet = launcher->sheet;
+	/* A permission change checks what is now under every pointer.
+	 * This one has not moved. Leave the keys on the switch. */
+	if (sheet->switching) {
+		return;
+	}
 	double x = lx - launcher->x, y = ly - launcher->y;
 	int index = sheet_row_at(launcher, x, y);
 	if (index >= 0 && !row_selectable(&sheet->rows[index])) {
