@@ -17,7 +17,7 @@
 
 #include "qooers.h"
 
-static const char *const tab_names[TABS] = {"People", "Who may what", "Somebody new", "Open now",
+static const char *const tab_names[TABS] = {"People", "Permissions", "Somebody new", "Open now",
 	"Everybody’s", "What I open"};
 static const char *const tab_ids[TABS] = {"people", "table", "new", "open", "all", "gives"};
 static const char *const look_names[] = {"tab", "close", "header", "title", "text", "line",
@@ -98,7 +98,7 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 	}
 	const char *how = who->entry == QOO_ENTRY_OUT ? "Is not let in" : !qoo_page_here(who) ?
 		"Not here now" : grant && grant->paused ? "paused" : cursor && cursor == by ?
-		"you" : is_main(who) ? "only the owner can join it" : in[0] ? in :
+		"you" : is_main(who) ? "owner only" : in[0] ? in :
 		grant && grant->view ? "looks only" : qoo_audience_of(who) ? "own screen" :
 		cursor && !qoo_cursor_has_devices(cursor) && !who->agent ? "no mouse or keyboard" : "";
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
@@ -637,15 +637,14 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 			"they can open the admin screen." : "The admin screen of this machine. Only whoever it "
 			"belongs to can open it, and what is done there is done as admin.", x, y, w) + 18;
 	} else {
-		snprintf(line, sizeof(line), who->entry == QOO_ENTRY_OUT ? "What %.40s may do, if let in" :
-			"What %.40s may do in general", qoo_person_called(who));
-		y = qoo_page_head(app, PANE_PAGE, line, x, y, w);
+		y = qoo_page_head(app, PANE_PAGE, who->entry == QOO_ENTRY_OUT ?
+			"Permissions if let in" : "General permissions", x, y, w);
 		if (!who->admin) {
 			y = add_switches(app, DO_LEVEL, "level", who->id, usually(who), x, y, w) + GAP;
 		}
 		if (!who->agent && !who->outside && who->entry == QOO_ENTRY_IN) {
-			y = add_switch(app, DO_ADMIN, "admin", "Admin", "May do everything, and change what "
-				"others may. Not open the admin screen: that is the owner’s.", who->id, who->admin,
+			y = add_switch(app, DO_ADMIN, "admin", "Admin", "Can do everything and change "
+				"other people’s permissions. Only the owner can open the admin screen.", who->id, who->admin,
 				x, y, w) + GAP;
 		}
 		y += 10;
@@ -949,10 +948,10 @@ static void build_new(struct qoo_qooers *app, struct qoo_server *server) {
 	y += 26 + qoo_page_high(FONT_BOLD) + note + 22;
 	y = qoo_page_head(app, PANE_PAGE, "What somebody new may do", x, y, w);
 	y = add_switches(app, DO_NEW_PEOPLE, "new", 0, qoo_level_chosen(server, false), x, y, w) + 22;
-	y = qoo_page_head(app, PANE_PAGE, "What an agent may do, if you say nothing else when you lend", x, y, w);
+	y = qoo_page_head(app, PANE_PAGE, "Default permissions for agents", x, y, w);
 	y = add_switches(app, DO_NEW_AGENTS, "agents", 0, qoo_agents_level(server), x, y, w) + 22;
-	y = qoo_page_text(app, PANE_PAGE, "What is said of somebody, of a desktop or of a window comes before "
-		"this. And what somebody has opened is theirs.", x, y, w) + 22;
+	y = qoo_page_text(app, PANE_PAGE, "Settings for a person, desktop or window override these defaults. "
+		"People control the apps they open.", x, y, w) + 22;
 	y = qoo_page_head(app, PANE_PAGE, "Another mouse or keyboard at this machine", x, y, w);
 	qoo_page_button(app, PANE_PAGE, DO_ADD, "add", "+  A qooer for it", QUIET, x, y,
 		qoo_page_button_width(app, "+  A qooer for it"));
