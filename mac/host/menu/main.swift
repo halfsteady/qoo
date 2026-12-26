@@ -106,6 +106,10 @@ import UniformTypeIdentifiers
             object: nil, suspensionBehavior: .deliverImmediately)
         let launchSSH = library.readyAtLaunch()
         #if QOO_PAIRING
+        log.trial(.launch)
+        if launchSSH { log.trial(.automaticSSH) }
+        pairing.progress = log.trial
+        host.progress = log.trial
         if !launchSSH {
             guide.recheck()
             pairing.show()

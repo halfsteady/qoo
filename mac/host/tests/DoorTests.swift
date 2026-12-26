@@ -34,6 +34,8 @@ actor MemoryPairs: PairStore {
     @MainActor static func simulate(_ site: DoorSite, store: MemoryPairs, keep: Bool) async throws -> DevicePair {
         var pages = [URL]()
         let setup = PairSetup(store: store, computerName: "  Office Mac  ") { pages.append($0) }
+        var stages = [TrialStage]()
+        setup.progress = { stages.append($0) }
         guard setup.device == "Office Mac" else { throw DoorFailure.unexpected }
         for name in [nil, "   ", "line\nbreak", String(repeating: "x", count: 65)] {
             let fallback = PairSetup(store: store, computerName: name) { pages.append($0) }
@@ -59,6 +61,8 @@ actor MemoryPairs: PairStore {
         guard setup.step == .failed(.address),
               pages.isEmpty else { throw DoorFailure.unexpected }
         setup.reset()
+        guard stages == [.setupFailed, .setupFailed, .setupFailed] else { throw DoorFailure.unexpected }
+        stages = []
         setup.review(site)
         try await wait { setup.step == .review }
         setup.device = "Disposable Mac"
@@ -68,7 +72,8 @@ actor MemoryPairs: PairStore {
               await store.pair == nil else { throw DoorFailure.unexpected }
         FileHandle.standardOutput.write(Data((code + "\n").utf8))
         try await wait { if case .saved = setup.step { return true }; return false }
-        guard let pair = await store.pair, pair.site == site, setup.step == .saved(pair.id),
+        guard stages == [.review, .requesting, .comparing, .saving, .paired],
+              let pair = await store.pair, pair.site == site, setup.step == .saved(pair.id),
               let other = DoorSite("https://qoo.example:6082"),
               await store.identifier(for: other) == nil else { throw DoorFailure.unexpected }
         setup.reset()

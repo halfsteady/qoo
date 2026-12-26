@@ -17,7 +17,20 @@ import IOKit.pwr_mgt
         case stopping = "Stopping…"
     }
 
-    private(set) var phase = Phase.idle
+    private(set) var phase = Phase.idle {
+        didSet {
+            #if QOO_PAIRING
+            guard doorOrigin != nil, !sharingApps else { return }
+            switch phase {
+            case .connected: progress(.connected)
+            case .choosing: progress(.picker)
+            case .sharing: progress(.sharing)
+            case .waiting: progress(.waiting)
+            case .idle, .starting, .preparing, .stopping: break
+            }
+            #endif
+        }
+    }
     private(set) var viewer: String?
     private(set) var selection: String?
     private(set) var problem: String?
@@ -420,6 +433,7 @@ import IOKit.pwr_mgt
 
     #if QOO_PAIRING
     private var doorTask: Task<Void, Never>?
+    var progress: (TrialStage) -> Void = { _ in }
     private(set) var doorOrigin: String?
     #endif
 }
@@ -431,7 +445,9 @@ extension Sharing {
     func startDoor(site: DoorSite, id: String, store: any PairStore,
                    apps: (any AppAccess)? = nil, folder: String? = nil) {
         guard phase == .idle else { return }
+        if apps == nil { progress(.starting) }
         guard checkScreen() == .available else {
+            if apps == nil { progress(.shareFailed) }
             problem = "Mac session unavailable"
             changed?()
             return
@@ -442,6 +458,7 @@ extension Sharing {
         problem = nil
         doorTask = Task {
             defer {
+                if apps == nil { progress(problem == nil ? .ended : .shareFailed) }
                 doorTask = nil
                 doorOrigin = nil
                 endSharing()
@@ -529,6 +546,7 @@ extension Sharing {
                 delay = served < .seconds(5) ? .seconds(1) : .zero
                 attempt = 0
             case .retry, .limited:
+                if !sharingApps { progress(.retrying) }
                 if ContinuousClock.now - began > .seconds(30) { attempt = 0 }
                 delay = end.delay(attempt: attempt)
                 attempt = min(attempt + 1, 5)

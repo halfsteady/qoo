@@ -8,18 +8,26 @@ final class WindowLog: Sendable {
     private let capacity = DispatchSemaphore(value: 256)
     static let byteLimit = 256 * 1024
 
-    func submit(_ line: String) {
+    #if QOO_PAIRING
+    func trial(_ stage: TrialStage) {
+        enqueue("trial=\(stage.rawValue)", create: true)
+    }
+    #endif
+
+    func submit(_ line: String) { enqueue(line, create: false) }
+
+    private func enqueue(_ line: String, create: Bool) {
         guard capacity.wait(timeout: .now()) == .success else { return }
         let time = Int(Date().timeIntervalSince1970)
         queue.async { [capacity] in
             defer { capacity.signal() }
             guard let local = try? Local() else { return }
-            Self.append("\(time) \(line)", to: local)
+            Self.append("\(time) \(line)", to: local, create: create)
         }
     }
 
-    static func append(_ line: String, to local: Local) {
-        guard let dir = try? local.directory(create: false) else { return }
+    static func append(_ line: String, to local: Local, create: Bool = false) {
+        guard let dir = try? local.directory(create: create) else { return }
         defer { close(dir) }
         let flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
         let fd = openat(dir, "windows.log", flags, mode_t(0o600))

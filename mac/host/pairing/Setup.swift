@@ -8,6 +8,13 @@ protocol PairStore: Sendable {
     func forget(_ site: DoorSite, id: String) async throws
 }
 
+// Only fixed milestones can cross into the trial log. Step and Phase can
+// carry private data or user-facing text and must never be interpolated.
+enum TrialStage: String {
+    case launch, automaticSSH, review, requesting, comparing, saving, paired, setupFailed
+    case starting, waiting, connected, picker, sharing, retrying, ended, shareFailed
+}
+
 @MainActor final class PairSetup: ObservableObject {
     enum Issue: String, CaseIterable {
         case http = "Set up HTTPS on qoo first, then paste the HTTPS address here."
@@ -29,7 +36,20 @@ protocol PairStore: Sendable {
     }
     @Published var address = ""
     @Published var device: String
-    @Published private(set) var step = Step.edit
+    var progress: (TrialStage) -> Void = { _ in }
+    @Published private(set) var step = Step.edit {
+        didSet {
+            switch step {
+            case .looking: progress(.review)
+            case .connecting: progress(.requesting)
+            case .compare: progress(.comparing)
+            case .saving: progress(.saving)
+            case .saved: progress(.paired)
+            case .failed: progress(.setupFailed)
+            case .edit, .review, .confirmForget, .forgetting: break
+            }
+        }
+    }
     private(set) var site: DoorSite?
     private let store: any PairStore
     private let open: (URL) -> Void

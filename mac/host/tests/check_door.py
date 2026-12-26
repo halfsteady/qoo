@@ -8,6 +8,8 @@ import tempfile
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "mac/host"))
+import first_try
 sys.path.insert(0, str(ROOT / "tests"))
 import run
 import loopback_gate
@@ -167,7 +169,7 @@ async def trial(folder, secure, sharing=False):
     else:
         macs.bridge = observe
     macs.menu = no_launcher
-    async with loopback_gate.loopback(run.script("qoo-gate"), site, OWNER, folder) as (front, port):
+    async with loopback_gate.loopback(run.script("qoo-gate"), site, OWNER, folder, split=sharing) as (front, port):
         args = ["build/door-tests", port]
         if secure:
             path = Path(folder)
@@ -246,8 +248,28 @@ async def trial(folder, secure, sharing=False):
     return "loopback pairing, idle pong, split HELLO, STATUS, PONG, 140000-byte response and removal"
 
 
+def check_report(folder):
+    path = Path(folder) / "windows.log"
+    empty = "Qoo trial: no launch recorded"
+    assert first_try.report(folder) == empty
+    path.write_bytes(b"1 trial=launch\n2 trial=setupFailed\n3 trial=launch\n"
+                     b"4 trial=comparing\n5 trial=123456\n6 trial=paired id=private\n"
+                     b"7 app=example.app title=Fixture\n8 trial=https://qoo.example\n"
+                     b"9 trial=private-key\n10 trial=paired\n11 trial=sharing\xff\n")
+    assert first_try.report(folder) == "Qoo trial: launch > comparing > paired"
+    path.chmod(0o644)
+    assert first_try.report(folder) == empty
+    path.chmod(0o600)
+    path.rename(path.with_suffix(".other"))
+    path.symlink_to(path.with_suffix(".other"))
+    assert first_try.report(folder) == empty
+    print("PASS private trial report, fixed labels only")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        check_report(folder)
     for secure in (False, True):
         for sharing in (False, True):
             with tempfile.TemporaryDirectory(dir="/tmp") as folder:
