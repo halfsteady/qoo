@@ -24264,9 +24264,10 @@ def test_owner_at_the_main_screen(s):
     view.pointer(500, 400)
     wait_for(lambda: two in at(), "the owner at the main screen")
     assert at()[two]["admin"], at()
+    assert [at()[one]["called"] for one in (1, two)] == ["Main screen", str(two)]  # (two, and not one name)
     # So the homes of others are theirs to go to, by the button for it.
     desk = Desk(s, two)
-    at_desk_visit(s, desk, "Alex")
+    at_desk_visit(s, desk, alex.who)
     # Nobody takes it from them; and it is not kept for whoever is there next.
     assert not s.q.cmd("person", at()[two]["id"], "admin", "off")["ok"]
     assert s.q.cmd("person", at()[two]["id"], "admin", "on")["ok"] and saved() == before

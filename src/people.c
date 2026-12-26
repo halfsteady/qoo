@@ -406,7 +406,7 @@ bool qoo_person_head(struct qoo_person *who) {
  * more than a number until somebody gives them a name. Where that screen is the owner's,
  * and theirs alone, the number would say nothing.) */
 const char *qoo_person_called(struct qoo_person *who) {
-	return qoo_person_head(who) && !who->owner &&
+	return who->seat == 1 && qoo_people_owned(who->server) &&
 		who->name[strspn(who->name, "0123456789")] == '\0' ? "Main screen" : who->name;
 }
 
