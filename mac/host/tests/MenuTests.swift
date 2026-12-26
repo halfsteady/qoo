@@ -48,9 +48,9 @@ import Foundation
         try check(AccessKind.control.settings(current).query == "Privacy_Accessibility")
         try check(AccessKind.control.settings(split).query == nil && AccessReport.usesAppList(split))
         let host = Sharing()
-        try check(host.headline(chosen: false, access: nil).contains("Add Apps"))
-        try check(host.headline(chosen: true, access: full).contains("Start App Sharing"))
-        try check(host.headline(chosen: true, access: missing).contains("Permissions"))
+        try check(host.headline(chosen: false, access: nil, status: host.inputStatus).contains("Add Apps"))
+        try check(host.headline(chosen: true, access: full, status: host.inputStatus).contains("Start App Sharing"))
+        try check(host.headline(chosen: true, access: missing, status: host.inputStatus).contains("Permissions"))
         print("PASS simulated first run, view-only, lost grants, Settings labels and menu guidance")
     }
 

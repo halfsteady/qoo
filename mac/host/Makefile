@@ -156,3 +156,12 @@ build/door-tests: src/Framing.swift src/Host.swift src/Viewer.swift src/Connecti
 
 check-door: build/door-tests
 	python3 -B tests/check_door.py
+
+# Pure simulation, independent of the app and input driver.
+.PHONY: check-foreground
+check-foreground: build/foreground-tests
+	build/foreground-tests
+
+build/foreground-tests: tests/ForegroundTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) -parse-as-library $< -o $@

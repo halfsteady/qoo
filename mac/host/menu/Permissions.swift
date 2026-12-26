@@ -104,18 +104,28 @@ enum AccessKind {
         UserDefaults.standard.set(true, forKey: "QooSetupSeen")
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+        startPolling()
+    }
+
+    private func startPolling() {
         recheck()
         guard poll == nil else { return }
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                guard let self, self.window?.isVisible == true else { return }
+                guard let self, !Task.isCancelled else { return }
+                guard self.window?.isVisible == true else {
+                    self.poll = nil
+                    return
+                }
                 self.recheck()
             }
         }
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { recheck() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        if notification.object as? NSWindow === window { startPolling() }
+    }
 
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === window {
@@ -255,7 +265,7 @@ private struct DropGuide: View {
 }
 
 extension Sharing {
-    func headline(chosen: Bool, access: AccessReport?) -> String {
+    func headline(chosen: Bool, access: AccessReport?, status: InputStatus) -> String {
         switch phase {
         case .idle:
             if !chosen { return "Choose Apps → Add Apps… to get started" }
@@ -266,7 +276,7 @@ extension Sharing {
         case .connected where sharingApps:
             if catalogExpired { return "Checking shared apps again…" }
             if access?.screen == false { return "Connected · Check screen access in Permissions" }
-            if allowInput && access?.control == true { return "Connected · TextEdit input allowed" }
+            if status == .allowed { return "Connected · TextEdit input allowed" }
             return "Connected · View only"
         default: return phase.rawValue
         }

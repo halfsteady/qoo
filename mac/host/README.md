@@ -99,6 +99,10 @@ ask again. The installer never grants access.
 [Typing beyond TextEdit](typing-next.md) outlines future checks. This
 build still limits typing to TextEdit.
 
+[Foreground input](foreground-proposal.md) is a proposal for review.
+`make check-foreground` runs an isolated model with artificial targets
+and local activity. It cannot switch apps or send input.
+
 The local **Allow typing and clicking from qoo** switch applies to the
 current viewer, including its agents. It is off on launch, disconnect
 and Stop Sharing. It requires a connected app viewer and existing
