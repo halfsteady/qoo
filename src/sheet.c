@@ -1682,9 +1682,10 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row = add_field(sheet, "terminal", "Terminal",
 		setting_or_env(server, "terminal", "QOO_TERMINAL"), "foot", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
+	char screenshot[64];
+	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s+Shift+S", mod_name(server));
 	row = add_field(sheet, "screenshot", "Screenshot",
-		setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
-		"the command Mod+Shift+S runs", ACT_SET_KEY);
+		setting_or_env(server, "screenshot", "QOO_SCREENSHOT"), screenshot, ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "screenshot");
 	row = add_item(sheet, "lock_after", "Lock when nobody is here", ACT_SET_LOCK);
 	double minutes = atof(setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
@@ -1711,14 +1712,13 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row = add_choice(sheet, "reopen", "Open again what was open", ACT_SET_REOPEN, reopen);
 	row->pick = !strcmp(how, "off") ? 2 : !strcmp(how, "apps");
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
-		"qoo does not keep what is open" : row->pick ? "after a restart, if you look there" :
+		"qoo does not keep what is open" : row->pick ? "Find Open again in Apps after a restart" :
 		"when you come back after a restart");
 	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
-	add_text(sheet, "Type in a box and press Enter. What you choose here is kept "
-		"in ~/.config/qoo/settings and comes back next time; your own "
-		"~/.config/qoo/config still works, and anything set in the environment "
-		"when qoo starts wins over both.");
+	add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
+		"~/.config/qoo/settings. You can still use ~/.config/qoo/config. "
+		"Environment variables set at startup override both files.");
 }
 
 /* The pictures in the usual places, newest first. (Top level only; a folder
@@ -1818,12 +1818,10 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row->b = i;
 		row->check = pictured && !strcmp(picture, path);
 	}
-	add_text(sheet, n ? "Pictures in ~/Pictures, ~/Pictures/Wallpapers and "
-		"/usr/share/backgrounds are listed here. A picture is scaled to cover "
-		"each screen; choosing a style puts the picture away." :
-		"Pictures put in ~/Pictures or ~/Pictures/Wallpapers are listed here. "
-		"A picture is scaled to cover each screen; choosing a style puts the "
-		"picture away.");
+	add_text(sheet, n ? "qoo lists pictures from ~/Pictures, ~/Pictures/Wallpapers and "
+		"/usr/share/backgrounds. Pictures fill each screen. Choose a style to replace the picture." :
+		"Put pictures in ~/Pictures or ~/Pictures/Wallpapers to see them here. "
+		"Pictures fill each screen. Choose a style to replace the picture.");
 
 	add_header(sheet, "Clock");
 	const char *hours = setting_or_env(server, "clock", "QOO_CLOCK");
@@ -1843,8 +1841,7 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->ref, sizeof(row->ref), "animations");
 	row->check = strcmp(setting_or_env(server, "animations", "QOO_ANIMATIONS"), "off") != 0;
 	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
-	add_text(sheet, "Desktops slide past, and windows grow, shrink and fade as "
-		"they open and close. Off, everything is simply where it goes.");
+	add_text(sheet, "Turn off animations to switch desktops and open or close windows instantly.");
 
 	add_header(sheet, "Pointers");
 	static const int sizes[] = {24, 32, 48, 64};
@@ -1948,17 +1945,16 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *row = add_item(sheet, "fullscreen",
 		"A full-screen app gets a desktop of its own", ACT_SET_FULLSCREEN);
 	row->check = server->fullscreen_desktop;
-	add_text(sheet, "As on a Mac: the app moves to a new desktop next to the "
-		"one it was on, named after it, and that desktop goes when it leaves "
-		"full screen. Switched off, it covers the desktop it is on. Either "
-		"way, push the pointer against the top edge to get the bar back.");
+	add_text(sheet, "The new desktop takes the app’s name and disappears when you leave "
+		"full screen. Turn this off to stay on the current desktop. Move the pointer "
+		"to the top edge to show the bar.");
 	add_header(sheet, "Snapping");
-	snprintf(line, sizeof(line), "Drag a window to a side for half the screen, "
-		"to a corner for a quarter, to the top to fill it. %s+Left and Right "
-		"take a half; from a half, %s+Up and Down take a quarter.", mod, mod);
+	snprintf(line, sizeof(line), "Drag a window to a side to fill half the screen, "
+		"to a corner for a quarter or to the top to fill the screen. "
+		"Press %s+Left or %s+Right for a half, then %s+Up or %s+Down for a quarter.",
+		mod, mod, mod, mod);
 	add_text(sheet, line);
-	add_text(sheet, "None of that is on an infinite desktop: there is no screen "
-		"to fill there.");
+	add_text(sheet, "Snapping is unavailable on infinite desktops.");
 	add_header(sheet, "Pinning");
 	snprintf(line, sizeof(line), "%s+P keeps a window on top of the others.", mod);
 	add_text(sheet, line);
@@ -2003,9 +1999,8 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	if (qoo_cursor_admin(by)) {
 		struct sheet_row *row = add_item(sheet, "qooers", "Open Qooers", ACT_OPEN_QOOERS);
 		row->button = true;
-		add_text(sheet, "Who is here, what each of them may do and on which desktops, who may "
-			"come in, and what somebody new may do. It is in Apps as well and, on the main "
-			"screen, behind Admin in the bar.");
+		add_text(sheet, "See who’s here, invite people and choose which desktops they can use. "
+			"Open Qooers from Apps or from Admin in the bar on the main screen.");
 		add_sep(sheet);
 		add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
 		return;
