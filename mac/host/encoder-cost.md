@@ -76,6 +76,9 @@ and raised p95 to 389 ms. Each scrolling window produced 5.71–5.80 fps,
 with a pooled p95 of 400 ms. The eight streams submitted 9.61 Mbps.
 Two picture credits per window allow up to sixteen pictures in flight.
 The active window waits behind the others in the same output queue.
+The viewer already sends LIVE 0 for windows it cannot see. If a slow
+connection still delays typing, try limiting each visible background
+window to one picture credit while keeping two for the active window.
 
 The link simulation uses the actual packet sizes and order, one 10 Mbps
 FIFO, 40 ms propagation each way and SHOWN on arrival. Latency is from
