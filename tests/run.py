@@ -7525,6 +7525,42 @@ def test_desktop_menu_widget_visibility(s):
     assert not covered()
 
 
+def test_home_cards_at_the_monitor(s):
+    """A seat joining a shared monitor changes the home windows that
+    can be named or pictured there. Private admin screens are independent."""
+    alex = Own(s, "Alex", home=True)
+    sam = Own(s, "Sam", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    app = Told(s, alex.cursor)
+    paper = app.new("notebook")
+    app.do("spot", "notebook", 0, 0, 300, 200, "22cc22")
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("sheet", 1, "mine", "all")
+    card = mine_rows(s, 1)[f"card-{paper}"]
+
+    def green():
+        pixel = shot_pixel(s.cmd("shot", "screen", screen_name(s)),
+                           card["x"] + card["width"] // 2, card["y"] + 70)
+        return near(pixel, (34, 204, 34), 8)
+
+    wait_for(green, "the live card")
+    pat = s.new_cursor("Pat")
+    level(s, pat, "admin", "off")
+    wait_for(lambda: not mine_rows(s, 1, "card-") and not green(), "the private card to go", timeout=2)
+    for cursor in (1, sam.cursor):
+        for what in (("mine", "all"), ("qooers", alex.who), ("person", alex.who)):
+            s.cmd("sheet", cursor, *what)
+            assert ("notebook" in json.dumps(sheet(s, cursor))) == (cursor == sam.cursor), what
+            s.cmd("sheet", cursor, "close")
+    level(s, pat, "desktop", f"home:{alex.who}", 1, "see")
+    s.cmd("sheet", 1, "mine", "all")
+    assert f"card-{paper}" in mine_rows(s, 1)
+    level(s, pat, "window", paper, "box")
+    wait_for(lambda: not mine_rows(s, 1, "card-"), "the window limit to apply", timeout=2)
+    level(s, pat, "admin", "on")
+    wait_for(lambda: f"card-{paper}" in mine_rows(s, 1), "all admins again", timeout=2)
+
+
 def test_names_in_somebody_elses_picture(s):
     """What a desktop that is closed to an agent is called is nowhere in its pictures: not
     in the bar, beside a pointer, or in a menu that somebody has open. Nor is what a
@@ -28515,7 +28551,7 @@ TESTS = [
     test_control_socket_takes_anything,
     test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
     test_a_search_in_somebody_elses_picture,
-    test_private_sheets, test_desktop_menu_widget_visibility,
+    test_private_sheets, test_desktop_menu_widget_visibility, test_home_cards_at_the_monitor,
     test_names_in_somebody_elses_picture,
     test_only_the_desktops_in_the_list_count,
     test_nothing_is_left_held,

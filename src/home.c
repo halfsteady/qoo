@@ -136,11 +136,11 @@ void qoo_home_let(struct qoo_output *home) {
 	}
 }
 
-/* Is that window not to be named on the screen of `reader`? What is on somebody's own desktop
- * is not for all who are at a main screen, but an admin there can go and see it. */
+/* Use the same rule as Apps on a monitor. Everyone with a seat at it
+ * must be able to see both the home and this window. */
 bool qoo_home_untold(struct qoo_cursor *reader, struct qoo_toplevel *window) {
 	return reader && !reader->own && window->output && window->output->home &&
-		!qoo_visit_may(reader);
+		!qoo_may_find(reader, window);
 }
 
 /* A desktop of somebody's own in a sentence for `by`, who may know of it. */

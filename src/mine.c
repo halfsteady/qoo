@@ -42,14 +42,15 @@ static bool whole(struct qoo_toplevel *window) {
 
 static bool theirs(const struct qoo_qooers *app, struct qoo_toplevel *window) {
 	struct qoo_cursor *by = by_of(app);
-	return whole(window) && qoo_sees(by, window) && (window->opened_by == by->who->id ||
-		(app->tab == TAB_ALL && qoo_cursor_admin(by)));
+	return whole(window) && qoo_sees(by, window) && !qoo_home_untold(by, window) &&
+		(window->opened_by == by->who->id || (app->tab == TAB_ALL && qoo_cursor_admin(by)));
 }
 
 /* May they say who may use it? An admin of all of them. */
 static bool may_share(const struct qoo_qooers *app, struct qoo_toplevel *window) {
-	return whole(window) && (qoo_cursor_admin(by_of(app)) ||
-		qoo_window_sharer(by_of(app)->who, window));
+	struct qoo_cursor *by = by_of(app);
+	return whole(window) && !qoo_home_untold(by, window) &&
+		(qoo_cursor_admin(by) || qoo_window_sharer(by->who, window));
 }
 
 /* The one that is to be said something of, if it is still there and theirs to say. */
@@ -778,7 +779,7 @@ void qoo_mine_live(struct qoo_qooers *app, bool again) {
 		struct wlr_box pic = picture_of(&b), seen;
 		struct qoo_toplevel *window = wlr_box_intersection(&seen, &pic, view) ?
 			qoo_toplevel_by_id(by_of(app)->server, p->window) : NULL;
-		if (!window || !window->mapped || !qoo_sees(by_of(app), window)) {
+		if (!window || !theirs(app, window)) {
 			continue; // (what is in it is for them only for as long as they see it)
 		}
 		if (!app->live_tree) {
