@@ -1652,6 +1652,41 @@ export default function Frames() {
         running()
 
 
+def test_clock_rests():
+    """A hidden useNow clock sleeps after one pending render, then reads the current time."""
+    with Session("clock-rests") as q:
+        w = q.kept(q.source("""
+export const widget = {name: "Ticks", size: [300, 210]};
+export default function Ticks() {
+  const t = +useNow("second");
+  console.log("tick", t);
+  return <Text>{t}</Text>;
+}
+"""))
+
+        def ticks():
+            with open(q.log) as f:
+                return [int(t) for t in re.findall(r"widget: tick (\d+)", f.read())]
+
+        def sleeps():
+            with open(f"/proc/{w['pid']}/status") as f:
+                return int(re.search(r"\nvoluntary_ctxt_switches:\s*(\d+)", f.read())[1])
+
+        before = len(ticks())
+        wait_for(lambda: len(ticks()) > before, "the clock to tick")
+        q.cmd("desktop", 1, 2)
+        time.sleep(2.4)  # one outstanding frame and the next tick
+        hidden, start = len(ticks()), sleeps()
+        time.sleep(2.3)
+        assert len(ticks()) == hidden
+        assert sleeps() - start <= 1, "the hidden clock kept waking every second"
+        back = int(time.time() * 1000)
+        q.cmd("desktop", 1, 1)
+        wait_for(lambda: len(ticks()) >= hidden + 2, "the clock to resume and tick again")
+        first, second = ticks()[hidden:hidden + 2]
+        assert back <= first < second, (back, first, second)
+
+
 def test_gallery_rests():
     """Count actual list and picture requests across minimize, restore and close."""
     with Session("gallery_rests") as q:

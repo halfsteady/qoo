@@ -184,7 +184,10 @@ function wake(frame) {
 	}
 	if (tick) {
 		const d = new Date(), z = d.getTimezoneOffset() * 60000;
-		if (Math.floor((d - z) / tick) !== Math.floor((now - z) / tick)) native.dirty();
+		if (Math.floor((d - z) / tick) !== Math.floor((now - z) / tick)) {
+			tick = 0; // The pending render reads the current time and rearms useNow.
+			native.dirty();
+		}
 	}
 }
 
