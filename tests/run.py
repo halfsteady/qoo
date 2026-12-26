@@ -24730,7 +24730,7 @@ while [ -e "$XDG_RUNTIME_DIR/up" ]; do sleep 0.05; done
 rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
 """
 
-    def __init__(self, s):
+    def __init__(self, s, pairs=None):
         self.top = tempfile.mkdtemp(prefix="serving-", dir=s.dir)
         self.fake, self.run, tools = (os.path.join(self.top, n) for n in ("fake", "run", "tools"))
         for d in ("fake/containers", "fake/nets", "fake/screens", "run", "tools", "scripts", "dist/bin", "collaboration/door/page"):
@@ -24747,7 +24747,7 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
                 f.write(text)
             os.chmod(path, 0o755)
         self.says("address", "127.0.0.2")
-        self.asked = tailscale(self.run + "/ts", {})
+        self.asked = tailscale(self.run + "/ts", {}, pairs=pairs)
         self.port = next(p for p in range(24000, 25000, 7) if all(self.free(p + n) for n in (0, 180)))
         self.env = {**os.environ, "FAKE": self.fake, "XDG_RUNTIME_DIR": self.run, "QOO_TAILSCALED": self.run + "/ts",
                     "PATH": f"{tools}:{os.environ['PATH']}", "QOO_HOST_PORT": str(self.port), "QOO_SOCKET": "/another/one"}
@@ -24892,6 +24892,73 @@ esac""")
             (f"HEADLESS-{i + 1}", str(5900 + i)) for i in range(n)]
         assert [a[-2:] for a in calls("websockify")] == [
             [str(6080 + i), f"127.0.0.1:{5900 + i}"] for i in range(n)]
+
+
+def test_sharing_by_https(s):
+    """A certificate is requested only if chosen. At login, the address can be
+    there before the name. A stop while waiting must leave no invitation."""
+    name = "qoo.example.invalid"
+    pairs = {name: certificate(s, name, 1)[0]}
+    at = Serving(s, pairs)
+    path = at.run + "/qoo-wayland-7.sock"
+    open(path, "w").close()
+    display = {"WAYLAND_DISPLAY": "wayland-7", "QOO_SOCKET": path, "PATH": f"{at.top}/dist/bin:{at.env['PATH']}"}
+    url = f"{name}:{at.port + 180}/"
+    status = json.dumps({"Self": {"DNSName": name + "."}, "CurrentTailnet": {"MagicDNSEnabled": True}})
+    at.says("status", status)
+
+    def share(*options, **env):
+        return at.do("qoo-share", "--port", str(at.port), "--door", "--tailnet", *options, "HEADLESS-1", **display, **env)
+
+    def stop():
+        assert at.do("qoo-share", "stop", **display)[0]
+        wait_for(lambda: at.left() == ([], [], [], []), "the gate to end")
+
+    try:
+        good, said = share(QOO_SECURE="0")
+        assert good and at.told("said").strip() == "http://" + url, said
+        assert not any("/cert/" in line for line in at.asked.said)
+        stop()
+        # Tailscale has its address, but a name only the second time it is asked.
+        session = subprocess.check_output(["stat", "-c", "%i.%.9Y", path], text=True).strip()
+        open(f"{at.run}/qoo-share-wayland-7-{session}.login", "w").close()
+        with open(at.top + "/tools/tailscale", "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = ip ]; then cat "$FAKE/address"; '
+                    'elif [ -e "$FAKE/wait" ]; then rm "$FAKE/wait"; echo "{}"; else cat "$FAKE/status"; fi\n')
+        at.says("wait")
+        good, said = share(QOO_SECURE="1", QOO_LOGIN_SESSION=session)
+        assert good and "https://" + url in said and at.told("said").strip() == "https://" + url, said
+        stop()
+        assert at.told("said").strip() == "none"
+        pairs.clear()
+        good, said = share("--secure")
+        assert good and "no certificate" in said and at.told("said").strip() == "http://" + url, said
+        stop()
+
+        pending, resume = threading.Event(), threading.Event()
+        answer = at.asked.answer
+
+        def late(request):
+            if "/cert/" in request:
+                pending.set()
+                resume.wait(10)
+            return answer(request)
+
+        at.asked.answer = late
+        result = []
+        sharing = threading.Thread(target=lambda: result.append(share("--secure")))
+        sharing.start()
+        try:
+            assert pending.wait(5)
+            wait_for(lambda: at.left()[0], "the viewer")
+            stop()
+        finally:
+            resume.set()
+            sharing.join(10)
+        assert result and not result[0][0] and at.told("said").strip() == "none", result
+    finally:
+        stop()
+    s.alive()
 
 
 def test_serving_a_session(s):
@@ -29741,7 +29808,7 @@ TESTS = [
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
     test_sign_in_while_locked,
     test_demo_screen_addresses,
-    test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_sharing_by_https, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
     test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
