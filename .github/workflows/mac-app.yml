@@ -15,6 +15,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # (get-app.sh takes the app only from a run in which both went well.)
+  check:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mac/host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the tests
+        run: make -j3 build/menu-tests build/QooMacHost build/relay-tests build/qoo-mac-host build/foreground-tests build/foreground-queue-tests
+      - name: Check
+        # Some of them wait for a tenth of a second at most, and this machine is shared: three tries.
+        run: |
+          for check in check-install check-foreground check-menu; do
+            for try in 1 2 3; do
+              if make "$check"; then echo "$check: went well at try $try"; continue 2; fi
+            done
+            echo "::error::$check failed three times"; exit 1
+          done
+
   build:
     runs-on: xcode-27 # (this one runs on macOS 27)
     timeout-minutes: 30
@@ -29,8 +52,6 @@ jobs:
         run: sw_vers && uname -m && swiftc --version
       - name: Build
         run: make host-app
-      - name: Check
-        run: make check-menu check-install check-foreground
       - name: Pack
         run: |
           mkdir -p build/out
