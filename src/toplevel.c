@@ -393,6 +393,10 @@ bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 		hit->part = QOO_HIT_TOAST;
 		return true;
 	}
+	if (qoo_visit_at(server, lx, ly)) {
+		hit->part = QOO_HIT_BARRED; // (for whoever that is not for; see qoo_visit_under)
+		return true;
+	}
 	hit->launcher_owner = qoo_launcher_at(server, NULL, lx, ly);
 	if (hit->launcher_owner) {
 		hit->part = QOO_HIT_LAUNCHER;
@@ -907,7 +911,7 @@ void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky) {
 	qoo_toplevel_map(toplevel, &map);
 	toplevel->sticky = sticky;
 	if (toplevel->output) {
-		toplevel->desktop = toplevel->output->desktop;
+		toplevel->desktop = sticky ? toplevel->output->desktop : qoo_output_front(toplevel->output);
 	}
 	if (sticky) {
 		/* (From an infinite desktop onto the glass, where it is seen; and
@@ -1820,7 +1824,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *near = owner ? owner : qoo_cursor_most_recent(server);
 	toplevel->output = near ? qoo_cursor_output(near) :
 		qoo_output_at(server, 0, 0);
-	toplevel->desktop = toplevel->output ? toplevel->output->desktop : 0;
+	toplevel->desktop = toplevel->output ? qoo_output_front(toplevel->output) : 0;
 	if (owner && qoo_cursor_roams(owner) && toplevel->output) {
 		/* (What a program opens is on the desktop its cursor is on, which
 		 * need not be the one showing.) */

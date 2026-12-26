@@ -61,6 +61,7 @@
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
 #define QOO_MAX_DESKTOPS 12
+#define QOO_VISIT UINT32_MAX // the owner of a desktop with no window (visit.c)
 #define QOO_MAX_PEOPLE 64
 #define QOO_MAX_ACCESS QOO_MAX_PEOPLE
 #define QOO_PEOPLE_SLOTS (QOO_MAX_PEOPLE + 1) // one spare for the owner if all are protected
@@ -524,6 +525,7 @@ struct qoo_server {
 	struct wlr_scene_tree *layer_panel;
 	struct wlr_scene_tree *layer_stage; // copies on the move, and the overview
 	struct wlr_scene_tree *layer_popups;
+	struct wlr_scene_tree *layer_visit; // somebody's own desktop, all over a monitor
 	struct wlr_scene_tree *layer_toasts;
 	struct wlr_scene_tree *layer_drags; // above windows, below the lock, pointers and names
 	struct wlr_scene_tree *layer_lock;
@@ -656,7 +658,8 @@ struct qoo_output {
 	int ndesktops;         // how many it has
 	char desktop_names[QOO_MAX_DESKTOPS][32];  // "" = known by its number
 	/* A desktop made for one full-screen window, which goes when that window
-	 * leaves full screen: the window's id, else 0. */
+	 * leaves full screen: the window's id, else 0. (QOO_VISIT: the last one, under what
+	 * is seen of somebody's own.) */
 	uint32_t desktop_owner[QOO_MAX_DESKTOPS];
 	uint32_t desktop_color[QOO_MAX_DESKTOPS]; // 0: none; else 0xff000000 | rgb
 	struct qoo_plane_state planes[QOO_MAX_DESKTOPS]; // the infinite ones
@@ -678,6 +681,7 @@ struct qoo_output {
 	bool going;               // it is being taken away: nothing starts on it
 	struct qoo_slide *slide;  // it is turning from one desktop to another
 	struct qoo_overview *overview; // all its desktops are being looked at
+	struct qoo_visit *visit;  // it shows a desktop of somebody's own (visit.c)
 	struct qoo_cursor *swiping;
 	struct wl_listener frame;
 	struct wl_listener commit;
@@ -842,6 +846,10 @@ struct qoo_cursor {
 	/* It is not only a picture that they have but a screen of their own (own.c).
 	 * What is in front of the windows for them is drawn there: `glass`. */
 	bool own;
+	/* It is in somebody's own desktop on a monitor, for whoever is at that (visit.c). For
+	 * them: how many buttons that they hold it has, and which one that is. */
+	struct qoo_visit *visits;
+	uint32_t passed, passed_to;
 	struct wlr_scene_tree *glass; // NULL: over the screens, as for all others
 	struct qoo_panel *panel;      // the bar there
 };
@@ -1243,6 +1251,8 @@ void qoo_desktop_set_name(struct qoo_output *output, int desktop,
 int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	uint32_t owner);
 bool qoo_desktop_remove(struct qoo_output *output, int index);
+bool qoo_desktop_cover(struct qoo_output *output, struct qoo_cursor *by);
+void qoo_desktop_uncover(struct qoo_output *output, int desktop, struct qoo_cursor *by);
 bool qoo_desktop_removable(struct qoo_output *output, int index);
 struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor);
 bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel);
@@ -1691,8 +1701,42 @@ bool qoo_sees(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 bool qoo_hides_any(struct qoo_cursor *cursor);
 void qoo_shot_forget(struct qoo_shot_job *job);
 
+/* visit.c: a desktop of somebody's own, on a monitor */
+struct qoo_visit;
+bool qoo_visit_may(struct qoo_cursor *cursor);
+bool qoo_visit_covers(struct qoo_cursor *cursor);
+bool qoo_visit_at(struct qoo_server *server, double lx, double ly);
+struct qoo_output *qoo_visit_home(struct qoo_output *output);
+int qoo_output_front(struct qoo_output *output);
+const char *qoo_visit_monitor(struct qoo_cursor *cursor);
+bool qoo_visit_hides(struct qoo_cursor *cursor);
+bool qoo_goes_home(struct qoo_cursor *cursor);
+struct qoo_cursor *qoo_visit_driver(struct qoo_cursor *cursor);
+bool qoo_visit_drive(struct qoo_cursor *cursor);
+struct qoo_cursor *qoo_visit_there(struct qoo_cursor *cursor, double *lx, double *ly);
+struct qoo_cursor *qoo_visit_typing(struct qoo_cursor *cursor);
+struct qoo_cursor *qoo_visit_under(struct qoo_cursor *cursor);
+void qoo_visit_shape(struct qoo_cursor *in);
+void qoo_visit_point(struct qoo_cursor *cursor, struct qoo_cursor *in, uint32_t time);
+struct qoo_cursor *qoo_visit_button(struct qoo_cursor *cursor, bool pressed, uint32_t time);
+void qoo_visit_let_go(struct qoo_cursor *cursor);
+void qoo_visit_drawn(struct qoo_visit *visit, struct wlr_buffer *buffer,
+	const pixman_region32_t *damage);
+void qoo_visits_layout(struct qoo_server *server);
+struct qoo_cursor *qoo_visit_begin(struct qoo_cursor *by, struct qoo_output *home, int desktop);
+void qoo_visit_over(struct qoo_output *output);
+void qoo_visit_back(struct qoo_visit *visit);
+void qoo_visit_stray(struct qoo_visit *visit);
+bool qoo_visit_go(struct qoo_cursor *by, struct qoo_output *output, int desktop);
+void qoo_visit_leave(struct qoo_cursor *cursor);
+void qoo_visit_renumber(struct qoo_output *output, int index, int by);
+
 /* audience.c: a desktop as somebody else sees it, who may not see it all */
 struct qoo_audience;
+struct qoo_audience *qoo_audience_visit(struct qoo_visit *visit, struct qoo_output *home,
+	int desktop, struct qoo_person *who, int width, int height, int dense);
+const char *qoo_audience_resize(struct qoo_audience *audience, int width, int height, int dense);
+bool qoo_audience_any(struct qoo_person *who);
 void qoo_audience_init(struct qoo_server *server);
 void qoo_audience_finish(struct qoo_server *server);
 void qoo_audience_left(struct qoo_server *server, void *keeper);
@@ -2189,6 +2233,8 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 	uint32_t serial);
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+void qoo_clip_turn(struct qoo_cursor *cursor);
+uint64_t qoo_clip_generation(struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
 void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here);
 bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant);

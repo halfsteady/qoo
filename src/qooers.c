@@ -667,7 +667,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	}
 	/* The rest, which is seldom needed. */
 	struct qoo_grant *grant = lent_to(who);
-	struct qoo_output *own = by->own ? qoo_home_of(who) : NULL, *here = NULL;
+	struct qoo_output *own = qoo_goes_home(by) ? qoo_home_of(who) : NULL, *here = NULL;
 	bool there = own && (at == own || (qoo_cursor_desktop(by, &here) == 0 && here == own));
 	const struct { bool there; enum does does; const char *id, *label; int how; } last[] = {
 		{own && !there && qoo_desktop_open_to(own, 0, by), DO_GO, "home", self ? "Go to your own desktop" :
@@ -1953,7 +1953,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	case DO_GO: {
 		struct qoo_output *output = qoo_place_by_name(server, p.screen);
 		int desktop;
-		bool theirs = output && output->home && by->own && p.desktop == 0 && who &&
+		bool theirs = output && output->home && qoo_goes_home(by) && p.desktop == 0 && who &&
 			qoo_home_owner(output) == who && qoo_desktop_open_to(output, 0, by);
 		if (theirs && !strcmp(p.id, "home")) { // (whether they are there or not)
 			qoo_launcher_close(by);
@@ -1965,7 +1965,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 			qoo_desktop_go(output, desktop, by, false);
 			if (about && about->focus && about->focus->output == output &&
 					about->focus->desktop == desktop) {
-				qoo_plane_reveal(by, about->focus); // (on an infinite one they can be anywhere)
+				qoo_plane_reveal(qoo_visit_typing(by), about->focus); // (on an infinite one they can be anywhere)
 			}
 			return false;
 		}

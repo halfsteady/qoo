@@ -109,6 +109,8 @@ struct qoo_audience {
 
 	/* A screen of somebody's own (own.c): what there is on it besides. */
 	bool own;
+	bool visiting;           // it is on a monitor, for an admin who is there (visit.c)
+	struct qoo_visit *visit; // and that is still so
 	struct qoo_cursor *cursor;     // theirs, for as long as there is this
 	struct wl_event_source *home_size; // let a resize settle before moving windows
 	struct wlr_scene_tree *over;   // all that is in front of the windows

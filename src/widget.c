@@ -848,10 +848,10 @@ static bool place_of(struct qoo_server *server, const struct kept *kept, struct 
 	if (to && !wlr_box_empty(&to->box)) {
 		on = kept->desktop >= 0 ? qoo_ordinary_desktop(to, kept->desktop) : -1;
 		if (by && !(on >= 0 && qoo_desktop_open_to(to, on, by))) {
-			on = at == to ? here : to->desktop;
+			on = at == to ? here : qoo_output_front(to);
 		}
 		*output = to;
-		*desktop = on >= 0 ? on : to->desktop;
+		*desktop = on >= 0 ? on : qoo_output_front(to);
 	} else if (at) {
 		*output = at;
 		*desktop = here;

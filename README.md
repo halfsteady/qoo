@@ -782,11 +782,15 @@ there, and the button with the two houses at the end of the row. A window of you
 one to the other in its own menu (*Move to your own desktop*, *Move to a desktop for all*),
 or along with `Mod+Ctrl+Shift+0` and back with `Mod+Ctrl+Shift+1`…`9`.
 
-- Admins can go to everybody's, from a screen of their own: the same button lists them, and
-  so does somebody's page in *Qooers*. They can change there what the owner can.
+- Admins can go to everybody's, from a screen of their own and from the main screen: the same
+  button lists them, and so does somebody's page in *Qooers*. They can change there what the
+  owner can.
+- On the main screen, that desktop is then on the monitor in place of the others, for all who
+  look at it. The desktops for all go on behind it, and any of them in the bar, its key, or
+  *Back to the main screen* in the desktop's menu leads back. Somebody at the main screen who
+  is no admin has no such button, and can do nothing there.
 - Nobody can remove one, and there is one for each. Agents and guests have none; an agent can be
-  lent a cursor in yours by an admin. The main screen shows the desktops for all, and has
-  none of its own.
+  lent a cursor in yours by an admin. The main screen has none of its own.
 - A window can be taken home, or away from a home, by whoever opened it, by whoever's home it
   is on, and by admins.
 - What you call your home, only you see. To others it is by your name.

@@ -136,14 +136,14 @@ struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat) {
 
 /* Their cursor has gone, or their loan, or their picture. */
 void qoo_person_gone(struct qoo_person *who) {
-	if (who && who->stays && !qoo_audience_of(who)) {
+	if (who && who->stays && !qoo_audience_any(who)) {
 		/* (The last of those who are known: the first has been gone longest.) */
 		wl_list_remove(&who->link);
 		wl_list_insert(who->server->people.prev, &who->link);
 		qoo_people_save(who->server);
 	}
 	if (who && !who->stays && !who->seat && !qoo_person_cursor(who) &&
-			!qoo_audience_of(who)) {
+			!qoo_audience_any(who)) {
 		qoo_access_forget(who->server, who->id);
 		wl_list_remove(&who->link);
 		free(who->had);
@@ -173,15 +173,17 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 	}
 }
 
-/* The cursor somebody has now, if they are here. */
+/* The cursor somebody has now, if they are here. (While they are in somebody's own desktop
+ * on a monitor there are two: theirs is the one that they had before.) */
 struct qoo_cursor *qoo_person_cursor(struct qoo_person *who) {
-	struct qoo_cursor *cursor;
+	struct qoo_cursor *cursor, *in = NULL;
 	wl_list_for_each(cursor, &who->server->cursors, link) {
-		if (cursor->who == who) {
+		if (cursor->who == who && !cursor->visits) {
 			return cursor;
 		}
+		in = cursor->who == who ? cursor : in;
 	}
-	return NULL;
+	return in;
 }
 
 /* ---- those who are known by name ------------------------------------------ */

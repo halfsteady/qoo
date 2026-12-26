@@ -320,13 +320,13 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 	if (!chosen) { // (there is always one, for the keys and for what is at the foot)
 		app->picked = 0;
 	}
-	/* (On a main screen, that others may be looking at.) */
+	/* (On a main screen, for somebody who is not at it as an admin.) */
 	int home = 0;
 	wl_list_for_each(window, &server->toplevels, link) {
 		home += app->tab == TAB_ALL && !app->find[0] && whole(window) && qoo_home_untold(by_of(app), window);
 	}
 	const char *untold = !home ? NULL : "What people have on desktops of their own is not listed here: "
-		"others can see this screen. As an admin you can go there from a screen of your own.";
+		"others can see this screen.";
 	if (!n) {
 		if (some && little) {
 			y = add_controls(app, PANE_PAGE, total, widgets, x, y, w);

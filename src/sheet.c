@@ -304,7 +304,7 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 			(action != ACT_WIN_SEND_PLACE || (to && b >= 0 && b < to->ndesktops &&
 			!to->desktop_owner[b] && qoo_desktop_open_to(to, b, cursor))) &&
 			(action != ACT_WIN_SEND_SCREEN || !to ||
-			qoo_desktop_open_to(to, to->desktop, cursor));
+			qoo_desktop_open_to(to, qoo_output_front(to), cursor));
 	}
 	char line[120];
 	switch (action) {
@@ -539,7 +539,7 @@ static struct qoo_output *hangs_from(struct qoo_sheet *sheet, struct qoo_server 
 static bool before_them(struct qoo_cursor *by, struct qoo_output *output, int d) {
 	struct qoo_output *at = NULL;
 	return by && (by->own || qoo_cursor_view(by)) ? qoo_cursor_desktop(by, &at) == d && at == output :
-		d == output->desktop;
+		d == output->desktop && !(by && output->home); // (at a monitor: see visit.c)
 }
 
 /* The percentage belongs to one view. Check again at the press, in case
@@ -724,9 +724,10 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	bool there = before_them(by, output, d);
 	/* (Whoever is there already and has nothing to say about it gets the way back.) */
 	struct qoo_output *back = output->home && !manage && there && own ? qoo_home_of(by->who) : NULL;
-	struct sheet_row *row = add_item(sheet, back ? "back" : "go", back ? "Back to your own desktop" :
-		"Go to this desktop", ACT_DESK_GO);
-	row->disabled = there && !back;
+	struct qoo_output *main = there && by && by->visits ? qoo_cursor_desks(by) : NULL;
+	struct sheet_row *row = add_item(sheet, back || main ? "back" : "go", main ? "Back to the main screen" :
+		back ? "Back to your own desktop" : "Go to this desktop", ACT_DESK_GO);
+	row->disabled = there && !back && !main;
 	if (home && !manage && qoo_home_owner(output)) {
 		char line[120];
 		snprintf(line, sizeof(line), "It is shared with you. What you may do here: %s.",
@@ -793,9 +794,9 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 		row->b = row->action == ACT_OPEN_SETTINGS ? PAGE_DESKTOPS : d;
 		if (row->action == ACT_WIN_FULL) {
 			row->window = row->a;
-		} else if (back && !strcmp(row->id, "back")) {
-			snprintf(row->ref, sizeof(row->ref), "%s", back->wlr_output->name);
-			row->b = 0;
+		} else if (!strcmp(row->id, "back")) {
+			snprintf(row->ref, sizeof(row->ref), "%s", (main ? main : back)->wlr_output->name);
+			row->b = main ? qoo_output_front(main) : 0;
 		}
 	}
 	return true;
@@ -858,11 +859,16 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 	struct qoo_output *own = by && by->own ? qoo_home_of(by->who) : NULL, *at = NULL;
 	if (own) { // (theirs is the first, as in the bar)
 		here = add_places(sheet, by, own, here);
+	}
+	if (by && by->own) {
 		qoo_cursor_desktop(by, &at);
-		here = at && at->home && at != own ? add_places(sheet, by, at, here) : here;
-		if (qoo_homes_for(by, NULL, 0) > (at && at->home && at != own)) {
-			add_item(sheet, "homes", "Desktops of others…", ACT_LIST_HOMES);
-		}
+	}
+	bool theirs = at && at->home && at != own;
+	here = theirs ? add_places(sheet, by, at, here) : here;
+	if (by && qoo_homes_for(by, NULL, 0) > theirs) {
+		add_item(sheet, "homes", "Desktops of others…", ACT_LIST_HOMES);
+	}
+	if (sheet->nrows) {
 		add_sep(sheet);
 	}
 	here = add_places(sheet, by, output, here);
@@ -1233,7 +1239,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
 	}
 	struct qoo_output *own = qoo_home_of(who);
-	if (own && by && by->own && own != at && !before_them(by, own, 0) && qoo_desktop_open_to(own, 0, by)) {
+	if (own && qoo_goes_home(by) && own != at && !before_them(by, own, 0) && qoo_desktop_open_to(own, 0, by)) {
 		row = add_item(sheet, "home", self ? "Go to your own desktop" : "Go to their own desktop", ACT_DESK_GO);
 		snprintf(row->ref, sizeof(row->ref), "%s", own->wlr_output->name);
 	}
@@ -1799,6 +1805,9 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 			snprintf(id, sizeof(id), "desk-%s-%d", output->wlr_output->name, d + 1);
 			snprintf(line, sizeof(line), "Desktop %d%s", d + 1,
 				d == output->desktop ? "  (showing)" : "");
+			if (output->desktop_owner[d] == QOO_VISIT) {
+				continue; // (somebody's own is seen there now: that is no desktop to count)
+			}
 			struct sheet_row *row;
 			if (output->desktop_owner[d]) {
 				row = add_item(sheet, id, line, ACT_NONE);

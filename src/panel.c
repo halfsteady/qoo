@@ -493,6 +493,17 @@ static void windows_narrow(cairo_t *cr, struct qoo_panel *panel,
 	list_button(cr, panel, in, count, right - width, width, ty);
 }
 
+/* Is there an admin at the monitors, for whom there are desktops of others? */
+static bool homes_for_admins(struct qoo_server *server) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (qoo_visit_may(cursor)) {
+			return qoo_homes_for(cursor, NULL, 0) > 0;
+		}
+	}
+	return false;
+}
+
 static void panel_render(struct qoo_panel *panel) {
 	struct qoo_server *server = panel->server;
 	if (panel->own) {
@@ -506,8 +517,8 @@ static void panel_render(struct qoo_panel *panel) {
 	}
 	panel->desks = panel->own ? qoo_cursor_desks(panel->own) : panel->output;
 	struct qoo_output *home = panel->own ? qoo_home_of(panel->own->who) : NULL;
-	bool others = panel->own && ((panel->output->home && panel->output != home) ||
-		qoo_homes_for(panel->own, NULL, 0) > 0);
+	bool others = panel->own ? (panel->output->home && panel->output != home) ||
+		qoo_homes_for(panel->own, NULL, 0) > 0 : !panel->view && homes_for_admins(server);
 	int w = panel->box.width, h = panel->box.height;
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin_at(panel->own ? qoo_own_dense(panel->own) : 1, w, h, &buffer);
@@ -621,7 +632,8 @@ static void panel_render(struct qoo_panel *panel) {
 				ty) + 2;
 		}
 		for (int d = 0; desks && !listed && d < desks->ndesktops; d++) {
-			if (!panel->own || qoo_desktop_open_to(desks, d, panel->own)) {
+			if (panel->own ? qoo_desktop_open_to(desks, d, panel->own) :
+					desks->desktop_owner[d] != QOO_VISIT) {
 				x += draw_place(cr, panel, desks, d, PANEL_DESKTOP, x, name_w, ty) + 2;
 			} // (else it is not for them: nor is what it is called)
 		}
@@ -716,7 +728,7 @@ zoom:
 		goto done;
 	}
 	/* Where only the owner may come, it says so: what is done here is an admin's doing. */
-	if (!panel->own && !panel->view && qoo_people_owned(server)) {
+	if ((!panel->own || panel->own->visits) && !panel->view && qoo_people_owned(server)) {
 		qoo_text_size(PANEL_FONT, "Admin", 0, &tw, NULL);
 		int admin_w = 10 + 11 + 6 + tw + 11;
 		if (right - admin_w - 6 - PANEL_PILL_LEAST - 12 - need >= x) {
@@ -740,7 +752,12 @@ zoom:
 		 * where it is. */
 		char name[96];
 		struct qoo_output *at = NULL;
+		if (qoo_visit_hides(cursor)) {
+			continue; // (they are there as the one who is in that home)
+		}
 		int on = qoo_cursor_desktop(cursor, &at);
+		at = at && qoo_visit_covers(cursor) && qoo_visit_home(at) ? qoo_visit_home(at) : at;
+		on = at && at->home && !cursor->own && qoo_visit_covers(cursor) ? 0 : on;
 		/* (On the panel of a desktop out of sight: the ones on that one.) */
 		bool here = panel->view || panel->own ? at == panel->output &&
 			on == panel_desktop(panel) : qoo_cursor_here(cursor);
@@ -1195,7 +1212,8 @@ static struct qoo_output *name_goes_to(struct qoo_cursor *cursor, struct qoo_cur
 		int *desktop) {
 	struct qoo_output *at = NULL, *here = NULL;
 	*desktop = about ? qoo_cursor_desktop(about, &at) : 0;
-	return cursor->own && at && about != cursor && !qoo_cursor_program(cursor) &&
+	bool goes = cursor->own || (at && at->home && qoo_visit_may(cursor)); // (see visit.c)
+	return goes && at && about != cursor && !qoo_cursor_program(cursor) &&
 		!(qoo_lent(about) && qoo_cursor_admin(cursor)) &&
 		qoo_desktop_open_to(at, *desktop, cursor) &&
 		(qoo_cursor_desktop(cursor, &here) != *desktop || here != at) ? at : NULL;
@@ -1358,7 +1376,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			"\nClick to go there, right-click for more" : "\nRight-click for more");
 	} else if (cursor->hover_kind == PANEL_HOMES && !cursor->hover_id) {
 		SAY("Desktops that are somebody’s own\n%s", qoo_cursor_admin(cursor) ?
-			"As an admin you can go to each of them" : "Those that are shared with you");
+			"As an admin you can go to each of them" : cursor->own ? "Those that are shared with you" :
+			"From here only an admin can go to them");
 	} else if ((cursor->hover_kind == PANEL_HOME || cursor->hover_kind == PANEL_HOMES) && output) {
 		home_text(cursor, output, (int)cursor->hover_id - 1, text, size);
 	} else if (cursor->hover_kind == PANEL_DESKTOP && output) {
@@ -1888,7 +1907,8 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 		struct qoo_hit hit;
 		qoo_own_hit(cursor, &hit);
 		panel = hit.part == QOO_HIT_PANEL ? cursor->panel : NULL;
-	} else if (cursor->shown && !cursor->in_view && !qoo_launcher_at(server, NULL, lx, ly)) {
+	} else if (cursor->shown && !cursor->in_view && !qoo_visit_at(server, lx, ly) &&
+			!qoo_launcher_at(server, NULL, lx, ly)) {
 		panel = panel_at(server, NULL, lx, ly);
 	}
 	for (int i = 0; panel && i < panel->nitems; i++) {

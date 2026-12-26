@@ -127,6 +127,7 @@ static void update_pointers(struct qoo_server *server) {
 /* The topmost window on a desktop of a screen that no cursor is typing in, of
  * those that this one may be in. */
 static struct qoo_toplevel *free_window_for(struct qoo_cursor *cursor) {
+	if (qoo_visit_covers(cursor)) return NULL; // (those that are pinned are behind it)
 	struct qoo_toplevel *order[wl_list_length(&cursor->server->toplevels) + 1];
 	int n = qoo_toplevels_in_order(cursor->server, order);
 	for (int i = 0; i < n; i++) {
@@ -146,7 +147,10 @@ static struct qoo_toplevel *free_window_for(struct qoo_cursor *cursor) {
 bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 		struct qoo_cursor *cursor) {
 	if (cursor && cursor->fence && cursor->fence->home && cursor->fence != output) return false;
-	if (output && output->home && cursor && !qoo_cursor_roams(cursor)) return false;
+	/* (Those at a monitor see a home there as an admin does, or not at all: visit.c.) */
+	if (output && output->home && cursor && !qoo_cursor_roams(cursor) && !qoo_visit_may(cursor)) return false;
+	if (output && desktop >= 0 && desktop < output->ndesktops &&
+			output->desktop_owner[desktop] == QOO_VISIT) return !cursor || qoo_visit_may(cursor);
 	return !cursor || qoo_desktop_open_to_person(output, desktop, cursor->who);
 }
 
@@ -157,6 +161,8 @@ bool qoo_desktop_open_to_person(struct qoo_output *output, int desktop,
 	if (!output || desktop < 0 || desktop >= output->ndesktops ||
 			who->outside) { // (who is where their picture is taken)
 		return true;
+	} else if (output->desktop_owner[desktop] == QOO_VISIT) {
+		return false; // (that is for some at the monitor, and not for a person as such)
 	}
 	/* (One that was made for a window that is not there for them is not, either.) */
 	struct qoo_toplevel *owner = output->desktop_owner[desktop] ?
@@ -396,7 +402,11 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 		struct qoo_cursor *by) {
 	struct qoo_server *server = output->server;
 	int old = output->desktop;
+	bool visit = output->desktop_owner[old] == QOO_VISIT || output->desktop_owner[desktop] == QOO_VISIT;
 	sweep_held++;
+	if (output->desktop_owner[desktop] != QOO_VISIT) {
+		qoo_visit_over(output);
+	}
 	qoo_plane_settle(output);
 	struct qoo_cursor *cursor;
 	struct qoo_toplevel *toplevel;
@@ -538,7 +548,7 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 	qoo_panel_update(server);
 	wlr_log(WLR_INFO, "%s shows desktop %d", output->wlr_output->name,
 		desktop + 1);
-	if (!qoo_overview_follow(output)) {
+	if (!qoo_overview_follow(output) && !visit) { // (what that one is of was never on it)
 		qoo_slide(output, old, desktop);
 	}
 	sweep_release(server);
@@ -607,8 +617,29 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		output->wlr_output->name);
 }
 
+/* The monitor shows somebody's own desktop from now on, over one that is there for that
+ * alone. (`by` is the one who wants to see it.) */
+bool qoo_desktop_cover(struct qoo_output *output, struct qoo_cursor *by) {
+	sweep_held++;
+	int made = qoo_desktop_insert(output, output->ndesktops, "", QOO_VISIT);
+	if (made >= 0) {
+		desktop_switch(output, made, by);
+	}
+	sweep_release(output->server);
+	return made >= 0;
+}
+
+/* And now one of its own again. */
+void qoo_desktop_uncover(struct qoo_output *output, int desktop, struct qoo_cursor *by) {
+	bool there = desktop >= 0 && desktop < output->ndesktops &&
+		output->desktop_owner[desktop] != QOO_VISIT;
+	desktop_switch(output, there ? desktop : qoo_ordinary_desktop(output, 0), by);
+	qoo_desktop_drop_strays(output->server);
+}
+
 void qoo_desktop_go(struct qoo_output *output, int desktop,
 		struct qoo_cursor *by, bool take) {
+	if (by && qoo_visit_go(by, output, desktop)) return;
 	if (output->home && (!by || !qoo_cursor_roams(by))) return;
 	if (by && qoo_cursor_roams(by)) {
 		cursor_go(by, output, desktop, take, false);
@@ -649,6 +680,15 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 		return;
 	}
 	struct qoo_output *out = window->output;
+	if (cursor->visits && !out->home) { // (it is they who go, and not the one inside)
+		cursor = qoo_visit_driver(cursor);
+		if (cursor) qoo_desktop_visit(cursor, window);
+		return;
+	} else if (out->home && qoo_visit_may(cursor)) {
+		cursor = qoo_visit_begin(cursor, out, window->desktop);
+		if (cursor) qoo_desktop_visit(cursor, window);
+		return;
+	}
 	if (qoo_cursor_roams(cursor)) {
 		if (!qoo_toplevel_with(window, cursor)) {
 			cursor_go(cursor, out, window->desktop, false, true);
@@ -706,7 +746,7 @@ void qoo_toplevel_send_to_desktop(struct qoo_toplevel *toplevel, int desktop) {
  * keeping its place relative to the screen's corner. */
 void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 		struct qoo_output *output) {
-	if (output) qoo_toplevel_send_to(toplevel, output, output->desktop);
+	if (output) qoo_toplevel_send_to(toplevel, output, qoo_output_front(output));
 }
 
 /* Or onto that one of its desktops, whichever it is showing. */
@@ -781,7 +821,7 @@ void qoo_toplevel_follow(struct qoo_toplevel *toplevel, double lx, double ly) {
 	}
 	toplevel->home.screen[0] = '\0';
 	toplevel->output = output;
-	toplevel->desktop = output->desktop;
+	toplevel->desktop = qoo_output_front(output);
 	toplevel->nparked = 0;
 	qoo_toplevel_update_visibility(toplevel);
 	qoo_panel_update(toplevel->server);
@@ -881,6 +921,9 @@ static void go_home(struct qoo_toplevel *toplevel, struct qoo_output *output) {
  * They go back if it returns, unless somebody has moved them since. */
 void qoo_desktop_output_gone(struct qoo_output *output) {
 	struct qoo_server *server = output->server;
+	if (output->visit) {
+		qoo_visit_back(output->visit);
+	}
 	if (!wlr_box_empty(&output->box)) {
 		/* What it was showing, for a screen of this name that turns up. */
 		int slot = server->gone_next;
@@ -922,7 +965,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 		toplevel->unfull.x += dx;
 		toplevel->unfull.y += dy;
 		if (showing) {
-			toplevel->desktop = target->desktop;
+			toplevel->desktop = qoo_output_front(target);
 		} else {
 			toplevel->desktop = qoo_ordinary_desktop(target, number);
 			struct qoo_cursor *cursor;
@@ -1010,7 +1053,7 @@ void qoo_desktop_layout_changed(struct qoo_server *server) {
 			toplevel->output = output;
 			/* (Still on desktops of their own, if they were.) */
 			toplevel->desktop = toplevel->home.screen[0] && !toplevel->sticky ?
-				qoo_ordinary_desktop(output, toplevel->home.desktop) : output->desktop;
+				qoo_ordinary_desktop(output, toplevel->home.desktop) : qoo_output_front(output);
 			qoo_toplevel_update_visibility(toplevel);
 		}
 	}
@@ -1071,10 +1114,10 @@ void qoo_desktop_output_added(struct qoo_output *output) {
 		}
 		qoo_access_before(server);
 		if (kept_on_each(cursor->who, output)) {
-			qoo_kept_to(cursor->who, output, output->desktop);
+			qoo_kept_to(cursor->who, output, qoo_output_front(output));
 		}
 		for (int d = 0; !cursor->who->nkeeps && d < output->ndesktops; d++) {
-			if (d != output->desktop && !output->desktop_owner[d]) {
+			if (d != qoo_output_front(output) && !output->desktop_owner[d]) {
 				qoo_access_say(&output->desktop_access[d], cursor->who->id, QOO_NOTHING);
 			}
 		}
@@ -1128,8 +1171,8 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			struct qoo_toplevel *owner =
 				qoo_toplevel_by_id(server, output->desktop_owner[d]);
-			fprintf(out, "%s%u", d ? "," : "", !owner ||
-				qoo_may(server->ipc_cursor, owner, QOO_BOX) ? output->desktop_owner[d] : 0);
+			fprintf(out, "%s%u", d ? "," : "", output->desktop_owner[d] != QOO_VISIT && (!owner ||
+				qoo_may(server->ipc_cursor, owner, QOO_BOX)) ? output->desktop_owner[d] : 0);
 		}
 		fputs("],\"colors\":[", out);
 		for (int d = 0; d < output->ndesktops; d++) {
@@ -1195,6 +1238,13 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 				}
 			}
 			fputc(']', out);
+		}
+		/* Somebody's own desktop is on it: on the last of these, which is there for that. */
+		struct qoo_output *home = !server->ipc_cursor || qoo_cursor_admin(server->ipc_cursor) ?
+			qoo_visit_home(output) : NULL;
+		struct qoo_person *whose = home ? qoo_home_owner(home) : NULL;
+		if (home) {
+			fprintf(out, "],\"visit\":[%d,%u", output->ndesktops, whose ? whose->id : 0);
 		}
 		/* The ones that are not showing but are kept going, out of sight,
 		 * for a program's cursor that is working there. */
@@ -1425,7 +1475,7 @@ bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *screen,
 	struct qoo_output *output;
 	wl_list_for_each_reverse(output, &server->outputs, link) {
 		if (desktop != -1 && (!screen || output == screen)) {
-			qoo_kept_to(cursor->who, output, desktop >= 0 ? desktop : output->desktop);
+			qoo_kept_to(cursor->who, output, desktop >= 0 ? desktop : qoo_output_front(output));
 		}
 	}
 	if (desktop != -1) {
@@ -1577,8 +1627,12 @@ void qoo_desktop_words(struct qoo_output *output, int desktop,
 	struct qoo_toplevel *owner = desktop >= 0 && desktop < output->ndesktops &&
 		output->desktop_owner[desktop] ?
 		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
+	struct qoo_output *home = desktop >= 0 && desktop < output->ndesktops &&
+		output->desktop_owner[desktop] == QOO_VISIT ? qoo_visit_home(output) : NULL;
 	if (reader && !qoo_desktop_open_to(output, desktop, reader)) {
 		snprintf(text, size, capital ? "Another desktop" : "another desktop");
+	} else if (home) { // (which is what it shows)
+		qoo_home_words(home, reader, text, size, capital);
 	} else if (output->home && !owner && (!reader || reader->who != qoo_home_owner(output) ||
 			!output->desktop_names[desktop][0])) {
 		qoo_home_words(output, reader, text, size, capital); // (what they call it is theirs)
@@ -1629,6 +1683,9 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		return -1;
 	}
 	index = index < 0 ? 0 : index > output->ndesktops ? output->ndesktops : index;
+	if (index == output->ndesktops && index > 0 && output->desktop_owner[index - 1] == QOO_VISIT) {
+		index--; // (that is no desktop to count by: it stays the last)
+	}
 	qoo_plane_settle(output);
 	for (int d = output->ndesktops; d > index; d--) {
 		memcpy(output->desktop_names[d], output->desktop_names[d - 1],
@@ -1820,7 +1877,7 @@ static void sweep_places(struct qoo_server *server, struct wl_list *places) {
 	wl_list_for_each(output, places, link) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			uint32_t owner = output->desktop_owner[d];
-			if (!owner) {
+			if (!owner || (owner == QOO_VISIT && output->visit)) {
 				continue;
 			}
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, owner);

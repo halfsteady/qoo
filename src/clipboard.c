@@ -103,6 +103,17 @@ static struct qoo_clip_proxy *proxy_create(struct wlr_data_source *real) {
  * and what is too late is said below. */
 #define LONG_AGO (UINT32_MAX / 4)
 
+/* Whose clipboard is it that this cursor has? What an admin at a monitor copies in somebody's
+ * own desktop is on their own, for when they are back (visit.c). */
+static struct qoo_cursor *owner_of(struct qoo_cursor *cursor) {
+	struct qoo_cursor *driver = cursor && cursor->visits ? qoo_visit_driver(cursor) : NULL;
+	return driver ? driver : cursor;
+}
+
+uint64_t qoo_clip_generation(struct qoo_cursor *cursor) {
+	return owner_of(cursor)->clip_generation;
+}
+
 static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 	if (cs->offered_clip == real && (real || !cs->seat->selection_source)) {
 		return;
@@ -117,6 +128,7 @@ static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 
 /* Make this client's selection mirror the given cursor's clipboard. */
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	cursor = owner_of(cursor);
 	struct wlr_data_source *real = cursor ? cursor->clip : NULL;
 	if (real && cs->door && cursor != qoo_door_cursor(cs->door) &&
 			cursor->clip_from != cs) {
@@ -127,7 +139,17 @@ void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 
 /* The person at this cursor is pasting what they copied into it. */
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
-	clip_show(cs, cursor->clip);
+	clip_show(cs, owner_of(cursor)->clip);
+}
+
+/* Somebody else has it in hand now: so what it pastes is another thing. */
+void qoo_clip_turn(struct qoo_cursor *cursor) {
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &cursor->server->cseats, link) {
+		if (cs->keyboard_owner == cursor) {
+			qoo_clip_offer(cs, cursor);
+		}
+	}
 }
 
 /* The app has thought that the clipboard was its own. Say again what there is on it for
@@ -171,7 +193,7 @@ static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 			cs->offered_clip = NULL;
 			/* Replace only existing offers. An agent's program needs a fresh
 			 * paste, and the old source may itself be disconnecting. */
-			if (saved && cs != from && !cs->door && cs->keyboard_owner == cursor) {
+			if (saved && cs != from && !cs->door && owner_of(cs->keyboard_owner) == cursor) {
 				clip_show(cs, saved);
 			}
 		}
@@ -203,13 +225,13 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 	 * comes from, if somebody else has gone on to type there.) */
 	struct qoo_cseat *other;
 	wl_list_for_each(other, &cursor->server->cseats, link) {
-		if (other->keyboard_owner == cursor || (other == from && !other->keyboard_owner)) {
+		if (owner_of(other->keyboard_owner) == cursor || (other == from && !other->keyboard_owner)) {
 			qoo_clip_offer(other, cursor);
 		}
 	}
 	struct qoo_cursor *here;
 	wl_list_for_each(here, &cursor->server->cursors, link) {
-		if (source && from && here != cursor && (here->pointer_cseat == from ||
+		if (source && from && owner_of(here) != cursor && (here->pointer_cseat == from ||
 				qoo_cursor_typing_target(here, NULL) == from)) {
 			keep_start(cursor, false);
 			break;
@@ -301,7 +323,7 @@ static struct qoo_cursor *told_by(struct qoo_cseat *cs, struct qoo_told *told) {
 			who = cursor;
 		}
 	}
-	if (!who || who->clip_generation != told->clip || (cs->door &&
+	if (!who || qoo_clip_generation(who) != told->clip || (cs->door &&
 			qoo_cursor_typing_target(who, NULL) != cs && qoo_now_msec() - told->at > 5000)) {
 		return NULL;
 	}
@@ -310,12 +332,12 @@ static struct qoo_cursor *told_by(struct qoo_cseat *cs, struct qoo_told *told) {
 	wl_list_for_each(toplevel, &cs->server->toplevels, link) {
 		if (toplevel->cseat == cs && toplevel->mapped) {
 			if (qoo_may_use(who, toplevel)) {
-				return who;
+				return owner_of(who);
 			}
 			windows = true;
 		}
 	}
-	return windows ? NULL : who;
+	return windows ? NULL : owner_of(who);
 }
 
 /* A client asked to set the selection (the user copied something). It answers in its own
@@ -334,7 +356,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		cursor = told_by(cs, told);
 		late = !cursor;
 	} else {
-		cursor = qoo_cseat_user(cs);
+		cursor = owner_of(qoo_cseat_user(cs));
 		late = cs->seat->selection_source && (int32_t)(serial - cs->offered_at) < 0;
 	}
 	if (late) {
@@ -534,6 +556,7 @@ static const struct wlr_data_source_impl text_impl = {
 
 /* Put text on a cursor's clipboard, as if it had been copied there. */
 bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
+	cursor = owner_of(cursor);
 	size_t size = strlen(words);
 	if (size == 0) {
 		clip_take(cursor, NULL, NULL);
@@ -702,6 +725,7 @@ static int read_step(int fd, uint32_t mask, void *data) {
 /* NULL means it did not start: why says why, and done is not called. */
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
 		void *data, const char **why) {
+	cursor = owner_of(cursor);
 	const char *type = cursor->clip ? text_type(cursor->clip) : NULL;
 	int ends[2];
 	if (!type) {
@@ -1155,7 +1179,7 @@ static void keep_settle(struct qoo_cursor *cursor) {
 	struct qoo_clip_keep *keep = cursor->clip_keep;
 	struct qoo_cseat *from = cursor->clip_from, *cs;
 	if (!keep || keep->few || !keep->done || !keep->into || !from || !from->keyboard_owner ||
-			from->keyboard_owner == cursor) {
+			owner_of(from->keyboard_owner) == cursor) {
 		return;
 	}
 	struct wlr_data_source *old = cursor->clip, *held = &keep->into->base;
@@ -1346,7 +1370,7 @@ static void keep_start(struct qoo_cursor *cursor, bool persist) {
 			/* Never request even the hint's value. When another person
 			 * takes the keyboard, give up the app's local copy too. */
 			struct qoo_cseat *from = cursor->clip_from;
-			if (from->keyboard_owner && from->keyboard_owner != cursor) {
+			if (from->keyboard_owner && owner_of(from->keyboard_owner) != cursor) {
 				qoo_clip_drop(cursor);
 				clip_tell(from);
 			}
@@ -1379,7 +1403,7 @@ static void keep_start(struct qoo_cursor *cursor, bool persist) {
 void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &cs->server->cursors, link) {
-		if (here && cursor != here && cursor->clip_from == cs && cursor->clip &&
+		if (here && cursor != owner_of(here) && cursor->clip_from == cs && cursor->clip &&
 				cursor->clip->impl != &text_impl) {
 			keep_start(cursor, false);
 			keep_settle(cursor);

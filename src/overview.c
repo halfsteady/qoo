@@ -956,7 +956,7 @@ static struct qoo_overview *overview_new(struct qoo_cursor *cursor,
 
 void qoo_overview_open(struct qoo_cursor *cursor) {
 	struct qoo_output *output = qoo_cursor_output(cursor);
-	struct qoo_overview *ov = output ? overview_new(cursor, output) : NULL;
+	struct qoo_overview *ov = output && !output->visit ? overview_new(cursor, output) : NULL;
 	if (ov) {
 		ov->closing = false;
 		overview_go(ov, 1);
@@ -1419,7 +1419,7 @@ void qoo_swipe_begin(struct qoo_cursor *cursor, uint32_t fingers) {
 	}
 	memset(&cursor->swipe, 0, sizeof(cursor->swipe));
 	struct qoo_output *output = qoo_cursor_output(cursor);
-	cursor->swipe.on = output && !output->going && !output->swiping &&
+	cursor->swipe.on = output && !output->going && !output->swiping && !output->visit &&
 		!(output->overview && output->overview->drag_window) &&
 		fingers >= 3 && !cursor->server->locked &&
 		!qoo_grant_dedicated(cursor->server, cursor) &&

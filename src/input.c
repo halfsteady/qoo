@@ -124,6 +124,40 @@ static void pointer_remove_wake(struct qoo_device *device) {
 	}
 }
 
+/* A cursor has this keyboard no more. The app that it was typing in must not keep believing
+ * that its keys are held. */
+static void keys_leave(struct qoo_device *device, struct qoo_cursor *old) {
+	old->last_keyboard = NULL;
+	struct qoo_cseat *typing = qoo_cursor_typing_target(old, NULL);
+	if (typing && typing->keyboard_owner == old) {
+		wlr_seat_keyboard_notify_clear_focus(typing->seat);
+		qoo_cseat_sync_keyboard(typing, -1);
+	}
+}
+
+/* `to` is who has it now, if that is somebody in a home that is on a monitor. Who else is in
+ * one has it no more: whoever types has gone to another monitor, say. */
+static void keys_follow(struct qoo_device *device, struct qoo_cursor *to) {
+	struct qoo_cursor *in;
+	wl_list_for_each(in, &device->server->cursors, link) {
+		if (in->visits && in != to && in->last_keyboard == device) {
+			keys_leave(device, in);
+		}
+	}
+}
+
+/* Whose keys are they? (visit.c) */
+static struct qoo_cursor *keys_of(struct qoo_device *device) {
+	struct qoo_cursor *cursor = device->cursor, *in = qoo_visit_typing(cursor);
+	if (in != cursor) {
+		qoo_visit_drive(cursor);
+		in->key_seq = cursor->key_seq;
+		in->last_keyboard = device;
+	}
+	keys_follow(device, in);
+	return in;
+}
+
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	if (device->guest) {
 		return; // (a guest's never moves any cursor but theirs)
@@ -161,15 +195,9 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 		qoo_cursor_release_buttons(old);
 	}
 	if (old->last_keyboard == device) {
-		old->last_keyboard = NULL;
-		/* The app the old cursor was typing in must not keep believing this
-		 * keyboard's keys are held. */
-		struct qoo_cseat *typing = qoo_cursor_typing_target(old, NULL);
-		if (typing && typing->keyboard_owner == old) {
-			wlr_seat_keyboard_notify_clear_focus(typing->seat);
-			qoo_cseat_sync_keyboard(typing, -1);
-		}
+		keys_leave(device, old);
 	}
+	keys_follow(device, NULL);
 	if (!old->persistent && !qoo_cursor_has_devices(old)) {
 		qoo_cursor_destroy(old);
 	}
@@ -423,6 +451,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	 * switch consoles, quit or lock. (Nor does somebody who is not here, except
 	 * that whoever has the say may lock it.) */
 	bool lent = cursor && qoo_grant_for_cursor(server, cursor->id);
+	/* (Somebody's own desktop on a monitor: there it is for the one inside to do.) */
+	struct qoo_cursor *here = cursor;
+	cursor = qoo_visit_typing(cursor);
 
 	/* VT switching must work no matter what. */
 	const xkb_keysym_t *syms;
@@ -448,7 +479,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		(WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
 	if (relevant == 0 && nsyms > 0 && syms[0] == XKB_KEY_Print) {
 		if (!lent) { // (a program gets its pictures with "shot")
-			qoo_spawn(server, cursor, server->screenshot_cmd);
+			qoo_spawn(server, here, server->screenshot_cmd);
 		}
 		return true;
 	}
@@ -548,7 +579,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 		if (sym == XKB_KEY_s) {
 			if (!lent) {
-				qoo_spawn(server, cursor, server->screenshot_cmd);
+				qoo_spawn(server, here, server->screenshot_cmd);
 			}
 			return true;
 		}
@@ -812,6 +843,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
 	}
+	keys_of(device);
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		/* Consume the release of any key kept by qoo. */
@@ -830,10 +862,10 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	}
 
 	/* The binding may have moved this keyboard to another cursor. */
-	cursor = device->cursor;
-	if (!cursor) {
+	if (!device->cursor) {
 		return;
 	}
+	cursor = keys_of(device); // (nor may it be the same place any more)
 	if (cursor->launcher) {
 		qoo_launcher_key(cursor, kb, event);
 		return;
@@ -902,7 +934,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, modifiers);
-	struct qoo_cursor *cursor = device->cursor;
+	struct qoo_cursor *cursor = qoo_visit_typing(device->cursor);
 	if (!cursor || cursor->last_keyboard != device) {
 		return;
 	}
@@ -1018,13 +1050,9 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 			}
 		}
 		if (cursor->last_keyboard == device) {
-			cursor->last_keyboard = NULL;
-			struct qoo_cseat *typing = qoo_cursor_typing_target(cursor, NULL);
-			if (typing && typing->keyboard_owner == cursor) {
-				wlr_seat_keyboard_notify_clear_focus(typing->seat);
-				qoo_cseat_sync_keyboard(typing, -1);
-			}
+			keys_leave(device, cursor);
 		}
+		keys_follow(device, NULL);
 		if (!cursor->persistent && !qoo_cursor_has_devices(cursor)) {
 			qoo_cursor_destroy(cursor);
 		}
@@ -1367,14 +1395,15 @@ size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 		xkb_keymap_unref(made);
 	}
 	bool locked = cursor->server->locked;
-	uint32_t gen = cursor->focus_gen;
+	struct qoo_cursor *in = qoo_visit_typing(cursor);
+	uint32_t gen = in->focus_gen;
 	*aside = false;
 	for (p = start; p < end && !*aside;) {
 		int32_t ch = next_char(&p);
 		if (ch < 0 || !synth_tap(kb, keysym_for_char((uint32_t)ch))) {
 			*ok = false;
 		}
-		*aside = gen != cursor->focus_gen || locked != cursor->server->locked;
+		*aside = qoo_visit_typing(cursor) != in || gen != in->focus_gen || locked != cursor->server->locked;
 	}
 	if (usual) {
 		wlr_keyboard_set_keymap(kb, usual);
@@ -1452,12 +1481,14 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 	if (action == 0 || action == 1) {
 		bool pressed[8];
 		for (int i = 0; i < ncodes; i++) {
-			uint32_t before = cursor->unheard;
+			struct qoo_cursor *in = qoo_visit_typing(cursor);
+			uint32_t before = in->unheard, serial = in->serial;
 			pressed[i] = !key_held(kb, codes[i]);
 			synth_key(kb, codes[i], true);
 			/* (What counts is the key. One that only goes with others may be for the
 			 * shell, which sees when it is let go of.) */
-			*unheard = *unheard || (cursor->unheard != before && !goes_along[i]);
+			in = qoo_visit_typing(cursor); // (that key may have taken it elsewhere)
+			*unheard = *unheard || (in->serial == serial && in->unheard != before && !goes_along[i]);
 		}
 		/* It was refused, so nobody will think of letting go of it. */
 		for (int i = ncodes - 1; i >= 0 && action == 1 && *unheard; i--) {

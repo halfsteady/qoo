@@ -1244,7 +1244,8 @@ void qoo_reopen_ask(struct qoo_cursor *cursor) {
 	if (!r || r->disabled || r->quiet || !r->count || !cursor->who ||
 			cursor->who->back_asked || cursor->launcher || !ready(cursor) ||
 			!qoo_cursor_live(cursor) || cursor->mode != QOO_MODE_PASSTHROUGH ||
-			cursor->buttons_down || qoo_overview_open_on(qoo_cursor_output(cursor))) {
+			cursor->buttons_down || qoo_visit_covers(cursor) ||
+			qoo_overview_open_on(qoo_cursor_output(cursor))) {
 		return;
 	}
 	for (int i = 0; i < r->count; i++) {

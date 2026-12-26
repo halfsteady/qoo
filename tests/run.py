@@ -17761,6 +17761,42 @@ class Own:
         return self.s.cursors()[self.cursor]["desktop"]
 
 
+class Desk:
+    """Somebody at the main screen, who may have somebody's own desktop on it. (Clicks and
+    keys are for their own cursor all the time: qoo passes them on.)"""
+
+    def __init__(self, s, cursor=1):
+        self.s, self.cursor = s, cursor
+
+    def visit(self):
+        """What there is on the monitor then: who is in that home, and the picture. Or None."""
+        at = self.s.cursors()[self.cursor]
+        inside = next((c for c in self.s.cursors().values() if c.get("on_monitor") == at["output"]), None)
+        return inside if at["here"] else None
+
+    def item(self, kind, which=0):
+        def find():
+            inside = self.visit()
+            for i in self.s.cmd("panel", *([inside["id"]] if inside else []))["items"]:
+                if (i["kind"], i["id"]) == (kind, which):
+                    return i["x"] + i["width"] // 2, i["y"] + i["height"] // 2
+        return wait_for(find, f"{kind} {which} in the bar of the monitor")
+
+    def cmd(self, what, *words):
+        return self.s.cmd(what, self.cursor, *words)
+
+    def spot(self, title, dx=40, dy=60):
+        inside = self.visit()
+        told = self.s.cmd("audience", inside["own"]["audience"], "see")
+        w = next(w for w in told["windows"] if w.get("title") == title)
+        return round(w["x"] + dx), round(w["y"] + dy)
+
+    def whose(self):
+        """Whose home is on the monitor? (None: nobody's.)"""
+        inside = self.visit()
+        return inside and inside["home"]
+
+
 def homes(s, *cursor):
     """The homes offered to one cursor, or all of them at the control socket."""
     return {row["person"]: row for row in s.cmd("homes", *cursor)["homes"]}
@@ -18587,7 +18623,7 @@ def where(s, one):
 
 def test_homes_in_the_bar(s):
     """Home comes first in the bar, one press away and back. The homes of others are behind
-    one button, for those who may go there. The main screen has neither."""
+    one button, for those who may go there. The main screen has only that, for an admin."""
     places = ("home", "desktop", "desktops", "homes")
     alex = Own(s, "Alex", home=True)
     kim = Own(s, "Kim", home=True)
@@ -18596,7 +18632,7 @@ def test_homes_in_the_bar(s):
     four = [("desktop", n, None) for n in (1, 2, 3, 4)]
     assert bar(s, alex, *places) == [("home", 1, alex.who), *four]
     assert bar(s, sam, *places) == [("home", 1, sam.who), *four, ("homes", 0, None)]
-    assert {i["kind"] for i in s.cmd("panel", 1)["items"]} & {"home", "homes"} == set()
+    assert {i["kind"] for i in s.cmd("panel", 1)["items"]} & {"home", "homes"} == {"homes"}
     tap(alex, "desktop", 2)
     assert where(s, alex) == (None, 2) and bar(s, alex, *places) == [("home", 1, alex.who), *four]
     tap(alex, "home", 1)
@@ -18859,7 +18895,8 @@ def test_homes_in_mine(s):
 
 def test_homes_stay_unnamed(s):
     """What somebody calls their home, and what qoo calls it itself, is in nobody else's bar,
-    menus or lists: not on the main screen, and not for an admin either."""
+    menus or lists, also not for an admin. What is open there an admin finds on the main
+    screen as well, as long as all who are at that are admins."""
     alex = Own(s, "Alex", home=True)
     sam = Own(s, "Sam", home=True)
     s.cmd("person", sam.who, "admin", "on")
@@ -18892,13 +18929,468 @@ def test_homes_stay_unnamed(s):
     for what, text in said.items():
         assert "Hideaway" not in text and "HOME-" not in text, (what, text)
     assert "Alex’s own desktop" in said["apps"], said["apps"]
-    # (The main screen is for all who are in the room: what is at home is not named there at all.)
-    for what in ("qooers", "person", "mine"):
-        assert "notebook" not in said[f"1: {what}"], said[f"1: {what}"]
-    assert "notebook" in said[f"{sam.cursor}: qooers"] and "notebook" in said[f"{sam.cursor}: person"]
+    for who in (1, sam.cursor):
+        assert "notebook" in said[f"{who}: qooers"] and "notebook" in said[f"{who}: person"], said
     s.cmd("sheet", 1, "mine")
     click_row(s, "tab-all")
-    assert "not listed here" in json.dumps(sheet(s)) and "notebook" not in json.dumps(sheet(s))
+    assert "notebook" in json.dumps(sheet(s))
+    s.cmd("sheet", 1, "close")
+
+    def found(who=1):
+        s.cmd("launcher", who, "open")
+        s.type(who, "notebook")
+        windows = [(w["title"], w["desktop"]) for w in sheet(s, who)["windows"]]
+        s.cmd("launcher", who, "close")
+        return windows
+    assert found() == [("notebook", "Alex’s own desktop")]
+    pat = s.new_cursor("Pat")
+    s.cmd("person", person(s, pat), "admin", "off")
+    assert found() == [] == found(pat), "somebody who may not go there can read this screen"
+    s.alive()
+
+
+def at_desk_pick(s, desk, row_id):
+    """From the menu that somebody at the monitor has open, there or in the home that is on it."""
+    inside = desk.visit()
+    row = row_in_view(s, row_id, inside["id"] if inside else desk.cursor)
+    desk.cmd("move", row["x"] + row["width"] // 2, row["y"] + row["height"] // 2)
+    desk.cmd("button", "left")
+
+
+def at_desk_visit(s, desk, who):
+    """By the button in the bar of the monitor, and the list behind it."""
+    tap(desk, "homes", 1 if desk.visit() else 0)
+    at_desk_pick(s, desk, f"home-of-{who}")
+    wait_for(lambda: desk.whose() == who, f"the home of {who} on the monitor")
+
+
+def test_visit_from_the_main_screen(s):
+    """An admin at the monitor goes to somebody's own desktop there, works in it, and comes
+    back: by the bar, by a key, and from its menu."""
+    alex, kim = Own(s, "Alex", home=True), Own(s, "Kim", home=True)
+    out, desk = screen_name(s), Desk(s)
+    typed = os.path.join(s.dir, "typed")
+    w = s.spawn_window(alex.cursor, f"foot -T notebook -w 420x300 -e sh -c 'cat > {typed}'")["id"]
+    v = s.spawn_window(kim.cursor, "foot -T letters -w 420x300 -e cat")["id"]
+    mine = s.spawn_window(1, "foot -T mine -w 420x300 -e cat")["id"]
+    screens = lambda: s.cmd("desktops")["screens"][0]
+    assert s.cursors()[1]["focus"] == mine and desk.visit() is None
+    ours = {c["color"] for c in [s.cursors()[1]]}
+
+    at_desk_visit(s, desk, alex.who)
+    inside = desk.visit()
+    assert (inside["name"], inside["home"], {inside["color"]}) == (s.cursors()[1]["name"], alex.who, ours)
+    assert screens()["visit"] == [screens()["current"], alex.who] and screens()["made_for"][-1] == 0
+    assert s.cursors()[1]["focus"] is None and s.windows()[mine]["desktop"] == 1
+    assert where(s, alex) == (alex.who, 1) and s.cursors()[alex.cursor]["focus"] == w
+    assert len(s.cmd("outputs")["outputs"]) == 1
+
+    # Click, type, move: it is their window, and it is seen on their own screen too.
+    desk.cmd("move", *desk.spot("notebook"))
+    wait_for(lambda: s.cursors()[1]["shape"] == s.cursors()[inside["id"]]["shape"] == "text", "the app's own pointer")
+    desk.cmd("button", "left")
+    assert s.cursors()[inside["id"]]["focus"] == w
+    s.type(1, "from the desk")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: os.path.exists(typed) and open(typed).read() == "from the desk\n", "what was typed")
+    was = s.windows()[w]
+    x, y = desk.spot("notebook", 200, 14)
+    desk.cmd("move", x, y)
+    desk.cmd("button", "left", "down")
+    desk.cmd("move", x + 120, y - 90)
+    desk.cmd("button", "left", "up")
+    now = s.windows()[w]
+    assert now["x"] > was["x"] + 60 and now["y"] < was["y"] - 40 and now["home"] == alex.who, (was, now)
+    assert s.pixel("visit", *desk.spot("notebook", 200, 150)) == (0x24, 0x24, 0x24)
+
+    # What is opened there is there.
+    desk.cmd("move", 20, 880)
+    desk.cmd("button", "right")
+    assert sheet(s, inside["id"]) and not sheet(s)
+    s.cmd("key", 1, "Escape")
+    assert not sheet(s, inside["id"])
+    s.cmd("key", 1, "alt+Return")
+    new = wait_for(lambda: set(s.windows()) - {w, v, mine}, "a terminal").pop()
+    assert (s.windows()[new]["home"], s.windows()[new]["desktop"]) == (alex.who, 1)
+    s.cmd("close", new)
+
+    # And back. (The bar has the desktops for all as well.)
+    tap(desk, "desktop", 2)
+    wait_for(lambda: desk.visit() is None, "the desktops for all")
+    assert screens()["current"] == 2 and len(screens()["names"]) == 4 and "visit" not in screens()
+    wait_for(lambda: len(s.cmd("audiences")["audiences"]) == 2, "that picture to go")
+    at_desk_visit(s, desk, kim.who)
+    at_desk_visit(s, desk, alex.who)  # (from one to the other)
+    s.cmd("key", 1, "alt+ctrl+1")
+    assert desk.visit() is None and screens()["current"] == 1
+    assert s.cursors()[1]["focus"] == mine, "their window is as they left it"
+    at_desk_visit(s, desk, alex.who)
+    tap(desk, "homes", 1, "right")
+    at_desk_pick(s, desk, "back")
+    assert desk.visit() is None and screens()["current"] == 1
+    # By name, too: where they are.
+    tap(desk, "cursor", kim.cursor)
+    assert desk.whose() == kim.who
+    s.cmd("desktop", 1, "next")
+    assert desk.visit() is None and screens()["current"] == 2
+    assert s.outputs()[out]["enabled"] and s.cursors()[1]["color"] in ours
+    s.alive()
+
+
+def test_visit_found(s):
+    """What is open on somebody's own desktop is found from the main screen: by its name in
+    Apps, in *Mine*, and on their page in *Qooers*."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    s.cmd("launcher", 1, "open")
+    s.type(1, "noteb")
+    s.cmd("key", 1, "Return")
+    assert desk.whose() == alex.who and desk.visit()["focus"] == w and not sheet(s)
+    s.cmd("key", 1, "alt+ctrl+1")
+    s.cmd("sheet", 1, "mine")
+    click_row(s, "tab-all")
+    click_row(s, f"card-{w}")
+    click_row(s, "go")
+    wait_for(lambda: desk.whose() == alex.who and desk.visit()["focus"] == w, "it by way of Mine")
+    s.cmd("key", 1, "alt+ctrl+1")
+    s.cmd("sheet", 1, "qooers", alex.who)
+    click_row(s, "go")
+    wait_for(lambda: desk.whose() == alex.who, "it by way of Qooers")
+    s.cmd("key", 1, "alt+ctrl+1")
+    alex.cmd("desktop", 3)
+    s.cmd("sheet", 1, "qooers", alex.who)
+    click_row(s, "home")
+    wait_for(lambda: desk.whose() == alex.who, "their home while they are elsewhere")
+    # Out of there with a window, and in with it again, by the keys.
+    desk.cmd("click", *desk.spot("notebook"))
+    s.cmd("key", 1, "alt+ctrl+shift+2")
+    assert desk.visit() is None and s.windows()[w]["desktop"] == 2 and "home" not in s.windows()[w]
+    assert s.cmd("desktops")["screens"][0]["current"] == 2 and s.cursors()[1]["focus"] == w
+    s.alive()
+
+
+def test_visit_two_at_the_desk(s):
+    """Two admins at one monitor share what is on it. Whoever used the mouse last has it in
+    hand, what one holds the other does not take, and what they copied stays apart."""
+    alex = Own(s, "Alex", home=True)
+    pat = s.new_cursor("Pat")
+    one, two = Desk(s), Desk(s, pat)
+    w = s.spawn_window(alex.cursor, "foot -T paper -w 420x300 -e cat")["id"]
+    at_desk_visit(s, one, alex.who)
+    inside = one.visit()["id"]
+    two.cmd("move", 700, 500)
+    assert two.visit() and two.visit()["id"] == inside
+    at = lambda: (s.cursors()[inside]["own"]["x"], s.cursors()[inside]["own"]["y"])
+    assert at() == (700, 500)
+    s.cmd("move", 1, 640, 300)
+    assert at() == (640, 300)
+
+    # The one drags, the other only moves their own pointer meanwhile.
+    was = s.windows()[w]
+    x, y = one.spot("paper", 100, 14)
+    s.cmd("move", 1, x, y)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, x + 40, y + 40)
+    two.cmd("move", 60, 800)
+    two.cmd("button", "left")
+    s.cmd("move", 1, x + 100, y + 60)
+    s.cmd("button", 1, "left", "up")
+    now = s.windows()[w]
+    assert abs(now["x"] - was["x"]) > 50 and s.cursors()[inside]["focus"] == w, (was, now)
+
+    # Each has their own clipboard there.
+    s.cmd("clip", 1, "set", text="the first")
+    s.cmd("clip", pat, "set", text="the second")
+    typed = os.path.join(s.dir, "pasted")
+    s.cmd("close", w)
+    t = s.spawn_window(alex.cursor, f"foot -T notes -w 420x300 -e sh -c 'cat > {typed}'")["id"]
+    for who, desk in ((1, one), (pat, two), (1, one)):
+        desk.cmd("click", *desk.spot("notes"))
+        assert s.cursors()[inside]["focus"] == t
+        s.cmd("key", who, "ctrl+shift+v")
+        s.cmd("key", who, "Return")
+        time.sleep(0.2)
+    wait_for(lambda: open(typed).read() == "the first\nthe second\nthe first\n", "what each of them had copied")
+
+    # Either may turn it back, for both; and the first who goes takes it along.
+    s.cmd("key", pat, "alt+ctrl+3")
+    assert one.visit() is None and two.visit() is None
+    at_desk_visit(s, two, alex.who)
+    s.cmd("move", 1, 500, 500)
+    assert one.whose() == alex.who
+    s.cmd("cursor-remove", pat)
+    wait_for(lambda: one.visit() is None, "the desktops for all")
+    assert len(s.cmd("desktops")["screens"][0]["names"]) == 4
+    s.alive()
+
+
+def test_visit_clipboard(s):
+    """What is copied in somebody's own desktop at the monitor is there afterwards, and what
+    was copied before can be pasted there."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+    typed = os.path.join(s.dir, "typed")
+    s.spawn_window(alex.cursor, f"foot -T notes -w 420x300 -e sh -c 'echo treasure; cat > {typed}'")
+    s.cmd("clip", 1, "set", text="brought along")
+    at_desk_visit(s, desk, alex.who)
+    desk.cmd("click", *desk.spot("notes"))
+    s.cmd("key", 1, "ctrl+shift+v")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: open(typed).read() == "brought along\n", "the paste")
+    x, y = desk.spot("notes", 20, 36)
+    desk.cmd("click", x, y, "left", 2)
+    s.cmd("key", 1, "ctrl+shift+c")
+    wait_for(lambda: s.cmd("clip", 1).get("text") == "treasure", "what was copied")
+    s.cmd("key", 1, "alt+ctrl+1")
+    assert desk.visit() is None
+    assert s.cmd("clip", 1)["text"] == "treasure"
+    assert s.q.cmd("clip", alex.cursor).get("text") != "treasure"
+    s.alive()
+
+
+def test_visit_leaves_others_alone(s):
+    """Meanwhile the desktop that the monitor showed goes on: an agent there works on and has
+    pictures of that. Nobody but an admin gets to see what is on the monitor."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim")
+    desk, out = Desk(s), screen_name(s)
+    s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    typed = os.path.join(s.dir, "typed")
+    a = s.terminal(cid, typed)["id"]
+    notes = os.path.join(s.dir, "notes")
+    pinned = s.terminal(1, notes)["id"]
+    s.cmd("pin", pinned, "desktops", "on")
+    kim.cmd("desktop", 1)
+    at_desk_visit(s, desk, alex.who)
+    assert s.cursors()[cid]["desktop"] == 1 and where(s, kim) == (None, 1)
+    agent.cmd("focus", cid, a)
+    agent.raw(f"type {cid} still here\\n")
+    wait_for(lambda: open(typed).read() == "still here\n", "what the agent typed")
+    seen = lambda who: {w.get("title") for w in who.cmd("windows")["windows"]}
+    assert "notebook" not in seen(agent)
+    from PIL import Image
+    import base64, io
+    dark = Image.open(io.BytesIO(base64.b64decode(agent.cmd("shot", "cursor", cid)["png"])))
+    assert dark.size == (1600, 900)
+    agent.cmd("desktop", cid, 2)
+    assert f"{out}.d2-" in agent.cmd("shot", "screen", out)["frame"], "it is given the one that it is on"
+    assert not agent.raw(f"desktop {cid} home {alex.who}")["ok"]
+    assert "visit" not in agent.cmd("desktops")["screens"][0]
+    assert "Alex" not in json.dumps(agent.cmd("desktops"), ensure_ascii=False)
+    count = s.cmd("desktops")["screens"][0]["current"]
+    assert not s.q.cmd("desktop", kim.cursor, count)["ok"], "that one is not for them"
+    assert not bar(s, kim, "homes") and len(bar(s, kim, "desktop")) == 4
+
+    # New windows and desktops are those of the monitor itself.
+    v = s.spawn_window(cid, "foot -T new -w 300x200 -e cat")["id"]
+    assert s.windows()[v]["desktop"] == 2
+    s.cmd("desktop-add", out)
+    now = s.cmd("desktops")["screens"][0]
+    assert (len(now["names"]), now["current"], now["visit"]) == (6, 6, [6, alex.who]), now
+    s.cmd("desktop-remove", out, 1)
+    assert desk.whose() == alex.who and s.cmd("desktops")["screens"][0]["visit"] == [5, alex.who]
+    # (What is on every desktop has none of their keys while it is behind that.)
+    assert s.cursors()[desk.visit()["id"]]["focus"] != pinned
+    s.cmd("key", 1, "z")
+    desk.cmd("move", 40, 800)
+    desk.cmd("button", "left")
+    s.cmd("key", 1, "z")
+    s.cmd("key", 1, "Return")
+    time.sleep(0.3)
+    assert open(notes).read() == ""
+    s.cmd("key", 1, "alt+w")
+    s.cmd("overview", 1, "on")
+    assert not s.cmd("overview")["screens"][0]["open"] and desk.whose() == alex.who
+    s.alive()
+
+
+def test_visit_only_for_admins(s):
+    """Somebody at the main screen who is no admin has no such button, and does nothing to a
+    home that an admin has put there. Alone, they have the monitor back."""
+    alex = Own(s, "Alex", home=True)
+    pat = s.new_cursor("Pat")
+    s.cmd("person", person(s, pat), "admin", "off")
+    desk, other = Desk(s), Desk(s, pat)
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    assert not s.q.cmd("desktop", pat, "home", alex.who)["ok"] and desk.visit() is None
+    tap(other, "homes")
+    assert not sheet(s, pat), "the button is there for the admin, and does nothing for others"
+    at_desk_visit(s, desk, alex.who)
+    was = s.cursors()[desk.visit()["id"]]["own"]
+    other.cmd("move", *desk.spot("notebook"))
+    s.q.cmd("button", pat, "left")
+    s.cmd("key", pat, "x")
+    now = s.cursors()[desk.visit()["id"]]
+    assert now["own"] == was and now["focus"] != w and s.cursors()[pat]["focus"] is None
+    assert s.cursors()[pat]["shape"] == "not-allowed", s.cursors()[pat]
+    # No admin any more: it is not for them either.
+    s.cmd("key", pat, "alt+ctrl+2")
+    assert desk.visit() is None and s.cmd("desktops")["screens"][0]["current"] == 2
+    s.cmd("person", person(s, pat), "admin", "on")
+    at_desk_visit(s, other, alex.who)
+    s.cmd("person", person(s, pat), "admin", "off")
+    wait_for(lambda: desk.visit() is None and "visit" not in s.cmd("desktops")["screens"][0], "the desktops for all")
+    assert len(s.cmd("desktops")["screens"][0]["names"]) == 4
+    wait_for(lambda: len(s.cmd("audiences")["audiences"]) == 1, "that picture to go")
+    s.alive()
+
+
+def test_visit_ends(s):
+    """It is over when that home goes, when its picture is ended, and with qoo; and it goes on
+    through a lock, a change of size and whatever its owner does."""
+    alex, kim = Own(s, "Alex", home=True), Own(s, "Kim", home=True)
+    desk, out = Desk(s), screen_name(s)
+    screen = lambda: s.cmd("desktops")["screens"][0]
+    over = lambda: desk.visit() is None and "visit" not in screen() and len(screen()["names"]) == 4
+    at_desk_visit(s, desk, alex.who)
+    s.cmd("output", out, "mode", "1280x720")
+    picture = lambda: next(a for a in s.cmd("audiences")["audiences"] if a["on_monitor"])
+    wait_for(lambda: (picture()["width"], picture()["height"]) == (1280, 720), "a picture as large as the monitor")
+    s.cmd("output", out, "mode", "1600x900", "scale", 2)
+    wait_for(lambda: (picture()["width"], picture()["height"], picture()["dense"]) == (800, 450, 2), "a sharper one")
+    s.cmd("output", out, "mode", "1600x900", "scale", 1)
+    wait_for(lambda: picture()["width"] == 1600, "the first size")
+    s.cmd("audience", alex.id, "end")
+    assert desk.whose() == alex.who, "whether they are there or not"
+    s.cmd("audience", desk.visit()["own"]["audience"], "end")
+    assert over()
+    at_desk_visit(s, desk, alex.who)
+    assert not s.q.cmd("desktop-remove", out, 5)["ok"] and desk.whose() == alex.who
+    s.cmd("desktop", 1, 1)
+    assert over()
+
+    # Whose it is was forgotten: an admin who is there stays, as on a screen of their own, and
+    # when they leave there is nothing left to go to.
+    at_desk_visit(s, desk, alex.who)
+    s.cmd("person", alex.who, "forget")
+    assert desk.visit() and desk.whose() not in (alex.who, kim.who)
+    s.cmd("key", 1, "alt+ctrl+1")
+    assert over()
+    tap(desk, "homes")
+    assert ids(s, desk) == [f"home-of-{kim.who}"]
+    s.cmd("launcher", 1, "close")
+
+    # From a home with a button down, a menu open, and a window that is full screen there.
+    w = s.spawn_window(kim.cursor, "foot -T letters -w 420x300 -e cat")["id"]
+    at_desk_visit(s, desk, kim.who)
+    desk.cmd("move", *desk.spot("letters", 200, 14))
+    desk.cmd("button", "left", "down")
+    s.cmd("key", 1, "alt+ctrl+2")
+    assert over()
+    desk.cmd("button", "left", "up")
+    desk.cmd("move", 800, 500)
+    desk.cmd("button", "right")
+    assert sheet(s), "their own buttons work"
+    s.cmd("launcher", 1, "close")
+    at_desk_visit(s, desk, kim.who)
+    desk.cmd("click", *desk.spot("letters"))
+    s.cmd("key", 1, "alt+shift+f")
+    wait_for(lambda: s.cursors()[desk.visit()["id"]]["desktop"] == 2, "it on a desktop of its own there")
+    assert desk.whose() == kim.who
+    s.cmd("close", w)
+    wait_for(lambda: s.cursors()[desk.visit()["id"]]["desktop"] == 1, "the one before it")
+    s.cmd("person", kim.who, "level", "see")
+    s.cmd("cursor-name", desk.visit()["id"], text="Desk")
+    s.cmd("cursor-color", 1, "#123456")
+    now = desk.visit()
+    assert (now["name"], now["color"]) == ("Desk", "#123456") == (s.cursors()[1]["name"], s.cursors()[1]["color"])
+    s.alive()
+
+
+def test_visit_locked(s):
+    """A lock covers somebody's own desktop on the monitor like all else there. The password is
+    typed there, and afterwards it is on the monitor as before."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+    typed = os.path.join(s.dir, "typed")
+    w = s.spawn_window(alex.cursor, f"foot -T notebook -w 420x300 -e sh -c 'cat > {typed}'")["id"]
+    at_desk_visit(s, desk, alex.who)
+    desk.cmd("click", *desk.spot("notebook"))
+    spot = desk.spot("notebook", 200, 150)
+    before = s.pixel("open", *spot)
+    s.cmd("key", 1, "alt+l")
+    assert s.cmd("locked")["locked"] and s.pixel("locked", *spot) != before
+    s.type(1, "open")
+    assert s.cmd("locked")["entered"] == 4
+    desk.cmd("move", spot[0], spot[1] + 60)
+    s.q.cmd("button", 1, "left")
+    s.cmd("key", 1, "Escape")
+    s.type(1, "open sesame\n")
+    assert not s.cmd("locked")["locked"] and desk.whose() == alex.who
+    wait_for(lambda: s.pixel("after", *spot) == before, "the picture of it again")
+    assert desk.visit()["focus"] == w
+    s.type(1, "and on")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: open(typed).read() == "and on\n", "what was typed after it, and only that")
+    s.alive()
+
+
+test_visit_locked.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_visit_drag(s):
+    """What is dragged from one app to another in somebody's own desktop at the monitor gets
+    there. If the desktop goes meanwhile the drag is off, and the mouse is free."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+    src, dst = Told(s, alex.cursor, "sender"), Told(s, alex.cursor, "receiver")
+    a, b = src.new("from"), dst.new("to")
+    s.cmd("place", a, 200, 200)
+    s.cmd("place", b, 900, 300)
+    dst.do("drops", "to", "read")
+    alex.cmd("focus", a)  # (nothing is dropped where somebody else types)
+    at_desk_visit(s, desk, alex.who)
+    start_carry(s, src, "from", desk.spot("from", 80, 80))
+    drop_carried(s, src, dst, desk.spot("to", 80, 80))
+    dst.listen()
+    start_carry(s, src, "from", desk.spot("from", 80, 80))
+    s.cmd("key", 1, "alt+ctrl+1")
+    assert desk.visit() is None
+    wait_for(lambda: src.heard("cancelled"), "the drag to be off")
+    s.cmd("button", 1, "left", "up")
+    assert not dst.heard("dropped", "received")
+    w = s.spawn_window(1, "foot -T mine -w 420x300 -e cat")["id"]
+    s.cmd("focus", 1, "none")
+    s.click_window(1, w)
+    assert s.cursors()[1]["focus"] == w
+    s.alive()
+
+
+def test_visit_other_monitor(s):
+    """On one of two monitors: the other is as it was, and who goes there types there."""
+    alex = Own(s, "Alex", home=True)
+    s.cmd("output-add", "1600x900")
+    first, second = [o["name"] for o in sorted(s.cmd("outputs")["outputs"], key=lambda o: o["x"])]
+    boxes = {o["name"]: o for o in s.cmd("outputs")["outputs"]}
+    typed, theirs = os.path.join(s.dir, "typed"), os.path.join(s.dir, "theirs")
+    s.spawn_window(alex.cursor, f"foot -T notebook -w 420x300 -e sh -c 'cat > {theirs}'")
+    s.cmd("move", 1, boxes[second]["x"] + 700, 500)
+    w = s.terminal(1, typed)["id"]
+    s.cmd("move", 1, 700, 500)
+    desk = Desk(s)
+    s.cmd("desktop", 1, "home", alex.who)
+    assert desk.whose() == alex.who and desk.visit()["on_monitor"] == first
+    # They still type on the other one, until they click here.
+    s.type(1, "there")
+    desk.cmd("click", *desk.spot("notebook"))
+    s.type(1, "here")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: open(theirs).read() == "here\n", "what was typed here")
+    s.cmd("key", 1, "a", "down")
+    s.cmd("click", 1, boxes[second]["x"] + 700, 500)
+    s.cmd("key", 1, "a", "up")
+    assert s.cursors()[1]["focus"] == w
+    s.type(1, " again")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: open(typed).read() == "there again\n", "what was typed there")
+    assert s.cmd("cursors") and next(c for c in s.cursors().values() if c.get("on_monitor"))["home"] == alex.who
+    s.cmd("output", first, "off")
+    wait_for(lambda: not [c for c in s.cursors().values() if c.get("on_monitor")], "it to go with its monitor")
+    s.cmd("output", first, "on")
+    assert all("visit" not in one and len(one["names"]) == 4 for one in s.cmd("desktops")["screens"])
     s.alive()
 
 
@@ -27602,6 +28094,8 @@ TESTS = [
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
+    test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag, test_visit_other_monitor,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

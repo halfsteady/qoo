@@ -697,6 +697,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 		qoo_launcher_refit(cursor);
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
+	qoo_visits_layout(server);
 	qoo_views_sync(server); // (desktops out of sight are as big as their screens)
 	qoo_arrange_changed(server, NULL); // (nothing need have moved for that)
 }
@@ -750,6 +751,7 @@ void qoo_output_init(struct qoo_server *server) {
 		wlr_scene_tree_create(root);
 	server->layer_panel = wlr_scene_tree_create(root);
 	server->layer_popups = wlr_scene_tree_create(root);
+	server->layer_visit = wlr_scene_tree_create(root);
 	server->layer_toasts = wlr_scene_tree_create(root);
 	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] =
 		wlr_scene_tree_create(root);

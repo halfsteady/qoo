@@ -82,7 +82,7 @@ static int by_owner(const void *a, const void *b) {
 int qoo_homes_for(struct qoo_cursor *by, struct qoo_output **homes, int most) {
 	int n = 0;
 	struct qoo_output *out;
-	if (!by || !by->own) return 0;
+	if (!by || qoo_lent(by)) return 0;
 	wl_list_for_each(out, &by->server->homes, link) {
 		struct qoo_person *owner = qoo_home_owner(out);
 		if ((owner && owner == by->who) || !qoo_desktop_open_to(out, 0, by) ||
@@ -129,11 +129,11 @@ void qoo_home_let(struct qoo_output *home) {
 	}
 }
 
-/* Is that window not to be named on the screen of `reader`? A main screen is for all who are
- * in the room, and what is on somebody's own desktop is not. (Admins have a screen of their
- * own for that.) */
+/* Is that window not to be named on the screen of `reader`? What is on somebody's own desktop
+ * is not for all who are at a main screen, but an admin there can go and see it. */
 bool qoo_home_untold(struct qoo_cursor *reader, struct qoo_toplevel *window) {
-	return reader && !reader->own && window->output && window->output->home;
+	return reader && !reader->own && window->output && window->output->home &&
+		!qoo_visit_may(reader);
 }
 
 /* A desktop of somebody's own in a sentence for `by`, who may know of it. */
@@ -259,6 +259,7 @@ void qoo_home_forget(struct qoo_person *who) {
 }
 
 static bool visit(struct qoo_cursor *cursor, struct qoo_output *out) {
+	if (cursor && out && qoo_visit_may(cursor)) return qoo_visit_begin(cursor, out, 0) != NULL;
 	if (!cursor || !cursor->own || !out || !qoo_desktop_open_to(out, 0, cursor)) return false;
 	qoo_desktop_go(out, 0, cursor, false);
 	struct qoo_output *at;

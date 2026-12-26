@@ -44,12 +44,20 @@ static void cursor_restyled(struct qoo_cursor *cursor, bool named) {
 		wlr_scene_node_destroy(&cursor->snap_rect->node); // (made again, tinted)
 		cursor->snap_rect = NULL;
 	}
-	qoo_cursor_redraw(cursor);
-	qoo_widget_person(cursor, false);
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (cursor->focus == toplevel) {
-			qoo_toplevel_refresh_focus(toplevel);
+	struct qoo_cursor *one; // (theirs in somebody's own desktop on a monitor is as they are)
+	wl_list_for_each(one, &server->cursors, link) {
+		if (one != cursor && !(one->visits && one->who == cursor->who)) {
+			continue;
+		}
+		memcpy(one->name, cursor->name, sizeof(one->name));
+		memcpy(one->color, cursor->color, sizeof(one->color));
+		qoo_cursor_redraw(one);
+		qoo_widget_person(one, false);
+		struct qoo_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			if (one->focus == toplevel) {
+				qoo_toplevel_refresh_focus(toplevel);
+			}
 		}
 	}
 	qoo_panel_update(server);
@@ -57,6 +65,10 @@ static void cursor_restyled(struct qoo_cursor *cursor, bool named) {
 
 /* False: somebody else who is known by name is called that. */
 bool qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
+	struct qoo_cursor *first = cursor->visits ? qoo_person_cursor(cursor->who) : cursor;
+	if (first != cursor) {
+		return qoo_cursor_set_name(first, name); // (it is one and the same person)
+	}
 	char clean[sizeof(cursor->name)];
 	qoo_person_clean(clean, sizeof(clean), name ? name : "");
 	if (!clean[0]) {
@@ -73,6 +85,11 @@ bool qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
 }
 
 void qoo_cursor_set_color(struct qoo_cursor *cursor, const float rgb[3]) {
+	struct qoo_cursor *first = cursor->visits ? qoo_person_cursor(cursor->who) : cursor;
+	if (first != cursor) {
+		qoo_cursor_set_color(first, rgb);
+		return;
+	}
 	cursor->color[0] = rgb[0];
 	cursor->color[1] = rgb[1];
 	cursor->color[2] = rgb[2];
@@ -190,6 +207,9 @@ void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape) {
 	shape_draw(cursor, shape);
 	cursor->shape = shape;
 	cursor_show_image(cursor);
+	if (cursor->visits) {
+		qoo_visit_shape(cursor);
+	}
 }
 
 void qoo_cursor_default_image(struct qoo_cursor *cursor) {
@@ -797,6 +817,10 @@ static enum qoo_level frame_needs(struct qoo_cursor *cursor, struct qoo_hit *hit
  * it is. `held`: it may well be carried somewhere. */
 const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
 		uint32_t button, bool held) {
+	struct qoo_cursor *in = cursor->guest ? NULL : qoo_visit_there(cursor, &lx, &ly);
+	if (in) {
+		return qoo_cursor_barred(in, lx, ly, button, held);
+	}
 	struct qoo_hit hit;
 	qoo_cursor_hit_there(cursor, lx, ly, &hit);
 	struct qoo_server *server = cursor->server;
@@ -829,7 +853,10 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
 /* What it would be at, if it went there. */
 void qoo_cursor_hit_there(struct qoo_cursor *cursor, double lx, double ly,
 		struct qoo_hit *hit) {
-	if (cursor->own) {
+	struct qoo_cursor *in = cursor->guest ? NULL : qoo_visit_there(cursor, &lx, &ly);
+	if (in) {
+		qoo_cursor_hit_there(in, lx, ly, hit);
+	} else if (cursor->own) {
 		double x = cursor->guest_x, y = cursor->guest_y;
 		cursor->guest_x = lx;
 		cursor->guest_y = ly;
@@ -908,6 +935,11 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	}
 	if (!cursor->guest || cursor->own) {
 		qoo_panel_hover(cursor);
+	}
+	struct qoo_cursor *in = qoo_visit_under(cursor);
+	if (in) {
+		qoo_visit_point(cursor, in, time);
+		return;
 	}
 	if (!view && server->any_full_top && !cursor->guest) {
 		qoo_covered_update(server); // (a pointer at the top edge shows the panel)
@@ -1311,6 +1343,7 @@ static void cursor_guest_press(struct qoo_cursor *cursor, uint32_t time,
  * from now on). What it carries goes nowhere: that was not for this to say. */
 void qoo_cursor_release_buttons(struct qoo_cursor *cursor) {
 	uint32_t now = qoo_now_msec();
+	qoo_visit_let_go(cursor);
 	cursor->held_whole = 0; // (nor is there anything to be said of it)
 	qoo_overview_let_go(cursor);
 	if (carries(cursor)) {
@@ -1348,6 +1381,14 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		uint32_t button, enum wl_pointer_button_state state) {
 	struct qoo_server *server = cursor->server;
 	cursor->pointer_seq = ++server->seq;
+	struct qoo_cursor *whose = cursor->guest ? cursor :
+		qoo_visit_button(cursor, state != WL_POINTER_BUTTON_STATE_RELEASED, time);
+	if (whose != cursor) {
+		if (whose) {
+			qoo_cursor_button(whose, time, button, state);
+		}
+		return;
+	}
 
 	if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (cursor->buttons_down > 0) {
@@ -1599,6 +1640,14 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
+	struct qoo_cursor *in = qoo_visit_under(cursor);
+	if (in) {
+		qoo_visit_point(cursor, in, time);
+		if (qoo_visit_driver(in) == cursor) {
+			qoo_cursor_axis(in, time, orientation, delta, delta_discrete, source, direction);
+		}
+		return;
+	}
 	/* (Before a desktop that is closed to them there is only the list of the
 	 * others, if it is open: see the clicks.) */
 	bool live = qoo_cursor_live(cursor);
@@ -1654,8 +1703,9 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 }
 
 void qoo_cursor_frame(struct qoo_cursor *cursor) {
-	struct qoo_cseat *cs = cursor->pointer_cseat;
-	if (cs && cs->pointer_owner == cursor) {
+	struct qoo_cursor *in = qoo_visit_under(cursor);
+	struct qoo_cseat *cs = (in ? in : cursor)->pointer_cseat;
+	if (cs && cs->pointer_owner == (in ? in : cursor)) {
 		wlr_seat_pointer_notify_frame(cs->seat);
 	}
 }
@@ -1843,7 +1893,7 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 		}
 	}
 	cursor->who = who ? who : qoo_person_at(server, id);
-	if (who && who->stays) {
+	if (who && (who->stays || qoo_person_cursor(who))) {
 		memcpy(cursor->color, who->color, sizeof(cursor->color)); // (theirs already)
 	} else {
 		qoo_person_like(cursor->who, who ? NULL : cursor->name, cursor->color);
@@ -1906,6 +1956,8 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 
+	qoo_visit_let_go(cursor);
+	qoo_visit_leave(cursor);
 	qoo_grant_cursor_gone(server, cursor->id);
 	qoo_layer_cursor_gone(server, cursor->id);
 	if (cursor->swipe.on) {

@@ -53,6 +53,7 @@ struct ipc_client {
 	uint32_t type_cursor, type_serial, type_gen;
 	int typed; // characters of it, so far
 	uint32_t type_theirs; // (as in arg_typist)
+	uint32_t type_in; // the one that has the window: another, in a home on a monitor
 	/* What is on a clipboard, being read; or put there, in several pieces. */
 	struct qoo_clip_read *clip;
 	char *clip_text;
@@ -186,6 +187,10 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	if (cursor->own) { // (x and y are on the desk; this is on their own screen)
 		fprintf(out, ",\"own\":{\"audience\":%u,\"x\":%d,\"y\":%d}", cursor->guest,
 			(int)cursor->guest_x, (int)cursor->guest_y);
+	}
+	if (cursor->visits) { // (in somebody's own desktop there, for whoever is at it)
+		fputs(",\"on_monitor\":", out);
+		qoo_json_string(out, qoo_visit_monitor(cursor));
 	}
 	/* The pointer image showing: one of qoo's, or the app's own. */
 	fprintf(out, ",\"shape\":\"%s\"", cursor->shape < 0 ? "app" :
@@ -1197,9 +1202,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		bool looks = !strncmp(rest, "viewer=", 7); // (who may unlock the screen by it, too)
 		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		if (!cursor) return;
+		struct qoo_cursor *in = qoo_visit_typing(cursor); // (whose window it is)
 		unescape(rest);
-		if ((theirs || (looks && !server->locked)) && !cursor->launcher &&
-				!qoo_cursor_typing_target(cursor, NULL)) {
+		if ((theirs || (looks && !server->locked)) && !in->launcher &&
+				!qoo_cursor_typing_target(in, NULL)) {
 			reply_error(out, "they are in no window to type in");
 			return;
 		} else if (server->ipc_cursor && !cursor->launcher &&
@@ -1207,7 +1213,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_denied(out, "this cursor is in no window, and its keys go nowhere: "
 				"focus one it may use, or open one");
 			return;
-		} else if (qoo_cursor_unheard(cursor)) {
+		} else if (qoo_cursor_unheard(in)) {
 			reply_busy(out, MENU_OPEN);
 			return;
 		}
@@ -1224,7 +1230,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			client->type_cursor = cursor->id;
 			client->type_serial = cursor->serial;
 			client->type_theirs = theirs;
-			client->type_gen = cursor->focus_gen;
+			client->type_in = in->serial;
+			client->type_gen = in->focus_gen;
 			client->typed = characters(rest, typed);
 			client->type_at = 0;
 			client->type_ok = ok;
@@ -2066,7 +2073,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		/* (From the one showing; for a program's cursor, from the one it is on.) */
 		int on = qoo_cursor_roams(cursor) ? qoo_cursor_desktop(cursor, NULL) :
-			output->desktop;
+			qoo_output_front(output);
 		int target = !strcmp(which, "next") ? on + 1 :
 			!strcmp(which, "prev") ? on - 1 : atoi(which) - 1;
 		if (target < 0 || target >= output->ndesktops) {
@@ -2694,10 +2701,11 @@ static int ipc_type_step(void *data) {
 			!their_cursor(client->server, client->type_theirs, &why)) {
 		code = "paused";
 	}
-	if (!code && cursor->focus_gen != client->type_gen) {
+	struct qoo_cursor *in = cursor ? qoo_visit_typing(cursor) : NULL;
+	if (!code && (in->serial != client->type_in || in->focus_gen != client->type_gen)) {
 		code = KEYS_OLD;
 	}
-	if (!code && qoo_cursor_unheard(cursor)) {
+	if (!code && qoo_cursor_unheard(in)) {
 		code = "busy";
 	}
 	uint32_t before = client->server->launches;

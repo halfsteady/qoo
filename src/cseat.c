@@ -139,7 +139,8 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 	if (!cs->pointer_owner->shown) {
 		return;
 	}
-	if (qoo_cursor_roams(cs->pointer_owner)) {
+	struct qoo_cursor *driver = qoo_visit_driver(cs->pointer_owner);
+	if (qoo_cursor_roams(cs->pointer_owner) && !driver) {
 		/* A program's pointer is always one of qoo's own drawings, in its
 		 * colour: people need to see where it is and whose it is, and an
 		 * app may not hide it (as one does while it is typed into). */
@@ -147,7 +148,10 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		return;
 	}
 	cs->pointer_owner->shape = -1; // the app paints its own
-	wlr_cursor_set_surface(cs->pointer_owner->wlr_cursor, event->surface,
+	if (driver) {
+		driver->shape = -1; // (it is their pointer that is there to be seen)
+	}
+	wlr_cursor_set_surface((driver ? driver : cs->pointer_owner)->wlr_cursor, event->surface,
 		event->hotspot_x, event->hotspot_y);
 }
 
@@ -184,11 +188,11 @@ void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor,
 	qoo_primary_told(cs, cursor, before + 1, now);
 	struct qoo_told *told = &cs->told[(cs->ntold - 1) % QOO_TOLD];
 	if (cs->ntold == 0 || told->who != cursor->serial ||
-			told->clip != cursor->clip_generation) {
+			told->clip != qoo_clip_generation(cursor)) {
 		told = &cs->told[cs->ntold++ % QOO_TOLD];
 		told->first = before + 1;
 		told->who = cursor->serial;
-		told->clip = cursor->clip_generation;
+		told->clip = qoo_clip_generation(cursor);
 		told->copy_first = before + 1;
 		told->copy_last = before; // empty
 	}

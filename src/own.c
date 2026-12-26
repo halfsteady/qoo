@@ -410,6 +410,9 @@ void qoo_own_place(struct qoo_cursor *cursor) {
 	if (output != audience->output || desktop != audience->desktop) {
 		turn(audience, output, desktop);
 	}
+	if (audience->visit && !output->home) {
+		qoo_visit_stray(audience->visit); // (that is for the monitor itself to show)
+	}
 	double x, y;
 	qoo_audience_spot(cursor->server, cursor->guest, cursor->guest_x, cursor->guest_y,
 		&x, &y);
@@ -1034,6 +1037,9 @@ void qoo_own_people(struct qoo_audience *audience) {
 	}
 	int shape = qoo_cursor_drawn(own);
 	qoo_audience_icon(audience, own, &audience->carried, own->guest_x, own->guest_y);
+	if (audience->visiting) {
+		return; // (on a monitor it is the pointer of whoever is there that is seen)
+	}
 	show(audience, audience->pointer, &audience->pointer_shown, own->images[shape],
 		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
 }
@@ -1189,6 +1195,7 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 	audience->cursor = cursor;
 	grant->guest = cursor->guest = audience->id;
 	cursor->own = true;
+	cursor->visits = audience->visit;
 	cursor->guest_x = audience->mx;
 	cursor->guest_y = audience->my;
 	qoo_panel_own(cursor, audience->over, audience->width);
@@ -1216,7 +1223,8 @@ void qoo_own_end(struct qoo_audience *audience) {
 	if (cursor) {
 		struct qoo_output *at = NULL;
 		int desktop = qoo_cursor_desktop(cursor, &at);
-		if (at && audience->who) {
+		cursor->visits = NULL;
+		if (at && audience->who && !audience->visiting) {
 			snprintf(audience->who->was_on, sizeof(audience->who->was_on), "%s",
 				at->wlr_output->name);
 			audience->who->was_at = desktop;

@@ -129,12 +129,30 @@ person. See [the downgrade instructions](../README.md) before going back.
 
 | Test | What it checks |
 | --- | --- |
-| `in_the_bar` | Home is the first button of the owner's bar and leads there and back. Admins and invited people have one button more, with a list by name, and it says whose home they are on. It goes with the invitation. The main screen has neither. |
+| `in_the_bar` | Home is the first button of the owner's bar and leads there and back. Admins and invited people have one button more, with a list by name, and it says whose home they are on. It goes with the invitation. The main screen has only the list, for admins. |
 | `menu` | The owner and admins name it, change its background, make it infinite and let people in. A visitor finds only what looking takes, and somebody who is no admin any more changes nothing, even from a menu that was open. |
 | `carry` | A window goes home and back by its menu and along with the keys, past desktops that are closed. Nobody takes somebody else's window home. Whoever lives there can put a visitor's window out. |
 | `shared_with_somebody` | Whoever is let in finds one note about it, on their own screen and nowhere else, that leads there and goes when the invitation does. The menu there says what they may do and has the way back. |
 | `on_a_phone` | The one button of a narrow bar is of the place they are on, and its list starts with home. |
 | `in_mine` | Mine starts with what is at home. Sharing leads to who may come there, and can keep a window from them again. |
-| `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. The main screen, which others can see, does not name what is open there either. |
+| `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. An admin finds the windows there from the main screen as well, as long as everybody at it is an admin. |
 | `left_behind` | An admin finds the windows of somebody who was forgotten in the list, and sends them out. That desktop can neither be shared nor changed. |
 | `lend_page` | A cursor lent from the menu of a home is for that home, which is called by whose it is. |
+
+## On the main screen
+
+These have the prefix `test_visit_`. `Desk(s)` is somebody at the monitor: it
+says whose home is on it and finds buttons and windows in that picture.
+
+| Test | What it checks |
+| --- | --- |
+| `from_the_main_screen` | An admin goes there by the button and the list, clicks, types, moves a window and opens an app, and comes back by the bar, a key and the menu. The owner's own screen shows the same windows. |
+| `found` | A window there is found in Apps, in *Mine* and on the owner's page in *Qooers*. One can be sent back to a desktop for all. |
+| `two_at_the_desk` | Two admins at one monitor share the visit. What one holds the other does not take. Each keeps their own clipboard. |
+| `clipboard` | A copy made there can be pasted on the main screen, and the other way round. The owner's clipboard is untouched. |
+| `leaves_others_alone` | An agent on the desktop behind works on and is not told whose home it is. New windows go to the desktop behind. Adding and removing desktops keeps the way back. |
+| `only_for_admins` | Somebody at the main screen who is no admin has no way there, and their clicks and keys do nothing. The visit ends when no admin is left in it. |
+| `ends` | Changes of the monitor's size, forgetting the owner, a full-screen app, and leaving with a button held. |
+| `locked` | The lock screen covers it. The password reaches no app there. |
+| `drag` | A drag between two apps there arrives. Leaving ends it. |
+| `other_monitor` | With two monitors the other one stays as it was, and typing follows the click. |

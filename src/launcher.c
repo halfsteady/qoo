@@ -166,19 +166,23 @@ static bool said_of(struct qoo_toplevel *window) {
  * May they all read there what this window is called? They can already if it is on the
  * desktop that is showing; or else if nothing was said of it or of its desktop, and
  * nobody whose place is at the main screen (`seat`: the cursor they have there) is kept
- * from it. */
+ * from it. What is on somebody's own desktop is told there if they are all admins. */
 static bool public_here(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 	struct qoo_output *output = window->output;
 	if (output == qoo_cursor_output(cursor) && !window->minimized &&
 			qoo_toplevel_on_current(window)) {
 		return true;
 	}
+	if (output->home && !qoo_visit_may(cursor)) {
+		return false;
+	}
 	int desktop = window->desktop;
 	uint32_t id = output->desktop_owner[desktop];
 	struct qoo_toplevel *owner = id ? qoo_toplevel_by_id(cursor->server, id) : NULL;
 	struct qoo_access *access = qoo_desktop_access(output, desktop);
-	if (!access || qoo_access_counts(cursor->server, access) || said_of(window) ||
-			(id && (!owner || said_of(owner)))) {
+	/* (That a home is not for everybody goes without saying. Admins are not kept from it.) */
+	if (!access || (id && !owner) || (!output->home && (qoo_access_counts(cursor->server, access) ||
+			said_of(window) || (id && said_of(owner))))) {
 		return false;
 	}
 	struct qoo_person *who;
