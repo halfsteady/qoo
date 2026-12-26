@@ -16055,7 +16055,7 @@ def test_mine_is_what_somebody_has_open(s):
     alex.cmd("click", tile["x"] + tile["width"] // 2, tile["y"] + tile["height"] // 2)
     rows = lambda prefix="", who=alex: mine_rows(s, who.cursor, prefix)
     cards = lambda who=alex: {r["label"]: r["value"] for r in rows("card-", who).values()}
-    assert cards() == {"notes": "Everyone uses it", "plans": "Only you"}, cards()
+    assert cards() == {"notes": "Everyone uses it", "plans": "You and admins"}, cards()
     assert "tab-all" not in rows() and [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["kind"] == "header"] == \
         ["Desktop 1  ·  1", "Desktop 3  ·  1"], sheet(s, alex.cursor)
     s.cmd("person", kim.who, "shared", plans, "see")
@@ -16104,6 +16104,8 @@ def test_mine_is_what_somebody_has_open(s):
     click_row(s, "tab-all")
     told = mine_rows(s, 1)
     assert [i for i in told if i.startswith("card-")] == [f"card-{desk}", f"card-{kims}"], told
+    level(s, "everyone", "window", desk, "nothing")
+    wait_for(lambda: mine_rows(s, 1)[f"card-{desk}"]["value"] == "Admins only", "the admin exception")
     click_row(s, f"card-{kims}")
     click_row(s, "share")
     assert sheet(s)["window"] == kims and mine_rows(s, 1)["share-title"]["label"] == "Who may use kims", sheet(s)
@@ -19446,6 +19448,67 @@ def test_homes_on_a_phone(s):
     s.alive()
 
 
+def test_move_just_one_window(s):
+    """Mine offers the selected window first, and never offers a dead end."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    c = alex.cursor
+    w = s.spawn_window(c, "foot -T notebook -w 320x250 -e cat")["id"]
+    s.cmd("sheet", c, "mine", w)
+    rows = mine_rows(s, c)
+    assert rows["move"]["y"] < rows["home-who"]["y"] and "this window" in rows["move"]["label"]
+    for d in range(1, 5):
+        level(s, c, "desktop", screen_name(s), d, "nothing")
+    wait_for(lambda: "move" not in mine_rows(s, c), "no destination")
+    assert "home-who" in mine_rows(s, c) and "No shared desktop" in json.dumps(sheet(s, c))
+    level(s, c, "desktop", screen_name(s), 2, "all")
+    wait_for(lambda: "move" in mine_rows(s, c), "a new destination")
+    s.alive()
+
+
+def test_one_window_destinations(s):
+    """Moving one private window shows only destinations, with a way back."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    c = alex.cursor
+    w = s.spawn_window(c, "foot -T notebook -w 320x250 -e cat")["id"]
+    level(s, c, "desktop", screen_name(s), 1, "nothing")
+    level(s, c, "desktop", screen_name(s), 2, "see")
+    s.cmd("desktop-name", screen_name(s), 3, "Workshop")
+    s.cmd("sheet", c, "mine", w)
+    click_row(s, "move", c)
+    rows = {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+    assert set(rows) == {"out-2", "out-3", "out-4", "back"}, rows
+    assert rows["out-2"]["value"] == "Limited control" and rows["out-3"]["label"] == "Workshop"
+    click_row(s, "back", c)
+    assert "move" in mine_rows(s, c) and s.windows()[w]["home"] == alex.who
+    click_row(s, "move", c)
+    level(s, c, "desktop", screen_name(s), 3, "nothing")
+    click_row(s, "out-3", c)
+    assert s.windows()[w]["home"] == alex.who
+    s.alive()
+
+
+def test_find_the_moved_window(s):
+    """After moving just one from Mine it stays selected, and Go to it goes there."""
+    alex = Own(s, "Alex", "390x600", home=True)
+    c = alex.cursor
+    app = Told(s, c)
+    others = [app.new(f"Notes-{i}") for i in range(8)]
+    w = app.new("Notebook")
+    s.cmd("sheet", c, "mine", w)
+    click_row(s, "move", c)
+    click_row(s, "out-2", c)
+    assert where(s, alex) == (alex.who, 1)
+    assert all(s.windows()[i]["home"] == alex.who for i in others)
+    card = mine_rows(s, c)[f"card-{w}"]
+    assert card["visible"] and card["on"] and card["label"] == "Notebook", card
+    assert "Desktop 2" in json.dumps(sheet(s, c))
+    click_row(s, "go", c)
+    assert where(s, alex) == (None, 2) and s.cursors()[c]["focus"] == w
+    alex.cmd("desktop", "home")
+    assert where(s, alex) == (alex.who, 1) and s.windows()[w]["desktop"] == 2
+    s.alive()
+
+
 def test_homes_in_mine(s):
     """Mine has what is at home first. Sharing one of those starts with who may come there;
     then it can still be kept from them, or from one of them."""
@@ -19457,8 +19520,8 @@ def test_homes_in_mine(s):
     assert out != w
     s.cmd("sheet", alex.cursor, "mine")
     page = sheet(s, alex.cursor)
-    assert [r["label"] for r in page["rows"] if "own desktop  ·" in r["label"]] == ["Your own desktop  ·  1"]
-    assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "Only you"
+    assert [r["label"] for r in page["rows"] if r["kind"] == "header"] == ["Home  ·  1"]
+    assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "You and admins"
     click_row(s, "share", alex.cursor)
     assert not {"stop", "share-back", "all-see"} & set(mine_rows(s, alex.cursor))
     click_row(s, "home-who", alex.cursor)
@@ -29771,6 +29834,9 @@ TESTS = [
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
+    test_move_just_one_window,
+    test_one_window_destinations,
+    test_find_the_moved_window,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

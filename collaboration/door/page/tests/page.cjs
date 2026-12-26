@@ -315,7 +315,7 @@ async function run(page, phone) {
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
   assert.equal(await page.innerText('#state'), 'My view · shared windows');
-  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Fit/);
+  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Fit.*Apps → Mine/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
     const top = document.querySelector('#keys').hidden ? '#bar' : '#keys';
@@ -660,7 +660,7 @@ async function displayDensity(browser, base, serve) {
   await page.waitForTimeout(2500);
   assert.deepEqual(frames, ['size 390x750@3', 'size 440x750@2.625', 'size 440x750@1']);
   await page.setViewportSize({ width: 1024, height: 750 });
-  await page.locator('#feedback').filter({ hasText: 'or click someone’s name there to go to theirs' }).waitFor();
+  await page.locator('#feedback').filter({ hasText: 'choose Apps → Mine' }).waitFor();
   if (await page.isVisible('#handle')) await page.click('#handle');
   assert.equal(await page.innerText('#leave'), 'Leave screen');
   assert.match(await page.getAttribute('#leave', 'title'), /Shared apps stay open/);
@@ -800,6 +800,8 @@ async function signIn(page, base, remembered) {
   await page.clock.fastForward(5100);
   await visible('#join button:focus');
   assert.deepEqual(await announcements(), grant);
+  assert.match(await page.innerText('#intro'), /Home is your own desktop.*admins.*shared windows/);
+  assert.match(await page.innerText('#desktop-help'), /tap the current desktop/);
   assert.equal(await page.innerText('#identity'), alex.name);
   assert.equal(await page.locator('#identity i').count(), 0);
   assert(await page.isHidden('#main'));

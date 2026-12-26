@@ -163,6 +163,7 @@ struct qoo_sheet {
 	struct sheet_row rows[SHEET_MAX_ROWS];
 	int nrows;
 	int selected, hover;
+	bool moving; // only destinations, from the Share page in Mine
 	bool switching; // while a permission switch is changing
 	int scroll, content_h;
 	int cx, cy, cw, ch; // where the rows go, inside the sheet
@@ -1043,6 +1044,45 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 	}
 }
 
+/* Same destinations in Mine and in the ordinary window menu. */
+static bool destination(struct qoo_cursor *by, struct qoo_toplevel *window,
+		struct qoo_output *desks, int d) {
+	return may_do(by->server, by, ACT_WIN_SEND_PLACE, window->id, d, desks->wlr_output->name);
+}
+
+bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window) {
+	if (!by->own || !window->output || !window->output->home || window->sticky ||
+			window->fullscreen) return false;
+	struct qoo_output *desks = qoo_cursor_desks(by);
+	for (int d = 0; desks && d < desks->ndesktops; d++) {
+		if (destination(by, window, desks, d)) return true;
+	}
+	return false;
+}
+
+static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
+		struct qoo_toplevel *window, struct qoo_output *desks) {
+	bool said = false;
+	for (int d = 0; desks && d < desks->ndesktops; d++) {
+		if (!destination(by, window, desks, d)) continue;
+		char id[48], label[96];
+		qoo_desktop_words(desks, d, by, label, sizeof(label), true);
+		snprintf(id, sizeof(id), "out-%d", d + 1);
+		if (!said) {
+			add_header(sheet, "Move to a shared desktop");
+			add_text(sheet, "People there may see or use this window as soon as you move it.");
+			said = true;
+		}
+		struct sheet_row *row = add_item(sheet, id, label, ACT_WIN_SEND_PLACE);
+		row->a = row->window = window->id;
+		row->b = d;
+		snprintf(row->ref, sizeof(row->ref), "%s", desks->wlr_output->name);
+		if (sheet->moving && !qoo_may_open_on(by->who, desks, d)) {
+			snprintf(row->value, sizeof(row->value), "Limited control");
+		}
+	}
+}
+
 static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
 	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, sheet->window);
@@ -1050,6 +1090,16 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		return false;
 	}
 	snprintf(sheet->title, sizeof(sheet->title), "%s", qoo_toplevel_title(toplevel));
+	if (sheet->moving) {
+		if (!qoo_window_can_move_out(by, toplevel)) return false;
+		add_destinations(sheet, by, toplevel, qoo_cursor_desks(by));
+		if (may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "")) {
+			add_sep(sheet);
+			struct sheet_row *back = add_item(sheet, "back", "‹  Back to sharing", ACT_WIN_SHARE);
+			back->window = toplevel->id;
+		}
+		return true;
+	}
 	struct sheet_row *row;
 	/* (On an infinite desktop there is no side of a screen to be put against, and
 	 * nothing to maximize to. What it is all the same can be undone.) */
@@ -1123,24 +1173,7 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			row = add_item(sheet, "send-home", "Move to your own desktop", ACT_WIN_SEND_PLACE);
 			snprintf(row->ref, sizeof(row->ref), "%s", own->wlr_output->name);
 		}
-		bool said = false;
-		for (int d = 0; desks && d < desks->ndesktops; d++) {
-			if (!may_do(server, by, ACT_WIN_SEND_PLACE, toplevel->id, d, desks->wlr_output->name)) {
-				continue;
-			}
-			char id[48], label[96], name[40];
-			qoo_desktop_label(desks, d, name, sizeof(name));
-			snprintf(id, sizeof(id), "out-%d", d + 1);
-			snprintf(label, sizeof(label), desks->desktop_names[d][0] ? "%s" : "Desktop %s", name);
-			if (!said) {
-				add_header(sheet, "Move to a desktop for all");
-				add_text(sheet, "Others can see it there, unless you keep it to yourself.");
-				said = true;
-			}
-			row = add_item(sheet, id, label, ACT_WIN_SEND_PLACE);
-			row->b = d;
-			snprintf(row->ref, sizeof(row->ref), "%s", desks->wlr_output->name);
-		}
+		add_destinations(sheet, by, toplevel, desks);
 		wl_list_for_each(other, &server->outputs, link) {
 			if (other == output || other == desks || !may_do(server, by, ACT_WIN_SEND_SCREEN,
 					toplevel->id, 0, other->wlr_output->name)) {
@@ -4416,6 +4449,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		window = qoo_toplevel_by_id(server, row.window);
 		/* (Asked again: things may have moved since the menu was made.) */
 		if (!window || !window->mapped ||
+				(sheet->moving && action == ACT_WIN_SEND_PLACE &&
+				(!qoo_window_can_move_out(cursor, window) || output != qoo_cursor_desks(cursor))) ||
 				!may_do(server, cursor, action, row.window, row.b, row.ref)) {
 			action = ACT_NONE;
 		}
@@ -4676,6 +4711,12 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_toplevel_send_to_desktop(window, row.b);
 		break;
 	case ACT_WIN_SEND_PLACE:
+		if (output && sheet->moving) {
+			qoo_launcher_close(cursor);
+			qoo_toplevel_send_to(window, output, row.b);
+			qoo_mine_moved(cursor, window);
+			return false;
+		}
 		if (output) {
 			qoo_toplevel_send_to(window, output, row.b);
 		}
@@ -5836,13 +5877,22 @@ void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, enum qo
 	qoo_sheet_render(sheet->launcher);
 }
 
-void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+static void window_menu(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, bool moving) {
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
 	if (sheet) {
 		sheet->menu = MENU_WINDOW;
+		sheet->moving = moving;
 		sheet->window = toplevel->id;
 		sheet_finish(cursor, sheet);
 	}
+}
+
+void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	window_menu(cursor, toplevel, false);
+}
+
+void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	window_menu(cursor, toplevel, true);
 }
 
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about) {

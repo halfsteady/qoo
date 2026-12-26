@@ -90,7 +90,11 @@ static int who_words(const struct qoo_qooers *app, struct qoo_toplevel *window, 
 		}
 	}
 	if (!usual && !n) {
-		snprintf(text, size, "Only %.40s", called(app, owner));
+		if (!owner || owner->admin) {
+			qoo_text_copy(text, size, "Admins only");
+		} else {
+			snprintf(text, size, "%.40s and admins", owner == by_of(app)->who ? "You" : qoo_person_called(owner));
+		}
 	} else if (!usual && n == 1) {
 		snprintf(text, size, "%.30s and %.30s", qoo_person_called(one), called(app, owner));
 	} else if (!usual) {
@@ -605,28 +609,36 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	bool shut = home && !qoo_home_shared(home), manage = home && qoo_home_manage(by_of(app), home);
 	if (home) {
 		char whose[140];
-		qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
+		if (qoo_home_owner(home) == by_of(app)->who) {
+			qoo_desktop_label(home, 0, whose, sizeof(whose));
+		} else {
+			qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
+		}
 		snprintf(title, sizeof(title), shut ?
 			"This window is on %.100s. Only the desktop owner and admins have access." :
 			"These settings apply to people with access to %.100s.", whose);
-		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
+		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 14;
+		if (manage && shut) {
+			const char *note = window->fullscreen ? "Leave full screen to move just this window." :
+				"No shared desktop is available for this window.";
+			if (qoo_window_can_move_out(by_of(app), window)) {
+				const char *label = "Move just this window…";
+				qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, STRONG, x, y,
+					qoo_page_button_width(app, label))->window = window->id;
+				y += h + 8;
+				note = "Choose a shared desktop. Other windows stay here.";
+			}
+			y = qoo_page_text(app, PANE_PAGE, note, x, y, w) + 20;
+		}
 		if (manage) {
-			const char *label = shut ? "Share the whole desktop…" : "Who may come there…";
-			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, shut ? STRONG : PLAIN, x, y,
+			const char *label = shut ? "Share the whole desktop…" : "Manage desktop access…";
+			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, PLAIN, x, y,
 				qoo_page_button_width(app, label))->window = window->id;
 			y += h + 8;
 			y = qoo_page_text(app, PANE_PAGE, "Desktop sharing applies to every window on it.", x, y, w) + 14;
 		}
 	}
 	if (shut) {
-		if (manage) { // (its menu has the ways out)
-			const char *label = "Move only this one…";
-			qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, PLAIN, x, y,
-				qoo_page_button_width(app, label))->window = window->id;
-			y += h + 8;
-			qoo_page_text(app, PANE_PAGE, "Move this window to a shared desktop. The rest stay private.",
-				x, y, w);
-		}
 		app->full[PANE_PAGE] += 12;
 		add_last(app, "This desktop is private.", DO_NOTHING, "", "", window->id);
 		return;
@@ -643,8 +655,9 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	qoo_page_text(app, PANE_PAGE, "Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	bool only = only_theirs(app, window);
-	add_last(app, fixed ? "Only an admin can change these settings." : only && mine ? "Only you have it." :
-		only ? "Nobody else has it." : "Changes apply immediately.",
+	add_last(app, fixed ? "Only an admin can change these settings." :
+		!only ? "Changes apply immediately." : !owner || owner->admin ? "Admins only." :
+		mine ? "You and admins have access." : "Only the owner and admins have access.",
 		fixed ? DO_NOTHING : only ? DO_SHARE_BACK : DO_STOP, only ? "share-back" : "stop",
 		only ? some ? "Share with them" : "Share with everyone" : home ?
 		"Stop sharing this window" : "Stop sharing", window->id);
@@ -899,7 +912,7 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_WIN_MENU:
 		qoo_launcher_close(by);
-		qoo_menu_window(by, window);
+		qoo_menu_move_out(by, window);
 		return false;
 	case DO_WIN_CLOSE:
 		if (qoo_may(by, window, QOO_CLOSE)) {

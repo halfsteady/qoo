@@ -2161,11 +2161,14 @@ void qoo_cursor_unpark(struct qoo_cursor *cursor);
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_qooers_renumber(struct qoo_output *output, int index);
 void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
+void qoo_mine_moved(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 void qoo_mine_open(struct qoo_cursor *cursor, const char *tab, uint32_t window);
 enum qoo_level qoo_agents_level(struct qoo_server *server);
 void qoo_agents_switch(struct qoo_server *server, enum qoo_can can);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
+bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window);
+void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
 enum qoo_list { QOO_LIST_WINDOWS, QOO_LIST_DESKTOPS, QOO_LIST_HOMES };

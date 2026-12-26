@@ -270,7 +270,9 @@ function present(data) {
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
   const main = offersMain(data);
-  let intro = 'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
+  let intro = signed ?
+    'Apps run on the host. Home is your own desktop. Only you and admins can see it until you share it. Changes to shared windows affect everyone using them.' :
+    'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
   if (main) intro += signed ? ' Only the owner can open the admin screen.' : ' Join the main screen to share the same view.';
   entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view', intro, main, accountsOf(data));
   if (signed) {
@@ -418,9 +420,9 @@ function windowTip(width) {
   // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
   if (!width || document.activeElement === $('typing')) return;
   if (width < 640) {
-    tip('Tap Apps or the grid to open an app. Tap the window count or icon to pick a window. Tap Fit when it appears.', 'seenWindowsTip');
+    tip('Tap Apps or the grid to start. If a window looks small, tap Fit. To share it, open Apps → Mine.', 'seenWindowsTip');
   } else {
-    tip('Choose a desktop in the top bar, or click someone’s name there to go to theirs.', 'seenDesktopTip');
+    tip('Open Apps to get started. To find or share a window, choose Apps → Mine.', 'seenDesktopTip');
   }
 }
 
