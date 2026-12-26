@@ -18148,10 +18148,8 @@ def test_one_address(s):
     wait_for(lambda: "Payroll" not in str(where()), "it not to be told any more")
     s.cmd("person", their["Robin B"]["id"], "level", "all")
     wait_for(lambda: "Payroll" in str(where()), "the name of it")
+    s.cmd("desktop", their["Robin B"]["cursor"], 1)  # (they were at home, with nothing else to see)
     s.cmd("sheet", 1, "person", their["Robin B"]["id"])  # (kept to another, for a while)
-    if s.cursors()[their["Robin B"]["cursor"]]["desktop"] == 2:
-        s.cmd("desktop", their["Robin B"]["cursor"], 1)
-        s.cmd("sheet", 1, "person", their["Robin B"]["id"])
     click_row(s, "only")
     wait_for(lambda: "Payroll" not in str(where()), "it not to be told any more")
     click_row(s, "all")
@@ -20394,6 +20392,20 @@ def test_notify_self(s):
     assert any("still-there" in l for l in labels), labels
     s.cmd("click", 1, *panel_item(s, "clock"))
     assert "still-there" not in json.dumps(sheet(s))
+
+
+def test_card_of_an_app_that_has_closed(s):
+    """The card of an app whose window has gone since can still be put away at the monitor,
+    also one that would stay for good."""
+    app = Told(s, 1)
+    app.new("Workshop")
+    app.do("tell", "self:told", "saved")
+    card = s.notifications()[0]
+    app.do("hide", "Workshop")
+    wait_for(lambda: not s.windows(), "the window to go")
+    assert [n["summary"] for n in s.notifications()] == ["saved"]
+    s.cmd("click", 1, card["x"] + 100, card["y"] + 20)
+    assert not s.notifications(), s.notifications()
 
 
 def app_banner(image):
@@ -24213,8 +24225,8 @@ def test_coming_in_as_somebody_else(s):
     assert yours()["Films"]["desktop"] == "Home"
     for name in ("Work one", "Films"):
         s.cmd("desktop", people()[name]["cursor"], 1)
-    s.cmd("person", people()["Work one"]["id"], "level", "nothing")
     s.cmd("person", people()["Work one"]["id"], "desktop", out, 2, "all")
+    s.cmd("person", people()["Work one"]["id"], "level", "nothing")
     wait_for(lambda: yours()["Work one"]["desktop"] == "Desktop 2", "it to be where it may be")
     assert yours()["Films"]["desktop"] == "Desktop 1"
     # By its number it is that one again, with the screen it has; and so by the same name.
@@ -26758,7 +26770,7 @@ def test_each_gets_their_own_answer(s):
         other = await asyncio.start_unix_server(deaf, path + "2")
         reader, writer = await asyncio.open_unix_connection(path + "2")
         writer.write(bytes(4 * 1024 * 1024))
-        await asyncio.wait_for(door.Door.watch(None, door.Web(reader, writer)), 5)
+        await asyncio.wait_for(door.Door.watch(door.Web(reader, writer)), 5)
         writer.transport.abort()
         other.close()
         server.close()
@@ -29475,7 +29487,7 @@ TESTS = [
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_own_app_banner, test_shared_home_app_banner,
     test_banner_on_a_shared_desktop, test_three_banners,
-    test_notify_self, test_homes_later_windows, test_take_needs_the_right_to_move,
+    test_notify_self, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
     test_homes_slow_disk,

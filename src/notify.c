@@ -1299,8 +1299,11 @@ void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor) {
 bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id) {
 	struct qoo_notify *notify = cursor->server->notify;
 	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
+	/* (Of an app that has closed since there is nothing left to keep anybody from: its
+	 * card is to be put away like any other.) */
+	struct notice_target target = {0};
 	return toast && (!qoo_held(cursor) || toast->cursor_id == cursor->id) &&
-		client_visible(cursor, toast->client, toast->last_opening, true, NULL);
+		(client_visible(cursor, toast->client, toast->last_opening, true, &target) || target.gone);
 }
 
 /* The id of the notification under a point, or 0. */
