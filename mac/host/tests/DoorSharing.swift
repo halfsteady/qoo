@@ -42,14 +42,15 @@ extension DoorTests {
         }
         try check(DoorEnd(DoorFailure.handshake(429)).delay(attempt: 0) >= .seconds(60))
         try check(DoorEnd(DoorFailure.closed(1006)) == .retry)
-        try check(DoorEnd(DoorFailure.handshake(409)) == .busy)
+        try check(DoorEnd(DoorFailure.handshake(409)) == .retry)
+        try check(DoorEnd(DoorFailure.closed(4002)) == .replaced)
         try check(DoorEnd.retry.delay(attempt: 10) <= .seconds(30))
         try check(await store.loads == 0 && host.phase == .idle)
         signal("paired")
         var presses = 0
-        for mode in ["viewer", "stop", "apps", "refused", "limited", "remove"] {
+        for mode in ["viewer", "stop", "apps", "brief", "replace", "refused", "limited", "remove"] {
             try await command(mode)
-            let apps = mode == "apps" ? TrialApps() : nil
+            let apps = ["apps", "brief"].contains(mode) ? TrialApps() : nil
             host.startDoor(site: site, id: id, store: store, apps: apps, folder: folder)
             presses += 1
             if mode == "limited" {
@@ -64,7 +65,7 @@ extension DoorTests {
                     throw DoorFailure.unexpected
                 } catch let error as LocalError { try check(error.viewerMessage != nil) }
                 signal("waiting")
-                if mode == "apps" {
+                if apps != nil {
                     try await wait { host.canEnableInput }
                     host.setAllowInput(true)
                     try check(host.allowInput)
@@ -82,6 +83,20 @@ extension DoorTests {
                         signal("waiting")
                         try await wait { host.phase == .sharing }
                         signal("sharing")
+                    }
+                    if mode == "replace" {
+                        try await command("replace")
+                        guard let pair = await store.pair else { throw DoorFailure.unexpected }
+                        let replacement = try await DoorLink.connect(pair)
+                        defer { replacement.close() }
+                        try await wait { host.phase == .idle }
+                        try check(host.problem?.contains("elsewhere") == true)
+                        signal("replaced")
+                        // The new connection must still own the viewer socket.
+                        let message = try await replacement.read()
+                        try check(message == Data([42]))
+                        try await replacement.write(message)
+                        try await command("release")
                     }
                     if mode == "stop" {
                         try await command("stop")

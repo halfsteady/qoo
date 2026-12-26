@@ -54,6 +54,7 @@ async def exercise_host(test, macs, device, calls, failures):
 
     async def view(mode, quiet):
         await expect("waiting")
+        app_mode = mode in ("apps", "brief")
         reader, writer = await asyncio.open_unix_connection(path)
         try:
             hello = frame(0x101, struct.pack(">IHHH4sfffBB", 0x514d4143, 1, 0, 4, b"demo", 0, 0, 1, 1, 1))
@@ -61,13 +62,13 @@ async def exercise_host(test, macs, device, calls, failures):
             assert (await packet(reader, 1)).endswith(b"qoo-mac/1")
             token = struct.pack(">Q", 37)
             writer.write(hello[5:] + frame(0x150, token))
-            assert await packet(reader, 3) == bytes([int(mode != "apps"), 2, 0, 0])
+            assert await packet(reader, 3) == bytes([int(not app_mode), 2, 0, 0])
             assert await packet(reader, 0x50) == token
             second, extra = await asyncio.open_unix_connection(path)
             assert await second.read(1) == b""
             extra.close()
             await extra.wait_closed()
-            if mode == "apps":
+            if app_mode:
                 await expect("connected")
             else:
                 writer.write(frame(0x110, b"\1"))
@@ -89,30 +90,48 @@ async def exercise_host(test, macs, device, calls, failures):
             elif mode == "stop":
                 press("stop")
                 assert await reader.read() == b""
+            elif mode == "replace":
+                press("replace")
+                assert await reader.read() == b""
+                await expect("replaced")
+                new_reader, new_writer = await asyncio.open_unix_connection(path)
+                try:
+                    new_writer.write(b"*")
+                    assert await new_reader.readexactly(1) == b"*"
+                    press("release")
+                finally:
+                    new_writer.close()
+                    await new_writer.wait_closed()
             elif mode == "remove":
                 await macs.change(OWNER["account"], "remove", device)
                 assert await reader.read() == b""
         finally:
+            left = asyncio.get_running_loop().time()
             writer.close()
             await writer.wait_closed()
+        return left
 
     await expect("paired")
     assert not calls and not macs.live
     path = macs.path(device)
-    for mode in ("viewer", "stop", "apps", "refused", "limited", "remove"):
+    for mode in ("viewer", "stop", "apps", "brief", "replace", "refused", "limited", "remove"):
         count = len(calls)
-        if mode in ("viewer", "refused", "limited"):
-            failures.append({"viewer": 503, "refused": 403, "limited": 429}[mode])
+        status = {"viewer": 503, "brief": 409, "refused": 403, "limited": 429}.get(mode)
+        if status:
+            failures.append(status)
         press(mode)
         if mode not in ("limited", "refused"):
-            await view(mode, quiet=mode in ("viewer", "apps"))
+            left = await view(mode, quiet=mode in ("viewer", "apps"))
             if mode == "viewer":
                 # A second session requires a new SHOW and a fresh choice.
                 await view(mode, quiet=False)
                 assert calls[count + 1] - calls[count] >= .95
         await expect("ended")
         await gone()
-        assert len(calls) == count + {"viewer": 3, "apps": 2}.get(mode, 1), mode
+        if mode == "brief":
+            assert calls[count + 1] - calls[count] >= .95  # legacy 409
+            assert calls[count + 2] - left >= .95  # normal short app session
+        assert len(calls) == count + {"viewer": 3, "apps": 2, "brief": 3, "replace": 2}.get(mode, 1), mode
         assert not os.path.exists(path)
 
 
@@ -186,7 +205,7 @@ async def trial(folder, secure, sharing=False):
                 await exercise_host(test, macs, device, calls, failures)
                 assert await test.wait() == 0
                 return ("explicit press, shared Server, two frames, second viewer refused, both stops, "
-                        "removal, fresh picker, app reconnect, 1011, 503, 403, 429")
+                        "removal, fresh picker, app reconnect, short session pause, replacement, 1011, 503, 403, 409, 429")
             web, initial = await connected
             # No viewer yet. A client that sends early data is disconnected.
             while web.heard == initial or not os.path.exists(macs.path(device)):
@@ -224,7 +243,7 @@ async def trial(folder, secure, sharing=False):
             if macs.lock:
                 macs.lock.close()
             os.rmdir(site.folder)
-    return "loopback pairing, idle pong, busy status, split HELLO, STATUS, PONG, 140000-byte response and removal"
+    return "loopback pairing, idle pong, split HELLO, STATUS, PONG, 140000-byte response and removal"
 
 
 if __name__ == "__main__":

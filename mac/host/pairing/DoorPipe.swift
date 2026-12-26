@@ -56,11 +56,13 @@ enum DoorPipe {
                     } catch { return .closed(link.closeCode) }
                 }
                 let reason = await group.next() ?? nil
-                let removed = link.closeCode == 4001
+                // A concurrent send can fail as the close frame arrives.
+                // Preserve terminal codes from the door in either direction.
+                let code = link.closeCode
                 group.cancelAll()
                 shutdown(bridge, SHUT_RDWR)
                 link.close()
-                return removed ? DoorFailure.closed(4001) : reason
+                return code == 4001 || code == 4002 ? DoorFailure.closed(code) : reason
             }
         } onCancel: {
             shutdown(bridge, SHUT_RDWR)
@@ -104,16 +106,17 @@ enum DoorPipe {
 }
 
 enum DoorEnd: Equatable {
-    case finished, removed, retry, limited, refused, busy, invalid
+    case finished, removed, retry, limited, refused, replaced, invalid
 
     init(_ error: Error) {
         switch error {
         case DoorFailure.closed(1000): self = .finished
         case DoorFailure.closed(4001): self = .removed
         case DoorFailure.handshake(403): self = .refused
-        case DoorFailure.handshake(409): self = .busy
+        case DoorFailure.closed(4002): self = .replaced
         case DoorFailure.handshake(429): self = .limited
-        case DoorFailure.handshake(0), DoorFailure.handshake(503),
+        // Older doors can still be waiting for a stale connection to expire.
+        case DoorFailure.handshake(0), DoorFailure.handshake(409), DoorFailure.handshake(503),
              DoorFailure.closed(0), DoorFailure.closed(1001), DoorFailure.closed(1006),
              DoorFailure.closed(1011), DoorFailure.closed(1012), DoorFailure.closed(1013): self = .retry
         default: self = .invalid

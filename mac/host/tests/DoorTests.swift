@@ -112,11 +112,6 @@ actor MemoryPairs: PairStore {
             }
             let link = try await DoorLink.connect(pair)
             defer { link.close() }
-            do {
-                let duplicate = try await DoorLink.connect(pair)
-                duplicate.close()
-                throw DoorFailure.unexpected
-            } catch DoorFailure.handshake(409) {}
             // A viewer can arrive long after the device connects. No host
             // HELLO until the first viewer bytes.
             var input = try await link.read()

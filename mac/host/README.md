@@ -53,7 +53,11 @@ without a local SSH listener. **Stop Sharing**, lock, sleep and switching
 users end the connection. A viewer leaving ends a single-window share.
 App sharing waits for another viewer with input off. A network failure
 retries with backoff while sharing is still on. A new single-window session
-requires another picker choice.
+requires another picker choice. When the same paired Mac reconnects,
+qoo can replace a stale connection. The old connection stops without
+reconnecting or forgetting the pairing. App sessions lasting under five
+seconds pause one second before reconnecting, even if the Mac spent
+a long time waiting for that viewer.
 
 The app stores one pairing per HTTPS origin in the local Keychain with
 sync disabled. Review the same site and choose **Forget…** to delete the
@@ -71,12 +75,13 @@ simulated owner, synthetic messages and the real host wire parser.
 It exercises the setup steps and Forget with an in-memory store and
 records the approval URL in place of opening a browser. The live UI and
 Keychain remain untested. Both WS and WSS trials compare pairing codes
-and check idle pongs, a busy connection, split records, a multi-message
-response and removal. They also exercise the menu host with a simulated
+and check idle pongs, split records, a multi-message response and removal.
+They also exercise the menu host with a simulated
 picker, two synthetic frame payloads, a second viewer, both stop directions,
 a new selection after a lost connection, input reset after an app disconnect,
-and removal during sharing. The trial simulates HTTP 403, 429 and 503 at
-the door and cancels the minute-long wait after checking its duration.
+the short-session pause, connection replacement and removal during sharing.
+The trial simulates HTTP 403, 409 (older doors), 429 and 503 at the door
+and cancels the minute-long wait after checking its duration.
 
 The TLS test creates temporary test certificates with OpenSSL. Only
 the test client can add an anchor to a single loopback trust evaluation.

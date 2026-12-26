@@ -467,7 +467,7 @@ extension Sharing {
         changed?()
     }
 
-    private func visitDoor(_ pair: DevicePair) async throws -> ViewerStart.Failure? {
+    private func visitDoor(_ pair: DevicePair, viewerStarted: inout ContinuousClock.Instant?) async throws -> ViewerStart.Failure? {
         let link = try await DoorLink.connect(pair)
         defer { link.close() }
         try Task.checkCancellation()
@@ -485,6 +485,7 @@ extension Sharing {
             stop()
             return nil
         }
+        viewerStarted = .now
         let timeout = sharingApps ? startupTimeout : nil
         let watch = apps?.watch
         return try await DoorPipe.run(link, first: first) { [self] fd in
@@ -502,8 +503,9 @@ extension Sharing {
             let began = ContinuousClock.now
             let end: DoorEnd
             var failure: ViewerStart.Failure?
+            var viewerStarted: ContinuousClock.Instant?
             do {
-                failure = try await visitDoor(pair)
+                failure = try await visitDoor(pair, viewerStarted: &viewerStarted)
                 end = .finished
             } catch { end = DoorEnd(error) }
             releaseViewer(nil, failure: failure)
@@ -517,23 +519,25 @@ extension Sharing {
                 return
             }
             guard !Task.isCancelled, phase != .stopping else { return }
+            let delay: Duration
             switch end {
             case .finished:
                 guard sharingApps else { return }
+                // Waiting for a viewer doesn't count as a healthy session.
+                // Even a delayed first HELLO may fail immediately at startup.
+                let served = viewerStarted?.duration(to: .now) ?? .zero
+                delay = served < .seconds(5) ? .seconds(1) : .zero
                 attempt = 0
             case .retry, .limited:
                 if ContinuousClock.now - began > .seconds(30) { attempt = 0 }
-                let delay = end.delay(attempt: attempt)
+                delay = end.delay(attempt: attempt)
                 attempt = min(attempt + 1, 5)
                 problem = end == .limited ? "Too many requests. Retrying in a minute." : "Connection lost. Retrying…"
-                phase = .starting
-                changed?()
-                do { try await Task.sleep(for: delay) } catch { return }
             case .refused:
                 problem = "Check the Tailscale owner account and pairing on qoo."
                 return
-            case .busy:
-                problem = "This Mac is already connected to qoo."
+            case .replaced:
+                problem = "This Mac connected to qoo again elsewhere. Sharing here stopped."
                 return
             case .invalid:
                 problem = "Couldn’t start a viewer. Check the site and pairing."
@@ -542,6 +546,9 @@ extension Sharing {
             }
             phase = .starting
             changed?()
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
         }
     }
 }
