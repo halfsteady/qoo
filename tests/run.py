@@ -20447,6 +20447,26 @@ def test_notify_self(s):
     assert "still-there" not in json.dumps(sheet(s))
 
 
+def test_dismiss_after_last_window(s):
+    """A program may still be listening after its last window closes.
+    Its old card can be dismissed without asking the program to act."""
+    window = s.spawn_window(1, "foot")["id"]
+    result = os.path.join(s.dir, "reply")
+    s.type(1, f"(trap '' HUP; notify-send -t 0 -A default=Open Save > {result}; "
+              f"touch {result}.done) </dev/null >/dev/null 2>&1 &\n")
+    card = wait_for(s.notifications, "the app notification")[0]
+    s.type(1, "exit\n")
+    wait_for(lambda: window not in s.windows(), "the last window to close")
+    assert not os.path.exists(result + ".done")
+    s.cmd("click", 1, card["x"] + 50, card["y"] + 20)
+    wait_for(lambda: os.path.exists(result + ".done"), "the app to hear about dismissal")
+    assert not s.notifications()
+    assert not read(result), read(result)
+
+
+test_dismiss_after_last_window.dbus = True
+
+
 def test_card_of_an_app_that_has_closed(s):
     """The card of an app whose window has gone since can still be put away at the monitor,
     also one that would stay for good."""
@@ -29540,7 +29560,7 @@ TESTS = [
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_own_app_banner, test_shared_home_app_banner,
     test_banner_on_a_shared_desktop, test_three_banners,
-    test_notify_self, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
+    test_notify_self, test_dismiss_after_last_window, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
     test_homes_slow_disk,
