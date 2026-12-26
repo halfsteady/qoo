@@ -102,7 +102,8 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
-SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK= SECURE=${QOO_SECURE:-}
+SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK= SECURE=
+[ "${QOO_SECURE:-}" != 1 ] || SECURE=1
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
@@ -217,6 +218,25 @@ same_session() {
 }
 same_session
 
+# At login the address can be there before the name. Give it a moment before
+# starting the door, which needs to know which names to answer to.
+FULL= CALLED=
+if [ -n "$DOOR" ] && [ -n "$TAILNET" ]; then
+	for i in 1 2 3; do
+		# (The second word: do others find it by that?)
+		FULL=$(timeout 2 tailscale status --self --peers=false --json 2>/dev/null | python3 -c '
+import json, sys
+told = json.load(sys.stdin)
+name = told["Self"].get("DNSName", "").rstrip(".")
+print(name, name if (told.get("CurrentTailnet") or {}).get("MagicDNSEnabled") else "")' 2>/dev/null || true)
+		CALLED=${FULL#* } FULL=${FULL%% *}
+		same_session
+		[ -n "$CALLED" ] && break
+		[ -n "$SIGNIN" ] && [ -n "$SECURE" ] && [ -n "${QOO_LOGIN_SESSION:-}" ] && [ "$i" != 3 ] || break
+		sleep 0.5
+	done
+fi
+
 # What was begun and came to nothing is taken away again, however it ended.
 ADDED= KEPT= GATE= GATE_PID= NET= NAME= READY=
 undo() {
@@ -268,18 +288,8 @@ WHERE="/vnc.html?autoconnect=1&resize=scale"
 set -- -v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
 	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp
 if [ -n "$DOOR" ]; then
-	NAMES="--name $(hostname | tr 'A-Z' 'a-z')" CALLED=
-	if [ -n "$TAILNET" ]; then
-		# (It answers to the names this machine has there, and to no others.)
-		# (The second word: do others find it by that?)
-		FULL=$(tailscale status --self --peers=false --json 2>/dev/null | python3 -c '
-import json, sys
-told = json.load(sys.stdin)
-name = told["Self"].get("DNSName", "").rstrip(".")
-print(name, name if (told.get("CurrentTailnet") or {}).get("MagicDNSEnabled") else "")' 2>/dev/null || true)
-		CALLED=${FULL#* } FULL=${FULL%% *}
-		[ -z "$FULL" ] || NAMES="$NAMES --name $FULL --name ${FULL%%.*}"
-	fi
+	NAMES="--name $(hostname | tr 'A-Z' 'a-z')"
+	[ -z "$FULL" ] || NAMES="$NAMES --name $FULL --name ${FULL%%.*}"
 	LISTEN="--listen 0.0.0.0:6080"
 	if [ -n "$SIGNIN" ]; then
 		# People come to qoo-gate, outside of the container, which knows who they
@@ -343,20 +353,34 @@ for i in $(seq 50); do
 done
 [ -n "$READY" ] ||
 	fail "the viewer for $SCREEN did not start (is that a screen? see qooctl outputs)"
-if [ -n "$GATE_PID" ] && ! kill -0 "$GATE_PID" 2>/dev/null; then
-	READY=
-	fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
-fi
-# With a certificate the name is what counts: there is none for an address. (The first
-# time it can take longer than this. It is told again whenever this is shared.)
 HTTP=http
-if [ -n "$SECURE" ] && [ -n "$GATE" ] && [ -n "$CALLED" ]; then
-	for i in $(seq 50); do
-		! grep -q '^qoo-gate: https:' "$GATE/log" || { HTTP=https HOST=$CALLED; break; }
-		! grep -q 'no certificate' "$GATE/log" || break
-		sleep 0.1
-	done
-	[ "$HTTP" = https ] || echo "qoo-share: https is not there yet: $(grep certificate "$GATE/log" | tail -1 || true)" >&2
+if [ -n "$SECURE" ] && [ -n "$GATE" ]; then
+	if [ -z "$FULL" ]; then
+		echo "qoo-share: no https: Tailscale did not give this machine a name" >&2
+	elif [ -z "$CALLED" ]; then
+		echo "qoo-share: giving the http address: MagicDNS is off" >&2
+	else
+		# The first certificate can take longer. The gate keeps trying.
+		for i in $(seq 50); do
+			[ -f "$GATE/on" ] && kill -0 "$GATE_PID" 2>/dev/null || break
+			! grep -q '^qoo-gate: https:' "$GATE/log" || { HTTP=https HOST=$CALLED; break; }
+			! grep -q 'no certificate' "$GATE/log" || break
+			sleep 0.1
+		done
+		if [ "$HTTP" != https ]; then
+			why=$(grep certificate "$GATE/log" 2>/dev/null | tail -1)
+			echo "qoo-share: https is not there yet: ${why:-still waiting for a certificate}" >&2
+		fi
+	fi
+fi
+if [ -n "$GATE_PID" ]; then
+	# A stop or replacement during that wait must not put the old address back.
+	[ "$(cat "$GATE/pid" 2>/dev/null)" = "$GATE_PID" ] || fail "sharing stopped"
+	if ! kill -0 "$GATE_PID" 2>/dev/null || [ ! -f "$GATE/on" ]; then
+		READY=
+		fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
+	fi
+	same_session
 fi
 # (For whoever wants to invite somebody. A qoo from before that is told nothing.)
 [ -z "$DOOR" ] || timeout 5 qooctl address "$HTTP://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} >/dev/null 2>&1 || true

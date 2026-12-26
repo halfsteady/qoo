@@ -127,19 +127,23 @@ def with_certificate(pair):
     return context
 
 
+async def readable(line):
+    loop = asyncio.get_running_loop()
+    ready = loop.create_future()
+    loop.add_reader(line, lambda: ready.done() or ready.set_result(None))
+    try:
+        await ready
+    finally:
+        loop.remove_reader(line)
+
+
 async def first_byte(line):
     """What somebody begins with, which stays there to be read. (b"": they left.)"""
-    loop = asyncio.get_running_loop()
     while True:
         try:
             return line.recv(1, socket.MSG_PEEK)
         except BlockingIOError:
-            ready = loop.create_future()
-            loop.add_reader(line, lambda: ready.done() or ready.set_result(None))
-            try:
-                await ready
-            finally:
-                loop.remove_reader(line)
+            await readable(line)
 
 
 class Gate:
@@ -259,20 +263,23 @@ def brought_by(host):
 
 async def listen(host, port, interface):
     line = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    line.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    if interface:
-        # Only what comes in there: an address says who somebody is only if it was
-        # Tailscale that brought it.
-        line.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface[0].encode() + b"\0")
-    for left in reversed(range(20)):  # (one that is about to end may have it still)
-        try:
-            line.bind((host, port))
-            return line
-        except OSError:
-            if not left:
-                line.close()
-                raise
-            await asyncio.sleep(0.25)
+    try:
+        line.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if interface:
+            # Only what comes in there: an address says who somebody is only if it was
+            # Tailscale that brought it.
+            line.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface[0].encode() + b"\0")
+        for left in reversed(range(20)):  # (one that is about to end may have it still)
+            try:
+                line.bind((host, port))
+                return line
+            except OSError:
+                if not left:
+                    raise
+                await asyncio.sleep(0.25)
+    except BaseException:
+        line.close()
+        raise
 
 
 class Way:
@@ -280,37 +287,43 @@ class Way:
 
     def __init__(self, gate, host, port):
         self.gate, self.host, self.port = gate, host, port
-        self.server = self.interface = None
+        self.server = self.interface = self.line = None
         self.lost = False
 
     async def open(self):
         interface = brought_by(self.host)
         line = await listen(self.host, self.port, interface)
-        line.setblocking(False)
-        line.listen(100)
-        self.server = asyncio.ensure_future(self.serve(line))
-        self.interface = interface
-        self.port = line.getsockname()[1]
+        try:
+            line.setblocking(False)
+            line.listen(100)
+            self.port = line.getsockname()[1]
+            self.server = asyncio.ensure_future(self.serve(line))
+        except BaseException:
+            line.close()
+            raise
+        self.line, self.interface = line, interface
 
     async def serve(self, line):
-        loop = asyncio.get_running_loop()
-        with line:
-            while True:
-                try:
-                    came, at = await loop.sock_accept(line)
-                except OSError:  # (gone before we looked; or too many files are open)
-                    await asyncio.sleep(0.1)
-                    continue
-                task = asyncio.ensure_future(self.gate.meet(came, at))
-                self.gate.here.add(task)  # (nobody else holds on to it)
-                task.add_done_callback(self.gate.here.discard)
+        while True:
+            try:
+                # No accepted socket in a future if the listener ends just as someone arrives.
+                await readable(line)
+                came, at = line.accept()
+            except BlockingIOError:
+                continue
+            except OSError:  # (gone before we looked; or too many files are open)
+                await asyncio.sleep(0.1)
+                continue
+            task = asyncio.ensure_future(self.gate.meet(came, at))
+            self.gate.here.add(task)  # (nobody else holds on to it)
+            task.add_done_callback(self.gate.here.discard)
 
     async def look(self):
         """Tailscale that was started anew has another interface, by the same name.
         Nothing comes in by the one that was."""
         try:
             if not self.server or self.interface != brought_by(self.host):
-                self.close()
+                await self.close()
                 await self.open()
                 print(f"qoo-gate: http://{self.host}:{self.port}/ is there again", flush=True)
             self.lost = False
@@ -320,10 +333,14 @@ class Way:
                       "another address from now on, it has to be shared again)", flush=True)
             self.lost = True
 
-    def close(self):
+    async def close(self):
         if self.server:
             self.server.cancel()
-            self.server = None
+            try:
+                await asyncio.gather(self.server, return_exceptions=True)
+            finally:
+                self.line.close()  # even if serve never got to run
+                self.server = self.line = None
 
 
 def number_of(path):
@@ -340,25 +357,27 @@ async def run(chosen):
     watched = {path: number_of(path) for path in chosen.watch}
     gate = Gate(chosen)
     ways = [Way(gate, host, port) for host, port in chosen.listen]
-    for way in ways:
-        await way.open()
-        print(f"qoo-gate: http://{way.host}:{way.port}/", flush=True)
-    chosen.at = [(way.host, way.port) for way in ways]
-    if chosen.certificate:
-        gate.here.add(asyncio.ensure_future(gate.certificate()))
-    while not stop.is_set() and all(was and number_of(path) == was for path, was in watched.items()):
-        try:
-            await asyncio.wait_for(stop.wait(), 0.5)
-        except asyncio.TimeoutError:
-            pass
+    try:
         for way in ways:
-            await way.look()
-    for way in ways:
-        way.close()
-    mine = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
-    for task in mine:
-        task.cancel()
-    await asyncio.gather(*mine, return_exceptions=True)
+            await way.open()
+            print(f"qoo-gate: http://{way.host}:{way.port}/", flush=True)
+        chosen.at = [(way.host, way.port) for way in ways]
+        if chosen.certificate:
+            gate.here.add(asyncio.ensure_future(gate.certificate()))
+        while not stop.is_set() and all(was and number_of(path) == was for path, was in watched.items()):
+            try:
+                await asyncio.wait_for(stop.wait(), 0.5)
+            except asyncio.TimeoutError:
+                pass
+            for way in ways:
+                await way.look()
+    finally:
+        # Stop accepting before taking the count. Each connection looks after its own children.
+        for way in ways:
+            await way.close()
+        for task in gate.here:
+            task.cancel()
+        await asyncio.gather(*gate.here, return_exceptions=True)
 
 
 async def check(chosen):

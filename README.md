@@ -24,8 +24,8 @@ Tailscale, from your other devices:
     ./dev image
     ./dev host
 
-1. It prints a link, `http://<this-machine>:6082/`. Open that on another device that is
-   signed in to your Tailscale as you: a laptop, a phone. (On the machine itself, use a
+1. Open the printed link (by default `http://<this-machine>:6082/`) on another device
+   that is signed in to your Tailscale as you: a laptop, a phone. (On the machine itself, use a
    VNC viewer at `localhost:5902`: who comes from there cannot be told apart.)
 2. You are an admin. Choose a screen of your own, or the main one. The windows are the
    same on both: each screen looks at them for itself.
@@ -107,8 +107,8 @@ No screen free, or you are somewhere else? `./dev host` runs that bundle on
 the machine with no screen at all and serves it to a browser (port 6082)
 or a VNC viewer (5902), the way the demo is served. You get the same mix
 of local and container apps as on the machine's own screen, with access to
-your real files. In a browser it is `http://<this-machine>:6082/`, where everybody has **a screen of
-their own**, or, as an admin, joins the main one (see 5 below). It listens on
+your real files. The default browser address is `http://<this-machine>:6082/`.
+Everybody has **a screen of their own**, or, as an admin, joins the main one (see 5 below). It listens on
 the machine's Tailscale address, and Tailscale says who somebody is: you come
 in as an admin, and anybody else is asked about on the main screen first.
 Whoever you let in may do everything until you say otherwise, which includes a
@@ -625,8 +625,9 @@ is taken on by itself. If there is none, only `http://` is there, and qoo says w
 
 To **invite somebody** who is not on your tailnet, [share this machine with
 them](https://tailscale.com/docs/features/sharing) in Tailscale: only this one, and
-an invitation that is used once. They open `http://<this-machine>.<tailnet>.ts.net:6082/`
-and ask to come in. (*Invite…* in *Qooers* has that address, to copy.) Sharing is about the whole machine, so look at your access rules
+an invitation that is used once. Copy the link from *Invite…* in *Qooers*. It uses
+https when the certificate and name are ready at sharing time. They open the link
+and ask to come in. Sharing is about the whole machine, so look at your access rules
 first: port 6082 is all they need. To end it, end the sharing there, and *Keep out* here.
 
 **Going back to an older qoo** — before updating, keep a copy of
