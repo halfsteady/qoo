@@ -5,13 +5,17 @@ Use the owner's qoo address including its port. Both Mac and browser must
 reach the same qoo-gate signed in as the machine owner. The gate supplies
 identity on every connection. Never send a browser cookie or follow redirects
 with a credential. Require an authenticated, encrypted connection. For HTTPS
-use WSS with normal certificate validation. The door itself serves HTTP.
+use WSS with normal certificate validation. The door itself serves HTTP; with
+`--secure`, qoo-gate in front of it answers TLS at the same port, with a public
+certificate for this machine's full name on the tailnet.
 Use WS only on a verified private encrypted route or in isolated loopback tests.
 
 Use an outbound WebSocket GET, version 13, with the standard Host, Upgrade,
 Connection and fresh Sec-WebSocket-Key headers. Offer and require
-`Sec-WebSocket-Protocol: qoo-mac-v1`. Omit Origin, extensions and query
-parameters. Allow 10 seconds for the HTTP handshake. Mask client frames.
+`Sec-WebSocket-Protocol: qoo-mac-v1`. Omit Origin and query
+parameters. Do not negotiate extensions: a system client may offer them, and the
+door ignores that offer. Allow 10 seconds for the HTTP handshake. Mask client
+frames.
 
 ## Pair once
 
