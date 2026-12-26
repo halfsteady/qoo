@@ -191,7 +191,7 @@ void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
 /* ---- a window brought up to them -------------------------------------------- */
 
 /* On a small screen a whole desktop is there, and too small to work in. This
- * makes one window as wide as the screen. The window stays as it is, and so
+ * brings one window up close. The window stays as it is, and so
  * does everybody else's picture. */
 
 #define STILL_MS 400 // a second press lands where the first one did
@@ -226,11 +226,15 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	qoo_audience_frame(audience, toplevel, &frame);
 	double wide = 2 * half_w(audience), high = 2 * half_h(audience);
 	double zoom = wide / fmax(frame.width, 1), whole = high / fmax(frame.height, 1);
-	if (whole < zoom && whole > zoom * 0.75) {
+	if (fmin(zoom, whole) >= 0.75) {
+		/* Keep the whole frame in sight when it is large enough to read.
+		 * At native size the letters stay sharp. */
+		zoom = fmin(1, fmin(zoom, whole));
+	} else if (whole < zoom && whole > zoom * 0.75) {
 		zoom = whole; // (all of it, if there is not much missing)
 	}
 	zoom = within(zoom, ZOOM_LEAST, ZOOM_MOST);
-	zoom = fabs(zoom - 1) < 0.01 ? 1 : zoom;
+	zoom = zoom > 1 && zoom < 1.01 ? 1 : zoom;
 	near->zoom = zoom;
 	near->x = frame.x + frame.width / 2.0;
 	near->y = frame.y + frame.height / 2.0;

@@ -20919,7 +20919,7 @@ def test_titles_are_as_sharp_as_the_screen(s):
     names = os.path.join(s.dir, "names")
     os.mkfifo(names)
     # (Whoever reads may open it again before whoever wrote has closed it, and find nothing.)
-    a = s.spawn_window(1, f"foot -T Notes -w 340x260 sh -c 'while [ -p {names} ]; do read n < {names} && printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
+    a = s.spawn_window(1, f"foot -T Notes -w 460x260 sh -c 'while [ -p {names} ]; do read n < {names} && printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
 
     def call(name):
         with open(names, "w") as f:
@@ -20936,7 +20936,7 @@ def test_titles_are_as_sharp_as_the_screen(s):
     wait_for(lambda: in_picture(alex, "Notes")[2] > 350, "Notes up close", timeout=0.8)
     x, y, w, h = in_picture(alex, "Notes")
     zoom = w / s.windows()[a]["width"]
-    assert w > 350 and zoom > 1, (x, y, w, h)
+    assert w > 350 and 0.75 < zoom < 1, (x, y, w, h)
     px, py = x + 60 * zoom, y + 80 * zoom
     parts = {"title": (x + 8, y + 6, 90, 24 * zoom), "buttons": (x + w - 100 * zoom, y + 6, 90 * zoom, 22 * zoom),
              "name": (px + 18, py + 29, 26, 10), "pointer": (px - 1, py - 1, 14, 18), "own": (194, 690, 16, 24)}
@@ -26898,6 +26898,44 @@ def test_how_many_there_are_is_not_told(s):
     s.alive()
 
 
+def test_fit_the_whole_window(s):
+    """On a monitor or a screen of one's own, keep the whole frame below
+    the bar when it fits at three quarters or more. Back restores the view."""
+    alex = Own(s, "Alex", "3384x1440", home=True)
+    wait_for_home_size(s, alex.who, 3384, 1440)
+    window = s.spawn_window(alex.cursor, "foot -T notes -w 1150x840 sleep 1000")["id"]
+    s.cmd("place", window, 128, 150)
+    desk = Desk(s)
+    at_desk_visit(s, desk, alex.who)
+    ben = Own(s, "Ben", "1920x1080", home=True)
+    s.cmd("person", ben.who, "admin", "on")
+    ben.cmd("desktop", "home", alex.who)
+
+    def check(cursor, audience, width, height):
+        def picture():
+            view = s.cmd("audience", audience, "see")
+            frame = next(w for w in view["windows"] if w.get("title") == "notes")
+            return view["zoom"], tuple(frame[k] for k in ("x", "y", "width", "height"))
+
+        before = picture()
+        s.cmd("view", cursor, "near", window)
+        zoom, (x, y, w, h) = picture()
+        assert abs(zoom - min(1, (height - 34) / 864)) < .001, zoom
+        assert abs(2 * x + w - width) <= 2 and abs(2 * y + h - height - 34) <= 2, picture()
+        assert y >= 34 and y + h <= height
+        s.cmd("view", cursor, "back")
+        assert picture() == before
+
+    inside = desk.visit()
+    check(inside["id"], inside["own"]["audience"], 1920, 1080)
+    for width, height in ((1920, 1080), (1280, 800), (1280, 682)):
+        s.cmd("audience", ben.id, "size", f"{width}x{height}")
+        check(ben.cursor, ben.id, width, height)
+
+
+test_fit_the_whole_window.env = {"QOO_HEADLESS_SIZE": "1920x1080"}
+
+
 def test_a_window_as_wide_as_a_phone(s):
     """A desktop on a phone is small. One window can be brought up to its width: only
     the picture of whoever wants that is another. And back it is as it was."""
@@ -26958,7 +26996,8 @@ def test_a_window_as_wide_as_a_phone(s):
     click_row(s, "near", robin.cursor)
     assert s.cmd("view", robin.cursor)["near"] == b == s.cursors()[robin.cursor]["focus"], (s.cmd("view", robin.cursor), s.cursors()[robin.cursor], a, b)
     x, y, w, h = in_picture(robin, "other")
-    assert w > 900 and h <= 667 and x >= -1 and y >= 33, (x, y, w, h)
+    assert robin.see()["zoom"] == 1 and abs(2 * x + w - 1000) <= 2
+    assert abs(2 * y + h - 734) <= 2, (x, y, w, h)
     s.cmd("sheet", robin.cursor, "window", b)
     assert next(r for r in sheet(s, robin.cursor)["rows"] if r["id"] == "near")["label"].startswith("Back")
     click_row(s, "near", robin.cursor)
@@ -27045,6 +27084,11 @@ def test_what_is_near_goes_with_them(s):
     assert near() == b
     time.sleep(0.6)
     assert near() == b
+    # These smaller windows fit at their native size.
+    def centred(title):
+        x, _, w, _ = in_picture(alex, title)
+        return alex.see()["zoom"] == 1 and abs(2 * x + w - 390) <= 2
+
     # One that comes from it, and goes: they are back at that.
     app = Told(s, alex.cursor)
     app.new("main")
@@ -27054,7 +27098,7 @@ def test_what_is_near_goes_with_them(s):
     app.new("asks", "main")
     asks = next(n for n, w in s.windows().items() if w["title"] == "asks")
     s.cmd("focus", alex.cursor, asks)
-    wait_for(lambda: near() == asks and in_picture(alex, "asks")[2] > 350, "the one that asks")
+    wait_for(lambda: near() == asks and centred("asks"), "the one that asks")
     # (Somebody else is in that, and there is one that nobody is in.)
     s.cmd("focus", 1, main)
     s.cmd("focus", alex.cursor, asks)
@@ -27063,13 +27107,13 @@ def test_what_is_near_goes_with_them(s):
     s.cmd("focus", 1, main)
     wait_for(lambda: near() == asks, "it to be as it was")
     app.do("hide", "asks")
-    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "the one it came from")
+    wait_for(lambda: near() == main and centred("main"), "the one it came from")
     assert s.cursors()[alex.cursor]["focus"] == main
     # Closed under their finger, and nothing moves until they let go.
     app.new("again", "main")
     again = next(n for n, w in s.windows().items() if w["title"] == "again")
     s.cmd("focus", alex.cursor, again)
-    wait_for(lambda: near() == again and in_picture(alex, "again")[2] > 350, "one more")
+    wait_for(lambda: near() == again and centred("again"), "one more")
     time.sleep(0.5)
     alex.cmd("move", *alex.spot("again", 60, 60))
     alex.cmd("button", "left", "down")
@@ -27080,13 +27124,13 @@ def test_what_is_near_goes_with_them(s):
     alex.cmd("button", "left", "up")
     time.sleep(0.2)
     assert in_picture(alex, "main") == was
-    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "the one it came from")
+    wait_for(lambda: near() == main and centred("main"), "the one it came from")
     # Two, one after the other, and it is what both came from.
     for name, of in (("first", "main"), ("second", "first")):
         app.new(name, of)
     second = next(n for n, w in s.windows().items() if w["title"] == "second")
     s.cmd("focus", alex.cursor, second)
-    wait_for(lambda: near() == second and in_picture(alex, "second")[2] > 350, "the last one")
+    wait_for(lambda: near() == second and centred("second"), "the last one")
     time.sleep(0.5)
     alex.cmd("move", *alex.spot("second", 60, 60))
     alex.cmd("button", "left", "down")
@@ -27094,7 +27138,7 @@ def test_what_is_near_goes_with_them(s):
     app.do("hide", "first")
     assert s.cursors()[alex.cursor]["focus"] == main, s.cursors()[alex.cursor]
     alex.cmd("button", "left", "up")
-    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "what both came from")
+    wait_for(lambda: near() == main and centred("main"), "what both came from")
     # What they go to while they press is the next, whichever goes away meanwhile.
     for turn in (("focus", "gone"), ("gone", "focus")):
         s.cmd("focus", 1, a)
@@ -27447,7 +27491,11 @@ def test_near_and_the_desktop_it_is_on(s):
     s.cmd("move", 1, 1580, 880)
     alex, robin = Own(s, "Alex", "390x750"), Own(s, "Robin", "700x600")
     near = lambda one: s.cmd("view", one.cursor)["near"]
-    wide = lambda one, title, w: abs(in_picture(one, title)[2] - w) <= 2 and abs(in_picture(one, title)[0]) <= 1
+
+    def wide(one, title, width):
+        x, _, w, _ = in_picture(one, title)
+        return abs(w - min(width, s.windows()[a]["width"])) <= 2 and abs(2 * x + w - width) <= 2
+
     for one in (alex, robin):
         s.cmd("focus", one.cursor, a)
         one.cmd("view", "near", a)
@@ -28024,7 +28072,7 @@ def test_near_on_an_infinite_desktop(s):
     alex.cmd("view", "zoom", 0.5)
     alex.cmd("view", "near", a)
     c = s.spawn_window(alex.cursor, "foot -T three -w 300x500 sh -c 'sleep 1000'")["id"]
-    wait_for(lambda: near() == c and in_picture(alex, "three")[2] > 350, "it to be the new one")
+    wait_for(lambda: near() == c and in_picture(alex, "three")[2] == s.windows()[c]["width"], "it to be the new one")
     alex.cmd("view", "back")
     x, y, w, h = in_picture(alex, "three")
     assert alex.see()["zoom"] == 0.5 and x >= 0 and y >= 34 and x + w <= 390 and y + h <= 750, (x, y, w, h)
@@ -28372,7 +28420,7 @@ TESTS = [
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
