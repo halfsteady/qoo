@@ -17781,6 +17781,33 @@ test_people_are_known_by_name.settings = (
     "person.1=Alex|see|#102030\nperson.2=Robin|#102030\n")
 
 
+def test_removing_a_place_forgets_its_name_and_colour(s):
+    """Whoever is given the number next is somebody else."""
+    two = s.new_cursor()
+    before = s.cursors()[two]
+    s.cmd("cursor-name", two, "Bench")
+    s.cmd("cursor-color", two, "#123456")
+    assert s.cmd("settings")["settings"][f"qooer.{two}"] == "Bench|#123456"
+    s.cmd("cursor-remove", two)
+
+    def check(q):
+        assert q.new_cursor() == two
+        now = q.cursors()[two]
+        assert (now["name"], now["color"]) == (before["name"], before["color"]), now
+        settings = q.cmd("settings")["settings"]
+        assert f"qooer.{two}" not in settings and settings["qooer.3"] == "Desk|#102030"
+
+    check(s)
+    again = Session("removed-name", settings=read(s.env["QOO_SETTINGS"]))
+    try:
+        check(again)
+    finally:
+        again.close()
+
+
+test_removing_a_place_forgets_its_name_and_colour.settings = "qooer.3=Desk|#102030\n"
+
+
 def test_cursor_removed_while_a_monitor_is_away(s):
     """Removing a seat also removes its exceptions on unplugged monitors.
     A new mouse with the same number starts fresh."""
@@ -29983,6 +30010,7 @@ TESTS = [
     test_many_named_accounts,
     test_first_owner_at_capacity,
     test_people_are_known_by_name,
+    test_removing_a_place_forgets_its_name_and_colour,
     test_cursor_removed_while_a_monitor_is_away,
     test_what_was_closed_before_is_closed,
     test_lending_is_an_admin_page,
