@@ -245,7 +245,7 @@ import CoreGraphics
                                       to: p.location, release: false) == .passed else { return cancelPress() }
             }
             #endif
-        case let .key(actor, n, code, letter, pressed, _, modifiers, text):
+        case let .key(actor, n, code, letter, pressed, repeated, modifiers, text):
             guard let window = target(id) else { return answer(n, .unsupported) }
             #if QOO_FOREGROUND
             if !InputWindow.eligible(window.app), !foreground.person(actor) { return answer(n, .denied) }
@@ -255,9 +255,10 @@ import CoreGraphics
             if !InputWindow.eligible(window.app) {
                 var result = InputOutcome.denied
                 if focus[actor] == id, turn == actor, down == nil {
-                    guard let key = TextKey(code, letter: letter, held: modifiers, text: text)
+                    guard let action = ForegroundAction.keyDown(code: code, letter: letter, held: modifiers,
+                                                                text: text, repeated: repeated)
                     else { return answer(n, .unsupported) }
-                    result = foreground.perform(.key(key), in: window, by: actor)
+                    result = foreground.perform(action, in: window, by: actor)
                 }
                 if result != .passed && foreground.needsNotice() { notify(id, .clickAgain) }
                 return answer(n, result)

@@ -182,7 +182,7 @@ build/QooMacHostForeground: $(MENU) menu/main.swift $(wildcard pairing/*.swift) 
 	$(SWIFTC) $(FLAGS) -D QOO_PAIRING -D QOO_FOREGROUND $(filter %.swift,$^) -o $@
 
 # Headless simulations only. Do not run the host.
-build/foreground-queue-tests: $(MENU) $(FOREGROUND) $(MENU_TESTS) tests/ForegroundQueueTests.swift Makefile
+build/foreground-queue-tests: $(MENU) $(FOREGROUND) $(MENU_TESTS) tests/ForegroundQueueTests.swift tests/ForegroundWorkflowTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) -D QOO_FOREGROUND $(filter %.swift,$^) -o $@
 
