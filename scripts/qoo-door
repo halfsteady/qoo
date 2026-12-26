@@ -15,8 +15,11 @@ their own there. No port for each of them, and nothing to install.
                                      millions of points (0: none is sharper)
     qoo-door --stay 60               how many seconds a screen waits for whoever
                                      had it to come back (a page that is reloaded)
-    qoo-door --macs PATH             with --gate, allow the owner to pair Macs.
-                                     PATH is the absolute path to qoo-mac
+    qoo-door --macs PATH             with --gate, be the door for the owner's Macs,
+                                     and nothing else (qoo-gate --macs sends them
+                                     here). PATH is the absolute path to qoo-mac
+    qoo-door --macs-beside           there is such a door: say so to the owner
+    qoo-door --while FILE            stop when that file has gone
     qoo-door --gate SOCKET           listen there, for qoo-gate, which says of each
                                      connection who it is from
 
@@ -832,7 +835,9 @@ class Door:
             await self.reply(writer, 200, kind, body, method, private=True)
 
     async def answer(self, reader, writer, visitor, method, target, headers):
-        if self.macs and (target in MAC_PAGE or target in ("/api/macs", "/mac/pair", "/mac/v1")):
+        if self.macs:
+            if target not in MAC_PAGE and target not in ("/api/macs", "/mac/pair", "/mac/v1"):
+                raise Refused("there is no such thing here", 404)
             return await self.mac(reader, writer, visitor, method, target, headers)
         if method not in ("GET", "HEAD"):
             raise Refused("there is nothing to send here", 405)
@@ -897,7 +902,7 @@ class Door:
             if state == "in":
                 answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
             if visitor["owner"]:  # (nobody else is told that there is such a thing)
-                if self.macs:
+                if self.options.macs_beside:
                     answer["macs"] = True
                 answer["yours"] = [
                     {"id": one["account"][len(NAMED):], "name": one["name"], "color": one["color"], "here": one["here"],
@@ -1452,6 +1457,8 @@ def options(argv):
     parser.add_argument("--no-main", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--main", default="", help=argparse.SUPPRESS)
     parser.add_argument("--macs", help=argparse.SUPPRESS)
+    parser.add_argument("--macs-beside", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--while", dest="watch", help=argparse.SUPPRESS)
     parser.add_argument("--gate", help=argparse.SUPPRESS)
     parser.add_argument("--points", type=float, default=6, help=argparse.SUPPRESS)
     parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
@@ -1470,11 +1477,11 @@ def options(argv):
         sys.exit("qoo-door: --macs needs --gate and the absolute path to qoo-mac")
     if chosen.gate and chosen.listen:
         sys.exit("qoo-door: with --gate there is no other way in (qoo-gate has --listen)")
-    for what, where in (("the page", os.path.join(chosen.page, "index.html")),
+    for what, where in (("the page", os.path.join(chosen.page, "mac.html" if chosen.macs else "index.html")),
                         ("noVNC", os.path.join(chosen.novnc, "core", "rfb.js"))):
-        if not os.path.exists(where):
+        if not os.path.exists(where) and not (chosen.macs and what == "noVNC"):
             sys.exit(f"qoo-door: {what} is not there ({where})")
-    if not shutil.which(chosen.wayvnc):
+    if not chosen.macs and not shutil.which(chosen.wayvnc):
         sys.exit("qoo-door: wayvnc is not installed")
     return chosen
 
@@ -1508,14 +1515,18 @@ async def run(chosen):
         async def with_qoo():
             while (await qoo.cmd("cursors")).get("ok"):
                 await asyncio.sleep(2)
-        there = asyncio.ensure_future(with_qoo())
-        waiting = asyncio.ensure_future(stop.wait())
-        await asyncio.wait([there, waiting], return_when=asyncio.FIRST_COMPLETED)
+
+        async def with_file():
+            while not chosen.watch or os.path.exists(chosen.watch):
+                await asyncio.sleep(0.5)
+            stop.set()
+        until = [asyncio.ensure_future(one) for one in (with_qoo(), with_file(), stop.wait())]
+        await asyncio.wait(until, return_when=asyncio.FIRST_COMPLETED)
         if not stop.is_set():
             print("qoo-door: qoo has stopped", file=sys.stderr)
-        for one in (there, waiting):
+        for one in until:
             one.cancel()
-        await asyncio.gather(there, waiting, return_exceptions=True)
+        await asyncio.gather(*until, return_exceptions=True)
     finally:
         for server in listening:
             server.close()

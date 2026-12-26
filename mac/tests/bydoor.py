@@ -1,6 +1,7 @@
 """A private door behind a loopback gate with synthetic test identities."""
 import asyncio
 import os
+import subprocess
 import sys
 import types
 
@@ -28,17 +29,24 @@ async def trial():
     if os.environ.get("QUIET") == "1":
         door.PING, door.SILENT = 0.2, 1
     path = os.path.join(os.environ["XDG_RUNTIME_DIR"], f"gate-{os.getpid()}")
-    front = gate.Gate(types.SimpleNamespace(door=path, tailscaled=None))
+    macs = path + "-macs" if len(sys.argv) == 2 else None
+    front = gate.Gate(types.SimpleNamespace(door=path, macs=macs, tailscaled=None))
     way = gate.Way(front, "127.0.0.1", 0)  # (as the gate itself listens)
     await way.open()
-    args = ["--gate", path]
-    if len(sys.argv) == 2:
-        args.extend(["--macs", sys.argv[1]])
+    args, beside = ["--gate", path], None
+    if macs:  # (as qoo-share has it: one door for people, and one for Macs)
+        beside = subprocess.Popen([sys.executable, "-B", door.__file__, *args, "--macs-beside"], stdout=subprocess.DEVNULL)
+        while not os.path.exists(path) and beside.poll() is None:
+            await asyncio.sleep(0.05)
+        args = ["--gate", macs, "--macs", sys.argv[1]]
     try:
         print(way.port, flush=True)
         return await door.run(door.options(args))
     finally:
         await way.close()
+        if beside:
+            beside.terminate()
+            beside.wait()
 
 
 if __name__ == "__main__":

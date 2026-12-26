@@ -39,17 +39,27 @@ things down, with the key of the Mac beside it. ssh reads that in place of
 `~/.ssh/config`, which stays as it is. `qoo-mac --no-launcher NAME` takes everything
 out of the menu again.
 
-### Pairing through the door (Linux trial)
+### Connecting a Mac from the browser's page (a trial)
 
-The outbound connection is off by default. The [Mac app protocol](door.md)
-is implemented here by the pretend Mac. The current Swift host still needs SSH.
+Without ssh: the Mac comes to qoo's own address, by https, and nothing listens on
+the Mac. Off by default, and tried so far with pretend windows only.
 
-With a signed-in door, add `--macs /absolute/path/to/qoo-mac` to
-`qoo-door --gate SOCKET`. Use the same user, executable path, runtime,
-settings and data directories as the viewer. The owner sees **Connect a Mac**
-at the usual address and can compare codes, approve, deny and remove Macs.
-The door stores IDs, names, owner IDs and credential hashes in a private
-`macs.json` beside qoo's settings. Only one door can use that file at a time.
+1. **Here**: `./dev mac bundle`, then share with
+   `qoo-share --door --tailnet --macs` (or write `macs` into `~/.config/qoo/share`,
+   which counts each time). That turns on https as well: the machine's name is
+   public then, as that of every machine with a certificate.
+2. **At the Mac**: `make -C mac/host PAIRING=1 install`.
+3. In the browser, as the owner of this machine: **Connect a Mac**. The page says
+   the rest.
+
+The Mac's side of the talk is in [door.md](door.md). Here `qoo-share` starts a
+second `qoo-door` for Macs, beside `qoo-gate` and outside of the container:
+`qoo-door --gate SOCKET --macs /absolute/path/to/qoo-mac`. The gate sends it what
+Macs and their page ask for, and says who asks. It runs as the user who has qoo,
+with the same runtime, settings and data directories as the viewer. The owner can
+compare codes, approve, deny and remove Macs. It stores IDs, names, owner IDs and
+credential hashes in a private `macs.json` beside qoo's settings. Only one door
+can use that file at a time.
 
 Approval adds **Mac windows** in Apps with the short ID and name. Open it
 on the desktop you want. The same rules for launching apps and sharing a

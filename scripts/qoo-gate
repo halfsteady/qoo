@@ -35,6 +35,7 @@ import fcntl
 import ipaddress
 import json
 import os
+import re
 import signal
 import socket
 import ssl
@@ -100,6 +101,10 @@ async def who_is(path, host, port):
         return {"account": None, "why": str(why)}
     except (OSError, KeyError, TypeError, ValueError, asyncio.TimeoutError):
         return {"account": None, "why": "Tailscale does not answer"}
+
+
+# What the door for Macs answers, when there is one: its page, and the Macs themselves.
+FOR_MACS = re.compile(rb"[A-Z]+ (?:/mac(?:\.css|\.js|/pair|/v1)?|/api/macs) HTTP/1\.[01]\r?\n")
 
 
 def near(line):
@@ -213,8 +218,13 @@ class Gate:
             who = await who_is(self.chosen.tailscaled, host, port)
             if near(line):
                 who["near"] = True
-            door, there = await asyncio.wait_for(asyncio.open_unix_connection(self.chosen.door), 5)
-            there.write(json.dumps(who).encode() + b"\n")
+            to, begins = self.chosen.door, b""
+            if macs := getattr(self.chosen, "macs", None):
+                # (One connection asks for one thing: so its first line says where it is to go.)
+                begins = await asyncio.wait_for(reader.readuntil(b"\n"), FIRST)
+                to = macs if FOR_MACS.fullmatch(begins) else to
+            door, there = await asyncio.wait_for(asyncio.open_unix_connection(to), 5)
+            there.write(json.dumps(who).encode() + b"\n" + begins)
             up = asyncio.ensure_future(self.pass_on(reader, there))
             down = asyncio.ensure_future(self.pass_on(door, writer))
             try:
@@ -222,8 +232,8 @@ class Gate:
             finally:
                 up.cancel()
                 await asyncio.gather(up, return_exceptions=True)
-        except (OSError, asyncio.TimeoutError):
-            pass  # (one of the two is gone)
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            pass  # (one of the two is gone, or what they say is no question)
         finally:
             for one in (writer, there):
                 if one:
@@ -412,6 +422,7 @@ def main():
                                      usage=argparse.SUPPRESS)
     parser.add_argument("--listen", type=address, action="append", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--door", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("--macs", help=argparse.SUPPRESS)
     parser.add_argument("--while", dest="watch", action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--certificate", help=argparse.SUPPRESS)
     parser.add_argument("--tailscaled", default="/var/run/tailscale/tailscaled.sock", help=argparse.SUPPRESS)

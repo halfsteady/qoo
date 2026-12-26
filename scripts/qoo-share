@@ -15,6 +15,9 @@
 #                                the certificate Tailscale has for this machine
 #                                (or QOO_SECURE=1). Its name is public then, as that
 #                                of every machine with a certificate.
+#   qoo-share --macs ...         the same, and Macs of yours can connect: the page
+#                                has Connect a Mac, for you alone (or QOO_MACS=1).
+#                                Takes qoo-mac (./dev mac bundle).
 #   qoo-share --check ...        say what is in the way of that, and do nothing
 #   qoo-share stop               stop sharing everything
 #
@@ -25,6 +28,9 @@
 # (reach it through an SSH tunnel); --tailnet opens it to your tailnet.
 # With --door as well, Tailscale says who somebody is: you are an admin, anybody
 # else is asked about first, and the VNC port stays with this machine.
+#
+# What is always to be so can be written down in ~/.config/qoo/share, a word on
+# each line: secure, macs.
 set -e
 case "${1:-}" in
 -h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;;
@@ -102,8 +108,11 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
-SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK= SECURE=
-[ "${QOO_SECURE:-}" != 1 ] || SECURE=1
+SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK= SECURE= MACS=
+ALWAYS=${XDG_CONFIG_HOME:-$HOME/.config}/qoo/share
+always() { [ -f "$ALWAYS" ] && grep -qx "[[:space:]]*$1[[:space:]]*" "$ALWAYS" 2>/dev/null; }
+if [ "${QOO_SECURE:-}" = 1 ] || { [ -z "${QOO_SECURE:-}" ] && always secure; }; then SECURE=1; fi
+if [ "${QOO_MACS:-}" = 1 ] || { [ -z "${QOO_MACS:-}" ] && always macs; }; then MACS=1; fi
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
@@ -112,6 +121,7 @@ while [ $# -gt 0 ]; do
 	--door) DOOR=1 ;;
 	--no-signin) SIGNIN= ;;
 	--secure) SECURE=1 ;;
+	--macs) MACS=1 ;;
 	--check) CHECK=1 ;;
 	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
 	*) SCREEN=$1 ;;
@@ -119,6 +129,8 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ -n "$DOOR" ] && [ -n "$TAILNET" ] || SIGNIN=
+[ -n "$SIGNIN" ] || MACS=
+[ -z "$MACS" ] || SECURE=1 # (the app on a Mac comes by https only)
 
 if [ -z "$PORT" ]; then
 	# The first VNC port from 5900 that is free, along with its browser port.
@@ -160,6 +172,16 @@ if [ -n "$DOOR" ]; then
 	done
 	[ "${VIEWER:-0}" -ge 2 ] 2>/dev/null ||
 		fail "the image $IMAGE is from before this version of qoo (./dev image makes it anew)"
+fi
+MAC_VIEWER=
+if [ -n "$MACS" ]; then
+	for one in "${QOO_MAC:-}" "$SELF/../dist-mac/bin/qoo-mac" "$SELF/../../dist-mac/bin/qoo-mac"; do
+		if [ -z "$MAC_VIEWER" ] && [ -n "$one" ] && [ -x "$one" ]; then MAC_VIEWER=$(readlink -f "$one"); fi
+	done
+	if [ -z "$MAC_VIEWER" ] || [ ! -f "$PAGE/mac.html" ]; then
+		echo "qoo-share: no Mac can connect: there is no qoo-mac here (./dev mac bundle makes it)" >&2
+		MACS=
+	fi
 fi
 if [ -n "$SIGNIN" ]; then
 	WRONG=$(python3 -B "$SELF/qoo-gate" --check --listen "$TS:$WEB" --door "" \
@@ -301,10 +323,27 @@ if [ -n "$DOOR" ]; then
 		mkdir -p -m 700 "$GATE"
 		rm -f "$GATE/on" "$GATE/door"
 		: >"$GATE/on"
+		if [ -n "$MACS" ]; then
+			# The door for Macs is out here, too: it puts them into Apps, and starts
+			# qoo-mac. What is in the container needs nothing more for it.
+			# shellcheck disable=SC2086
+			XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" setsid python3 -B "$SELF/qoo-door" \
+				--gate "$GATE/macs" --macs "$MAC_VIEWER" --page "$PAGE" $NAMES \
+				--while "$GATE/on" >"$GATE/macs.log" 2>&1 </dev/null &
+			for i in $(seq 50); do
+				if [ -S "$GATE/macs" ] || ! kill -0 $! 2>/dev/null; then break; fi
+				sleep 0.1
+			done
+			if [ ! -S "$GATE/macs" ]; then
+				echo "qoo-share: no Mac can connect: $(tail -1 "$GATE/macs.log")" >&2
+				MACS=
+			fi
+		fi
+		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
 		setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
 			--door "$GATE/door" --while "$GATE/on" \
 			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
-			${SECURE:+${FULL:+--certificate "$FULL"}} \
+			${SECURE:+${FULL:+--certificate "$FULL"}} ${MACS:+--macs "$GATE/macs"} \
 			>"$GATE/log" 2>&1 </dev/null &
 		GATE_PID=$!
 		echo "$GATE_PID" >"$GATE/pid"
@@ -390,7 +429,8 @@ cat <<MSG
 $SCREEN is shared.
 
   Browser:     $HTTP://$HOST:$WEB$WHERE
-  VNC viewer:  $AT
+  VNC viewer:  $AT${MACS:+
+  Your Macs:   $HTTP://$HOST:$WEB/mac}
 
   qoo-share stop    stop sharing
 MSG

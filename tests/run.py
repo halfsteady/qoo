@@ -25024,6 +25024,74 @@ def test_sharing_by_https(s):
     s.alive()
 
 
+def test_sharing_with_macs(s):
+    """Macs have a door of their own, outside of the container. It is there when it is asked
+    for, or written down, and ends with the sharing. Without qoo-mac the rest goes on."""
+    name = "qoo.example.invalid"
+    at = Serving(s, {name: certificate(s, name, 1)[0]})
+    path = s.env.get("QOO_SOCKET") or os.path.join(s.runtime, "qoo-wayland-0.sock")
+    home = at.top + "/config"
+    os.makedirs(home + "/qoo")
+    display = {"WAYLAND_DISPLAY": "wayland-7", "QOO_SOCKET": path, "XDG_CONFIG_HOME": home,
+               "PATH": f"{at.top}/dist/bin:{at.env['PATH']}"}
+    at.says("status", json.dumps({"Self": {"DNSName": name + "."}, "CurrentTailnet": {"MagicDNSEnabled": True}}))
+    shutil.copy(os.path.join(ROOT, "collaboration", "door", "page", "mac.html"), at.top + "/collaboration/door/page")
+    for one in ("mac.js", "mac.css"):
+        open(f"{at.top}/collaboration/door/page/{one}", "w").close()
+
+    def share(*options, **env):
+        good, said = at.do("qoo-share", "--port", str(at.port), "--door", "--tailnet", *options, "HEADLESS-1", **display, **env)
+        assert good, said
+        return said, "--macs-beside" in at.told("run")
+
+    def asks(path):
+        with socket.create_connection(("127.0.0.1", at.port + 180), 10) as line:
+            line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}\r\n\r\n".encode())
+            try:
+                return line.makefile("rb").read()
+            except ConnectionResetError:
+                return b""  # (there is nobody behind it)
+
+    def doors():
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):  # (one that has just ended)
+                if at.top + "/scripts/qoo-door" in read(f"/proc/{pid}/cmdline"):
+                    found.append(pid)
+        return found
+
+    said, told = share("--macs")
+    assert "there is no qoo-mac here" in said and not told and not doors(), said
+    os.makedirs(at.top + "/dist-mac/bin")
+    viewer = at.top + "/dist-mac/bin/qoo-mac"
+    with open(viewer, "w") as f:
+        f.write("#!/bin/sh\n")
+    os.chmod(viewer, 0o755)
+    said, told = share()
+    assert "Your Macs" not in said and not told and not doors() and asks("/mac") == b"", said
+    said, told = share("--macs")
+    assert f"Your Macs:   https://{name}:{at.port + 180}/mac" in said and told and len(doors()) == 1, said
+    # (Tailscale does not know who this is. What is not for Macs goes to the other
+    # door, which is in the container, and that is only said to be there.)
+    for one in ("/mac", "/mac.js", "/api/macs", "/mac/v1", "/mac/pair"):
+        assert b" 403 " in asks(one).split(b"\r\n")[0], one
+    for one in ("/", "/mac/other", "/macs", "/page.css"):
+        assert asks(one) == b"", one
+    # Shared again, the door before it ends, and the new one has the list.
+    with open(home + "/qoo/share", "w") as f:
+        f.write("# always\nmacs\n")
+    before = doors()
+    said, told = share()
+    assert told and "https://" in said
+    wait_for(lambda: len(doors()) == 1 and doors() != before, "the door before to end")
+    said, told = share(QOO_MACS="0")
+    assert not told and "http://" in said
+    share()
+    assert at.do("qoo-share", "stop", **display)[0]
+    wait_for(lambda: not doors() and at.left() == ([], [], [], []), "all of it to end")
+    s.alive()
+
+
 def test_serving_a_session(s):
     """./dev host and qoo-share: whatever is missing is said while what runs goes on
     running, sign-in is off only for one who says so, and what came to nothing
@@ -29878,7 +29946,7 @@ TESTS = [
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
     test_sign_in_while_locked,
     test_demo_screen_addresses,
-    test_told_to_stop, test_a_session_that_dies, test_sharing_by_https, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_sharing_by_https, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
     test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
