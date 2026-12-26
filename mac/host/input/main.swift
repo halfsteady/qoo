@@ -27,5 +27,10 @@ case ["--fixture", "appkit"], ["--fixture", "swiftui"]:
     app.setActivationPolicy(.accessory)
     let target = Target()
     withExtendedLifetime(target) { target.run(swift: args.last == "swiftui") }
+case ["--front-example", "appkit", "A"], ["--front-example", "appkit", "B"],
+     ["--front-example", "swiftui", "A"], ["--front-example", "swiftui", "B"]:
+    app.setActivationPolicy(.accessory)
+    let example = FrontFixture(second: args[2] == "B")
+    withExtendedLifetime(example) { example.run(swift: args[1] == "swiftui") }
 default: exit(2)
 }

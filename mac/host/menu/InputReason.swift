@@ -53,6 +53,10 @@ enum InputReason: String, Error, CaseIterable {
 }
 
 enum TypingNotice: String {
+    #if QOO_FOREGROUND
+    case clickMissed = "Click skipped. Check the window on the Mac and click again."
+    case clickAgain = "Key skipped. Click this window in qoo, then type again."
+    #endif
     case foreground = "TextEdit is in front on the Mac. Click another app there, then type here."
     case offscreen = "Bring the TextEdit document onto the current Mac desktop, leave another app in front, then type here."
 }

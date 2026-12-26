@@ -32,9 +32,18 @@ import CoreGraphics
         let n: UInt32
         let start: CGPoint
         let time: TimeInterval
+        var button: UInt8 = 0
         var moved = false
         func far(_ p: CGPoint) -> Bool { abs(p.x - start.x) > 3 || abs(p.y - start.y) > 3 }
     }
+    #if QOO_FOREGROUND
+    let foreground = ForegroundRoute()
+
+    func interruptForeground(_ reason: WindowTurn.Block) {
+        if let down, !InputWindow.eligible(down.window.app) { cancelPress() }
+        foreground.interrupt(reason)
+    }
+    #endif
     private let driver: any DocumentDriver
     private let now: () -> TimeInterval
     private let target: (UInt32) -> InputWindow?
@@ -94,6 +103,9 @@ import CoreGraphics
     private func cancelPress() {
         guard let held = down else { return }
         down = nil
+        #if QOO_FOREGROUND
+        foreground.cancelDrag()
+        #endif
         reply(held.window.id, held.n, .dropped)
     }
 
@@ -107,6 +119,9 @@ import CoreGraphics
         func matches(_ work: Work) -> Bool {
             (id == nil || work.id == id) && (!keyboardOnly || work.keyboard)
         }
+        #if QOO_FOREGROUND
+        foreground.interrupt(.lostFocus, id: id)
+        #endif
         clearCaret(id)
         if !keyboardOnly && (id == nil || down?.window.id == id) { cancelPress() }
         if id == nil || anchor?.id == id { anchor = nil }
@@ -123,6 +138,9 @@ import CoreGraphics
     }
 
     func tick() {
+        #if QOO_FOREGROUND
+        foreground.tick(now())
+        #endif
         if let held = down, now() - held.time >= 5 { cancelPress() }
         if let work = active, .now >= started + .seconds(1) { cancel(work.id, why: .timeout) }
     }
@@ -207,16 +225,44 @@ import CoreGraphics
                 guard old != nil || focus.count < 256 else { return }
                 focus[actor] = id
             } else if old == id { focus.removeValue(forKey: actor) }
-            if actor == turn, let old, focus[actor] != old { clearCaret(old) }
+            if actor == turn, let old, focus[actor] != old {
+                clearCaret(old)
+                #if QOO_FOREGROUND
+                foreground.viewerFocusLeft(old)
+                if let down, down.window.id == old, !InputWindow.eligible(down.window.app) { cancelPress() }
+                #endif
+            }
         case let .leave(actor):
             if turn == actor && down?.window.id == id { cancelPress() }
         case let .motion(actor, p):
             guard turn == actor, let held = down, held.window.id == id else { return }
             guard held.window.geometry == p.geometry else { return cancelPress() }
             if held.far(p.location) { down?.moved = true }
+            #if QOO_FOREGROUND
+            if !InputWindow.eligible(held.window.app), down?.moved == true {
+                guard held.button == 0, target(id) == held.window, p.inside(held.window),
+                      foreground.drag(in: held.window, by: actor, from: held.start,
+                                      to: p.location, release: false) == .passed else { return cancelPress() }
+            }
+            #endif
         case let .key(actor, n, code, letter, pressed, _, modifiers, text):
             guard let window = target(id) else { return answer(n, .unsupported) }
+            #if QOO_FOREGROUND
+            if !InputWindow.eligible(window.app), !foreground.person(actor) { return answer(n, .denied) }
+            #endif
             if !pressed || (text.isEmpty && (54...63).contains(code)) { return answer(n, .passed) }
+            #if QOO_FOREGROUND
+            if !InputWindow.eligible(window.app) {
+                var result = InputOutcome.denied
+                if focus[actor] == id, turn == actor, down == nil {
+                    guard let key = TextKey(code, letter: letter, held: modifiers, text: text)
+                    else { return answer(n, .unsupported) }
+                    result = foreground.perform(.key(key), in: window, by: actor)
+                }
+                if result != .passed && foreground.needsNotice() { notify(id, .clickAgain) }
+                return answer(n, result)
+            }
+            #endif
             guard focus[actor] == id else { return answer(n, .denied) }
             guard let key = TextKey(code, letter: letter, held: modifiers, text: text) else {
                 return answer(n, .unsupported)
@@ -225,25 +271,63 @@ import CoreGraphics
             guard down == nil else { return answer(n, .dropped) }
             queue(window, [n], .key(key))
         case let .button(actor, n, p, button, pressed):
+            #if QOO_FOREGROUND
+            guard button == 0 || (button == 1 && (pressed ? target(id) : down?.window).map {
+                !InputWindow.eligible($0.app)
+            } == true) else { return answer(n, .unsupported) }
+            #else
             guard button == 0 else { return answer(n, .unsupported) }
+            #endif
             if pressed {
                 guard let window = target(id) else { return answer(n, .unsupported) }
                 guard window.geometry == p.geometry else { return answer(n, .stale) }
                 guard p.inside(window) else { return answer(n, .unsupported) }
+                #if QOO_FOREGROUND
+                if !InputWindow.eligible(window.app), !foreground.person(actor) { return answer(n, .denied) }
+                #endif
                 guard claim(actor) else { return answer(n, .denied) }
                 cancelPress()
-                down = Down(window: window, n: n, start: p.location, time: now())
+                #if QOO_FOREGROUND
+                if InputWindow.eligible(window.app) { foreground.interrupt(.lostFocus) }
+                else if task != nil { return answer(n, .dropped) }
+                #endif
+                down = Down(window: window, n: n, start: p.location, time: now(), button: button)
             } else {
                 guard turn == actor, let held = down else { return answer(n, .denied) }
-                guard held.window.id == id, held.window == target(id), p.geometry == held.window.geometry,
+                guard held.button == button, held.window.id == id, held.window == target(id), p.geometry == held.window.geometry,
                       p.inside(held.window) else { cancelPress(); return answer(n, .dropped) }
                 down = nil
+                #if QOO_FOREGROUND
+                if !InputWindow.eligible(held.window.app) {
+                    if held.moved || held.far(p.location) {
+                        let result = button == 0 ? foreground.drag(in: held.window, by: actor,
+                            from: held.start, to: p.location, release: true) : .unsupported
+                        answer(held.n, result)
+                        return answer(n, result)
+                    }
+                    foreground.click(held.window, at: held.start, button: button, pressed: held.time,
+                                     by: actor, now: now, current: target) {
+                        [reply, notify] outcome in
+                        if outcome == .dropped { notify(id, .clickMissed) }
+                        reply(id, held.n, outcome)
+                        reply(id, n, outcome)
+                    }
+                    return
+                }
+                #endif
                 if held.moved && !held.far(p.location) { answer(held.n, .dropped); return answer(n, .dropped) }
                 queue(held.window, [held.n, n], .click(held.start, p.location))
             }
-        case let .scroll(actor, n, p, _, dy, _, _):
+        case let .scroll(actor, n, p, dx, dy, finger, end):
             guard let window = target(id), p.inside(window) else { return answer(n, .unsupported) }
             guard p.geometry == window.geometry else { return answer(n, .stale) }
+            #if QOO_FOREGROUND
+            if !InputWindow.eligible(window.app) {
+                guard turn == actor, down == nil else { return answer(n, .denied) }
+                return answer(n, foreground.perform(.scroll(p.location, dx: dx, dy: dy, finger: finger, end: end),
+                                                    in: window, by: actor))
+            }
+            #endif
             guard dy != 0 else { return answer(n, .passed) }
             guard claim(actor) else { return answer(n, .denied) }
             queue(window, [n], .scroll(p.location, Double(dy)))

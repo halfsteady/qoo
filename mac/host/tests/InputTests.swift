@@ -10,7 +10,52 @@ private func rejected(_ action: () throws -> Void) throws {
 }
 
 @main struct InputTests {
+    private static func foreground() throws {
+        try check(FrontStep.allCases.map { $0.parts.count } == [2, 4, 2, 1, 5, 2, 2])
+        try check(FrontStep.doubleClick.parts == [.left(true, 1), .left(false, 1), .left(true, 2), .left(false, 2)])
+        try check(FrontStep.drag.parts == [.left(true, 1), .move(1), .move(2), .move(3), .left(false, 1)])
+        var report = FrontReport()
+        let other = FrontReading(window: 2)
+        var target = FrontReading(window: 1, active: true, focused: true, start: CGPoint(x: 10, y: 10),
+                                  end: CGPoint(x: 25, y: 15), received: true, changed: true)
+        let frame = CGRect(x: 0, y: 0, width: 60, height: 50)
+        try check(target.inside(frame) && !target.inside(.zero) && other.quiet)
+        try check(report.summary().hasSuffix("Inconclusive"))
+        for swift in [false, true] {
+            for second in [false, true] {
+                report.group(swift: swift, second: second)
+                for step in FrontStep.allCases { try report.record(step, target: target, other: other) }
+            }
+        }
+        try check(report.summary().hasSuffix("PASS"))
+        try check(report.summary().components(separatedBy: "other quiet").count == 29)
+        for bad in [FrontReading(window: 2, active: true), FrontReading(window: 2, received: true),
+                    FrontReading(window: 2, changed: true), FrontReading(window: 2, unexpected: true)] {
+            do {
+                try report.record(.click, target: target, other: bad)
+                try check(false)
+            } catch FrontReport.Stop.inactiveWindow {}
+        }
+        target.focused = false
+        do {
+            try report.record(.click, target: target, other: other)
+            try check(false)
+        } catch FrontReport.Stop.focus {}
+        target.focused = true
+        for (event, effect, label) in [(true, false, "receivedOnly"), (false, true, "effectOnly"),
+                                       (false, false, "unseen")] {
+            target.received = event
+            target.changed = effect
+            var partial = FrontReport()
+            try partial.record(.click, target: target, other: other)
+            try check(partial.summary().contains(label) && !partial.summary().contains("PASS"))
+        }
+        try check(report.summary(.focus).hasSuffix("Stopped · focus"))
+        print("PASS foreground example plan, 28 observations, wrong window, focus and fixed result labels")
+    }
+
     static func main() async throws {
+        try foreground()
         let groups = Trial.groups + Trial.swiftGroups
         try check(Set(Trial.groups.flatMap { $0 }) == Set(Trial.allCases))
         try check(Trial.groups.count == 37 && Trial.swiftGroups.count == 12)

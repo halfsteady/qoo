@@ -20,7 +20,11 @@ import Foundation
             if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--check-identity" {
                 try checkIdentity(URL(fileURLWithPath: CommandLine.arguments[2]))
             } else {
+                #if QOO_FOREGROUND
+                try await foregroundChecks()
+                #else
                 try await run()
+                #endif
             }
         }
         catch { diagnostic(String(describing: error)); exit(1) }
