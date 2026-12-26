@@ -1586,6 +1586,7 @@ void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told);
 bool qoo_window_kept_back(struct qoo_toplevel *toplevel);
 bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
 	enum qoo_level level);
+bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel, enum qoo_level level);
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);

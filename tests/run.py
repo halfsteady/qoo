@@ -4788,6 +4788,50 @@ def test_reopen_what_is_shared(s):
         os.path.exists(home.state) and os.unlink(home.state)
 
 
+@contextlib.contextmanager
+def one_replacement(path):
+    """A single save by atomic rename, before the action returns."""
+    import ctypes
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    assert fd >= 0
+    try:
+        assert libc.inotify_add_watch(fd, os.fsencode(os.path.dirname(path)), 0xc0) >= 0  # both ends of each rename
+        yield
+        records = os.read(fd, 65536)
+        assert records.count(os.fsencode(os.path.basename(path)) + b"\0") == 1, records
+    finally:
+        os.close(fd)
+
+
+def test_sharing_is_written_together(s):
+    """Apply to open windows and Stop sharing each save the full result once.
+    Only the windows picked from Apps are remembered."""
+    home = Reopening(s)
+    with home.session("sharing") as q:
+        q.spawn_window(1, "foot -T temporary cat")
+        a = home.launch(q, "scribble")
+        home.launch(q, "notebook")
+        q.spawn_window(1, "foot -T another cat")
+        me = person(q, 1)
+        q.cmd("person", me, "gives", "everyone", "box")
+        with one_replacement(home.state):
+            assert q.cmd("person", me, "gives", "now")["windows"] == 4
+        assert read(home.state).count("|~box:*") == 2
+
+        for name in ("Robin", "Kim"):
+            who = q.cmd("person", "new", text=name)["person"]["id"]
+            q.cmd("person", who, "shared", a, "see")
+        assert read(home.state).count("|~see:n:") == 2
+        q.cmd("sheet", 1, "mine", a)
+        row_in_view(q, "stop")
+        with one_replacement(home.state):
+            click_row(q, "stop")
+        assert q.windows()[a]["shared"] == {"everyone": "nothing", "people": {}}
+        saved = read(home.state)
+        assert "|~nothing:*" in saved and "|~box:*" in saved and "|~see:n:" not in saved, saved
+
+
 def test_reopen_what_an_admin_shares(s):
     """An admin lets just one person use a window of theirs, on the page or in the window's
     menu: that person has it after a restart too, and nobody else."""
@@ -17522,19 +17566,10 @@ test_people_without_a_level.settings = (
 
 def test_people_are_written_together(s):
     """One change in a list of people replaces the settings file just once."""
-    import ctypes
     people = [s.cmd("person", "new", text=f"Desk {n}")["person"] for n in range(6)]
     path = s.env["QOO_SETTINGS"]
-    libc = ctypes.CDLL(None)
-    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
-    assert fd >= 0
-    try:
-        assert libc.inotify_add_watch(fd, os.fsencode(os.path.dirname(path)), 0xc0) >= 0  # both ends of each rename
+    with one_replacement(path):
         s.cmd("person", people[2]["id"], "level", "see")
-        records = os.read(fd, 65536)
-        assert records.count(os.fsencode(os.path.basename(path)) + b"\0") == 1, records
-    finally:
-        os.close(fd)
     saved = read(path)
     assert saved.count("person.") == len(people) and "Desk 2|see|" in saved
     s.alive()
@@ -29100,6 +29135,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
+    test_sharing_is_written_together,
     test_reopen_screen_round_trip, test_reopen_screen_limits, test_reopen_limits_of_long_names, test_reopen_what_is_shared, test_reopen_what_is_shared_damaged, test_reopen_what_an_admin_shares, test_an_admin_shares_more_than_there, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
     test_reopen_freed_while_away, test_reopen_panned_while_away,
     test_return_to_a_panned_desktop, test_reopen_old_waiting_tile,
