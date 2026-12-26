@@ -63,6 +63,8 @@ extension MenuTests {
             try session.receive(id: 0, message: .show(true))
             try session.tick()
             try await wait { source.finished > 0 }
+            let flags = Dictionary(uniqueKeysWithValues: packets.filter { $0.kind == 0x20 }.map { ($0.id, $0.body.dropFirst(17).first ?? 255) })
+            try check(flags == [11: 0, 12: 8, 13: 8, 14: 0])
             try session.receive(id: 11, message: .focus(human, true))
             let reasons: [InputReason] = [.front, .active, .offscreen, .offscreen, .front, .twin, .axwindows,
                                           .axmatch, .main, .focuswindow, .focuselement, .axread, .signature]

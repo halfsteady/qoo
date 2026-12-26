@@ -443,7 +443,10 @@ struct ListedWindow {
                 instances[row.owner] = UInt32(instances.count + 1)
             }
             guard let instance = instances[row.owner] else { throw HostError.invalidMessage }
-            let route = WindowRoute(app: row.owner.app, instance: instance, parent: parent, role: row.role)
+            guard let app = apps[row.owner.app], permitted(app) else { continue }
+            let viewOnly = parent != 0 || row.role != 0 || !InputWindow.eligible(app)
+            let route = WindowRoute(app: row.owner.app, instance: instance, parent: parent,
+                                    role: row.role, viewOnly: viewOnly)
             if let entry = entries[row.number], route == entry.route, !retrying.contains(entry.id) {
                 if confirming.contains(entry.id), pendingFailures.remove(entry.id) != nil {
                     try peer.send(.notice(2, "A Mac window could not be streamed. Show the app again to retry."))

@@ -90,6 +90,7 @@ private final class Faults: PictureEncoder {
             try check(starts == 1 && session.ready && replies.packets.count == 6)
             try check(replies.packets[4] == Host.app("com.example.test", "Test", true).packet(id: 1))
             try check(replies.packets.last?.kind == 0x20)
+            try check(replies.packets.last?.body.dropFirst(17).first == 10)
             try session.restrictSharing(.locked)
             try check(!session.ready && session.peer.ended && session.pixels == nil)
             try check(replies.packets.suffix(3).map(\.kind) == [3, 0x21, 2])

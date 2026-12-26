@@ -56,6 +56,7 @@ struct PictureLayout: Equatable {
 struct WindowRoute: Equatable {
     let app, instance, parent: UInt32
     let role: UInt8
+    let viewOnly: Bool
 }
 
 struct WindowInfo: Equatable {
@@ -69,10 +70,12 @@ struct WindowInfo: Equatable {
 
     func description(geometry: UInt32, corner: Float = 0, route: WindowRoute? = nil) -> WindowDescription {
         let w = Float(points.width), h = Float(points.height)
-        // View only. Closing detaches the viewer. The Mac controls the size.
+        // Bit 8 describes permanent limits, independent of current consent.
+        // The picker also lets Close detach just the viewer.
+        let capabilities: UInt8 = route.map { $0.viewOnly ? 8 : 0 } ?? 10
         return WindowDescription(app: route?.app ?? 1, instance: route?.instance ?? 1,
                                  geometry: geometry, parent: route?.parent ?? 0,
-                                 role: route?.role ?? 0, capabilities: route == nil ? 2 : 0,
+                                 role: route?.role ?? 0, capabilities: capabilities,
                                  x: Float(offset.x), y: Float(offset.y), width: w, height: h,
                                  minWidth: w, minHeight: h, maxWidth: w, maxHeight: h,
                                  corner: min(corner, min(w, h) / 2), title: title)
