@@ -2541,7 +2541,7 @@ uint64_t qoo_qooers_does(const struct qoo_qooers *app) {
 
 /* With what is on `tab` of it (NULL: the first one), and about that person or window. */
 static void app_open(struct qoo_cursor *cursor, bool mine, const char *tab, uint32_t who,
-		uint32_t window) {
+		uint32_t window, uint32_t picked) {
 	struct qoo_launcher *launcher = qoo_popup_create(cursor);
 	if (!launcher) {
 		return;
@@ -2557,6 +2557,11 @@ static void app_open(struct qoo_cursor *cursor, bool mine, const char *tab, uint
 	app->who = who;
 	app->page = who != 0;
 	app->share = window;
+	if (picked) { // Keep the moved card in view, even after a long list of other windows.
+		app->picked = picked;
+		app->keys = true;
+		snprintf(app->lit, sizeof(app->lit), "card-%u", picked);
+	}
 	app->tab = mine ? TAB_OPEN : TAB_PEOPLE;
 	for (int t = 0; t < TABS && tab; t++) {
 		if (!strcmp(tab, tab_ids[t]) && has_tab(app, t, qoo_cursor_admin(cursor))) {
@@ -2571,7 +2576,14 @@ static void app_open(struct qoo_cursor *cursor, bool mine, const char *tab, uint
 /* What they have open; or who may use that window. */
 void qoo_mine_open(struct qoo_cursor *cursor, const char *tab, uint32_t window) {
 	if (!qoo_lent(cursor) && (!cursor->guest || cursor->own)) {
-		app_open(cursor, true, tab, 0, window);
+		app_open(cursor, true, tab, 0, window, 0);
+	}
+}
+
+/* A move from Mine leaves them on their desktop, with the destination and Go to it in sight. */
+void qoo_mine_moved(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	if (!qoo_lent(cursor) && qoo_may_find(cursor, window)) {
+		app_open(cursor, true, window->opened_by == cursor->who->id ? NULL : "all", 0, 0, window->id);
 	}
 }
 
@@ -2583,7 +2595,7 @@ void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who) {
 		qoo_settings_open(cursor, "qooers"); // (who is here)
 		return;
 	}
-	app_open(cursor, false, tab, who, 0);
+	app_open(cursor, false, tab, who, 0, 0);
 }
 
 /* ---- for the control socket --------------------------------------------------------------------- */

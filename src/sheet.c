@@ -4711,6 +4711,12 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_toplevel_send_to_desktop(window, row.b);
 		break;
 	case ACT_WIN_SEND_PLACE:
+		if (output && sheet->moving) {
+			qoo_launcher_close(cursor);
+			qoo_toplevel_send_to(window, output, row.b);
+			qoo_mine_moved(cursor, window);
+			return false;
+		}
 		if (output) {
 			qoo_toplevel_send_to(window, output, row.b);
 		}

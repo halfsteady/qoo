@@ -2161,6 +2161,7 @@ void qoo_cursor_unpark(struct qoo_cursor *cursor);
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_qooers_renumber(struct qoo_output *output, int index);
 void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
+void qoo_mine_moved(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 void qoo_mine_open(struct qoo_cursor *cursor, const char *tab, uint32_t window);
 enum qoo_level qoo_agents_level(struct qoo_server *server);
 void qoo_agents_switch(struct qoo_server *server, enum qoo_can can);

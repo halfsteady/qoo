@@ -19487,6 +19487,28 @@ def test_one_window_destinations(s):
     s.alive()
 
 
+def test_find_the_moved_window(s):
+    """After moving just one from Mine it stays selected, and Go to it goes there."""
+    alex = Own(s, "Alex", "390x600", home=True)
+    c = alex.cursor
+    app = Told(s, c)
+    others = [app.new(f"Notes-{i}") for i in range(8)]
+    w = app.new("Notebook")
+    s.cmd("sheet", c, "mine", w)
+    click_row(s, "move", c)
+    click_row(s, "out-2", c)
+    assert where(s, alex) == (alex.who, 1)
+    assert all(s.windows()[i]["home"] == alex.who for i in others)
+    card = mine_rows(s, c)[f"card-{w}"]
+    assert card["visible"] and card["on"] and card["label"] == "Notebook", card
+    assert "Desktop 2" in json.dumps(sheet(s, c))
+    click_row(s, "go", c)
+    assert where(s, alex) == (None, 2) and s.cursors()[c]["focus"] == w
+    alex.cmd("desktop", "home")
+    assert where(s, alex) == (alex.who, 1) and s.windows()[w]["desktop"] == 2
+    s.alive()
+
+
 def test_homes_in_mine(s):
     """Mine has what is at home first. Sharing one of those starts with who may come there;
     then it can still be kept from them, or from one of them."""
@@ -29810,6 +29832,7 @@ TESTS = [
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_move_just_one_window,
     test_one_window_destinations,
+    test_find_the_moved_window,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
