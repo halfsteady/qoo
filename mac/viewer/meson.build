@@ -20,6 +20,7 @@ scanner = find_program('wayland-scanner')
 generated = []
 foreach name, xml : {
   'xdg-shell': 'stable/xdg-shell/xdg-shell.xml',
+  'xdg-toplevel-tag-v1': 'staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml',
   'viewporter': 'stable/viewporter/viewporter.xml',
   'tablet-v2': 'stable/tablet/tablet-v2.xml', # (cursor-shape mentions it)
   'cursor-shape-v1': 'staging/cursor-shape/cursor-shape-v1.xml',

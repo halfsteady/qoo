@@ -95,6 +95,14 @@ static bool entry_name(char *to, size_t size, const char *mac, const char *bundl
 	return length > 0 && (size_t)length < size;
 }
 
+bool launcher_window_tag(char *to, size_t size, const struct launcher *launcher,
+		const char *bundle, uint32_t number) {
+	if (!good_bundle(bundle) || !entry_name(to, size, launcher->mac, bundle)) return false;
+	size_t used = strlen(to);
+	int length = snprintf(to + used, size - used, ".%u", number);
+	return length > 0 && (size_t)length < size - used;
+}
+
 /* All of it or nothing: a launcher may be reading. */
 static bool put_file(const char *path, const void *data, size_t size, FILE *err) {
 	char beside[1200];

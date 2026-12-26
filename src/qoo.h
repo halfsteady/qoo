@@ -950,6 +950,11 @@ struct qoo_toplevel {
 	struct qoo_access access; // and what was said of it
 	struct qoo_access shared; // and what they let others do with it, as far as others may
 	char reopen_id[128];
+	char reopen_tag[129]; // a hint for its place within a launch, never for who it belongs to
+	bool tag_closed; // the first tag or the first map, whichever came first
+	uint32_t reopen_group; // exact launch of the process with these tagged windows
+	bool reopen_process; // a direct start can span Wayland connections
+	bool reopen_extra; // position only, never another offer
 	uint32_t reopened; // the launch that placed it, if any
 	bool widget;             // it lies on the desktop, below the windows (widget.c)
 	bool comes_back;         // ... where the program that laid it there will have it again
@@ -1137,6 +1142,8 @@ void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on);
 int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool all);
 void qoo_reopen_forget(struct qoo_cursor *cursor);
+bool qoo_launch_process(struct qoo_launch *launch, pid_t pid);
+void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id);
 void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
 void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);

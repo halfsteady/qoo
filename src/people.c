@@ -363,9 +363,11 @@ bool qoo_person_forget(struct qoo_person *who) {
 	if (who->asked) {
 		qoo_notify_dismiss(server, who->asked);
 	}
+	uint32_t id = who->id;
 	qoo_home_forget(who);
 	who->stays = false;
 	qoo_person_gone(who);
+	qoo_reopen_forgotten(server, id);
 	qoo_people_save(server);
 	qoo_access_renamed(server, name, NULL);
 	qoo_kept_save(server);

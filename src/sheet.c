@@ -1621,6 +1621,11 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		}
 		snprintf(id, sizeof(id), "window-%d", i + 1);
 		struct sheet_row *row = add_item(sheet, id, b->name, ACT_BACK_ONE);
+		if (b->windows > 1) {
+			qoo_text_copy(row->label, sizeof(row->label) - 16, b->name);
+			size_t used = strlen(row->label);
+			snprintf(row->label + used, sizeof(row->label) - used, ", %d windows", b->windows);
+		}
 		row->back = i + 1;
 		row->disabled = b->done;
 		snprintf(row->value, sizeof(row->value), "%s%s", b->done ? "Opened" : b->whose,

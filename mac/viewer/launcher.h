@@ -16,6 +16,9 @@ struct launcher {
 	const char *const *words; // options and the Mac, NULL at the end
 };
 
+/* The same Mac and app as in the entry name, and the Mac's window number. */
+bool launcher_window_tag(char *to, size_t size, const struct launcher *launcher,
+	const char *bundle, uint32_t number);
 /* Can there be entries for this Mac at all? Says why not. */
 bool launcher_possible(const struct launcher *launcher, FILE *err);
 /* Hold this directory open across a change to the entries. Close it to unlock. */

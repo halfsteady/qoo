@@ -15,6 +15,7 @@
 #include "viewer.h"
 #include "viewporter-client.h"
 #include "xdg-shell-client.h"
+#include "xdg-toplevel-tag-v1-client.h"
 
 #define PATIENCE_MS 700 // for the first picture, before an empty window opens
 #define RETRY_MS 250    // before asking again for a picture; longer each time
@@ -324,6 +325,10 @@ static void window_draw(struct window *window) {
 		window->box_height);
 	xdg_surface_set_window_geometry(window->xdg, 0, 0, window->box_width,
 		window->box_height);
+	/* A small window may have its first picture before a large one
+	 * announced first. Give the launch to the first one to map, so
+	 * its connection is known before its other windows arrive. */
+	if (!window->mapped) app_window_opens(window->instance->app, window);
 	wl_surface_commit(window->surface);
 	window->mapped = true;
 	if (window->patience) {
@@ -625,10 +630,18 @@ static void window_open(struct window *window) {
 		char id[256];
 		snprintf(id, sizeof(id), "%s", instance->app->bundle);
 		xdg_toplevel_set_app_id(window->toplevel, id);
+		/* The picker always uses 1. Spare numbers, from the top down,
+		 * only last for one connection. Neither tells us where to reopen. */
+		char tag[129];
+		if (instance->tags && !window->parent_id &&
+				window->id > 1 && window->id < 0xffff0000u &&
+				launcher_window_tag(tag, sizeof(tag), &instance->viewer->launcher,
+					instance->app->bundle, window->id)) {
+			xdg_toplevel_tag_manager_v1_set_toplevel_tag(instance->tags, window->toplevel, tag);
+		}
 		if (window->parent && window->parent->toplevel) {
 			xdg_toplevel_set_parent(window->toplevel, window->parent->toplevel);
 		}
-		app_window_opens(instance->app, window);
 	}
 	instance->viewer->opened = true;
 	window->patience = wl_event_loop_add_timer(instance->viewer->loop, out_of_patience, window);

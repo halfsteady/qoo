@@ -7,7 +7,9 @@
  *
  * It reads commands from FIFO, one to a line, and says in LOG what it hears.
  *
- *     new NAME [PARENT|- [TOKEN]]  open a window (for the launch with TOKEN)
+ *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...]
+ *                                  open a window (for the launch with TOKEN)
+ *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
  *                                  let go, in NAME
@@ -51,6 +53,7 @@
 #include "layer.h"
 #include "primary.h"
 #include "shell.h"
+#include "tag.h"
 
 #define KEY_N 49
 
@@ -80,6 +83,7 @@ static struct wl_subcompositor *parts;
 static struct xdg_wm_base *shell;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
+static struct xdg_toplevel_tag_manager_v1 *tags;
 static struct zwlr_layer_shell_v1 *layers;
 static struct zwp_idle_inhibit_manager_v1 *idle;
 static struct wl_data_device_manager *clipboards;
@@ -334,7 +338,8 @@ static const struct xdg_toplevel_listener toplevel_listener = {
 	.configure = toplevel_configure, .close = toplevel_close,
 };
 
-static void window_new(const char *name, const char *parent, const char *token) {
+static void window_new(const char *name, const char *parent, const char *token,
+		char **tag, int count) {
 	struct surface *surface = surface_new(name, 300, 200), *of = by_name(parent);
 	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
 	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
@@ -342,6 +347,9 @@ static void window_new(const char *name, const char *parent, const char *token) 
 	xdg_toplevel_add_listener(surface->toplevel, &toplevel_listener, surface);
 	xdg_toplevel_set_title(surface->toplevel, name);
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
+	for (int i = 0; tags && i < count; i++) {
+		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
+	}
 	if (!strncmp(name, "FULL", 4)) {
 		xdg_toplevel_set_fullscreen(surface->toplevel, NULL);
 	}
@@ -412,7 +420,7 @@ static void panel_new(const char *name, const char *layer) {
 
 static void open_next(char *name) {
 	if (name[0]) {
-		window_new(name, "", "");
+		window_new(name, "", "", NULL, 0);
 		name[0] = '\0';
 	}
 }
@@ -775,6 +783,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 		wl_seat_add_listener(seat, &seat_listener, NULL);
 	} else if (!strcmp(what, xdg_activation_v1_interface.name)) {
 		activation = wl_registry_bind(registry, number, &xdg_activation_v1_interface, 1);
+	} else if (!strcmp(what, xdg_toplevel_tag_manager_v1_interface.name)) {
+		tags = wl_registry_bind(registry, number, &xdg_toplevel_tag_manager_v1_interface, 1);
 	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
@@ -807,7 +817,10 @@ static void obey(struct wl_display *display, char *line) {
 	}
 	struct surface *it = by_name(word[1]);
 	if (!strcmp(word[0], "new")) {
-		window_new(word[1], word[2], word[3]);
+		int first = count;
+		while (first > 2 && !strncmp(word[first - 1], "tag=", 4)) first--;
+		window_new(word[1], first > 2 ? word[2] : "", first > 3 ? word[3] : "",
+			word + first, count - first);
 	} else if (!strcmp(word[0], "env")) {
 		const char *value = getenv(word[1]);
 		say("env %s %s", word[1], value ? value : "");
@@ -837,6 +850,8 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!it) {
 		say("cannot %s", word[0]);
 		return;
+	} else if (!strcmp(word[0], "tag") && tags && it->toplevel) {
+		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, it->toplevel, word[2]);
 	} else if (!strcmp(word[0], "activate")) {
 		xdg_activation_v1_activate(activation, word[2], it->wl);
 	} else if (!strcmp(word[0], "next")) {

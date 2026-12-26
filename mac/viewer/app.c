@@ -12,6 +12,7 @@
 #include "viewporter-client.h"
 #include "xdg-activation-v1-client.h"
 #include "xdg-shell-client.h"
+#include "xdg-toplevel-tag-v1-client.h"
 
 #define TOKEN_MS 1000 // for an app that runs to open the window it was asked for
 
@@ -300,6 +301,7 @@ static void registry_global(void *data, struct wl_registry *registry,
 		{ &qoo_hands_manager_v1_interface, 1, (void **)&instance->hands },
 		{ &xdg_wm_base_interface, 3, (void **)&instance->wm },
 		{ &xdg_activation_v1_interface, 1, (void **)&instance->activation },
+		{ &xdg_toplevel_tag_manager_v1_interface, 1, (void **)&instance->tags },
 	};
 	for (size_t i = 0; i < sizeof(wanted) / sizeof(wanted[0]); i++) {
 		if (!*wanted[i].to && !strcmp(interface, wanted[i].interface->name)) {
@@ -346,6 +348,7 @@ static void instance_disconnect(struct instance *instance) {
 	DROP(clipboards, wl_data_device_manager_destroy)
 	DROP(seat, wl_seat_release)
 	DROP(activation, xdg_activation_v1_destroy)
+	DROP(tags, xdg_toplevel_tag_manager_v1_destroy)
 	DROP(shapes, wp_cursor_shape_manager_v1_destroy)
 	DROP(hands, qoo_hands_manager_v1_destroy)
 	DROP(pixels, wp_single_pixel_buffer_manager_v1_destroy)
