@@ -1095,34 +1095,65 @@ static void sides(struct qoo_audience *audience, bool on) {
 	}
 }
 
-/* Why there is nothing to see. */
+/* A loan can see a home without an invitation to another person. */
+static bool shared(struct qoo_output *out) {
+	if (qoo_home_shared(out)) return true;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &out->server->cursors, link) {
+		if (cursor->fence == out) return true;
+	}
+	return false;
+}
+
+/* Why there is nothing to see. A new home's hint lives only in the
+ * owner's picture, below their menus and out of the pointer's way. */
 static void notice(struct qoo_audience *audience) {
+	enum { QUIET, LOCKED, WAITING, NEW_HOME, SHARED_HOME };
 	static const char *const says[] = {"",
 		"Locked. An admin can unlock it. If you know the password of the computer that "
 		"this runs on (not of yours), type it and press Enter.",
 		"No desktop is open to you now. Ask an admin to open one: it will be here then, "
-		"by itself."};
+		"by itself.",
+		"Only you and admins see what is here. Open something with Apps.",
+		"This desktop is shared. Start with Apps."};
 	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
-	int now = audience->server->locked ? 1 : qoo_own_waits(audience) ? 2 : 0;
+	struct qoo_output *out = audience->output;
+	int now = audience->server->locked ? LOCKED : qoo_own_waits(audience) ? WAITING : QUIET;
+	bool hint = now == QUIET && audience->own && out && out->home_new && audience->who &&
+		audience->who == qoo_home_owner(out);
+	if (hint) now = shared(out) ? SHARED_HOME : NEW_HOME;
 	if (now && now != audience->noticed) {
-		int w, h, room = audience->width - 48;
-		qoo_text_size("Sans 13", says[now], 0, &w, &h);
+		const char *font = hint ? "Sans 11" : "Sans 13";
+		int pad = hint ? 8 : 0;
+		int w, h, room = audience->width - 48 - 2 * pad;
+		qoo_text_size(font, says[now], 0, &w, &h);
 		w = w < room ? w : room;
-		h = qoo_text_block(NULL, "Sans 13", says[now], 0, 0, w, 6, NULL);
+		h = qoo_text_block(NULL, font, says[now], 0, 0, w, 6, NULL);
 		struct wlr_buffer *text = NULL;
-		cairo_t *cr = w > 0 ? qoo_canvas_begin_at(audience->dense, w, h, &text) : NULL;
+		cairo_t *cr = w > 0 ?
+			qoo_canvas_begin_at(audience->dense, w + 2 * pad, h + 2 * pad, &text) : NULL;
 		if (cr) {
-			qoo_text_block(cr, "Sans 13", says[now], 0, 0, w, 6, white);
+			if (hint) {
+				qoo_rounded_rect(cr, 0, 0, w + 2 * pad, h + 2 * pad, 7);
+				cairo_set_source_rgba(cr, 0.08, 0.09, 0.12, 0.64);
+				cairo_fill(cr);
+			}
+			qoo_text_block(cr, font, says[now], pad, pad, w, 6, white);
 			qoo_canvas_end(cr);
 			qoo_scene_set_buffer(audience->notice, text);
 			wlr_buffer_drop(text);
+		} else {
+			now = QUIET;
 		}
 	}
+	if (!now && audience->noticed) qoo_scene_set_buffer(audience->notice, NULL);
 	audience->noticed = now;
 	/* (Not the size of what is in it: once it is with the graphics card, that has gone.) */
 	int w = audience->notice->dst_width, h = audience->notice->dst_height;
-	wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2,
-		(audience->height - h) / 2);
+	int y = (audience->height - h) / 2;
+	/* New arrivals' pointers and name tags start just below the middle. */
+	if (hint && y >= audience->server->panel_height + 50) y -= 50;
+	wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2, y);
 	wlr_scene_node_set_enabled(&audience->notice->node, now != 0);
 }
 
@@ -1174,11 +1205,11 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 	int bar = server->panel_height;
 	audience->mx = audience->width / 2.0;
 	audience->my = bar + (audience->height - bar) / 2.0;
+	audience->notice = wlr_scene_buffer_create(root, NULL);
 	audience->over = wlr_scene_tree_create(root);
 	for (int i = 0; i < 4; i++) {
 		audience->side[i] = wlr_scene_rect_create(audience->over, 0, 0, shade);
 	}
-	audience->notice = wlr_scene_buffer_create(root, NULL);
 
 	struct qoo_grant *grant = qoo_grant_create(server, NULL, audience->who,
 		audience->name, false);

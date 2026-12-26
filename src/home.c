@@ -94,6 +94,13 @@ int qoo_homes_for(struct qoo_cursor *by, struct qoo_output **homes, int most) {
 	return n;
 }
 
+/* A window counts even if nobody is there to see it, or it goes away at once. */
+void qoo_home_used(struct qoo_output *out) {
+	if (!out || !out->home_new) return;
+	out->home_new = false;
+	qoo_homes_save(out->server);
+}
+
 /* Has it been opened to anybody? (Admins may go everywhere.) */
 bool qoo_home_shared(struct qoo_output *home) {
 	struct qoo_person *who, *owner = qoo_home_owner(home);

@@ -24,6 +24,7 @@ struct place {
 	struct qoo_access limits;
 	struct qoo_access shared; // what whoever opened it lets others do with it,
 	bool plain; // or that they had said nothing, where that is not so of all they open
+	bool minimized;
 	char person[44], screen[64], id[128];
 	int desk, x, y, width, height, tile, flags;
 	int tile_x, tile_y; // the screenful filled by a tile on an infinite desktop
@@ -197,6 +198,12 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 	 * shared and cannot be read is not shared: it was theirs to keep back.) */
 	while (*known && line) {
 		char *to = strsep(&line, "|");
+		/* An optional suffix so older readers of the public file still
+		 * recognize every offer and all of its limits. */
+		if (!strcmp(to, "minimized")) {
+			p->minimized = true;
+			continue;
+		}
 		bool shared = to[0] == '~'; // (said by whoever has opened it)
 		if (!strcmp(to, "~")) {
 			p->plain = true;
@@ -544,6 +551,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 		.x = box.x - out->box.x, .y = box.y - out->box.y,
 		.width = box.width, .height = box.height, .tile = w->tile,
 		.flags = (w->on_top ? ABOVE : 0) | (w->sticky ? STICKY : 0),
+		.minimized = w->minimized,
 	};
 	int desk = qoo_ordinary_desktop(out, p->desk);
 	if (!out->home && w->home.screen[0]) {
@@ -630,9 +638,9 @@ static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool
 		if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE) {
 			snprintf(tile, sizeof(tile), "|%d %d", p->tile_x, p->tile_y);
 		}
-		int len = snprintf(text + used, LINE, "%s|%s|%d|%d %d %d %d %d %d%s|%s",
+		int len = snprintf(text + used, LINE, "%s|%s|%d|%d %d %d %d %d %d%s|%s%s",
 			p->person, p->screen, p->desk + 1, p->x, p->y, p->width, p->height,
-			p->tile, p->flags, tile, p->id);
+			p->tile, p->flags, tile, p->id, p->minimized ? "|minimized" : "");
 		if (len < 0 || len >= LINE) return false;
 		used += len;
 		if (!write_said(r->server, &p->limits, home, "", text, &used) ||
@@ -867,6 +875,12 @@ static bool place_window(struct qoo_toplevel *w, struct qoo_person *who,
 		qoo_toplevel_refit(w);
 	}
 	qoo_toplevel_set_on_top(w, p->flags & ABOVE);
+	if (p->minimized) {
+		/* Release any focus from a late match without ever playing the
+		 * animation of the window shrinking into the panel. */
+		qoo_toplevel_set_minimized(w, true);
+		qoo_effect_drop(w);
+	}
 	qoo_toplevel_update_visibility(w);
 	return true;
 }
@@ -1167,6 +1181,36 @@ static int by_place(const void *a, const void *b) {
 	return order ? order : p->offer - q->offer;
 }
 
+/* On somebody else's home the name they gave it is private. Only the
+ * owner sees who else has been invited, and only on their own screen. */
+static void back_home(struct qoo_back *b, struct qoo_output *out, struct qoo_cursor *cursor) {
+	struct qoo_person *owner = qoo_home_owner(out), *who, *first = NULL;
+	b->home = out->home;
+	if (owner != cursor->who) {
+		qoo_home_words(out, cursor, b->desktop, sizeof(b->desktop), false);
+		return;
+	}
+	char name[80], words[240];
+	qoo_button_label(out, 0, cursor, name, sizeof(name));
+	int others = 0;
+	wl_list_for_each(who, &out->server->people, link) {
+		if (who != owner && !who->admin && !who->agent && qoo_desktop_open_to_person(out, 0, who)) {
+			if (!others) first = who;
+			others++;
+		}
+	}
+	if (out->desktop_access[0].everyone > QOO_NOTHING) {
+		snprintf(words, sizeof(words), "%s, shared", name);
+	} else if (others > 1) {
+		snprintf(words, sizeof(words), "%s, shared with %d people", name, others);
+	} else if (first) {
+		snprintf(words, sizeof(words), "%s, shared with %s", name, qoo_person_called(first));
+	} else {
+		qoo_text_copy(words, sizeof(words), name);
+	}
+	qoo_text_copy(b->desktop, sizeof(b->desktop), words);
+}
+
 /* All of it, one desktop after the other: what it is, where it was and whose. */
 int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most) {
 	struct qoo_server *server = cursor->server;
@@ -1180,7 +1224,8 @@ int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most)
 		if (!app) continue;
 		struct qoo_back *b = &items[n++];
 		*b = (struct qoo_back){.offer = i, .name = app->name, .icon = app->icon,
-			.mine = mine(o, cursor->who), .plane = qoo_plane_on(out, desk),
+			.mine = mine(o, cursor->who), .minimized = p->minimized,
+			.plane = qoo_plane_on(out, desk),
 			.color = {0.62f, 0.65f, 0.72f}, .box = {p->x, p->y, p->width, p->height},
 			.screen = {0, 0, out->box.width, out->box.height}};
 		strcpy(b->id, p->id);
@@ -1206,13 +1251,14 @@ int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most)
 			}
 		}
 		b->at = screen * QOO_MAX_DESKTOPS + desk;
-		char label[80];
-		qoo_button_label(out, desk, cursor, label, sizeof(label));
-		bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
-		snprintf(b->desktop, sizeof(b->desktop), "%s%s", number ? "Desktop " : "", label);
+		if (out->home) {
+			back_home(b, out, cursor);
+		} else {
+			qoo_desktop_words(out, desk, cursor, b->desktop, sizeof(b->desktop), true);
+		}
 		struct qoo_person *who = whose(server, o);
 		if (who) memcpy(b->color, who->color, sizeof(b->color));
-		number = !who || (who->seat && who->name[strspn(who->name, "0123456789")] == '\0');
+		bool number = !who || (who->seat && who->name[strspn(who->name, "0123456789")] == '\0');
 		snprintf(b->whose, sizeof(b->whose), "%s", b->mine ? "You" :
 			number ? "Main screen" : who->name);
 	}

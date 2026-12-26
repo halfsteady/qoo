@@ -190,6 +190,7 @@ struct qoo_sheet {
 	uint32_t zoom_screen;
 	int desktop;
 	uint32_t window, qooer;
+	uint32_t home_of; // whose own desktop that is
 	struct qoo_back *back; // what was open, that could be again,
 	int nback;
 	uint32_t since;  // when that was asked,
@@ -349,8 +350,12 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		row = add_item(sheet, "screen", "Kept to", ACT_Q_SCREEN);
 		row->a = lent->who->id;
 		row->stay = true;
-		snprintf(row->value, sizeof(row->value), "%s",
-			lent->fence ? lent->fence->wlr_output->name : "Any screen");
+		if (lent->fence && lent->fence->home) {
+			qoo_home_words(lent->fence, sheet->launcher->cursor, row->value, sizeof(row->value), true);
+		} else {
+			snprintf(row->value, sizeof(row->value), "%s",
+				lent->fence ? lent->fence->wlr_output->name : "Any screen");
+		}
 	}
 	row = add_item(sheet, "end", self ? "Leave" : grant->guest ?
 		"Show them out" : "End the loan",
@@ -704,6 +709,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	}
 	bool home = output->home && !output->desktop_owner[d];
 	bool manage = home && qoo_home_owner(output) && qoo_home_manage(by, output);
+	sheet->home_of = output->home && qoo_home_owner(output) ? qoo_home_owner(output)->id : 0;
 	if (output->home) {
 		char called[80], whose[128];
 		qoo_desktop_words(output, d, by, called, sizeof(called), true);
@@ -737,7 +743,9 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 		add_text(sheet, "Only you and admins can see what is here.");
 	}
 	if (output->home ? manage : admin) {
-		add_item(sheet, "rename", "Rename…", ACT_DESK_RENAME);
+		if (!output->home || qoo_home_owner(output) == by->who) {
+			add_item(sheet, "rename", "Rename…", ACT_DESK_RENAME); // (only they see what it is called)
+		}
 		row = add_item(sheet, "colour", "Colour", ACT_DESK_COLOR);
 		row->stay = true;
 		color_of(row, output->desktop_color[d]);
@@ -817,7 +825,8 @@ static void windows_there(struct sheet_row *row, struct qoo_cursor *by, struct q
 		qoo_level_on(by->who, output, desktop, NULL) : QOO_ALL;
 	if (!qoo_has(level, QOO_MOVE) && !qoo_has(level, QOO_USE) && !qoo_has(level, QOO_CLOSE) &&
 			!qoo_has(level, QOO_OPEN)) {
-		snprintf(row->value + n, sizeof(row->value) - (size_t)n, "  ·  look only");
+		snprintf(row->value + n, sizeof(row->value) - (size_t)n, "  ·  %s",
+			qoo_has(level, QOO_SEE) ? "look only" : "a grey box");
 	}
 }
 
@@ -1382,6 +1391,10 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			ACT_Q_FORGET);
 		row->a = who->id;
 		row->danger = true;
+		row->disabled = qoo_homes_stuck(server);
+		if (row->disabled) {
+			add_text(sheet, QOO_HOMES_STUCK);
+		}
 	} else if (admin && !about && qoo_audience_of(who)) {
 		row = add_item(sheet, "end", "End their view", ACT_Q_END);
 		row->a = who->id;
@@ -1514,6 +1527,13 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	}
 	for (int i = 0; i < sheet->nback; i++) {
 		struct qoo_back *b = &sheet->back[i];
+		if (b->home) {
+			struct qoo_output *out = qoo_home_host(cursor->server, b->home);
+			if (!out || !qoo_home_owner(out) || !qoo_desktop_open_to(out, 0, cursor) ||
+					!qoo_may_open_on(cursor->who, out, 0)) return false;
+			/* No live offer left in this group to refresh the invitation list. */
+			if (b->at < 0) qoo_home_words(out, cursor, b->desktop, sizeof(b->desktop), false);
+		}
 		all += !b->done;
 		mine += !b->done && b->mine;
 	}
@@ -1540,7 +1560,8 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		struct sheet_row *row = add_item(sheet, id, b->name, ACT_BACK_ONE);
 		row->back = i + 1;
 		row->disabled = b->done;
-		snprintf(row->value, sizeof(row->value), "%s", b->done ? "Opened" : b->whose);
+		snprintf(row->value, sizeof(row->value), "%s%s", b->done ? "Opened" : b->whose,
+			!b->done && b->minimized ? " · minimized" : "");
 		memcpy(row->color, b->color, sizeof(row->color));
 	}
 	add_sep(sheet);
@@ -3728,13 +3749,14 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
 		cairo_rectangle(cr, x + 8, y - 1, sheet->cw - 16, 1);
 		cairo_fill(cr);
+		bool settling = qoo_sheet_settles(launcher->cursor);
 		for (int cell = 0; cell < row->nchoices; cell++) {
 			struct wlr_box box;
 			choice_box(sheet, row, cell, &box);
-			bool never = row->not & (1u << cell);
+			bool never = settling || (row->not & (1u << cell));
 			bool main = cell == row->nchoices - 1, at = selected && cell == row->cell && !never;
 			qoo_rounded_rect(cr, x + box.x, y + box.y, box.width, box.height, 9);
-			if (main) {
+			if (main && !never) {
 				cairo_set_source_rgb(cr, at ? 0.36 : 0.27, at ? 0.57 : 0.49, at ? 0.99 : 0.93);
 			} else {
 				cairo_set_source_rgba(cr, 1, 1, 1, (at ? 0.20 : 0.09) - (cell ? 0 : 0.03));
@@ -3759,8 +3781,9 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 	const struct qoo_back *b = &sheet->back[row->back - 1];
 	if (row->kind == ROW_HEADER) {
-		qoo_text_size(FONT_HEAD, row->label, 0, &tw, &th);
-		double end = lx + qoo_text_draw(cr, FONT_HEAD, row->label, lx, y + 2,
+		char where[128];
+		snprintf(where, sizeof(where), "On %s", b->desktop);
+		double end = lx + qoo_text_draw(cr, FONT_HEAD, where, lx, y + 2,
 			(int)(right - lx), text_color);
 		if (b->plane && right - end > 60 && !strcasestr(row->label, "infini")) {
 			qoo_text_draw(cr, "Sans 9", "infinite", end + 9, y + 4, (int)(right - end) - 9,
@@ -3778,7 +3801,8 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	cairo_pop_group_to_source(cr);
 	cairo_paint_with_alpha(cr, row->disabled ? 0.4 : 1);
 	/* (At the one that is pointed at it says what a click does.) */
-	const char *says = selected && !row->disabled ? "Open just this" : row->value;
+	const char *says = selected && !row->disabled ?
+		(b->minimized ? "Open minimized" : "Open just this") : row->value;
 	int room = (int)(right - lx) / 2 + 10;
 	qoo_text_size("Sans 9", says, room, &tw, &th);
 	qoo_text_draw(cr, "Sans 9", says, right - tw, y + (row->h - th) / 2.0, room,
@@ -4277,7 +4301,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	bool theirs = output && output->home && (action == ACT_DESK_RENAME || action == ACT_DESK_NAME_SET ||
 		action == ACT_DESK_COLOR || action == ACT_DESK_INFINITE || action == ACT_DESK_BACKDROP ||
 		action == ACT_DESK_UNSAY || action == ACT_DESK_LEVEL);
-	if (theirs && !qoo_home_manage(cursor, output)) {
+	struct qoo_person *owner = theirs ? qoo_home_owner(output) : NULL;
+	if (theirs && (!owner || !qoo_home_manage(cursor, output) || (owner != cursor->who &&
+			(action == ACT_DESK_RENAME || action == ACT_DESK_NAME_SET)))) {
 		action = ACT_NONE;
 	}
 	if (action >= ACT_ZOOM_IN && action <= ACT_ZOOM_ALL) {
@@ -5005,7 +5031,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		return false;
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
-		if (!row) {
+		if (!row || qoo_sheet_settles(launcher->cursor)) {
 			return true;
 		}
 		row->dirty = false;
@@ -5452,7 +5478,19 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 		there = window && window->mapped;
 	} else if (sheet->menu == MENU_DESKTOP) {
 		struct qoo_output *output = screen_of(launcher->cursor->server, sheet->output);
-		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops;
+		struct qoo_person *owner = output ? qoo_home_owner(output) : NULL;
+		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops &&
+			(!output->home || ((owner ? owner->id : 0) == sheet->home_of &&
+			qoo_desktop_open_to(output, sheet->desktop, launcher->cursor)));
+	} else if (sheet->menu == MENU_QOOER) {
+		/* (Or they are not where it says any more, for whoever reads it.) */
+		there = qoo_person_by_id(launcher->cursor->server, sheet->qooer) != NULL;
+		for (int i = 0; there && i < sheet->nrows; i++) {
+			const struct sheet_row *row = &sheet->rows[i];
+			struct qoo_output *output = screen_of(launcher->cursor->server, row->ref);
+			there = row->action != ACT_DESK_GO || !qoo_home_name(row->ref) ||
+				(qoo_home_owner(output) && qoo_desktop_open_to(output, row->b, launcher->cursor));
+		}
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS ||
 			sheet->menu == MENU_HOMES || sheet->menu == MENU_ZOOM || sheet->menu == MENU_BACK) {
 		uint64_t drawn = sheet->drawn;
@@ -5702,6 +5740,15 @@ void qoo_menu_quit(struct qoo_cursor *cursor) {
 	}
 }
 
+/* Repaint once when a press can be an answer. The timer belongs to
+ * this card and is removed with it even if they dismiss it at once. */
+enum { BACK_SETTLE_MS = 500 };
+static int back_ready(void *data) {
+	struct qoo_sheet *sheet = data;
+	qoo_sheet_render(sheet->launcher);
+	return 0;
+}
+
 /* What was open before qoo restarted: again? If they have just `returned`, nobody asked
  * for this, and no key does anything until they have gone to one of the rows. */
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
@@ -5718,7 +5765,10 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 		qoo_launcher_close(cursor);
 		return;
 	}
-	if (!returned) { // (Enter in Apps, and Enter again)
+	if (returned) {
+		sheet->timer = wl_event_loop_add_timer(cursor->server->loop, back_ready, sheet);
+		if (sheet->timer) wl_event_source_timer_update(sheet->timer, BACK_SETTLE_MS);
+	} else { // (Enter in Apps, and Enter again)
 		sheet->selected = sheet->nrows - 1;
 		sheet->rows[sheet->selected].cell = sheet->rows[sheet->selected].nchoices - 1;
 	}
@@ -5733,7 +5783,7 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 bool qoo_sheet_settles(struct qoo_cursor *cursor) {
 	struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
 	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK && sheet->returned &&
-		qoo_now_msec() - sheet->since < 500;
+		qoo_now_msec() - sheet->since < BACK_SETTLE_MS;
 }
 
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output) {

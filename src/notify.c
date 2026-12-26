@@ -526,6 +526,18 @@ static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place
 	return false;
 }
 
+/* That they may come to somebody's own desktop is told for as long as they may: also if
+ * they may do no more there than open their own apps, or see that something is there. */
+static bool invited(struct qoo_cursor *by, const struct notice_place *place) {
+	struct qoo_output *out;
+	wl_list_for_each(out, &by->server->homes, link) {
+		if (out->serial == place->output) {
+			return by->own && qoo_home_owner(out) && qoo_desktop_open_to(out, 0, by);
+		}
+	}
+	return false;
+}
+
 /* The sender identified a client. Every mapped window must be
  * readable, even one that opened later. Only an opening that existed
  * at arrival can keep the message alive or be visited from it. */
@@ -533,6 +545,8 @@ static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
 		struct notice_target *target) {
 	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
 		return false;
+	} else if (n->go) {
+		return invited(by, &n->places[0]);
 	}
 	for (int i = 0; i < n->nplaces; i++) {
 		if (!allowed_here(by, &n->places[i], !n->client, act)) return false;

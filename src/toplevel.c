@@ -1756,7 +1756,7 @@ static bool users_doing(struct qoo_toplevel *toplevel) {
 /* Opening a saved window must not move somebody across the desktop, or
  * give a window out of sight their keys. */
 static void focus_opened(struct qoo_cursor *cursor, struct qoo_toplevel *w, bool placed) {
-	if (placed && !qoo_toplevel_in_reach(w, cursor)) return;
+	if (placed && (w->minimized || !qoo_toplevel_in_reach(w, cursor))) return;
 	if (placed && qoo_toplevel_on_plane(w)) {
 		uint32_t near = qoo_own_near(cursor);
 		if ((!near || near == w->id) && qoo_plane_in_view(cursor, w)) {
@@ -1905,6 +1905,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 
 	bool placed = toplevel->widget ? qoo_widget_put(toplevel) :
 		qoo_reopen_mapped(toplevel, owner, start, by_name);
+	qoo_home_used(toplevel->output);
 	qoo_toplevel_refresh_focus(toplevel);
 	if (owner && !toplevel->widget && !(start && start->orphan && placed)) {
 		focus_opened(owner, toplevel, placed || restore);
@@ -1915,7 +1916,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			agents_doing(toplevel));
 	}
 	qoo_covered_update(server);
-	if (!toplevel->fullscreen) {
+	if (!toplevel->fullscreen && !toplevel->minimized) {
 		qoo_effect_open(toplevel);
 	}
 	if (came_of) {

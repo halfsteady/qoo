@@ -784,7 +784,7 @@ or along with `Mod+Ctrl+Shift+0` and back with `Mod+Ctrl+Shift+1`…`9`.
 
 - Admins can go to everybody's, from a screen of their own and from the main screen: the same
   button lists them, and so does somebody's page in *Qooers*. They can change there what the
-  owner can.
+  owner can, but for its name.
 - On the main screen, that desktop is then on the monitor in place of the others, for all who
   look at it. The desktops for all go on behind it, and any of them in the bar, its key, or
   *Back to the main screen* in the desktop's menu leads back. Somebody at the main screen who

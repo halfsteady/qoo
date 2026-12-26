@@ -769,6 +769,7 @@ void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *outp
 	toplevel->fitted.home = 0;
 	toplevel->output = output;
 	toplevel->desktop = desktop;
+	if (toplevel->mapped) qoo_home_used(output);
 	toplevel->nparked = 0;
 	toplevel->saved.x += dx;
 	toplevel->saved.y += dy;

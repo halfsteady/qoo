@@ -334,7 +334,8 @@ struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name,
 /* Forget somebody who is not here. */
 bool qoo_person_forget(struct qoo_person *who) {
 	struct qoo_server *server = who->server;
-	if (!who->stays || who->owner || qoo_person_cursor(who) || qoo_audience_of(who)) {
+	if (!who->stays || who->owner || qoo_person_cursor(who) || qoo_audience_of(who) ||
+			qoo_homes_stuck(server)) {
 		return false;
 	}
 	char name[sizeof(who->name)];
@@ -687,7 +688,8 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			who->level & ~(QOO_OPEN & ~QOO_NOTHING));
 	} else if (who && !strcmp(what, "forget")) {
 		if (!qoo_person_forget(who)) {
-			return who->owner ? THEIRS : "they are here, or are not known by name";
+			return who->owner ? THEIRS : qoo_homes_stuck(who->server) ? QOO_HOMES_STUCK :
+				"they are here, or are not known by name";
 		}
 	} else {
 		return USAGE;

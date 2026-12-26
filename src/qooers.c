@@ -669,13 +669,17 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	struct qoo_grant *grant = lent_to(who);
 	struct qoo_output *own = qoo_goes_home(by) ? qoo_home_of(who) : NULL, *here = NULL;
 	bool there = own && (at == own || (qoo_cursor_desktop(by, &here) == 0 && here == own));
+	bool goes = !about && who->stays && !who->owner && !qoo_audience_of(who);
+	if (goes && qoo_homes_stuck(by->server)) {
+		y = qoo_page_text(app, PANE_PAGE, QOO_HOMES_STUCK, x, y, w) + 8;
+	}
 	const struct { bool there; enum does does; const char *id, *label; int how; } last[] = {
 		{own && !there && qoo_desktop_open_to(own, 0, by), DO_GO, "home", self ? "Go to your own desktop" :
 			"Go to their own desktop", QUIET},
 		{(about && !is_main(who)) || qoo_person_named(who), DO_RENAME, "rename", "Rename", QUIET},
 		{about != NULL, DO_COLOR, "colour", "Change colour", QUIET},
 		{grant && change, DO_PAUSE, "pause", grant && grant->paused ? "Go on" : "Pause", QUIET},
-		{!about && who->stays && !who->owner && !qoo_audience_of(who), DO_FORGET, "forget",
+		{goes && !qoo_homes_stuck(by->server), DO_FORGET, "forget",
 			qoo_person_named(who) ? "Remove this account" : "Forget them", QUIET},
 		{change && qoo_page_somebody(who), DO_MORE, "more", "More…", QUIET},
 	};
