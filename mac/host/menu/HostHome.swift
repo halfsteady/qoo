@@ -39,7 +39,7 @@ struct HostHome: View {
     @ObservedObject var model: HomeModel
     @ObservedObject var guide: PermissionGuide
     private var state: HostState { model.state }
-    private let gap: CGFloat = 12
+    private let gap: CGFloat = 10
 
     var body: some View {
         VStack(spacing: 0) {
@@ -122,13 +122,13 @@ struct HostHome: View {
 
     @ViewBuilder private var share: some View {
         row("macwindow", "One window", state.oneReason) {
-            Button("Choose…") { model.action(.one) }.disabled(!state.canStart)
-                .accessibilityLabel("Share One Window").help(state.oneReason)
+            Button(state.retry == .one ? "Try Again" : "Choose…") { model.action(.one) }.disabled(!state.canStart)
+                .accessibilityLabel(state.retry == .one ? "Try Sharing One Window Again" : "Share One Window").help(state.oneReason)
         }
         Divider().padding(.leading, 46)
         row("square.grid.2x2", "My apps", state.appsReason) {
-            Button("Start") { model.action(.apps) }.buttonStyle(.borderedProminent)
-                .disabled(!state.canStartApps).accessibilityLabel("Share My Apps").help(state.appsReason)
+            Button(state.retry == .apps ? "Try Again" : "Start") { model.action(.apps) }.buttonStyle(.borderedProminent)
+                .disabled(!state.canStartApps).accessibilityLabel(state.retry == .apps ? "Try Sharing My Apps Again" : "Share My Apps").help(state.appsReason)
         }
     }
 
@@ -191,14 +191,32 @@ struct HostHome: View {
                 Divider().padding(.leading, 46)
                 permission(.control, "Only for typing and clicking in TextEdit.", "hand.point.up.left")
             }
-            if guide.showHelp { Text(guide.advice).font(.callout).fixedSize(horizontal: false, vertical: true) }
+            if guide.showHelp {
+                HStack {
+                    Text(guide.advice).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }.buttonStyle(.link).fixedSize()
+                }
+            }
         }
     }
 
     private func permission(_ kind: AccessKind, _ reason: String, _ symbol: String) -> some View {
         let title = kind.title(guide.os)
         let granted = guide.granted(kind) == true
-        return row(symbol, title, reason) {
+        var hint = reason
+        if guide.granted(kind) == false && (guide.showHelp || guide.changedSinceSuccess(kind)) {
+            if guide.changedSinceSuccess(kind) {
+                hint = "Qoo has changed since this access last worked."
+            } else if kind == .screen {
+                hint = "This copy can’t use Screen Recording."
+            } else {
+                hint = AccessReport.usesAppList(guide.os) ? "Check access for TextEdit." : "This copy can’t control TextEdit."
+            }
+        }
+        return row(symbol, title, hint) {
             Button { guide.open(kind) } label: {
                 if granted { Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 else { Text(guide.report == nil ? "Checking…" : "Set Up…") }

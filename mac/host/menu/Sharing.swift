@@ -211,6 +211,9 @@ import IOKit.pwr_mgt
 
     func start(folder: String? = nil, apps: (any AppAccess)? = nil) {
         guard phase == .idle else { return }
+        #if QOO_PAIRING
+        pairingRetry = nil
+        #endif
         beginSharing(apps)
         listen(folder)
     }
@@ -435,6 +438,7 @@ import IOKit.pwr_mgt
     private var doorTask: Task<Void, Never>?
     var progress: (TrialStage) -> Void = { _ in }
     private(set) var doorOrigin: String?
+    private(set) var pairingRetry: (site: DoorSite, id: String, apps: Bool)?
     #endif
 }
 
@@ -445,6 +449,7 @@ extension Sharing {
     func startDoor(site: DoorSite, id: String, store: any PairStore,
                    apps: (any AppAccess)? = nil, folder: String? = nil) {
         guard phase == .idle else { return }
+        pairingRetry = nil
         if apps == nil { progress(.starting) }
         guard checkScreen() == .available else {
             if apps == nil { progress(.shareFailed) }
@@ -472,8 +477,17 @@ extension Sharing {
                     problem = "A sharing session is already running"
                     return
                 }
-                let pair = try await store.load(site, id: id)
-                guard pair.site == site, pair.id == id else { throw DoorFailure.unexpected }
+                let pair: DevicePair
+                do {
+                    pair = try await store.load(site, id: id)
+                    guard pair.site == site, pair.id == id else { throw DoorFailure.unexpected }
+                } catch {
+                    if !Task.isCancelled {
+                        pairingRetry = (site, id, apps != nil)
+                        problem = "Couldn’t read the saved pairing. Check Keychain, then choose Try Again."
+                    }
+                    return
+                }
                 await shareThroughDoor(pair, store: store)
             } catch {
                 if !Task.isCancelled {

@@ -27,6 +27,8 @@ struct HostState: Equatable {
     var connected = false
     var allowed = false
     var expired = false
+    enum Retry { case one, apps }
+    var retry: Retry?
     var fault: String?
     var access: AccessReport?
     var sections: [Section] { Section.allCases }

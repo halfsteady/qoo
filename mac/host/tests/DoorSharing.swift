@@ -63,6 +63,15 @@ extension DoorTests {
         try check(DoorEnd(DoorFailure.closed(4002)) == .replaced)
         try check(DoorEnd.retry.delay(attempt: 10) <= .seconds(30))
         try check(await store.loads == 0 && host.phase == .idle)
+        let inaccessible = MemoryPairs()
+        if let pair = await store.pair { try await inaccessible.add(pair) }
+        for apps in [false, true] {
+            host.startDoor(site: site, id: "unmatched", store: inaccessible, apps: apps ? TrialApps() : nil, folder: folder)
+            try await wait { host.phase == .idle }
+            try check(host.pairingRetry?.apps == apps && host.pairingRetry?.site == site)
+            try check(host.problem?.contains("Try Again") == true)
+            try check(await inaccessible.pair?.id == id)
+        }
         signal("paired")
         var presses = 0
         for mode in ["viewer", "stop", "apps", "brief", "replace", "refused", "limited", "remove"] {
@@ -71,6 +80,7 @@ extension DoorTests {
             var stages = [TrialStage]()
             host.progress = { stages.append($0) }
             host.startDoor(site: site, id: id, store: store, apps: apps, folder: folder)
+            try check(host.pairingRetry == nil)
             presses += 1
             if mode == "limited" {
                 try await wait { host.problem?.contains("minute") == true }

@@ -25,6 +25,7 @@ import SystemConfiguration
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guide.beginTrackingBuild()
         let log = WindowLog()
         host.makeWatch = { ShareWatch(log: log.submit) }
         host.beginActivity = {
@@ -194,8 +195,16 @@ import SystemConfiguration
             guard PairedApps.prepare(current: current, checked: { self.library.choices.contains(where: { $0.enabled }) },
                 choose: { self.addApps() }, screen: { self.guide.report?.screen == true },
                 permissions: { self.openHome() }, confirm: { self.confirmApps(site: site.origin) }) else { return }
+        } else if let reminder = guide.pairingReminder {
+            let alert = NSAlert()
+            alert.messageText = "Share one window with \(site.origin)?"
+            alert.informativeText = reminder
+            alert.addButton(withTitle: "Continue")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         guard current() else { return }
+        guide.confirmedShare()
         host.startDoor(site: site, id: id, store: store, apps: apps ? library : nil)
         #else
         if apps { sshApps() } else { sshOne() }
@@ -285,6 +294,9 @@ import SystemConfiguration
         let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
         let audience = site == nil ? "Viewers using this Mac account" : "People on the shared qoo desktop"
         alert.informativeText = names + "\n\n" + audience + " can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Sharing stays on after a viewer disconnects." + inputNotice
+        if site != nil, host.phase == .idle, let reminder = guide.pairingReminder {
+            alert.informativeText += "\n\n" + reminder
+        }
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -351,6 +363,11 @@ import SystemConfiguration
         state.ssh = !state.idle
         #if QOO_PAIRING
         state.pairing = true
+        if let retry = host.pairingRetry {
+            if setup.site == retry.site, setup.savedID == retry.id {
+                state.retry = retry.apps ? .apps : .one
+            } else { state.fault = nil }
+        }
         state.ssh = !state.idle && host.doorOrigin == nil
         state.checkingSite = setup.checkingSite
         if let id = setup.savedID {
@@ -391,7 +408,7 @@ import SystemConfiguration
         more[.selection]?.title = host.selection ?? (state.sharingApps ? state.title : "No window selected")
         if stopped && quitting { NSApp.reply(toApplicationShouldTerminate: true) }
         #if QOO_PAIRING
-        if stopped && !quitting { setup.discover() }
+        if stopped && !quitting && host.pairingRetry == nil { setup.discover() }
         #endif
     }
 
