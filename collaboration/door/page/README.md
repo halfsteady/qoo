@@ -4,7 +4,7 @@ Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. 
 
 The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. Only a successful reply can reveal the name form. The appearance preference uses local storage when available.
 
-The chooser explains that apps run on the host and others can see changes to shared windows. The page shows a window tip on personal screens narrower than 640 CSS pixels, a desktop navigation tip on wider screens and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Three local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
+The chooser explains that apps run on the host and others can see changes to shared windows. The page shows a window tip on personal screens narrower than 640 CSS pixels, a shortcut to Mine on wider screens and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Three local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
 
 Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer.
 
