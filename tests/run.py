@@ -16379,6 +16379,41 @@ def test_what_somebody_opens_is_shared_so(s):
     s.alive()
 
 
+def test_unreadable_desktop_permissions(s):
+    """A damaged row closes just that desktop, including after saving another
+    row. No named permissions from either side of the error survive."""
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    for who in (alex, kim):
+        assert not s.q.cmd("desktop", who.cursor, 2)["ok"]
+        assert not s.q.cmd("desktop", who.cursor, 3)["ok"]
+        who.cmd("desktop", 4)
+    s.cmd("desktop", 1, 2)  # (an admin is still free to put things right)
+    s.cmd("person", alex.who, "desktop", screen_name(s), 1, "see")
+    assert s.cmd("settings")["settings"]["desktop_access.HEADLESS-1"] == \
+        "n:Alex=see|*=nothing|*=nothing|*=see,n:Kim=use"
+
+
+test_unreadable_desktop_permissions.settings = (
+    "person.1=Alex|all|#102030\nperson.2=Kim|all|#102030\n"
+    "desktop_access.HEADLESS-1=|*=see,n:Alex=all,n:Kim=bad|*=bad,n:Kim=use|*=see,n:Kim=use\n")
+
+
+def test_incomplete_sharing_defaults(s):
+    """A name with its sharing instructions missing is a limit. It still
+    applies to new windows and survives an unrelated edit."""
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    w = s.spawn_window(alex.cursor, "foot -T private -w 500x300 cat")["id"]
+    assert s.windows()[w].get("shared") == {"everyone": "nothing", "people": {}}
+    assert "private" not in {item.get("title") for item in kim.see()["windows"]}
+    s.cmd("person", kim.who, "gives", "everyone", "box")
+    assert s.cmd("settings")["settings"]["gives"] == "n:Alex=*=nothing|n:Kim=*=box|n:Sam=*=see"
+
+
+test_incomplete_sharing_defaults.settings = (
+    "person.1=Alex|all|#102030\nperson.2=Kim|all|#102030\nperson.3=Sam|all|#102030\n"
+    "gives=n:Alex|n:Gone|n:Sam=*=see\n")
+
+
 def test_what_is_shared_that_cannot_be_read(s):
     """What was kept of it and is damaged gives nobody anything, and says nothing of the others."""
     people = {p["name"]: p for p in s.cmd("people")["people"]}
@@ -16664,7 +16699,7 @@ def test_what_is_said_is_kept_as_it_is(s):
 
 def test_what_was_kept_is_read(s):
     """After a restart it is so as well; what is there from before there were switches
-    says what it said then, and what cannot be read lets nobody do more than look."""
+    says what it said then. A broken desktop row closes that desktop."""
     people = {p["name"]: p for p in s.cmd("people")["people"]}
     want = {"Alex": "see+move", "Robin": "own", "Kim": "all", "Lou": "nothing+open", "Jo": "box+open",
             "Sam": "see", "Max": "see", "Pat": "use"}
@@ -16676,11 +16711,11 @@ def test_what_was_kept_is_read(s):
     qooers(s, people["Alex"]["id"])
     assert chosen_of(s, "level-") == {"see", "move"}
     labels = [sheet_row(s, f"desk-{n}")["label"] for n in (1, 2, 3, 4)]
-    assert labels == ["Close", "Box, own apps", "Move", "All but close"], labels
+    assert labels == ["Close", "Box, own apps", "Nothing", "All but close"], labels
     s.cmd("sheet", 1, "close")
     s.cmd("person", people["Alex"]["id"], "desktop", screen_name(s), 3, "nothing")
     kept = s.cmd("settings")["settings"]["desktop_access." + screen_name(s)]
-    assert kept == "*=see+close|n:Alex=box+open|n:Alex=nothing|n:Alex=use+move", kept
+    assert kept == "*=see+close|n:Alex=box+open|*=nothing,n:Alex=nothing|n:Alex=use+move", kept
     s.alive()
 
 
@@ -28664,6 +28699,7 @@ TESTS = [
     test_everybody_may_do_everything,
     test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
+    test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,
     test_what_is_said_is_kept_as_it_is, test_what_was_kept_is_read,

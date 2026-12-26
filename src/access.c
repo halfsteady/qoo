@@ -1388,8 +1388,9 @@ void qoo_gives_load(struct qoo_server *server) {
 			*words++ = '\0';
 		}
 		struct qoo_person *who = qoo_person_of_key(server, of);
-		bool all = true;
-		while (who && (said = strsep(&words, ","))) {
+		if (!who) continue;
+		bool all = words && *words;
+		while ((said = strsep(&words, ","))) {
 			if (*said && !load_one(server, &who->gives, said, false)) {
 				wlr_log(WLR_ERROR, "what %s shares is not known: %s", who->name, said);
 				all = false;
@@ -1416,13 +1417,25 @@ static bool read_desktops(struct qoo_server *server, const char *screen, int fir
 	}
 	if (!saved) return true;
 	char *copy = strdup(saved), *rest = copy, *row;
-	if (!copy) return false;
+	if (!copy) {
+		for (int i = 0; i < count; i++) {
+			access[i] = (struct qoo_access){.everyone = QOO_NOTHING};
+		}
+		return false;
+	}
 	bool ok = true;
 	for (int d = 0; d < first + count && (row = strsep(&rest, "|")); d++) {
-		if (d < first) continue;
+		if (d < first || !*row) continue;
 		char *said;
 		while ((said = strsep(&row, ","))) {
-			if (*said && !load_one(server, &access[d - first], said, old)) ok = false;
+			if (!load_one(server, &access[d - first], said, old)) {
+				/* A damaged row closes just this desktop. A named
+				 * exception would take precedence over that limit. */
+				access[d - first] = (struct qoo_access){.everyone = QOO_NOTHING};
+				wlr_log(WLR_ERROR, "cannot read desktop %d of %s in %s", d + 1, screen, key);
+				ok = false;
+				break;
+			}
 		}
 	}
 	free(copy);
