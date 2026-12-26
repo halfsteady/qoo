@@ -57,6 +57,7 @@
 #define QOO_TITLEBAR 26
 #define QOO_CONTROL_WIDTH 30  // one title bar button
 #define QOO_PANEL_HEIGHT 34
+#define QOO_PANEL_NARROW 640 // less than this, and there are lists only
 #define QOO_MAX_FORWARDED_BUTTONS 8
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
@@ -1835,6 +1836,7 @@ double qoo_own_zoom(struct qoo_cursor *cursor);
 double qoo_own_dense(struct qoo_cursor *cursor);
 uint32_t qoo_own_near(struct qoo_cursor *cursor);
 bool qoo_own_near_can(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_pressed(struct qoo_cursor *cursor, bool down);
 void qoo_own_focused(struct qoo_cursor *cursor);

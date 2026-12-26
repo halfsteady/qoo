@@ -417,10 +417,10 @@ function tip(message, once) {
 }
 
 function windowTip(width) {
-  // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
+  // Match QOO_PANEL_NARROW in src/qoo.h.
   if (!width || document.activeElement === $('typing')) return;
   if (width < 640) {
-    tip('Tap Apps or the grid to start. If a window looks small, tap Fit. To share it, open Apps → Mine.', 'seenWindowsTip');
+    tip('Tap Apps or the grid to start. Back shows the whole desktop. Share a window in Apps → Mine.', 'seenWindowsTip');
   } else {
     tip('Open Apps to get started. To find or share a window, choose Apps → Mine.', 'seenDesktopTip');
   }

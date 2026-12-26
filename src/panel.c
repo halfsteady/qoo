@@ -30,7 +30,6 @@
 #define PANEL_WINDOW_MAX 210
 #define PANEL_WINDOW_MIN 56
 #define PANEL_LIST_W 44  // the button of the windows that have none
-#define PANEL_NARROW 640 // less than this, and there are lists only
 #define PANEL_WORDED 480 // less, and "Apps" is a picture only (if there are windows)
 #define PANEL_MENU_W 36  // the button of a window's menu, there
 #define PANEL_TITLE_LEAST 64 // of a window's name, before "3 windows" is only "3"
@@ -543,7 +542,7 @@ static void panel_render(struct qoo_panel *panel) {
 	int th, tw;
 	qoo_text_size(PANEL_FONT, "Ag", 0, &tw, &th);
 	double ty = (h - th) / 2.0;
-	bool narrow = w < PANEL_NARROW;
+	bool narrow = w < QOO_PANEL_NARROW;
 
 	struct qoo_toplevel *windows[QOO_LISTED_MAX], *in = NULL;
 	int n = panel_windows(panel, windows, QOO_LISTED_MAX);

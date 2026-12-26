@@ -28367,6 +28367,53 @@ def test_fit_the_whole_window(s):
 test_fit_the_whole_window.env = {"QOO_HEADLESS_SIZE": "1920x1080"}
 
 
+def test_open_an_app_on_a_phone(s):
+    """Only their own launch from the whole desktop fits a window for them."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    near = lambda: alex.cmd("view")["near"]
+    whole = alex.see()["zoom"]
+    app = Told(s, alex.cursor)
+    w = app.new("Notes")
+    assert near() == w and alex.see()["zoom"] > whole
+    dialog = app.new("Save", "Notes")
+    wait_for(lambda: near() == dialog, "the question")
+    app.do("hide", "Save")
+    wait_for(lambda: near() == w, "the window that asked")
+    alex.cmd("click", *alex.item("near", w))
+    assert not near() and alex.see()["zoom"] == whole
+    app.new("Again", "Notes")
+    app.do("hide", "Again")
+    alex.cmd("focus", w)
+    assert not near() and alex.see()["zoom"] == whole
+    # A second launch, with something else to go back to.
+    other = Told(s, alex.cursor)
+    second = other.new("Mail")
+    assert near() == second
+    other.do("hide", "Mail")
+    wait_for(lambda: not near() and alex.see()["zoom"] == whole, "the whole desktop")
+    # They look at the same desktop. Neither another person's launch nor
+    # choosing an existing window makes it come up close.
+    ben = Own(s, "Ben", "639x750")
+    sam = Own(s, "Sam", "640x750")
+    wide = Told(s, sam.cursor).new("Wide")
+    ben.cmd("focus", wide)
+    assert not sam.cmd("view")["near"] and not ben.cmd("view")["near"]
+    mine = Told(s, ben.cursor).new("Narrow")
+    assert ben.cmd("view")["near"] == mine and not sam.cmd("view")["near"]
+    ben.cmd("view", "back")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    ben.cmd("view", "zoom", 0.5)
+    Told(s, ben.cursor).new("Zoomed")
+    assert not ben.cmd("view")["near"] and ben.see()["zoom"] == 0.5
+    ben.cmd("view", "fit")
+    ben.cmd("move", 320, 390)
+    fitted = Told(s, ben.cursor).new("Fitted")
+    assert ben.cmd("view")["near"] == fitted
+    ben.cmd("view", "back")
+    assert not ben.cmd("view")["near"]
+    s.alive()
+
+
 def test_a_window_as_wide_as_a_phone(s):
     """A desktop on a phone is small. One window can be brought up to its width: only
     the picture of whoever wants that is another. And back it is as it was."""
@@ -29871,7 +29918,7 @@ TESTS = [
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_open_an_app_on_a_phone, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,

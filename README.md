@@ -545,6 +545,9 @@ name of the window for all windows on it, the ones opened last first. *More* bes
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
 is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
+When you see the whole desktop on a phone, opening an app brings its new window
+up close for you. Tap *Back* to see the desktop again.
+
 *Fit*, in the corner of the bar, brings the window you are in up close: all of it if it
 can be read like that, else as wide as the phone. *Back* returns to where you were, also
 when the phone has been turned. Only your

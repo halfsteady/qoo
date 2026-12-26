@@ -491,6 +491,28 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	qoo_panel_update(cursor->server);
 }
 
+/* At a phone, bring up what they started. Back lasts until another launch,
+ * so neither focusing a window nor a dialog appearing is enough. */
+void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (!audience || audience->visiting || audience->width >= QOO_PANEL_NARROW ||
+			audience->near.id || cursor->focus != toplevel || qoo_toplevel_parent(toplevel)) {
+		return;
+	}
+	if (infinite(audience)) {
+		/* They may have moved or zoomed, or a window moved out of sight
+		 * since they fitted everything. Leave that view alone. */
+		struct own_view *view = view_of(audience, false);
+		double all[4], w = half_w(audience) / audience->zoom, h = half_h(audience) / audience->zoom;
+		if (!view || !view->fitted || !everything(audience, all) ||
+				all[0] < audience->x - w || all[2] > audience->x + w ||
+				all[1] < audience->y - h || all[3] > audience->y + h) {
+			return;
+		}
+	}
+	qoo_own_near_set(cursor, toplevel);
+}
+
 static int near_settled(void *data) {
 	struct qoo_audience *audience = data;
 	audience->near.still = 0;
