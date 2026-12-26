@@ -23,21 +23,24 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
-### Optional pairing and sharing over HTTPS
+### Pairing and sharing over HTTPS
 
 For a first test, follow [Five minutes with one Mac window](first-try.md).
 
-Pairing is off by default. To compile the optional binary alone, run
-`make -C mac/host build/QooMacHostPairing`. To package it instead, use
-`make -C mac/host PAIRING=1 host-app`. To build and install this variant
-use `make -C mac/host PAIRING=1 install`.
+The default host includes pairing and SSH. Use `make -C mac/host install`
+to build and install it. `PAIRING=1` is equivalent. For SSH only use
+`make -C mac/host PAIRING=0 install`. Other values of `PAIRING` are errors.
+Check the final line for **pairing and SSH** or **SSH only**.
+For just the pairing executable use `make -C mac/host build/QooMacHostPairing`.
+To package without installing use `make -C mac/host host-app`.
+
 Both builds open the same window each time. Reopen the app or choose
 **Qoo → Open Qoo…** to bring it back. Closing the window leaves sharing
 running. **Stop Sharing** is always at the top. If you already enabled
 automatic SSH sharing, the first line says **SSH on launch**. Stop that
 share to pair or use a saved site. SSH actions are under **Qoo → More**.
-Both builds keep the same app list and SSH relay path. As in the default
-build, a changed list or an app that fails identity verification clears
+Both builds keep the same app list and SSH relay path. In either build,
+a changed list or an app that fails identity verification clears
 automatic sharing on launch. Review your choices before enabling it again.
 
 1. With one saved site, check its address and Mac ID, then skip to step 4.
@@ -166,6 +169,9 @@ The guide points to the app list there. A global check may not reflect
 limited access to TextEdit. Per-app control on these releases is unverified.
 
 ### Keeping privacy grants across builds
+
+[Update and reconnect notes](updates-and-consent.md) cover what the host
+can tell after an update and a proposal for typing consent.
 
 The default [ad hoc signature](https://developer.apple.com/forums/thread/751658)
 can change with each build. The same install path alone cannot preserve

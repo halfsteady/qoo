@@ -16,6 +16,26 @@ sys.path.insert(0, str(root))
 import install_host as installer
 
 
+def check_modes():
+    # Recursive make inherits the dry run. Never build, sign or install here.
+    def plan(*options):
+        return subprocess.run(["make", "-n", *options, "install"], cwd=root,
+                              env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+
+    for options in ([], ["PAIRING=1"], ["PAIRING=0"], ["PAIRNG=1"]):
+        result = plan(*options)
+        assert result.returncode == 0, result.stderr
+        ssh_only = options == ["PAIRING=0"]
+        binary = "QooMacHost" if ssh_only else "QooMacHostPairing"
+        mode = "SSH only" if ssh_only else "pairing and SSH"
+        assert f'cp build/{binary} "build/Qoo Mac Host.app/Contents/MacOS/QooMacHost"' in result.stdout
+        assert result.stdout.strip().endswith(f'echo "Installed Qoo Mac Host ({mode})"')
+    for bad in ("", "yes", "2", "0 1", "01"):
+        result = plan("PAIRING=" + bad)
+        assert result.returncode != 0 and "PAIRING must be" in result.stderr and not result.stdout
+    print("PASS default and explicit pairing, SSH only, misspelling, invalid modes and final message")
+
+
 def refuse(action, message):
     try:
         installer.update(action)
@@ -143,6 +163,7 @@ def check(home):
 
 
 if __name__ == "__main__":
+    check_modes()
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
         home = Path(directory).resolve()
         with patch.dict(os.environ, HOME=str(home)):
