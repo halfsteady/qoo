@@ -49,6 +49,7 @@ scanner = find_program('wayland-scanner')
 
 protocol_xmls = {
   'xdg-shell': wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
+  'xdg-toplevel-tag-v1': wl_protocol_dir / 'staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml',
   'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
   'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
   'ext-image-capture-source-v1': wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
@@ -77,10 +78,10 @@ vkbd_protocol_c = custom_target('virtual-keyboard-unstable-v1-protocol-c',
   command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
-# (And what its widgets are told, see src/widget.c: about a window, by the name that has.)
-widget_protocol_c = []
-foreach name : ['qoo-widget-v1', 'xdg-shell']
-  widget_protocol_c += custom_target(name + '-protocol-c',
+# Both widgets and tags refer to xdg_toplevel.
+window_protocol_c = []
+foreach name : ['qoo-widget-v1', 'xdg-toplevel-tag-v1', 'xdg-shell']
+  window_protocol_c += custom_target(name + '-protocol-c',
     input: protocol_xmls[name],
     output: name + '-protocol.c',
     command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
@@ -168,7 +169,7 @@ executable('qoo',
     'src/widget.c',
     protocol_headers,
     vkbd_protocol_c,
-    widget_protocol_c,
+    window_protocol_c,
     hands_protocol_c,
     capture_protocol_c,
     changelog_h,

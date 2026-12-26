@@ -6,6 +6,7 @@
 #include <wlr/types/wlr_xdg_activation_v1.h>
 
 #include "shell.h"
+#include "xdg-toplevel-tag-v1-protocol.h"
 
 struct qoo_popup {
 	struct wlr_xdg_popup *xdg_popup;
@@ -1799,6 +1800,7 @@ static void focus_opened(struct qoo_cursor *cursor, struct qoo_toplevel *w, bool
 
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+	toplevel->tag_closed = true;
 	struct qoo_server *server = toplevel->server;
 
 	struct qoo_launch *direct = NULL;
@@ -2440,9 +2442,52 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
 
+/* wlroots does not yet handle xdg-toplevel-tag-v1. Only a tag set before
+ * first map can help to place a window. Ignore later changes, even across
+ * unmaps, and descriptions (we never show the tag). */
+static void tag_destroy(struct wl_client *client, struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static void tag_set(struct wl_client *client, struct wl_resource *resource,
+		struct wl_resource *window, const char *tag) {
+	struct wlr_xdg_toplevel *xdg = wlr_xdg_toplevel_from_resource(window);
+	struct wlr_scene_tree *tree = xdg ? xdg->base->data : NULL;
+	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
+	if (!toplevel || toplevel->tag_closed) return;
+	toplevel->tag_closed = true;
+	size_t length = strnlen(tag, sizeof(toplevel->reopen_tag));
+	if (length == sizeof(toplevel->reopen_tag)) return;
+	for (size_t i = 0; i < length; i++) {
+		if (tag[i] < ' ' || tag[i] > '~') return;
+	}
+	memcpy(toplevel->reopen_tag, tag, length + 1);
+}
+
+static void tag_description(struct wl_client *client, struct wl_resource *resource,
+		struct wl_resource *window, const char *description) {
+}
+
+static const struct xdg_toplevel_tag_manager_v1_interface tag_impl = {
+	.destroy = tag_destroy,
+	.set_toplevel_tag = tag_set,
+	.set_toplevel_description = tag_description,
+};
+
+static void tag_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+		&xdg_toplevel_tag_manager_v1_interface, (int)version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &tag_impl, NULL, NULL);
+}
+
 void qoo_toplevel_init(struct qoo_server *server) {
 	wl_list_init(&server->toplevels);
 	server->xdg_shell = wlr_xdg_shell_create(server->display, 5);
+	wl_global_create(server->display, &xdg_toplevel_tag_manager_v1_interface, 1, NULL, tag_bind);
 	server->new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server->xdg_shell->events.new_toplevel,
 		&server->new_xdg_toplevel);

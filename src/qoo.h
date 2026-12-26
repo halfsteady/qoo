@@ -950,6 +950,8 @@ struct qoo_toplevel {
 	struct qoo_access access; // and what was said of it
 	struct qoo_access shared; // and what they let others do with it, as far as others may
 	char reopen_id[128];
+	char reopen_tag[129]; // a hint for its place within a launch, never for who it belongs to
+	bool tag_closed; // the first tag or the first map, whichever came first
 	uint32_t reopened; // the launch that placed it, if any
 	bool widget;             // it lies on the desktop, below the windows (widget.c)
 	bool comes_back;         // ... where the program that laid it there will have it again
