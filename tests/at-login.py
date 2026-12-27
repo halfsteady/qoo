@@ -252,6 +252,7 @@ def restart_windows(path, home):
     t.look(q, sam["cursor"], "pan", 370, 230)
     home.launch(q, "colours", sam["cursor"])
     home.launch(q, "graphs", sam["cursor"])
+    q.cmd("desktop", studio["cursor"], 1) # (from their own, where only they would see it on the card)
     home.launch(q, "dates", studio["cursor"])
     full = home.launch(q, "cider", studio["cursor"])
     before = places()
