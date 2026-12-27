@@ -113,7 +113,9 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (body.bad) {
 			return false;
 		}
-		bool waits = reason == WIRE_BYE_DONE && viewer->stay && viewer->known;
+		/* (Also one that waits for a first share, if that is stopped while it starts.) */
+		bool known = viewer->known || viewer->staying;
+		bool waits = reason == WIRE_BYE_DONE && viewer->stay && known;
 		if (!viewer->lost && text.length) {
 			const char *why = words(text);
 			size_t length = strlen(why);
@@ -124,7 +126,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 			fprintf(stderr, "qoo-mac: the Mac says goodbye\n");
 		}
 		link_deafen(viewer->link);
-		if (reason == WIRE_BYE_NOT_ALLOWED && viewer->known) {
+		if (reason == WIRE_BYE_NOT_ALLOWED && known) {
 			viewer->parted = true; // (it is busy, or nothing is shared: that may change)
 		} else if (waits) {
 			viewer->parted = true;

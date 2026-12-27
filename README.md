@@ -754,8 +754,8 @@ arrow keys) and *Go to it*, *Bring it here*, *Share…* or *Close*; click twice,
 Enter, and you are there. *Widgets* and *Apps* are apart if you have both, and with ten or
 more there is a field to find one. Admins have *Everybody's* there as well, by whose they are.
 
-Whoever opens a window says what others may do with it: *Share…*, or *Who else may use
-it…* in its own menu. There are the switches from above, for everyone and for single people,
+Whoever opens a window says what others may do with it: *Share…*, or *Share this
+window…* in its own menu. There are the switches from above, for everyone and for single people,
 and *Stop sharing* keeps it to yourself. *What I open* is the same for all that you open
 from then on; what is open already stays as it is until you press *Use it for what is
 open, too*.

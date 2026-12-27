@@ -3246,6 +3246,38 @@ def test_mac_door_goodbye(s):
     wait_for(lambda: titles(s) == ["Draft" + AWAY], "the grey window")
 
 
+def test_mac_door_stopped_while_starting(s):
+    """Stop, or a lock, before the first share is under way is not the end for a viewer that
+    waits for it: the next share comes by itself."""
+    port = private_door(s)
+    device = pair(port, "studio")
+    path = os.path.join(s.runtime, "qoo-macs", device["id"])
+    launch(s, device)
+    wait_for(lambda: s.cmd("notifications")["notifications"], "waiting for the Mac")
+    record = lambda kind, body: struct.pack("!IHHI", len(body), kind, 0, 0) + body
+    hello = record(0x001, struct.pack("!IHH", fakemac.MAGIC, 1, 0) + fakemac.string("fakemac"))
+    for reason in 0, 3:
+        line = MacLine(port, device)
+        assert line.status == 101
+        assert line.recv(12)  # the viewer is there
+        line.sendall(hello + record(0x002, bytes([reason]) + fakemac.string("Not now")))
+        line.send(8, struct.pack("!H", 1000), mask=os.urandom(4))
+        wait_for(lambda: not os.path.exists(path), "the end of that share")
+        line.close()
+        time.sleep(1)
+        assert s.viewer.poll() is None, reason
+    mac = OutboundMac(path)
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.icons[1] = b""
+    mac.start(port, device)
+    try:
+        wait_for(lambda: mac.said("show"), "the viewer to come by itself", 15)
+        opened(s, mac, 1, 1, title="Draft", color=BLUE)
+    finally:
+        mac.close()
+
+
 def test_mac_door_goodbye_said(s):
     """What the door says for the Mac comes once, whole, and never inside something else."""
     port = private_door(s, quiet=True)

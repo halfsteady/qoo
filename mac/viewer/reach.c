@@ -121,7 +121,7 @@ void reach_done(struct viewer *viewer) {
 	if (viewer->lost) {
 		fprintf(stderr, "qoo-mac: connected again\n");
 		viewer->lost = false;
-		viewer->staying = 0;
+		viewer->staying = viewer->away = 0;
 		viewer->back = 1;
 		apps_show_again(viewer);
 	}
