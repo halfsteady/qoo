@@ -1223,6 +1223,7 @@ class Gallery(Runner):
         self.by, self.person, self.place = by, person, place # (`by`: the number of the cursor they have now)
         self.view, self.more, self.told, self.ready = "add", {}, None, []
         self.frame = asyncio.Event()
+        self.removed = library.Removed()
         self.on, self.sent = {}, set() # what the list of those on the desktops says; which pictures it has
         self.left = None # since when they are not here
         # (What it lists is what they may see, and not what others on their desktop may: so nobody
@@ -1282,7 +1283,14 @@ class Gallery(Runner):
         if view == "on":
             now["on"] = list(self.on.values())
             private = {"name": "A widget of somebody’s own", "icon": "lock"} # (others may be looking at this, too)
-            now["gone"] = [{**w, **(private if library.own(w["id"]) and self.hub.took.get(w["id"]) != self.person else {})} for w in library.gone() if admin or self.hub.took.get(w["id"]) == self.person][:12]
+
+            def mine(id):
+                return self.hub.took.get(id) == self.person
+
+            now["gone"] = self.removed.recent(admin, mine)
+            for row in now["gone"]:
+                if not mine(row["id"]) and library.own(row["id"]):
+                    row.update(private)
             now["held"] = [{"id": id, **private} for id in self.hub.held] if admin else []
         elif view == "history" and admin:
             now.update(history=self.hub.history.told(who.get("name")), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
@@ -1688,8 +1696,13 @@ class Hub:
                         if report.get("picture") and not report["error"]:
                             library.write(path, report["picture"])
                     self.previews[key] = asyncio.ensure_future(make())
-                await self.previews[key]
-                self.previews.pop(key, None)
+                task = self.previews[key]
+                try:
+                    await task
+                finally:
+                    # Other waiters may already have retried a failed preview.
+                    if self.previews.get(key) is task:
+                        del self.previews[key]
             try:
                 with open(path, "rb") as f:
                     return f.read()
@@ -1889,8 +1902,10 @@ class Hub:
         elif op == "check":
             check = Check(self, m["source"], {}, m.get("data") or {}, sample=bool(m.get("sample")))
             self.checks = (*self.checks, check)
-            report = await check.run()
-            self.checks = tuple(c for c in self.checks if c is not check)
+            try:
+                report = await check.run()
+            finally:
+                self.checks = tuple(c for c in self.checks if c is not check)
             if report.get("picture") and m.get("shot"):
                 library.write(m["shot"], report["picture"])
             report.pop("picture", None)
