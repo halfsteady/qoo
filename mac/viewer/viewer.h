@@ -54,6 +54,7 @@ struct order {
 };
 
 #define STAY_SECONDS 600  // (viewer.staying)
+#define AWAY_SECONDS 1800 // (viewer.away: then its windows go)
 #define REFRESH_SECONDS 2 // (viewer.refresh: there may be more of them)
 
 struct viewer {
@@ -88,6 +89,7 @@ struct viewer {
 	bool paired;       // the door keeps its launcher entry until it is unpaired
 	bool stay;         // wait for sharing to be started at the Mac, or started again
 	int staying;       // seconds left for that; 0: there is no need
+	int away, enough;  // seconds that it has been out of reach, and how many are enough
 	int tries;         // to mend it, since it last held for a while
 	struct wl_event_source *again; // the next one
 	int back;          // seconds since it was; 0: every window has been found

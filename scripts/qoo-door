@@ -229,6 +229,7 @@ class Web:
         self.measure = 0 if direct else float("inf")  # the gate knows the line, we do not
         self.came = self.heard = time.monotonic()
         self.closed = False
+        self.left = None    # the code they closed it with, if they said that they do
         self.at = None      # which screen, once they are at it
         self.named = {}     # as which of the owner's accounts, if as one
         self.asked = None   # ... and what they asked before that
@@ -313,6 +314,7 @@ class Web:
                 return None
             self.heard = time.monotonic()
             if what == self.CLOSE:
+                self.left = struct.unpack(">H", piece[:2])[0] if len(piece) > 1 else 1005
                 await self.close()
                 return None
             elif what == self.HELLO:
@@ -677,6 +679,35 @@ class Macs:
             if self.live.get(device) is me:
                 del self.live[device]
 
+    class Records:
+        """Where the Mac is in what it sends: ../mac/README.md, "The wire"."""
+        HEAD, BYE = 12, 0x002
+
+        def __init__(self):
+            self.head, self.rest, self.last = b"", 0, None
+
+        def add(self, data):
+            at = 0
+            while at < len(data):
+                if self.rest:
+                    step = min(self.rest, len(data) - at)
+                    self.rest -= step
+                else:
+                    step = min(self.HEAD - len(self.head), len(data) - at)
+                    self.head += data[at:at + step]
+                    if len(self.head) == self.HEAD:
+                        self.rest, self.last = struct.unpack_from(">IH", self.head)
+                        self.head = b""
+                at += step
+
+        def goodbye(self):
+            """What a Mac that hung up on purpose left out. (Not in the middle of
+            something, nor before it has said hello.)"""
+            if self.rest or self.head or self.last in (None, self.BYE):
+                return b""
+            why = b"Sharing ended on the Mac"
+            return struct.pack(">IHHIBH", 3 + len(why), self.BYE, 0, 0, 0, len(why)) + why
+
     async def bridge(self, web, head, path):
         """The viewer sends the first bytes. Only one can use this connection."""
         waiting = asyncio.get_running_loop().create_future()
@@ -693,6 +724,7 @@ class Macs:
                 await asyncio.wait_for(web.send(Web.BINARY, data), STUCK)
 
         async def to_viewer():
+            records = self.Records()
             while message := await web.read(PIECE):
                 kind, data = message
                 if kind != Web.BINARY or not waiting.done():
@@ -700,7 +732,12 @@ class Macs:
                     return
                 _, writer = waiting.result()
                 writer.write(data)
+                records.add(data)
                 await asyncio.wait_for(writer.drain(), STUCK)
+            # A line that breaks says nothing. With this the windows go, and are not
+            # left standing in grey for a Mac where somebody pressed Stop.
+            if web.left == 1000 and waiting.done():
+                waiting.result()[1].write(records.goodbye())
 
         try:
             server = await asyncio.start_unix_server(attach, path)

@@ -384,7 +384,7 @@ static struct door *door_or_status(struct viewer *viewer, const char *mac,
 
 int main(int argc, char *argv[]) {
 	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1,
-		.linger = LINGER_SECONDS, .program = "qoo-mac-host",
+		.linger = LINGER_SECONDS, .enough = AWAY_SECONDS, .program = "qoo-mac-host",
 		.said = { .capture = true, .input = WIRE_INPUT_ALLOWED } }; // (as it should be)
 	struct request request = { .kind = REQUEST_OPEN };
 	const char *words[12] = { ourselves() }; // to start us again
@@ -508,6 +508,10 @@ int main(int argc, char *argv[]) {
 	const char *linger = getenv("QOO_MAC_LINGER"); // (for the tests)
 	if (linger && atoi(linger) > 0) {
 		viewer.linger = atoi(linger);
+	}
+	const char *away = getenv("QOO_MAC_AWAY"); // (for the tests, too)
+	if (away && atoi(away) > 0) {
+		viewer.enough = atoi(away);
 	}
 	char scale[32];
 	snprintf(scale, sizeof(scale), "--scale=%g", viewer.scale);
