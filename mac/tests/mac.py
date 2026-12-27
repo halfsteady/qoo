@@ -3184,6 +3184,73 @@ def test_mac_door_reconnect(s):
         mac.close()
 
 
+def test_mac_door_goodbye(s):
+    """A Mac that hangs up on purpose, but without a BYE, has stopped: its windows go, and
+    those of the next start come. (Its app did that at Stop.) A break leaves them grey."""
+    port = private_door(s)
+    mac = by_door(s, port, "studio")
+    try:
+        opened(s, mac, 1, 1, title="Draft", color=BLUE)
+        mac.web.send(8, struct.pack(">H", 1000), mask=os.urandom(4))
+        wait_for(lambda: not s.windows(), "the window to go")
+        assert s.viewer.poll() is None
+        assert "Sharing ended on the Mac" in run.read(s.mac_log), run.read(s.mac_log)
+        mac.close()
+        mac.start(port, mac.device)
+        wait_for(lambda: mac.viewers == 2 and titles(s) == ["Draft"], "the window to come by itself", 15)
+    finally:
+        mac.close()
+    wait_for(lambda: titles(s) == ["Draft" + AWAY], "the grey window")
+
+
+def test_mac_door_goodbye_said(s):
+    """What the door says for the Mac comes once, whole, and never inside something else."""
+    port = private_door(s, quiet=True)
+    device = pair(port)
+    path = os.path.join(s.runtime, "qoo-macs", device["id"])
+    record = lambda kind, body: struct.pack("!IHHI", len(body), kind, 0, 7) + body
+    hello, bye = record(0x001, b"who"), record(0x002, b"\0\0\0")
+    why = b"Sharing ended on the Mac"
+    added = struct.pack("!IHHIBH", 3 + len(why), 0x002, 0, 0, 0, len(why)) + why
+    for sent, code, more in (
+            (hello + record(0x022, b"x" * 100000), 1000, added),
+            (hello, 1001, b""), (hello, None, b""),
+            (b"", 1000, b""), (hello + bye, 1000, b""),
+            (hello + record(0x022, b"x" * 30)[:-1], 1000, b""), (hello + hello[:5], 1000, b"")):
+        line = MacLine(port, device)
+        assert line.status == 101
+        wait_for(lambda: os.path.exists(path), "the place for a viewer")
+        there = socket.socket(socket.AF_UNIX)
+        there.settimeout(5)
+        there.connect(path)
+        there.sendall(b"hello")
+        assert line.recv(5) == b"hello"
+        line.sendall(sent)
+        if code:
+            line.send(8, struct.pack("!H", code), mask=os.urandom(4))
+        else:
+            line.line.shutdown(socket.SHUT_RDWR)
+        got = b""
+        while part := there.recv(65536):
+            got += part
+        there.close()
+        line.close()
+        assert got == sent + more, (code, len(sent), got[len(sent):])
+        wait_for(lambda: not os.path.exists(path), "the end of it")
+
+
+def test_mac_away_for_long(s):
+    """Grey windows do not stand for ever for a Mac that does not come back."""
+    s.env["QOO_MAC_AWAY"] = "3"
+    mac = start(s, "--stay")
+    opened(s, mac, 8, 1, title="Plan", w=200, h=100)
+    mac.close()
+    wait_for(lambda: titles(s) == ["Plan" + AWAY], "the grey window")
+    assert s.viewer.wait(8) == 1
+    wait_for(lambda: not s.windows(), "the grey window to go")
+    assert "Nothing was closed at the Mac" in run.read(s.mac_log)
+
+
 def test_mac_door_says_who_left(s):
     """The Mac is told whether the viewer left (1000) or the line was lost (1011)."""
     port = private_door(s, quiet=True)

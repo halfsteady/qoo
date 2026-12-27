@@ -230,7 +230,8 @@ on somebody's own desktop nothing is said on a monitor.
 **When the line breaks, the windows stay.** They turn grey where they are, and
 their titles say that the Mac cannot be reached. `qoo-mac` tries again after one
 second, then after two, four and so on up to thirty, for as long as there is a
-grey window. When the Mac is back, each window goes on in its place, with its
+grey window, and for half an hour at most: then the windows close here, and it says
+so. When the Mac is back, each window goes on in its place, with its
 size and its focus. What was typed meanwhile is lost, not sent later. Closing a
 grey window closes it here only.
 
@@ -248,7 +249,8 @@ do there and looks again every five seconds for ten minutes. It knows by what th
 host's end of the line, `qoo-mac-host --stdio`, exits with: **1 when nothing is
 shared**, 2 for what waiting does not mend (ssh itself exits with 255). When sharing is stopped at the Mac (BYE 0) the
 windows go at once, and so does `qoo-mac`; with `--stay` it waits ten minutes for
-sharing to be started again there, and then shows what is shared then. A locked or sleeping Mac greys the windows in
+sharing to be started again there, and then shows what is shared then. A paired Mac
+that closes its line in good order (1000) without a BYE counts as stopped, too. A locked or sleeping Mac greys the windows in
 the same way.
 
 ## The wire, version 1

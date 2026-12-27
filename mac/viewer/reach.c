@@ -280,6 +280,14 @@ void reach_second(struct viewer *viewer) {
 		say("nothing was shared in ten minutes. Choose Mac windows in Apps to try again");
 		viewer->done = true;
 	}
+	/* A Mac that is off or far away should not leave its last pictures here for good. */
+	viewer->away = viewer->lost && !viewer->staying ? viewer->away + 1 : 0;
+	if (viewer->away >= viewer->enough) {
+		say("it has been out of reach for half an hour, so its windows are closed here. "
+			"Nothing was closed at the Mac. Open them again from Apps when it is back");
+		viewer->status = 1;
+		viewer->done = true;
+	}
 	if (viewer->refresh && !--viewer->refresh) {
 		order_refresh(viewer);
 	}

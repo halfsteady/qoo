@@ -46,6 +46,9 @@ session on each connection. Apply back pressure. A blocked write gets 20 seconds
 
 Keep both whole-app and single-window sharing and the local input switch.
 Keep the SSH host's existing selection grace period across short breaks.
+Say BYE and then close with 1000 when sharing ends on purpose: Stop, Quit, lock or
+sleep. If the BYE is missing the door adds one, where a record has just ended.
+Anything else counts as a broken line, whose windows stay in grey for a while.
 After Stop, lock or removal require a fresh selection. On close 4001 forget
 the credential and stop. On HTTP 403 stop and check owner sign-in and pairing.
 A close with 1000 says that the viewer left of its own accord. 1011 says that the
