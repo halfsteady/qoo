@@ -3106,7 +3106,8 @@ def test_mac_door_newer_app(s):
 
     a, b = "a" * 40, "b" * 40
     assert page(port)["macs"][0]["outdated"] is False
-    assert told(f"{a} 1000") == (None, False)  # nothing here to compare it with
+    assert told() == (None, False)  # no download here to suggest
+    assert told(f"{a} 1000") == (None, False)
     with open(app + ".zip", "wb") as f:
         f.write(b"zip")
     about = dict(least="15.2", arch="arm64")
@@ -3119,7 +3120,7 @@ def test_mac_door_newer_app(s):
     with open(app + ".json", "w") as f:
         json.dump(dict(about, tree=a, time=2000), f)
     for says, old in ((f"{a} 2000", False), (f"{a} 1000", False), (f"{b} 1999", True), (f"{b} 2001", False),
-                      (None, True), ("rubbish", True), (f"{b} 1999 ", True)):
+                      (None, None), ("rubbish", None), (f"{b}  1999", None), (f"{b} 1999 ", True)):
         assert told(says) == (f"{a} 2000", old), says
 
 

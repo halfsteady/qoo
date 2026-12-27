@@ -120,8 +120,16 @@ async function pairing(page, width) {
     ['Offline', 'Connected, a newer app is ready']);
   assert(await page.locator('#replace').evaluate(el => !el.hidden && /stays paired/.test(el.textContent)));
   await fits();
+  // A local build can omit its version just like an older release.
+  state.macs[1].outdated = null;
+  await page.waitForFunction(() => /may be older/.test(document.querySelector('#macs').textContent));
+  assert.deepEqual(await page.locator('#macs .status').allTextContents(),
+    ['Offline', 'Connected, its app may be older']);
+  assert(await page.isVisible('#replace'));
+  await fits();
   state.macs[1].outdated = false;
   await hidden('#replace');
+  assert.deepEqual(await page.locator('#macs .status').allTextContents(), ['Offline', 'Connected']);
   await fits();
   if (process.env.SNAPSHOTS) await page.screenshot({ fullPage: true,
     path: path.join(root, '../../../build', 'connect-a-mac-' + width + '.png') });

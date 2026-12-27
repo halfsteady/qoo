@@ -563,12 +563,13 @@ class Macs:
             return None
 
     def outdated(self, device, newest):
-        """(One that says nothing is from before they said it. Of one that has not
-        been here since we started nobody knows.)"""
+        """True for a known older app. None means it connected but gave no usable version."""
         if not newest or device not in self.has:
             return False
         has = self.has[device]
-        return not has or has.tree != newest.tree and has.time < newest.time
+        if not has:  # Older releases and some local builds both omit the version.
+            return None
+        return has.tree != newest.tree and has.time < newest.time
 
     def state(self, account):
         newest = self.newest()
