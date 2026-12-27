@@ -3194,7 +3194,8 @@ def test_mac_door_goodbye(s):
         mac.web.send(8, struct.pack(">H", 1000), mask=os.urandom(4))
         wait_for(lambda: not s.windows(), "the window to go")
         assert s.viewer.poll() is None
-        assert "Sharing ended on the Mac" in run.read(s.mac_log), run.read(s.mac_log)
+        said = wait_for(lambda: s.cmd("notifications")["notifications"], "a word about it")
+        assert "Sharing ended on the Mac. Its windows come back" in said[-1]["body"], said
         mac.close()
         mac.start(port, mac.device)
         wait_for(lambda: mac.viewers == 2 and titles(s) == ["Draft"], "the window to come by itself", 15)
@@ -3244,7 +3245,7 @@ def test_mac_away_for_long(s):
     s.env["QOO_MAC_AWAY"] = "3"
     mac = start(s, "--stay")
     opened(s, mac, 8, 1, title="Plan", w=200, h=100)
-    mac.close()
+    mac.go_away()
     wait_for(lambda: titles(s) == ["Plan" + AWAY], "the grey window")
     assert s.viewer.wait(8) == 1
     wait_for(lambda: not s.windows(), "the grey window to go")
