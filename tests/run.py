@@ -19652,6 +19652,29 @@ def test_homes_in_the_bar(s):
     s.alive()
 
 
+def test_home_with_only_a_widget(s):
+    """A visitor with one visible widget should not be told the desktop is empty."""
+    owner, visitor = [Own(s, name, home=True) for name in ("Alex", "testing")]
+    widget = Told(s, owner.cursor).new("Clock")
+    s.cmd("widget", widget, "on")
+    level(s, visitor.cursor, "desktop", f"home:{owner.who}", 1, "see")
+
+    def count():
+        tap(visitor, "homes")
+        value = sheet_row(s, f"home-of-{owner.who}", visitor.cursor)["value"]
+        visitor.cmd("sheet", "close")
+        return value
+    assert count() == "1 widget  ·  look only"
+    admin = Own(s, "Jo", home=True)
+    level(s, admin.cursor, "admin", "on")
+    admin.cmd("desktop", "home", owner.who)
+    admin.cmd("move", *admin.item("homes", 1))
+    tip = next(t["text"] for t in s.cmd("tips")["cursors"] if t["id"] == admin.cursor)
+    assert "1 widget" in tip and "name it" not in tip, tip
+    level(s, visitor.cursor, "window", widget, "nothing")
+    assert count() == "empty  ·  look only"
+
+
 def test_others_menu_width(s):
     """Long names have room beside their details, or the details go underneath."""
     name = "Team 01 communications and operations"
@@ -19924,6 +19947,93 @@ def test_homes_shared_with_somebody(s):
     s.alive()
 
 
+def test_home_invitation_on_a_phone(s):
+    """The private card visits in one press. Changing the switches replaces its details."""
+    owner = Own(s, "Alex", home=True)
+    visitor = Own(s, "testing", "390x844", home=True)
+    other = Own(s, "Jo", home=True)
+    tap(owner, "home", 1, "right")
+    row = f"who-{visitor.who}"
+    press(s, row, "see", owner.cursor)
+    assert recent_dot(s, visitor) and not recent_dot(s, other) and not s.notifications()
+    visitor.cmd("click", 190, 80)
+    assert where(s, visitor) == (owner.who, 1)
+    press(s, row, "open", owner.cursor)
+    tap(visitor, "clock")
+    assert "See, Open apps" in sheet_row(s, "notice-1", visitor.cursor)["label"]
+    visitor.cmd("sheet", "close")
+    press(s, row, "see", owner.cursor)
+    tap(visitor, "clock")
+    assert "\nOpen apps" in sheet_row(s, "notice-1", visitor.cursor)["label"]
+    visitor.cmd("sheet", "close")
+    press(s, row, "type", owner.cursor)
+    tap(visitor, "clock")
+    assert "Click & type" in sheet_row(s, "notice-1", visitor.cursor)["label"]
+    assert "notice-2" not in ids(s, visitor)
+    visitor.cmd("sheet", "close")
+    pick(s, row, "nothing", owner.cursor)
+    assert where(s, visitor)[0] != owner.who
+    tap(visitor, "clock")
+    last = sheet_row(s, "notice-1", visitor.cursor)
+    assert "Desktop sharing ended" in last["label"] and not last["enabled"], last
+    assert "Alex" not in json.dumps(sheet(s, visitor.cursor))
+    assert not recent_dot(s, other) and not s.notifications()
+
+
+def test_window_sharing_notice(s):
+    """One opening, even if another is in the same app. Taking it back drops the link."""
+    owner, visitor, other = [Own(s, name, home=True) for name in ("Alex", "testing", "Jo")]
+    owner.cmd("desktop", 2)
+    app = Told(s, owner.cursor)
+    window = app.new("Notebook")
+    app.new("Other")
+    level(s, visitor.cursor, "shared", window, "nothing")
+    s.cmd("sheet", owner.cursor, "mine", window)
+    click_row(s, f"let-{visitor.who}", owner.cursor)
+    click_row(s, "pick-type", owner.cursor)
+    tap(visitor, "clock")
+    note = sheet_row(s, "notice-1", visitor.cursor)
+    assert note["enabled"] and "Notebook" in note["label"] and "Click & type" in note["label"], note
+    assert "Open apps" not in note["label"]
+    click_row(s, "notice-1", visitor.cursor)
+    assert where(s, visitor) == (None, 2) and s.cursors()[visitor.cursor]["focus"] == window
+    click_row(s, "pick-type", owner.cursor)
+    assert s.cursors()[visitor.cursor]["focus"] != window
+    tap(visitor, "clock")
+    assert "Typing is off. Look only" in sheet_row(s, "notice-1", visitor.cursor)["label"]
+    visitor.cmd("sheet", "close")
+    click_row(s, "pick-see", owner.cursor)
+    tap(visitor, "clock")
+    last = sheet_row(s, "notice-1", visitor.cursor)
+    assert not last["enabled"] and "Window access changed" in last["label"]
+    assert "Notebook" not in json.dumps(sheet(s, visitor.cursor))
+    visitor.cmd("sheet", "close")
+    click_row(s, "pick-see", owner.cursor)
+    tap(visitor, "clock")
+    notes = [row for row in sheet(s, visitor.cursor)["rows"] if row["id"].startswith("notice-")]
+    assert len(notes) == 1 and notes[0]["enabled"] and "Notebook" in notes[0]["label"], notes
+    assert not recent_dot(s, other) and not s.notifications()
+
+
+def test_shared_desktop_from_qooers(s):
+    """A change on an ordinary desktop in Qooers reaches the person it is about."""
+    visitor = Own(s, "testing", home=True)
+    level(s, visitor.cursor, "desktop", screen_name(s), 2, "nothing")
+    qooers(s, visitor.who)
+    click_row(s, "desk-2")
+    click_row(s, "pick-see")
+    tap(visitor, "clock")
+    note = sheet_row(s, "notice-1", visitor.cursor)
+    assert note["enabled"] and "Look only" in note["label"], note
+    click_row(s, "notice-1", visitor.cursor)
+    assert where(s, visitor) == (None, 2) and not s.notifications()
+    s.cmd("sheet", 1, "close")
+    window = Told(s, 1).new("Notebook")
+    level(s, visitor.cursor, "window", window, "see")
+    assert f"win-{window}" in qooers(s, visitor.who)
+    assert "personal desktop must also be shared" in json.dumps(sheet(s))
+
+
 def test_homes_on_a_phone(s):
     """In a narrow bar the one button is of where they are, with home first in its list."""
     alex = Own(s, "Alex", "390x760", home=True)
@@ -20011,6 +20121,41 @@ def test_find_the_moved_window(s):
     alex.cmd("desktop", "home")
     assert where(s, alex) == (alex.who, 1) and s.windows()[w]["desktop"] == 2
     s.alive()
+
+
+def test_share_from_an_admins_home(s):
+    """An admin starts from a private window. A visitor needs desktop access first."""
+    owner, visitor = [Own(s, name, home=True) for name in ("Owner", "testing")]
+    level(s, owner.cursor, "admin", "on")
+    c = owner.cursor
+    w = Told(s, c).new("Notebook")
+    s.cmd("sheet", c, "window", w)
+    assert f"who-{visitor.who}" not in ids(s, owner)
+    click_row(s, "share", c)
+    assert {"move", "home-who"} <= mine_rows(s, c).keys()
+    click_row(s, "home-who", c)
+    pick(s, f"who-{visitor.who}", "see", c)
+    owner.cmd("sheet", "close")
+    s.cmd("sheet", c, "window", w)
+    click_row(s, "share", c)
+    assert mine_rows(s, c)[f"let-{visitor.who}"]["value"] == "see"
+
+
+def test_share_window_default(s):
+    """A named visitor can inherit more than Everyone on a personal desktop."""
+    owner, visitor = [Own(s, name, home=True) for name in ("Alex", "testing")]
+    c = owner.cursor
+    w = Told(s, c).new("Notes")
+    level(s, visitor.cursor, "desktop", f"home:{owner.who}", 1, "use")
+    s.cmd("sheet", c, "mine", w)
+    click_row(s, f"let-{visitor.who}", c)
+    assert mine_rows(s, c)["pick-undo"]["label"] == "Use the default for this window"
+    assert mine_rows(s, c)["pick-type"]["on"]
+    click_row(s, "pick-type", c)
+    click_row(s, "pick-undo", c)
+    assert not mine_rows(s, c)[f"let-{visitor.who}"]["said"]
+    click_row(s, f"let-{visitor.who}", c)
+    assert mine_rows(s, c)["pick-type"]["on"]
 
 
 def test_homes_in_mine(s):
@@ -30593,13 +30738,15 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
-    test_homes_in_the_bar, test_others_menu_width, test_find_others, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_homes_in_the_bar, test_home_with_only_a_widget, test_others_menu_width, test_find_others, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_home_invitation_on_a_phone, test_window_sharing_notice, test_shared_desktop_from_qooers,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_move_just_one_window,
     test_one_window_destinations,
     test_find_the_moved_window,
+    test_share_from_an_admins_home, test_share_window_default,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

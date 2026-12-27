@@ -291,7 +291,9 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		return !grant && qoo_cursor_admin(cursor);
 	} else if (action == ACT_WIN_SHARE) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, window);
-		return !grant && toplevel && qoo_window_sharer(cursor->who, toplevel);
+		return !grant && toplevel && (qoo_window_sharer(cursor->who, toplevel) ||
+			(qoo_cursor_admin(cursor) && toplevel->output && toplevel->output->home &&
+			toplevel == qoo_window_whole(toplevel) && !qoo_home_untold(cursor, toplevel)));
 	} else if (action == ACT_WIN_NEAR) { // (it is only how they look at it)
 		return qoo_own_near_can(cursor, qoo_toplevel_by_id(server, window));
 	} else if (!grant) {
@@ -818,14 +820,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 /* How many windows are there, for the end of its row. */
 static void windows_there(struct sheet_row *row, struct qoo_cursor *by, struct qoo_output *output,
 		int desktop) {
-	int windows = 0;
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &output->server->toplevels, link) {
-		windows += toplevel->mapped && !toplevel->widget && toplevel->output == output &&
-			toplevel->desktop == desktop && qoo_may(by, toplevel, QOO_BOX);
-	}
-	int n = snprintf(row->value, sizeof(row->value), windows == 1 ? "%d window" :
-		windows ? "%d windows" : "empty", windows);
+	int n = qoo_desktop_count(by, output, desktop, row->value, sizeof(row->value), false);
 	enum qoo_level level = output->home && by && by->who != qoo_home_owner(output) ?
 		qoo_level_on(by->who, output, desktop, NULL) : QOO_ALL;
 	if (!qoo_has(level, QOO_MOVE) && !qoo_has(level, QOO_USE) && !qoo_has(level, QOO_CLOSE) &&
@@ -1187,11 +1182,14 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			snprintf(row->ref, sizeof(row->ref), "%s", other->wlr_output->name);
 		}
 	}
-	if (!is_lent(server, by) && qoo_cursor_admin(by)) { // (an agent opens nothing to itself)
+	/* A window switch alone cannot invite somebody onto a personal desktop.
+	 * Mine offers both the move and the desktop, then the people who can visit. */
+	bool share = by && may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "");
+	if (!is_lent(server, by) && qoo_cursor_admin(by) && !(share && output && output->home)) {
 		add_who_rows(sheet, server, by->who, toplevel, NULL, 0);
-	} else if (by && may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "")) {
+	} else if (share) {
 		add_sep(sheet);
-		add_item(sheet, "share", "Who else may use it…", ACT_WIN_SHARE);
+		add_item(sheet, "share", "Share this window…", ACT_WIN_SHARE);
 	}
 	add_sep(sheet);
 	if (!toplevel->widget) {
@@ -4706,14 +4704,15 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (output) {
 			struct qoo_person *of = row.a ? qoo_person_by_id(server, row.a) : NULL;
 			if (of ? !of->admin : !row.a) {
-				const char *why = qoo_desktop_change(output, row.b, of, level);
+				const char *why = qoo_share_desktop(cursor, output, row.b, of, level);
 				if (why) qoo_notify_show(server, cursor, "That was not done", why);
 			}
 		}
 		break;
 	case ACT_WIN_UNSAY:
 	case ACT_WIN_LEVEL:
-		if ((!row.a || qoo_person_by_id(server, row.a)) && !qoo_window_let(cursor->who, window, row.a, level)) {
+		if ((!row.a || qoo_person_by_id(server, row.a)) &&
+				!qoo_share_window(cursor->who, window, row.a, level, false)) {
 			qoo_notify_show(server, cursor, "That was not done", QOO_WINDOW_FULL);
 		}
 		break;
@@ -4833,7 +4832,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_Q_DESK:
 		if (output && !who->admin) {
-			const char *why = qoo_desktop_change(output, row.b, who, level);
+			const char *why = qoo_share_desktop(cursor, output, row.b, who, level);
 			if (why) qoo_notify_show(server, cursor, "That was not done", why);
 		}
 		break;

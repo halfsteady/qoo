@@ -775,6 +775,7 @@ struct qoo_cursor {
 	struct qoo_output *away_output;
 	int away_desktop;
 	uint32_t desks; // the serial of the last screen it was on that is not somebody's own
+	enum qoo_level before_share; // effective access before a change in a menu
 	bool comes_in; // they could go to the home that something is being said of (home.c)
 	bool shown;                  // it can do things, and its pointer is drawn
 	struct qoo_output *kept_on;  // its pointer stays on this screen (NULL: on any)
