@@ -112,6 +112,16 @@ async function pairing(page, width) {
   assert.deepEqual(await page.locator('#macs bdi').allTextContents(), [name, name]);
   assert.deepEqual(await page.locator('#macs .badge').allTextContents(), ['aaaaaa', 'bbbbbb']);
   assert.deepEqual(await page.locator('#macs .status').allTextContents(), ['Offline', 'Connected']);
+  // An older app is no fault. The row says it, and how to replace it is beside the download.
+  assert(await page.isHidden('#replace'));
+  state.macs[1].outdated = true;
+  await page.waitForFunction(() => /newer app/.test(document.querySelector('#macs').textContent));
+  assert.deepEqual(await page.locator('#macs .status').allTextContents(),
+    ['Offline', 'Connected, a newer app is ready']);
+  assert(await page.locator('#replace').evaluate(el => !el.hidden && /stays paired/.test(el.textContent)));
+  await fits();
+  state.macs[1].outdated = false;
+  await hidden('#replace');
   await fits();
   if (process.env.SNAPSHOTS) await page.screenshot({ fullPage: true,
     path: path.join(root, '../../../build', 'connect-a-mac-' + width + '.png') });
