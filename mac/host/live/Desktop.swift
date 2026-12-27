@@ -146,9 +146,10 @@ extension WindowSession: DesktopSession {
     }
     private let picker = Picker()
     enum Event {
-        case hello(String), choosing, sharing(String, UInt32), inactive
+        case hello(String), choosing, sharing(String, UInt32), inactive(sleep: Bool)
     }
     var event: ((Event) -> Void)?
+    var stopBridgedPictures: (() -> Void)?
     var completed: (Int32) -> Void = { exit($0) }
     private let pending = DispatchGroup()
     private var input: DispatchSourceRead!
@@ -175,6 +176,11 @@ extension WindowSession: DesktopSession {
         }
         if let makeSession { session = try makeSession(output.write) }
         else { session = try WindowSession(output: output.write) }
+        session.peer.includeHeaderInLimit = stopBridgedPictures != nil
+        #if QOO_DOOR_TRIAL
+        DoorTests.fixturePeer = session.peer
+        DoorTests.fixtureOutput = output
+        #endif
         input = DispatchSource.makeReadSource(fileDescriptor: socket ?? STDIN_FILENO, queue: .main)
         pending.enter()
         input.setCancelHandler { [pending] in pending.leave() }
@@ -211,7 +217,7 @@ extension WindowSession: DesktopSession {
     }
 
     @objc private func inactive(_ notification: Notification) {
-        stopSharing(.unknown)
+        stopSharing(.unknown, sleep: notification.name == NSWorkspace.willSleepNotification)
     }
 
     // Both the notification and session key are undocumented. Use them
@@ -220,11 +226,23 @@ extension WindowSession: DesktopSession {
         Task { @MainActor in self.stopSharing(.locked) }
     }
 
-    private func stopSharing(_ state: ScreenState) {
+    private func stopPictures() {
+        if let stopBridgedPictures {
+            // Finish a partial write only inside the private socket. The
+            // bridge skips these fragments and can still forward the BYE.
+            stopBridgedPictures()
+            output.discard(window: nil, revoked: false)
+        } else if capture != nil {
+            output.discardPictures()
+        } else if makeSession != nil {
+            output.discard(window: nil, revoked: true)
+        }
+    }
+
+    func stopSharing(_ state: ScreenState, sleep: Bool = false) {
         guard !finished else { return }
-        event?(.inactive)
-        if capture != nil { output.discardPictures() }
-        if makeSession != nil { output.discard(window: nil, revoked: true) }
+        event?(.inactive(sleep: sleep))
+        stopPictures()
         try? session.restrictSharing(state)
         stop()
     }
@@ -329,8 +347,7 @@ extension WindowSession: DesktopSession {
 
     func interrupted() {
         guard !finished else { return }
-        if capture != nil { output.discardPictures() }
-        if makeSession != nil { output.discard(window: nil, revoked: true) }
+        stopPictures()
         try? session.end("Sharing was stopped on the Mac", code: 0)
         stop()
     }

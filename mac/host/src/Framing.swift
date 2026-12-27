@@ -69,12 +69,12 @@ struct Packet: Equatable {
     let id: UInt32
     let body: Data
 
-    func framed() throws -> Data {
+    func framed(includeHeaderInLimit: Bool = false) throws -> Data {
         guard body.count <= Framer.bodyLimit else { throw HostError.invalidMessage }
         var result = Data()
         var rest = body
         repeat {
-            let n = min(rest.count, 65536)
+            let n = min(rest.count, includeHeaderInLimit ? 65_536 - 12 : 65_536)
             var header = Body()
             header.put(UInt32(n))
             header.put(kind)
