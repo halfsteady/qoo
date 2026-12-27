@@ -79,6 +79,20 @@ extension DoorTests {
             try check(host.problem?.contains("Try Again") == true)
             try check(await inaccessible.pair?.id == id)
         }
+        let tree = String(repeating: "a", count: 40)
+        guard let local = HostSource(info: ["QooSource": tree, "QooSourceTime": 123]) else {
+            throw DoorFailure.unexpected
+        }
+        try check(local.header == tree + " 123")
+        try check(HostSource(info: ["QooSource": tree, "QooSourceTime": true]) == nil)
+        try check(HostSource(info: ["QooSource": tree]) == nil && HostSource(info: nil) == nil)
+        try check(HostSource(tree.uppercased() + " 124")?.isNewer(than: local) == false)
+        try check(HostSource(tree + " 999999999999") != nil && HostSource(tree + " 0") != nil)
+        for invalid in ["", tree, tree + "  124", tree + " ", tree + " 1234567890123", tree + " ١",
+                        tree + "\t124", tree + " +1", tree + " 1 ", tree + " 1, " + tree + " 2",
+                        String(tree.dropLast()) + " 124", String(tree.dropLast()) + "z 124"] {
+            try check(HostSource(invalid) == nil)
+        }
         signal("paired")
         var presses = 0
         let ends = ["stop", "quit", "lock", "sleep"]
@@ -86,6 +100,10 @@ extension DoorTests {
         for mode in endings + ["waiting", "apps-preparing", "partial", "blocked", "blocked-sleep",
                                "viewer", "apps", "brief", "replace", "refused", "limited", "remove"] {
             try await command(mode)
+            // The loopback door varies its 101 header across the existing
+            // sessions. An unstamped build must omit the request header.
+            host.source = mode == "apps-quit" ? nil : local
+            let offered = mode == "stop" || mode == "apps-stop"
             let apps = mode.hasPrefix("apps-") || ["apps", "brief"].contains(mode) ? TrialApps() : nil
             apps?.hold = mode == "apps-preparing"
             var stages = [TrialStage]()
@@ -98,6 +116,9 @@ extension DoorTests {
                 host.stop()
             } else if mode != "refused" {
                 try await wait { host.phase == .waiting }
+                try check(host.updatePage(site: site, id: id) == (offered ? site.approvalPage : nil))
+                try check(host.updatePage(site: DoorSite("https://other.example"), id: id) == nil)
+                try check(host.updatePage(site: site, id: "other") == nil)
                 try check(host.doorOrigin == site.origin && host.viewer == nil && !host.allowInput)
                 do {
                     let fd = try Local(folder: folder).connectViewer()
@@ -183,6 +204,7 @@ extension DoorTests {
             }
             try await wait { host.phase == .idle }
             try check(host.doorOrigin == nil && host.viewer == nil && host.selection == nil && !host.allowInput)
+            try check(host.updatePage(site: site, id: id) == (offered ? site.approvalPage : nil))
             if apps != nil { try check(stages.isEmpty) }
             if mode == "stop" {
                 try check(stages.first == .starting && stages.contains(.waiting)

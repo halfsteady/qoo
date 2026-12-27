@@ -54,6 +54,37 @@ private func hex(_ text: String, count: Int) -> Bool {
     text.utf8.count == count && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
+// Only the identity of mac/host and its commit date cross the connection.
+// A peer can announce a version, never a download destination.
+struct HostSource: Equatable, Sendable {
+    static let field = "Qoo-Mac-App"
+    let tree: String
+    let time: UInt64
+    var header: String { "\(tree) \(time)" }
+
+    init?(_ header: String) {
+        guard (42...53).contains(header.utf8.count) else { return nil }
+        let bytes = Array(header.utf8)
+        let digits = bytes.dropFirst(41)
+        guard bytes[40] == 32, digits.allSatisfy({ (48...57).contains($0) }),
+              bytes.prefix(40).allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }),
+              let value = UInt64(String(decoding: digits, as: UTF8.self)) else { return nil }
+        tree = String(decoding: bytes.prefix(40), as: UTF8.self).lowercased()
+        time = value
+    }
+
+    init?(info: [String: Any]?) {
+        guard let tree = info?["QooSource"] as? String, let time = info?["QooSourceTime"] as? NSNumber,
+              CFGetTypeID(time) != CFBooleanGetTypeID() else { return nil }
+        self.init(tree + " " + time.stringValue)
+    }
+
+    func isNewer(than local: HostSource?) -> Bool {
+        guard let local else { return false }
+        return tree != local.tree && time > local.time
+    }
+}
+
 struct PairOffer: Decodable {
     let id, code: String
     var valid: Bool {
@@ -195,10 +226,16 @@ final class DoorLink: Sendable {
 
     var closeCode: Int { web.closeCode.rawValue }
 
-    static func connect(_ pair: DevicePair) async throws -> DoorLink {
-        try await DoorLink(site: pair.site, pairing: false, fields: [
-            "Qoo-Mac-ID": pair.id, "Authorization": "Bearer " + pair.credential
-        ])
+    static func connect(_ pair: DevicePair, source: HostSource? = nil) async throws -> DoorLink {
+        var fields = ["Qoo-Mac-ID": pair.id, "Authorization": "Bearer " + pair.credential]
+        fields[HostSource.field] = source?.header
+        return try await DoorLink(site: pair.site, pairing: false, fields: fields)
+    }
+
+    var offeredSource: HostSource? {
+        guard let response = web.response as? HTTPURLResponse, response.statusCode == 101,
+              let field = response.value(forHTTPHeaderField: HostSource.field) else { return nil }
+        return HostSource(field)
     }
 
     // One outstanding read and one awaited write. Neither direction

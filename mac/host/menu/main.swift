@@ -18,6 +18,7 @@ import SystemConfiguration
     private var automatic = false
     private var quitting = false
     #if QOO_PAIRING
+    private let getUpdate = NSMenuItem(title: "Get Newer Version…", action: #selector(openUpdate), keyEquivalent: "")
     private let store = LocalPairs()
     private lazy var setup = PairSetup(
         store: store, computerName: SCDynamicStoreCopyComputerName(nil, nil) as String?
@@ -124,6 +125,13 @@ import SystemConfiguration
         let submenu = NSMenu(title: "More")
         submenu.autoenablesItems = false
         for key in home.state.menu {
+            #if QOO_PAIRING
+            if key == .quit {
+                getUpdate.target = self
+                getUpdate.isHidden = true
+                menu.addItem(getUpdate)
+            }
+            #endif
             if key == .open || key == .quit { menu.addItem(.separator()) }
             let row = menu.addItem(withTitle: key.rawValue, action: nil, keyEquivalent: key == .quit ? "q" : "")
             rows[key] = row
@@ -364,6 +372,12 @@ import SystemConfiguration
     func menuWillOpen(_ menu: NSMenu) { guide.recheck(); update() }
     @objc private func end() { host.stop() }
 
+    #if QOO_PAIRING
+    @objc private func openUpdate() {
+        if let url = host.updatePage(site: setup.site, id: setup.savedID) { NSWorkspace.shared.open(url) }
+    }
+    #endif
+
     private func update() {
         let stopped = !home.state.idle && host.phase == .idle
         if stopped { automatic = false }
@@ -391,6 +405,9 @@ import SystemConfiguration
             state.suffix = String(id.suffix(6))
         }
         if let origin = host.doorOrigin { state.origin = origin }
+        state.updatePage = host.updatePage(site: setup.site, id: setup.savedID)
+        state.warnAboutAccess = state.updatePage != nil && !BuildAccess.developerID
+        getUpdate.isHidden = state.updatePage == nil
         #endif
         state.allowed = host.allowInput
         if state != home.state { home.state = state }

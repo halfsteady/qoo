@@ -95,6 +95,29 @@ on the site before retrying. Removing a connected Mac on qoo stops the
 session and tells the host to forget that pairing. If the Mac was offline,
 a refused connection stops sharing and leaves the local copy for review.
 
+### Available updates
+
+When sharing connects to a paired site, the host compares its Mac source
+with the app offered there. If the site has a newer version, **Get It…**
+at the bottom of the window and **Qoo → Get Newer Version…** open that
+site’s `/mac` page. Download and replace the app yourself after sharing.
+A locally signed build may need access again. The host never polls,
+downloads, installs or interrupts a share to update.
+
+The comparison uses the optional `Qoo-Mac-App` header on the existing
+`/mac/v1` request and 101 response. It contains 40 hexadecimal digits for
+the Git tree of `mac/host`, one space and 1–12 decimal digits for the last
+host commit time in Unix seconds. Only a different tree with a later
+time qualifies. Missing or malformed values leave the hint off. Each
+successful connection replaces the result for the selected site and Mac
+ID. The header never supplies a URL.
+
+Before signing, `make host-app` writes `QooSource` and `QooSourceTime`
+into the generated Info.plist. For a clean host directory with full
+history, it reads the tree and time from Git. For a shallow checkout,
+pass both `SOURCE` and `SOURCE_TIME` from the full history of the same
+revision. Without a valid pair the app still builds and shares normally.
+
 ### Offscreen setup review
 
 `make -C mac/host preview-setup` writes light and dark PNGs to the ignored
@@ -118,6 +141,8 @@ It exercises the setup steps and Forget with an in-memory store and
 records the approval URL in place of opening a browser. The live UI and
 Keychain remain untested. Both WS and WSS trials compare pairing codes
 and check idle pongs, split records, a multi-message response and removal.
+They exercise update hints for newer, older, identical, absent and malformed
+versions, including a host with no embedded source.
 Sharing tests route both Mac endpoints through the separate `--macs`
 socket and leave the ordinary socket absent. They exercise the menu
 host with a simulated picker, synthetic frame payloads, a second viewer,

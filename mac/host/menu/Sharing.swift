@@ -469,6 +469,13 @@ import IOKit.pwr_mgt
     private var doorTask: Task<Void, Never>?
     private var doorTimeout: Task<Void, Never>?
     private var activeLink: DoorLink?
+    var source = HostSource(info: Bundle.main.infoDictionary)
+    private var updateFor: (site: DoorSite, id: String)?
+
+    func updatePage(site: DoorSite?, id: String?) -> URL? {
+        guard let updateFor, updateFor.site == site, updateFor.id == id else { return nil }
+        return updateFor.site.approvalPage
+    }
 
     // Server has stopped capture and queued the same final records as SSH.
     // Let the private pipe reach EOF. Only a blocked writer needs cancellation.
@@ -550,9 +557,12 @@ extension Sharing {
     }
 
     private func visitDoor(_ pair: DevicePair, viewerStarted: inout ContinuousClock.Instant?) async throws -> ViewerStart.Failure? {
-        let link = try await DoorLink.connect(pair)
+        let link = try await DoorLink.connect(pair, source: source)
         defer { link.close() }
         try Task.checkCancellation()
+        // Keep the result after Stop, but replace it at every successful
+        // handshake, including an older door with no source information.
+        updateFor = link.offeredSource?.isNewer(than: source) == true ? (pair.site, pair.id) : nil
         phase = .waiting
         problem = nil
         changed?()
@@ -594,6 +604,7 @@ extension Sharing {
             } catch { end = DoorEnd(error) }
             releaseViewer(nil, failure: failure)
             if end == .removed {
+                updateFor = nil
                 phase = .stopping
                 changed?()
                 do {

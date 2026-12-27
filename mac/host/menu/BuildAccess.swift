@@ -10,6 +10,19 @@ struct BuildAccess {
     private var earlier: UInt8 = 0
     private(set) var needsNotice = false
 
+    // Only used to choose the wording of the update hint. Match Apple's
+    // Developer ID Application requirement (TN3127), not a team name.
+    static let developerID: Bool = {
+        var code: SecCode?
+        var rule: SecRequirement?
+        let requirement = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule
+        else { return false }
+        return SecCodeCheckValidity(code, [], rule) == errSecSuccess
+    }()
+
     static func runningHash() -> Data? {
         var running: SecCode?
         var code: SecStaticCode?
