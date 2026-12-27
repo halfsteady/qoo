@@ -58,6 +58,7 @@ struct watcher { // a program that came in by their door
 
 #define BANNER_LIMIT 3
 struct banner {
+	char desktop[180]; // the title drawn on the last visit card
 	uint32_t id;
 	uint64_t version;
 	struct wlr_scene_buffer *node;

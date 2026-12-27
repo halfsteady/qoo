@@ -20034,6 +20034,48 @@ def test_shared_desktop_from_qooers(s):
     assert "personal desktop must also be shared" in json.dumps(sheet(s))
 
 
+def test_desktop_invitation_follows_its_name(s):
+    """The label and the destination change together, even with history open."""
+    visitor = Own(s, "testing", home=True)
+    out = screen_name(s)
+    level(s, visitor.cursor, "desktop", out, 2, "nothing")
+    qooers(s, visitor.who)
+    click_row(s, "desk-2")
+    click_row(s, "pick-see")
+    s.cmd("sheet", 1, "close")
+    # The card in the corner, which says it without anybody asking.
+    card = lambda: app_banner(visitor.picture())
+    second = card()
+    s.cmd("desktop-add", out, 1)
+    third = wait_for(lambda: card() != second and card(), "the card to say Desktop 3")
+    s.cmd("desktop-remove", out, 1)
+    wait_for(lambda: card() == second, "the card to say Desktop 2 again")
+    s.cmd("desktop-add", out, 1)
+    wait_for(lambda: card() == third, "the card to follow it once more")
+    tap(visitor, "clock")
+
+    def title():
+        return sheet_row(s, "notice-1", visitor.cursor)["label"].splitlines()[0]
+
+    def drawn():
+        rows = visitor.picture()
+        return rows.crop((rows.width - 420, 40, rows.width, 260)).tobytes()
+
+    assert title() == "Desktop 3"
+    before = drawn()
+    s.cmd("desktop-name", out, 3, text="Workshop")
+    assert title() == "Workshop"
+    wait_for(lambda: drawn() != before, "the open list to say Workshop")
+    s.cmd("desktop-name", out, 3)
+    s.cmd("desktop-remove", out, 1)
+    assert title() == "Desktop 2"
+    click_row(s, "notice-1", visitor.cursor)
+    assert where(s, visitor) == (None, 2)
+    s.cmd("desktop-remove", out, 2)
+    tap(visitor, "clock")
+    assert not any(r["id"].startswith("notice-") for r in sheet(s, visitor.cursor)["rows"])
+
+
 def test_homes_on_a_phone(s):
     """In a narrow bar the one button is of where they are, with home first in its list."""
     alex = Own(s, "Alex", "390x760", home=True)
@@ -30740,6 +30782,7 @@ TESTS = [
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_home_with_only_a_widget, test_others_menu_width, test_find_others, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_home_invitation_on_a_phone, test_window_sharing_notice, test_shared_desktop_from_qooers,
+    test_desktop_invitation_follows_its_name,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,

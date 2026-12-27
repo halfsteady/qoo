@@ -616,6 +616,8 @@ static const char *notice_label(struct qoo_sheet *sheet, struct sheet_row *row) 
 static int notice_draw(cairo_t *cr, struct qoo_sheet *sheet, struct sheet_row *row,
 		double x, double y) {
 	const char *text = notice_label(sheet, row);
+	/* Remember the heading to repaint a renamed desktop in the open list. */
+	qoo_text_copy(row->label, sizeof(row->label), text);
 	const char *body = strchr(text, '\n');
 	char head[416];
 	if (body) {
@@ -5684,10 +5686,12 @@ static void notices_follow(struct qoo_launcher *launcher) {
 			continue;
 		}
 		enum qoo_notice_action press;
-		if (!qoo_notice_read(by, row->notice, &press)) {
+		const char *text = qoo_notice_read(by, row->notice, &press);
+		if (!text) {
 			qoo_launcher_close(by);
 			return;
 		}
+		if (strncmp(text, row->label, 180)) changed = true;
 		char when[sizeof(row->value)];
 		qoo_notice_time(by, row->notice, when, sizeof(when));
 		if (strcmp(when, row->value)) {

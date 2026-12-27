@@ -821,6 +821,16 @@ static void banner_drop(struct qoo_audience *a, int i) {
 	a->banners[a->nbanners] = (struct banner){0};
 }
 
+/* An ordinary desktop can move or be renamed while the invitation is up.
+ * Look it up after the desktop list has settled, not during renumbering. */
+static bool visit_title(struct qoo_cursor *by, const struct notice *n, char *title, size_t size) {
+	if (!n->go || n->ended || n->places->home) return false;
+	struct qoo_output *out = invited(by, n);
+	if (!out) return false;
+	qoo_desktop_words(out, n->places->desktop, by, title, size, true);
+	return true;
+}
+
 void qoo_banners_layout(struct qoo_audience *a) {
 	int width = a->width - 2 * TOAST_MARGIN;
 	struct wlr_box area = {.width = a->width, .height = a->height};
@@ -840,8 +850,15 @@ void qoo_banners_layout(struct qoo_audience *a) {
 			b->node = wlr_scene_buffer_create(a->over, NULL);
 			wlr_scene_node_place_below(&b->node->node, &a->people->node);
 		}
-		if (width > 96 && (b->node->dst_width != width || b->dense != a->dense)) {
+		char title[sizeof(b->desktop)];
+		bool visit = visit_title(a->cursor, n, title, sizeof(title));
+		if (width > 96 && (b->node->dst_width != width || b->dense != a->dense ||
+				(visit && strcmp(b->desktop, title)))) {
 			struct toast copy = *t;
+			if (visit) {
+				qoo_text_copy(b->desktop, sizeof(b->desktop), title);
+				copy.summary = b->desktop;
+			}
 			copy.node = b->node;
 			toast_draw(&copy, width, a->dense);
 			b->dense = a->dense;
@@ -964,7 +981,19 @@ static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
 const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
 		enum qoo_notice_action *action) {
 	struct notice_target target = {0};
-	return notice_text(by, notice_of(by, version), action, &target);
+	struct notice *n = notice_of(by, version);
+	const char *text = notice_text(by, n, action, &target);
+	char title[180];
+	if (text && visit_title(by, n, title, sizeof(title))) {
+		char *body = strchr(n->text, '\n');
+		size_t len = strlen(title);
+		if (body && (body != n->text + len || memcmp(n->text, title, len)) &&
+				len + strlen(body) < sizeof(n->text)) {
+			memmove(n->text + len, body, strlen(body) + 1);
+			memcpy(n->text, title, len);
+		}
+	}
+	return text;
 }
 
 void qoo_notice_press(struct qoo_cursor *by, uint64_t version,

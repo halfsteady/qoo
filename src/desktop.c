@@ -1669,6 +1669,7 @@ void qoo_desktop_set_name(struct qoo_output *output, int desktop,
 		name);
 	qoo_desktops_save(output);
 	qoo_panel_update(output->server);
+	qoo_notices_changed(output->server); // (one that leads there says its name)
 }
 
 /* A desktop comes or goes on a screen that is switched off: windows that wait for it belong
@@ -1770,6 +1771,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	qoo_views_sync(server);
 	qoo_bars_changed(output);
 	qoo_panel_update(server);
+	qoo_notices_changed(server);
 	return index;
 }
 
@@ -1867,6 +1869,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	update_pointers(server);
 	qoo_bars_changed(output);
 	qoo_panel_update(server);
+	qoo_notices_changed(server);
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(cursor, &at);
