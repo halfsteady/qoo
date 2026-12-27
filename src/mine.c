@@ -425,7 +425,7 @@ static bool settled(const struct qoo_qooers *app, struct qoo_toplevel *window, s
 
 static bool let(struct qoo_qooers *app, struct qoo_toplevel *window, uint32_t who, enum qoo_level level) {
 	struct qoo_cursor *by = by_of(app);
-	bool done = window ? qoo_window_let(by->who, window, who, level) :
+	bool done = window ? qoo_share_window(by->who, window, who, level, false) :
 		qoo_person_give(by->who, who, level);
 	if (!done) {
 		qoo_notify_show(by->server, by, "That was not done", QOO_WINDOW_FULL);
@@ -466,8 +466,10 @@ void qoo_mine_asks(struct qoo_qooers *app, const struct piece *of, char *title, 
 			window ? qoo_toplevel_title(window) : "what I open");
 		if (who->outside) {
 			snprintf(undo, undo_size, "As they were invited");
+		} else if (window) {
+			snprintf(undo, undo_size, "Use the default for this window");
 		} else {
-			snprintf(undo, undo_size, "As everyone: %s", qoo_level_short(level_for(app, window, NULL)));
+			snprintf(undo, undo_size, "As everyone: %s", qoo_level_short(level_for(app, NULL, NULL)));
 		}
 	}
 }
@@ -635,7 +637,7 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, PLAIN, x, y,
 				qoo_page_button_width(app, label))->window = window->id;
 			y += h + 8;
-			y = qoo_page_text(app, PANE_PAGE, "Desktop sharing applies to every window on it.", x, y, w) + 14;
+			y = qoo_page_text(app, PANE_PAGE, "Sharing includes widgets. You can limit each window separately.", x, y, w) + 14;
 		}
 	}
 	if (shut) {
@@ -929,7 +931,7 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 			struct qoo_output *at = window->output;
 			enum qoo_level level = p->does == DO_STOP ? QOO_NOTHING : at && at->home &&
 				at->desktop_access[0].everyone <= QOO_NOTHING ? QOO_UNSAID : usual(server);
-			if (!qoo_window_let_all(by->who, window, level)) {
+			if (!qoo_share_window(by->who, window, 0, level, true)) {
 				qoo_notify_show(server, by, "That was not done", QOO_WINDOW_FULL);
 			}
 		}

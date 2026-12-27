@@ -210,8 +210,14 @@ void qoo_back_picture(cairo_t *cr, const struct qoo_back *items, int from, int t
 #define TOAST_WIDTH 360
 #define QOO_RECENT 20
 enum qoo_notice_action { NOTICE_NONE, NOTICE_GONE, NOTICE_CLICK, NOTICE_VISIT };
+bool qoo_share_window(struct qoo_person *by, struct qoo_toplevel *window, uint32_t who,
+	enum qoo_level level, bool reset);
+const char *qoo_share_desktop(struct qoo_cursor *by, struct qoo_output *output, int desktop,
+	struct qoo_person *who, enum qoo_level level);
 bool qoo_notice_dot(struct qoo_cursor *by);
 void qoo_panel_notices(struct qoo_cursor *by);
+int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop,
+	char *text, size_t size, bool capital);
 int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
 void qoo_notice_time(struct qoo_cursor *by, uint64_t version, char *buf, size_t size);
 const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,

@@ -477,7 +477,10 @@ struct notice_target {
 struct notice {
 	uint64_t version;
 	uint32_t id, last_opening, agent;
-	bool go; // it is about its place, and takes whoever presses it there
+	bool go; // it is about its place
+	bool ended; // keep only the subject's ID for replacement, no name or action
+	uint32_t window; // a particular opening, without any of the app's other windows
+	enum qoo_level level; // a sharing update only makes sense while this is current
 	uint64_t client;
 	time_t when;
 	struct notice_place *places;
@@ -543,14 +546,18 @@ static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place
 
 /* That they may come to somebody's own desktop is told for as long as they may: also if
  * they may do no more there than open their own apps, or see that something is there. */
-static bool invited(struct qoo_cursor *by, const struct notice_place *place) {
+static struct qoo_output *invited(struct qoo_cursor *by, const struct notice *n) {
+	const struct notice_place *place = n->places;
 	struct qoo_output *out;
-	wl_list_for_each(out, &by->server->homes, link) {
-		if (out->serial == place->output) {
-			return by->own && qoo_home_owner(out) && qoo_desktop_open_to(out, 0, by);
+	struct wl_list *places = place->home ? &by->server->homes : &by->server->outputs;
+	wl_list_for_each(out, places, link) {
+		if (out->serial == place->output && by->own && (!out->home || qoo_home_owner(out)) &&
+				qoo_desktop_named_to(out, place->desktop, by) &&
+				(!n->level || n->level == qoo_level_on(by->who, out, place->desktop, NULL))) {
+			return out;
 		}
 	}
-	return false;
+	return NULL;
 }
 
 /* The sender identified a client. Every mapped window must be
@@ -581,8 +588,16 @@ static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
 		struct notice_target *target) {
 	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
 		return false;
+	} else if (n->ended) {
+		return by->own;
 	} else if (n->go) {
-		return invited(by, &n->places[0]);
+		return invited(by, n) != NULL;
+	} else if (n->window) {
+		struct qoo_toplevel *w = qoo_toplevel_by_id(by->server, n->window);
+		if (!by->own || !w || w->opening != n->last_opening || !qoo_may_find(by, w) ||
+				n->level != qoo_level_of(by->who, w, NULL)) return false;
+		if (target) target->only = w;
+		return true;
 	}
 	for (int i = 0; i < n->nplaces; i++) {
 		if (!allowed_here(by, &n->places[i], !n->client, act)) return false;
@@ -898,6 +913,10 @@ void qoo_banner_press(struct qoo_cursor *by, uint32_t id, uint32_t button) {
 				!readable(by, n, false, &target)) return;
 		/* A reader can go and look. Only a person allowed to use the
 		 * app may ask it to act, just as in Notifications. */
+		if (n->go || n->window) {
+			qoo_notice_press(by, version, NOTICE_VISIT);
+			return;
+		}
 		if (t->default_action) qoo_notice_press(by, version, NOTICE_CLICK);
 		if (target.only) qoo_desktop_visit(by, target.only);
 		return;
@@ -927,7 +946,8 @@ static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
 		if (target->gone && action) *action = NOTICE_GONE;
 		return target->gone ? "Window closed" : NULL;
 	}
-	if (action && n->go) {
+	if (n->ended) return n->text;
+	if (action && (n->go || n->window)) {
 		*action = NOTICE_VISIT;
 	} else if (action) {
 		struct toast *t = toast_by_id(by->server->notify, n->id);
@@ -958,13 +978,8 @@ void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
 	if (action == NOTICE_CLICK) {
 		qoo_notify_click(by, n->id, BTN_LEFT, 0, 0);
 	} else if (action == NOTICE_VISIT && n->go) {
-		struct qoo_output *home;
-		wl_list_for_each(home, &by->server->homes, link) {
-			if (home->serial == n->places[0].output) {
-				qoo_desktop_go(home, 0, by, false); // (which asks whether they may)
-				return;
-			}
-		}
+		struct qoo_output *out = invited(by, n);
+		if (out) qoo_desktop_go(out, n->places->desktop, by, false);
 	} else if (action == NOTICE_VISIT) {
 		/* readable checked this opening and qoo_may_find. Visit checks
 		 * again and gives no focus to someone who may only look. */
@@ -1032,7 +1047,8 @@ static struct qoo_cursor *at_the_desk(struct qoo_server *server) {
 static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		struct qoo_cursor *cursor, uint32_t replaces, const char *app,
 		const char *icon, const char *summary, const char *body, int timeout_ms,
-		bool default_action, bool question, pid_t pid, const struct qoo_toplevel *of, pid_t self) {
+		bool default_action, bool question, pid_t pid, const struct qoo_toplevel *of, pid_t self,
+		struct notice *direct) {
 	struct qoo_server *server = notify->server;
 	struct toast *toast = replaces ? toast_by_id(notify, replaces) : NULL;
 	if (toast && (toast->bus != bus || toast->question)) {
@@ -1073,10 +1089,10 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->app = name;
 	toast->icon = clamped(icon, 1000);
 	char *full = clamped(summary && summary[0] ? summary : "Notification", 300);
-	toast->summary = question ? strdup(full) : plain_text(full);
+	toast->summary = (question || direct) ? strdup(full) : plain_text(full);
 	free(full);
 	full = clamped(body, 2000);
-	toast->body = question ? strdup(full) : plain_text(full);
+	toast->body = (question || direct) ? strdup(full) : plain_text(full);
 	free(full);
 	toast->default_action = default_action;
 	toast->question = question;
@@ -1090,7 +1106,16 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->has_color = cursor != NULL;
 	toast->cursor_id = cursor ? cursor->id : 0;
 	if (!question) {
-		remember(toast, cursor, pid, of);
+		if (direct) {
+			toast->off_monitor = true;
+			direct->id = toast->id;
+			direct->version = toast->version = ++notify->version;
+			direct->when = time(NULL);
+			snprintf(direct->text, sizeof(direct->text), "%s\n%s", toast->summary, toast->body);
+			keep(cursor->who, direct);
+		} else {
+			remember(toast, cursor, pid, of);
+		}
 		if (toast->off_monitor) {
 			/* Its clock starts here, even if nobody may read it yet.
 			 * A replacement may still have a public card on the screen. */
@@ -1117,6 +1142,103 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	return toast->id;
 }
 
+/* Use the same words as the switches. Open apps is a desktop setting only.
+ * If somebody was typing or dragging, explain why that stopped. */
+static void share_words(char *body, size_t size, enum qoo_level was,
+		enum qoo_level level, bool window) {
+	enum qoo_can which[QOO_CANS];
+	int count = qoo_cans_of(window, which);
+	const char *lost = qoo_has(was, QOO_USE) && !qoo_has(level, QOO_USE) ? "Typing is off. " :
+		qoo_has(was, QOO_MOVE) && !qoo_has(level, QOO_MOVE) ? "Moving is off. " : "";
+	char words[128] = "";
+	size_t n = 0;
+	for (int i = 0; i < count && n < sizeof(words); i++) {
+		enum qoo_can can = which[i];
+		if (!qoo_level_on_for(level, can)) continue;
+		/* Seeing and opening apps are independent. Distinguish either from both. */
+		if (can == QOO_CAN_SEE && (window || level != (QOO_SEE | QOO_OPEN))) continue;
+		n += (size_t)snprintf(words + n, sizeof(words) - n, "%s%s", n ? ", " : "", qoo_cans[can].label);
+	}
+	snprintf(body, size, "%s%s  ·  %s", lost, n ? words : "Look only",
+		window ? "Press to view the window." : "Press to visit.");
+}
+
+/* A change made in a menu. Compare what the person can actually do, rather
+ * than the switch that was pressed. One card per subject, on their own screen. */
+static void sharing(struct qoo_person *by, struct qoo_toplevel *window,
+		struct qoo_output *out, int desktop, bool before) {
+	struct qoo_server *server = by->server;
+	struct qoo_cursor *c;
+	wl_list_for_each(c, &server->cursors, link) {
+		if (!server->notify || !c->own || c->visits || c->who == by || c->who->agent ||
+				c->who->admin || !personal(c)) continue;
+		enum qoo_level level = window ? qoo_level_of(c->who, window, NULL) :
+			qoo_level_on(c->who, out, desktop, NULL);
+		if (before) {
+			c->before_share = level;
+			continue;
+		}
+		if (level == c->before_share || !c->before_share) continue;
+		struct qoo_history *h = c->who->history;
+		for (int i = 0; h && i < h->count; i++) {
+			struct notice *old = &h->recent[i];
+			if (window ? old->window == window->id : old->go &&
+					old->places->output == out->serial && old->places->desktop == desktop) {
+				forget_version(server, old->version);
+				break;
+			}
+		}
+		struct notice n = {.level = level};
+		char title[180], body[200];
+		if (window) {
+			n.window = window->id;
+			n.last_opening = window->opening;
+			n.ended = !qoo_may_find(c, window);
+			if (n.ended && (!qoo_has(c->before_share, QOO_SEE) || qoo_has(level, QOO_SEE))) continue;
+		} else {
+			n.go = true;
+			n.places = calloc(1, sizeof(*n.places));
+			if (!n.places) continue;
+			n.nplaces = 1;
+			n.places[0] = (struct notice_place){out->serial, desktop, out->home != 0};
+			n.ended = !qoo_desktop_named_to(out, desktop, c);
+		}
+		if (n.ended) {
+			qoo_text_copy(title, sizeof(title), window ? "Window access changed" : "Desktop sharing ended");
+			qoo_text_copy(body, sizeof(body), !window ? "You no longer have access to that desktop." :
+				level == QOO_BOX ? "The window now appears as a grey box." : "You can no longer see that window.");
+		} else {
+			if (window) {
+				qoo_text_copy(title, sizeof(title), qoo_toplevel_title(window));
+			} else if (out->home) {
+				snprintf(title, sizeof(title), "%.100s shares their desktop with you",
+					qoo_person_called(qoo_home_owner(out)));
+			} else {
+				qoo_desktop_words(out, desktop, c, title, sizeof(title), true);
+			}
+			share_words(body, sizeof(body), c->before_share, level, window != NULL);
+		}
+		notify_show(server->notify, NULL, c, 0, "Sharing", "", title, body, -1,
+			false, false, 0, NULL, 0, &n);
+	}
+}
+
+bool qoo_share_window(struct qoo_person *by, struct qoo_toplevel *window, uint32_t who,
+		enum qoo_level level, bool reset) {
+	sharing(by, window, NULL, 0, true);
+	bool done = reset ? qoo_window_let_all(by, window, level) : qoo_window_let(by, window, who, level);
+	if (done) sharing(by, window, NULL, 0, false);
+	return done;
+}
+
+const char *qoo_share_desktop(struct qoo_cursor *by, struct qoo_output *output, int desktop,
+		struct qoo_person *who, enum qoo_level level) {
+	sharing(by->who, NULL, output, desktop, true);
+	const char *why = qoo_desktop_change(output, desktop, who, level);
+	if (!why) sharing(by->who, NULL, output, desktop, false);
+	return why;
+}
+
 /* A notification that asks something of whoever is at the desk, about somebody
  * if `about` is a name, and stays up for a given time. */
 uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
@@ -1126,7 +1248,7 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 		return 0;
 	}
 	uint32_t id = notify_show(server->notify, NULL, NULL, 0, "", "",
-		summary, body, timeout_ms, false, true, 0, NULL, 0);
+		summary, body, timeout_ms, false, true, 0, NULL, 0, NULL);
 	struct toast *toast = toast_by_id(server->notify, id);
 	if (toast) {
 		toast->about = about ? strdup(about) : NULL;
@@ -1184,13 +1306,13 @@ uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	struct qoo_server *server = toplevel->server;
 	struct qoo_person *owner = qoo_person_by_id(server, toplevel->opened_by);
 	return server->notify ? notify_show(server->notify, NULL, owner ? qoo_person_cursor(owner) :
-		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid, toplevel, 0) : 0;
+		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid, toplevel, 0, NULL) : 0;
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *summary, const char *body) {
 	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
-		summary, body, -1, false, false, 0, NULL, 0) : 0;
+		summary, body, -1, false, false, 0, NULL, 0, NULL) : 0;
 }
 
 /* What a program says of itself through the control socket, as if it had come on
@@ -1226,7 +1348,7 @@ uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about
 	}
 	/* (With nothing of its own on any desktop it is a message to whoever started it.) */
 	return notify_show(server->notify, NULL, cursor, before, "", icon ? icon : "",
-		summary, body, -1, false, false, cursor && !of ? 0 : pid, of, pid);
+		summary, body, -1, false, false, cursor && !of ? 0 : pid, of, pid, NULL);
 }
 
 /* Put a notification away. */
@@ -1476,7 +1598,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		sd_bus_creds_unref(creds);
 	}
 	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
-		body, timeout, default_action, false, pid, NULL, 0);
+		body, timeout, default_action, false, pid, NULL, 0, NULL);
 	return sd_bus_reply_method_return(m, "u", id);
 }
 

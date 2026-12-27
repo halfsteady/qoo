@@ -522,7 +522,7 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 			continue;
 		} else if (n == 0) {
 			y = qoo_page_head(app, PANE_PAGE, "Single windows", x, y, w);
-			y = qoo_page_text(app, PANE_PAGE, "What is set for a window counts most, on any desktop.",
+			y = qoo_page_text(app, PANE_PAGE, "Window settings take priority. A personal desktop must also be shared with them.",
 				x, y - 5, w) + 6;
 		}
 		char id[48], name[96] = "", note[256];
@@ -1809,13 +1809,13 @@ static void say(struct qoo_qooers *app, const struct piece *p) {
 			enum qoo_why from;
 			level = undo ? level : qoo_level_switch(level_there(server, who, output, of.desktop,
 				&said, &from), can);
-			const char *why = qoo_desktop_change(output, of.desktop, who, level);
+			const char *why = qoo_share_desktop(by, output, of.desktop, who, level);
 			if (why) refused(by, why);
 		}
 	} else if (of.does == DO_ASK_WINDOW && who) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(server, of.window);
-		if (window && window->mapped && !qoo_window_let(by->who, window, who->id, undo ? level :
-				qoo_level_switch(qoo_level_of(who, window, NULL), can))) {
+		if (window && window->mapped && !qoo_share_window(by->who, window, who->id, undo ? level :
+				qoo_level_switch(qoo_level_of(who, window, NULL), can), false)) {
 			refused(by, QOO_WINDOW_FULL);
 		}
 	}

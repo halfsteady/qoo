@@ -1247,6 +1247,22 @@ static const char *only(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 	return move && close ? "move and close" : move ? "move" : close ? "close" : "look at";
 }
 
+/* The same count in the bar and in the list of desktops. Widgets alone
+ * still give somebody a reason to visit. Do not name a grey box. */
+int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop,
+		char *text, size_t size, bool capital) {
+	int windows = 0, widgets = 0;
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &out->server->toplevels, link) {
+		if (!w->mapped || w->output != out || w->desktop != desktop || !qoo_may(by, w, QOO_BOX)) continue;
+		if (!w->widget) windows++;
+		else if (qoo_sees(by, w)) widgets++;
+	}
+	if (windows) return snprintf(text, size, windows == 1 ? "%d window" : "%d windows", windows);
+	if (widgets) return snprintf(text, size, widgets == 1 ? "%d widget" : "%d widgets", widgets);
+	return snprintf(text, size, "%s", capital ? "Empty" : "empty");
+}
+
 /* What there is to say of a desktop of somebody's own, or of one made there for a
  * full-screen window. */
 static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d, char *text,
@@ -1258,12 +1274,6 @@ static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d,
 		return;
 	}
 	char label[160], whose[160], names[200], here[200] = "";
-	int windows = 0;
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		windows += toplevel->mapped && !toplevel->widget && toplevel->output == home &&
-			toplevel->desktop == d && qoo_may(cursor, toplevel, QOO_BOX);
-	}
 	struct qoo_cursor *on;
 	size_t n = 0;
 	wl_list_for_each(on, &server->cursors, link) {
@@ -1278,7 +1288,7 @@ static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d,
 	n = (size_t)snprintf(text, size, "%s%s%s", label, strcmp(label, whose) ? "\n" : "",
 		strcmp(label, whose) ? whose : "");
 	char count[32];
-	snprintf(count, sizeof(count), windows == 1 ? "%d window" : windows ? "%d windows" : "Empty", windows);
+	qoo_desktop_count(cursor, home, d, count, sizeof(count), true);
 	if (n < size) {
 		n += (size_t)snprintf(text + n, size - n, "\n%s%s%s", count, qoo_desktop_full(home, d) ?
 			", full screen" : home->planes[d].on ? ", infinite" : "", here);
@@ -1289,7 +1299,8 @@ static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d,
 			"\nOnly you can come here, and admins" : "\nNobody else can come here, but admins", names);
 	}
 	if (n < size && qoo_home_manage(cursor, home) && !home->desktop_owner[d]) {
-		n += (size_t)snprintf(text + n, size - n, "\nRight-click to name it, colour it or share it");
+		n += (size_t)snprintf(text + n, size - n, "%s", own ?
+			"\nRight-click to name it, colour it or share it" : "\nRight-click to change its colour or sharing");
 	}
 	if (n < size && cursor->visits) {
 		snprintf(text + n, size - n, "\nChoose a numbered desktop to use Desktops again");
@@ -1410,19 +1421,15 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	} else if ((cursor->hover_kind == PANEL_HOME || cursor->hover_kind == PANEL_HOMES) && output) {
 		home_text(cursor, output, (int)cursor->hover_id - 1, text, size);
 	} else if (cursor->hover_kind == PANEL_DESKTOP && output) {
-		int d = (int)cursor->hover_id - 1, windows = 0;
+		int d = (int)cursor->hover_id - 1;
 		if (d < 0 || d >= output->ndesktops) {
 			return;
 		}
 		char label[40];
 		qoo_desktop_words(output, d, cursor, label, sizeof(label), true);
-		struct qoo_toplevel *toplevel;
-		wl_list_for_each(toplevel, &server->toplevels, link) {
-			windows += toplevel->mapped && !toplevel->widget && toplevel->output == output &&
-				toplevel->desktop == d && qoo_may(cursor, toplevel, QOO_BOX);
-		}
-		SAY("%s", label);
-		SAY(windows == 1 ? "\n1 window" : windows ? "\n%d windows" : "\nEmpty", windows);
+		char count[32];
+		qoo_desktop_count(cursor, output, d, count, sizeof(count), true);
+		SAY("%s\n%s", label, count);
 		SAY("%s", qoo_desktop_full(output, d) ? ", full screen" :
 			output->planes[d].on ? ", infinite" : "");
 		struct qoo_cursor *on;
