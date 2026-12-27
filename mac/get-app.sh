@@ -17,6 +17,8 @@ for one in $RUNS; do
 	gh run download "${one%:*}" -R "$REPO" -n Qoo-Mac-Host -D "$T"
 	said() { sed -n "s/.*\"$1\": \"\([0-9a-f]*\)\".*/\1/p" "$T/Qoo-Mac-Host.json"; }
 	[ "$(said commit)" = "$COMMIT" ] || die "that is from another commit"
+	tree=$(said tree) # (not said by those built before December 27, 2026)
+	[ -z "$tree" ] || [ "$tree" = "$WANT" ] || die "that is from another mac/host"
 	[ "$(said sha256)" = "$(sha256sum "$T/Qoo-Mac-Host.zip" | cut -d ' ' -f 1)" ] || die "the sum is not right"
 	mkdir -p build-mac/app
 	mv "$T/Qoo-Mac-Host.zip" "$T/Qoo-Mac-Host.json" build-mac/app/

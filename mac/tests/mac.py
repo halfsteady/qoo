@@ -2853,6 +2853,9 @@ class MacLine(run.Browser):
         if self.status == 101:
             assert b"Sec-WebSocket-Protocol: qoo-mac-v1" in head
             assert b"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head
+            newest = re.findall(rb"\r\nQoo-Mac-App: ([^\r]*)", head)
+            self.newest = newest[0].decode() if newest else None
+            assert len(newest) < 2
         else:
             self.close()
 
@@ -2920,7 +2923,7 @@ def pair(port, name="Studio"):
         assert state["pending"] is None
         grant = line.notice()
         assert grant["id"] == request["id"]
-        assert dict(name=name, id=request["id"], connected=False) in state["macs"]
+        assert dict(name=name, id=request["id"], connected=False, outdated=False) in state["macs"]
         assert grant["credential"] not in json.dumps(state)
         return grant
     finally:
@@ -3079,6 +3082,45 @@ def test_mac_door_app(s):
         page(port, "/mac/app", source, 403)
     page(port, "/mac/app", status=403, **{"Sec-Fetch-Site": "cross-site"})
     page(port, "/mac/app/", status=404)
+
+
+def test_mac_door_newer_app(s):
+    """The door says which app it hands out, and the page which Macs have an older one."""
+    here = os.path.join(s.dir, "packed")
+    os.makedirs(os.path.join(here, "bin"))
+    os.makedirs(os.path.join(here, "share", "qoo-mac"))
+    os.symlink(BIN, os.path.join(here, "bin", "qoo-mac"))
+    app = os.path.join(here, "share", "qoo-mac", "Qoo-Mac-Host")
+    port = private_door(s, viewer=os.path.join(here, "bin", "qoo-mac"))
+    device = pair(port)
+
+    def told(says=None):
+        line = MacLine(port, device, extra=f"Qoo-Mac-App: {says}\r\n" if says else "")
+        assert line.status == 101
+        mac, = page(port)["macs"]
+        assert mac["connected"]
+        line.close()
+        wait_for(lambda: not page(port)["macs"][0]["connected"], "the end of it")
+        assert page(port)["macs"][0]["outdated"] == mac["outdated"]
+        return line.newest, mac["outdated"]
+
+    a, b = "a" * 40, "b" * 40
+    assert page(port)["macs"][0]["outdated"] is False
+    assert told(f"{a} 1000") == (None, False)  # nothing here to compare it with
+    with open(app + ".zip", "wb") as f:
+        f.write(b"zip")
+    about = dict(least="15.2", arch="arm64")
+    for bad in ({}, dict(tree=a), dict(tree=a.upper(), time=2000), dict(tree=a, time="2000\r\nX: y"),
+                dict(tree=a, time=-1), dict(tree=a, time=1.5), dict(tree=[a], time=2000)):
+        with open(app + ".json", "w") as f:
+            json.dump({**about, **bad}, f)
+        assert told(f"{b} 1000") == (None, False), bad
+        assert page(port)["app"]["least"] == "15.2"
+    with open(app + ".json", "w") as f:
+        json.dump(dict(about, tree=a, time=2000), f)
+    for says, old in ((f"{a} 2000", False), (f"{a} 1000", False), (f"{b} 1999", True), (f"{b} 2001", False),
+                      (None, True), ("rubbish", True), (f"{b} 1999 ", True)):
+        assert told(says) == (f"{a} 2000", old), says
 
 
 def test_mac_door_pending(s):

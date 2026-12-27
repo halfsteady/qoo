@@ -38,6 +38,11 @@ frames.
 ## Connect and reconnect
 
 Open `/mac/v1` with `Qoo-Mac-ID: ID` and `Authorization: Bearer CREDENTIAL`.
+Add `Qoo-Mac-App: TREE TIME` if the app knows what it was built from: the git tree
+of `mac/host` (40 lowercase hex digits) and when that changed last (seconds, 1–12
+digits). The door answers with the same of the app that it hands out, if there is
+one. Another tree with a later time means that a newer app is to be had at `/mac`.
+That is for a hint and nothing else: never fetch or open anything by itself.
 Answer WebSocket pings even while waiting for a viewer. The door pings every
 20 seconds and checks for 65 seconds of silence at those intervals. Wait for
 the viewer's hello. Use the existing host wire unchanged in binary messages

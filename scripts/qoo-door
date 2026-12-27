@@ -410,6 +410,15 @@ def mac_hash(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+class MacSource(collections.namedtuple("MacSource", "tree time")):
+    """What a copy of the Mac's app was made from: mac/host as git knows it, and when
+    that changed last."""
+    @classmethod
+    def said(cls, text):
+        found = re.fullmatch("([0-9a-f]{40}) ([0-9]{1,12})", text)
+        return found and cls(found[1], int(found[2]))
+
+
 class Macs:
     """One door, one owner, one waiting request. A label never chooses a socket."""
 
@@ -438,6 +447,7 @@ class Macs:
         self.app = os.path.join(os.path.dirname(options.macs), "..", "share", "qoo-mac", "Qoo-Mac-Host")
         self.pending = None
         self.live = {}
+        self.has = {}  # the MacSource of each that has been here, or None if it said none
         self.token = secrets.token_hex(24)
         self.attempts, self.failures = collections.deque(), collections.deque()
         self.turn = asyncio.Lock()
@@ -543,10 +553,28 @@ class Macs:
             pass
         return None
 
+    def newest(self):
+        """What the app that is to be had was made from, and when that changed last."""
+        try:
+            with open(self.app + ".json", "rb") as file:
+                about = json.loads(file.read(4096))
+            return MacSource.said(f"{about['tree']} {about['time']}") if self.about_app() else None
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return None
+
+    def outdated(self, device, newest):
+        """(One that says nothing is from before they said it. Of one that has not
+        been here since we started nobody knows.)"""
+        if not newest or device not in self.has:
+            return False
+        has = self.has[device]
+        return not has or has.tree != newest.tree and has.time < newest.time
+
     def state(self, account):
+        newest = self.newest()
         pending = {k: self.pending[k] for k in ("id", "name", "code")} if self.waiting(account) else None
         return dict(token=self.token, pending=pending, app=self.about_app(), macs=[
-            dict(id=device, name=row["name"], connected=device in self.live)
+            dict(id=device, name=row["name"], connected=device in self.live, outdated=self.outdated(device, newest))
             for device, row in self.load().items() if row["account"] == account])
 
     async def change(self, account, action, device):
@@ -555,6 +583,7 @@ class Macs:
             if action == "remove" and device in rows and rows[device]["account"] == account:
                 del rows[device]
                 self.save(rows)
+                self.has.pop(device, None)
                 if device in self.live:
                     self.live[device].cancel("removed")
                 try:
@@ -669,6 +698,9 @@ class Macs:
         # dead. It proved who it is: this one takes over.
         old, me = self.live.get(device), asyncio.current_task()
         self.live[device] = me
+        self.has[device] = MacSource.said(headers.get("qoo-mac-app", ""))
+        if newest := self.newest():  # (its app says so there, and has a button to this page)
+            head.append(f"Qoo-Mac-App: {newest.tree} {newest.time}")
         try:
             if old:
                 old.cancel("replaced")
