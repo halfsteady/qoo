@@ -109,6 +109,7 @@ button svg, .place svg, #controls.admin svg.screen-shield {
 #recent button { flex-wrap: wrap; gap: 4px }
 #recent bdi { overflow-wrap: anywhere }
 #recent .place { color: inherit }
+#recent-note { margin: -4px 0 14px; font-size: 13px; text-align: center }
 #main.primary { margin-bottom: 0 }
 #main.primary + #admin-note { margin-bottom: 14px }
 #admin-note { margin-top: 8px; font-size: 13px; text-align: center }

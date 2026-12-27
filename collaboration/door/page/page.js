@@ -163,6 +163,7 @@ function showAccounts(rows) {
       const place = label('span', '', 'place');
       place.append(icon('monitor'), label('bdi', row.desktop || 'Already open'));
       button.append(place);
+      button.setAttribute('aria-describedby', row === recent ? 'recent-note' : 'accounts-note');
     }
     button.ariaLabel = 'Open as ' + row.name + (row.here !== true ? '' : row.desktop ? ', on ' + row.desktop : ', already open');
     button.onclick = () => openAccount(row);
@@ -170,6 +171,11 @@ function showAccounts(rows) {
   }
   $('recent').replaceChildren();
   if (recent) $('recent').append(option(recent));
+  if (recent?.here === true) {
+    const note = label('p', 'You’ll share its screen and pointer across devices.');
+    note.id = 'recent-note';
+    $('recent').append(note);
+  }
   $('yours').replaceChildren(...others.map(row => {
     const li = document.createElement('li');
     li.append(option(row));

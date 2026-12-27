@@ -125,6 +125,8 @@ async function accounts(page, phone) {
   assert.equal(await page.evaluate(() => document.activeElement.dataset.id), id('b'));
   assert.deepEqual(await page.locator('#yours button').evaluateAll(all => all.map(one => one.ariaLabel)),
     ['Open as Coding, already open', 'Open as <b>Music</b>, on Desktop 3']);
+  assert.match(await page.innerText('#accounts-note'), /same account share one screen and pointer/);
+  assert.equal(await page.locator('#yours button').last().getAttribute('aria-describedby'), 'accounts-note');
   await picture('some');
 
   // Typing can fetch the viewer, but opens no connection. A browser
@@ -181,7 +183,13 @@ async function accounts(page, phone) {
   await first('#recent button');
   assert.equal(await page.locator(`[data-id="${id('a')}"]`).count(), 1);
   assert.equal(await page.innerText('#recent bdi:first-child'), 'Coding');
+  assert.equal(await page.locator('#recent button').getAttribute('aria-describedby'), 'recent-note');
+  assert.match(await page.innerText('#recent-note'), /share its screen and pointer/);
   await picture('named-first');
+  here.yours[0].here = false;
+  await poll();
+  await hidden('#recent-note');
+  assert.equal(await page.locator('#recent button').getAttribute('aria-describedby'), null);
   here.yours[0].name = 'Writing';
   await poll();
   await visible('#recent bdi:text-is("Writing")');
