@@ -250,8 +250,10 @@ host's end of the line, `qoo-mac-host --stdio`, exits with: **1 when nothing is
 shared**, 2 for what waiting does not mend (ssh itself exits with 255). When sharing is stopped at the Mac (BYE 0) the
 windows go at once, and so does `qoo-mac`; with `--stay` it waits ten minutes for
 sharing to be started again there, and then shows what is shared then. A paired Mac
-that closes its line in good order (1000) without a BYE counts as stopped, too. A locked or sleeping Mac greys the windows in
-the same way.
+that closes its line in good order (1000) without a BYE counts as stopped, too. When the Mac is
+locked or goes to sleep, the windows of its apps turn grey in the same way as when
+the line breaks; a single window that somebody chose goes, since it has to be
+chosen again.
 
 ## The wire, version 1
 
