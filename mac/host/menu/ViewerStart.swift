@@ -9,7 +9,7 @@ final class ViewerStart: Sendable {
         case expired = "The Mac did not finish checking its shared apps. Try again."
         case unavailable = "The Mac cannot check its apps. Quit Qoo Mac Host there and open it again."
     }
-    enum Result { case claimed, disconnected, failed(Failure), cancelled }
+    enum Result { case claimed, disconnected, failed(Failure), cancelled, stopped }
     private struct State {
         var result: Result?
         var prefix = Data()
@@ -36,7 +36,11 @@ final class ViewerStart: Sendable {
     // Only the listener writes before claim. A stalled or gone peer
     // must never hold the account lock while we explain a failed start.
     func refuse(_ fd: Int32, _ failure: Failure) {
-        guard let data = try? Host.bye(3, failure.rawValue).packet().framed() else { return }
+        Self.sendLast(fd, .bye(3, failure.rawValue))
+    }
+
+    static func sendLast(_ fd: Int32, _ message: Host) {
+        guard let data = try? message.packet().framed() else { return }
         _ = data.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, MSG_DONTWAIT) }
     }
 
@@ -65,8 +69,10 @@ final class ViewerStart: Sendable {
         return false
     }
 
-    func cancel(_ failure: Failure? = nil) {
-        state.withLock { if $0.result == nil { $0.result = failure.map(Result.failed) ?? .cancelled } }
+    func cancel(_ failure: Failure? = nil, stopped: Bool = false) {
+        state.withLock {
+            if $0.result == nil { $0.result = failure.map(Result.failed) ?? (stopped ? .stopped : .cancelled) }
+        }
         wake.signal()
     }
 

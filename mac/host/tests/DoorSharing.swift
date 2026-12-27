@@ -4,7 +4,11 @@ import Foundation
     let history = WindowHistory()
     var watch: ShareWatch?
     var localCatalog: AppCatalog? { AppCatalog(apps: [], running: [], capture: false) }
-    func lookupCatalog() async -> AppCatalog? { localCatalog }
+    var hold = false
+    func lookupCatalog() async -> AppCatalog? {
+        if hold { try? await Task.sleep(for: .seconds(5)) }
+        return localCatalog
+    }
     func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? { nil }
     func enabled(_ app: SharedApp) -> Bool { false }
     func icon(_ app: SharedApp) -> Data { Data() }
@@ -15,6 +19,9 @@ import Foundation
 }
 
 extension DoorTests {
+    @MainActor static weak var fixturePeer: Connection?
+    @MainActor static weak var fixtureOutput: Output?
+
     @MainActor static func sharing(_ site: DoorSite, id: String, store: MemoryPairs, folder: String) async throws {
         let host = Sharing()
         host.screen = { .available }
@@ -74,9 +81,13 @@ extension DoorTests {
         }
         signal("paired")
         var presses = 0
-        for mode in ["viewer", "stop", "apps", "brief", "replace", "refused", "limited", "remove"] {
+        let ends = ["stop", "quit", "lock", "sleep"]
+        let endings = ends + ends.map { "apps-" + $0 }
+        for mode in endings + ["waiting", "apps-preparing", "partial", "blocked", "blocked-sleep",
+                               "viewer", "apps", "brief", "replace", "refused", "limited", "remove"] {
             try await command(mode)
-            let apps = ["apps", "brief"].contains(mode) ? TrialApps() : nil
+            let apps = mode.hasPrefix("apps-") || ["apps", "brief"].contains(mode) ? TrialApps() : nil
+            apps?.hold = mode == "apps-preparing"
             var stages = [TrialStage]()
             host.progress = { stages.append($0) }
             host.startDoor(site: site, id: id, store: store, apps: apps, folder: folder)
@@ -94,7 +105,48 @@ extension DoorTests {
                     throw DoorFailure.unexpected
                 } catch let error as LocalError { try check(error.viewerMessage != nil) }
                 signal("waiting")
-                if apps != nil {
+                if mode == "waiting" {
+                    try await command("stop")
+                    host.stop()
+                } else if mode == "apps-preparing" {
+                    try await wait { host.phase == .preparing }
+                    signal("preparing")
+                    try await command("stop")
+                    host.stop()
+                } else if endings.contains(mode) || mode == "partial" || mode.hasPrefix("blocked") {
+                    try await wait { apps == nil ? host.phase == .sharing : host.canEnableInput }
+                    signal(apps == nil ? "sharing" : "connected")
+                    try await command("end")
+                    guard let peer = fixturePeer else { throw DoorFailure.unexpected }
+                    if mode.hasPrefix("blocked") {
+                        // Fill every buffer while the gate has stopped reading.
+                        try peer.send(.icon(Data(repeating: 1, count: 16 * 1024 * 1024)), id: 1)
+                        try await Task.sleep(for: .milliseconds(200))
+                    }
+                    // Queue a picture on the same main actor turn as Stop.
+                    // Neither this nor a late callback may reach the viewer.
+                    let payload = mode == "partial" ? Data(repeating: 1, count: 4 * 1024 * 1024) : Data([0, 0, 1, 0x41])
+                    let picture = Picture(number: 3, geometry: 1, serial: 0, width: 320, height: 240,
+                        pointsWide: 320, pointsHigh: 240, captured: 777, key: false, annexB: payload)
+                    try peer.send(.picture(picture), id: 1)
+                    // Leave a large picture partway through the private socket.
+                    if mode == "partial" { fixtureOutput?.flush() }
+                    let began = ContinuousClock.now
+                    switch mode.split(separator: "-").last {
+                    case "lock": host.stopListener(.locked)
+                    case "sleep": host.stopListener(.unknown, sleep: true)
+                    default: host.stop() // Stop Sharing and applicationShouldTerminate
+                    }
+                    try check(peer.ended && !host.allowInput)
+                    try check(try !peer.send(.picture(picture), id: 1))
+                    try await wait { host.phase == .idle }
+                    let elapsed = began.duration(to: .now)
+                    try check(elapsed < .milliseconds(mode.hasSuffix("sleep") ? 600 : 1400))
+                    if mode.hasPrefix("blocked") {
+                        try check(elapsed >= .milliseconds(mode == "blocked" ? 750 : 150))
+                        diagnostic("\(mode) returned after \(elapsed)")
+                    }
+                } else if apps != nil {
                     try await wait { host.canEnableInput }
                     host.setAllowInput(true)
                     try check(host.allowInput)
@@ -126,10 +178,6 @@ extension DoorTests {
                         try check(message == Data([42]))
                         try await replacement.write(message)
                         try await command("release")
-                    }
-                    if mode == "stop" {
-                        try await command("stop")
-                        host.stop()
                     }
                 }
             }

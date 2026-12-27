@@ -284,6 +284,8 @@ import IOKit.pwr_mgt
             case .failed(let reason):
                 start.refuse(fd, reason)
                 return reason
+            case .stopped:
+                ViewerStart.sendLast(fd, .bye(0, "Sharing was stopped on the Mac"))
             case .disconnected, .cancelled: return nil
             }
         } else {
@@ -293,8 +295,16 @@ import IOKit.pwr_mgt
         return nil
     }
 
+    private var stoppingBeforeServer: Bool {
+        #if QOO_PAIRING
+        phase == .stopping && activeLink != nil && server == nil
+        #else
+        false
+        #endif
+    }
+
     private func prepare(_ fd: Int32, start: ViewerStart, done: DispatchSemaphore) {
-        guard phase == .waiting, let apps else { return start.cancel() }
+        guard phase == .waiting, let apps else { return start.cancel(stopped: stoppingBeforeServer) }
         startup = start
         guard checkScreen() == .available else { return stop() }
         apps.history.viewer(.preparing)
@@ -318,9 +328,20 @@ import IOKit.pwr_mgt
 
     private func serve(_ fd: Int32, done: DispatchSemaphore, initial: AppCatalog? = nil,
                        prefix: Data = Data(), start: ViewerStart? = nil) {
-        guard phase == (initial == nil ? .waiting : .preparing) else { done.signal(); return }
+        guard phase == (initial == nil ? .waiting : .preparing) else {
+            // Stop may win the main-actor race just after the first viewer bytes.
+            if stoppingBeforeServer && initial == nil {
+                ViewerStart.sendLast(fd, .hello("qoo-mac/1"))
+                ViewerStart.sendLast(fd, .bye(0, "Sharing was stopped on the Mac"))
+            }
+            done.signal()
+            return
+        }
         let next = Server(socket: fd)
         server = next
+        #if QOO_PAIRING
+        next.stopBridgedPictures = activeLink?.stopPictures
+        #endif
         if let apps {
             let check = { [weak self] in self?.checkScreen() ?? .locked }
             next.screen = check
@@ -349,13 +370,13 @@ import IOKit.pwr_mgt
                 self.apps?.history.viewer(.ready)
                 self.viewer = Self.label(name)
             case .choosing: self.phase = .choosing
-            case .inactive:
+            case .inactive(let sleep):
                 self.resetCheck()
                 self.allowInput = false
                 self.phase = .stopping
                 self.problem = "Mac session unavailable"
                 #if QOO_PAIRING
-                self.doorTask?.cancel()
+                self.finishDoor(sleep: sleep)
                 #endif
             case .sharing(let name, let id):
                 self.selection = "\(Self.label(name)) · window \(id)"
@@ -384,26 +405,36 @@ import IOKit.pwr_mgt
         }
     }
 
-    func stopListener() {
+    func stopListener(_ state: ScreenState = .locked, sleep: Bool = false) {
         #if QOO_PAIRING
-        if doorTask != nil { return stop() }
+        if doorTask != nil {
+            if phase == .stopping {
+                if sleep { finishDoor(sleep: true) }
+            } else if let server {
+                server.stopSharing(state, sleep: sleep)
+                if phase != .stopping { stop(sleep: sleep) } // already draining a viewer close
+            } else {
+                stop(sleep: sleep)
+            }
+            return
+        }
         #endif
         if server == nil { stop() }
     }
 
-    func stop() {
+    func stop(sleep: Bool = false) {
         guard phase != .idle && phase != .stopping else { return }
         phase = .stopping
         resetCheck()
         allowInput = false
         updateDisplay()
-        startup?.cancel()
+        startup?.cancel(stopped: stoppingBeforeServer)
         catalogTask?.cancel()
-        #if QOO_PAIRING
-        doorTask?.cancel()
-        #endif
         cancelWait?.signal()
         server?.cancel()
+        #if QOO_PAIRING
+        finishDoor(sleep: sleep)
+        #endif
         changed?()
     }
 
@@ -436,6 +467,24 @@ import IOKit.pwr_mgt
 
     #if QOO_PAIRING
     private var doorTask: Task<Void, Never>?
+    private var doorTimeout: Task<Void, Never>?
+    private var activeLink: DoorLink?
+
+    // Server has stopped capture and queued the same final records as SSH.
+    // Let the private pipe reach EOF. Only a blocked writer needs cancellation.
+    private func finishDoor(sleep: Bool) {
+        guard let doorTask else { return }
+        guard activeLink != nil else { return doorTask.cancel() }
+        guard doorTimeout == nil || sleep else { return }
+        doorTimeout?.cancel()
+        doorTimeout = Task { [weak server] in
+            do { try await Task.sleep(for: .milliseconds(sleep ? 180 : 900)) }
+            catch { return }
+            server?.cancel() // also release a stalled local output source
+            doorTask.cancel()
+        }
+    }
+
     var progress: (TrialStage) -> Void = { _ in }
     private(set) var doorOrigin: String?
     private(set) var pairingRetry: (site: DoorSite, id: String, apps: Bool)?
@@ -464,6 +513,8 @@ extension Sharing {
         doorTask = Task {
             defer {
                 if apps == nil { progress(problem == nil ? .ended : .shareFailed) }
+                doorTimeout?.cancel()
+                doorTimeout = nil
                 doorTask = nil
                 doorOrigin = nil
                 endSharing()
@@ -519,6 +570,8 @@ extension Sharing {
         viewerStarted = .now
         let timeout = sharingApps ? startupTimeout : nil
         let watch = apps?.watch
+        activeLink = link
+        defer { activeLink = nil }
         return try await DoorPipe.run(link, first: first) { [self] fd in
             try serveViewer(fd, timeout: timeout, watch: watch)
         }
