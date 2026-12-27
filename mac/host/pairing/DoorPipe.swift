@@ -11,7 +11,9 @@ enum DoorPipe {
                 let result = Result { try serve(host) }
                 // The last dispatch source has retired. Let the outbound
                 // reader drain any final BYE before closing the WebSocket.
-                shutdown(host, SHUT_RDWR)
+                // Keep the read half open until the outbound reader finishes.
+                // Otherwise a late viewer PING could win the race with BYE.
+                shutdown(host, SHUT_WR)
                 done.resume(with: result)
             }
         }
@@ -49,9 +51,7 @@ enum DoorPipe {
                 }
                 group.addTask {
                     do {
-                        while !Task.isCancelled, let bytes = await read(bridge) {
-                            try await link.write(bytes)
-                        }
+                        try await forward(bridge, to: link)
                         return nil
                     } catch { return .closed(link.closeCode) }
                 }
@@ -59,19 +59,38 @@ enum DoorPipe {
                 // A concurrent send can fail as the close frame arrives.
                 // Preserve terminal codes from the door in either direction.
                 let code = link.closeCode
-                group.cancelAll()
-                shutdown(bridge, SHUT_RDWR)
                 link.close()
+                shutdown(bridge, SHUT_RDWR)
+                group.cancelAll()
                 return code == 4001 || code == 4002 ? DoorFailure.closed(code) : reason
             }
         } onCancel: {
             shutdown(bridge, SHUT_RDWR)
-            link.close()
+            link.abort()
         }
         // Never reuse either descriptor under a pending dispatch source.
         let failure = try await server
         if let result { throw result }
         return failure
+    }
+
+    // Server writes framed QMAC. Socket reads may split or combine records.
+    // Keep at most one unfinished fragment so a queued picture can be
+    // discarded on Stop without also losing the BYE that follows.
+    private static func forward(_ fd: Int32, to link: DoorLink) async throws {
+        var pending = Data()
+        while !Task.isCancelled, let bytes = await read(fd) {
+            pending.append(bytes)
+            while pending.count >= 12 {
+                var header = Fields(pending.prefix(12))
+                let size = Int(try header.u32())
+                let kind = try header.u16()
+                guard size <= 65_536 - 12 else { throw DoorFailure.unexpected }
+                guard pending.count >= 12 + size else { break }
+                try await link.write(pending.prefix(12 + size), picture: kind == 0x22)
+                pending.removeFirst(12 + size)
+            }
+        }
     }
 
     // Blocking socket calls run outside the cooperative Swift executor.

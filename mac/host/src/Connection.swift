@@ -6,6 +6,8 @@ final class Connection {
     private var reader = Framer()
     private var greeted = false
     private(set) var ended = false
+    // A paired host can stop forwarding between complete WebSocket messages.
+    var includeHeaderInLimit = false
     private let output: (Data) throws -> Void
 
     init(helloSent: Bool = false, output: @escaping (Data) throws -> Void) throws {
@@ -21,7 +23,7 @@ final class Connection {
         let packet: Packet
         do { packet = try message.packet(id: id) }
         catch HostError.invalidGeometry { return false }
-        try output(packet.framed())
+        try output(packet.framed(includeHeaderInLimit: includeHeaderInLimit))
         if case .bye = message { ended = true }
         return true
     }

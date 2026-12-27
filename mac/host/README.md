@@ -71,8 +71,14 @@ Check the app and site. If reading fails, review Keychain access and choose
 **Try Again** beside the same sharing mode.
 Closing setup or granting access never starts sharing.
 A single session holds the account lock without a local SSH listener.
-**Stop Sharing**, lock, sleep and switching
-users end the connection. A viewer leaving ends a single-window share.
+**Stop Sharing**, Quit, lock, sleep and switching users end the connection.
+The host stops capture immediately. For a connected viewer it drops queued
+pictures, sends the same final BYE as SSH, then requests a normal WebSocket
+close. Bytes already submitted to the network may still arrive. If the
+connection stalls, the host cancels the drain after 900 ms (180 ms on
+sleep). A viewer that has sent no bytes gets no greeting or BYE.
+
+A viewer leaving ends a single-window share.
 App sharing waits for another viewer with input off. A network failure
 retries with backoff while sharing is still on. A new single-window session
 requires another picker choice. When the same paired Mac reconnects,
@@ -114,10 +120,13 @@ Keychain remain untested. Both WS and WSS trials compare pairing codes
 and check idle pongs, split records, a multi-message response and removal.
 Sharing tests route both Mac endpoints through the separate `--macs`
 socket and leave the ordinary socket absent. They exercise the menu
-host with a simulated picker, two synthetic frame payloads, a second viewer, both stop directions,
-a new selection after a lost connection, input reset after an app disconnect,
+host with a simulated picker, synthetic frame payloads, a second viewer,
+both stop directions, a new selection after a lost connection, input reset after an app disconnect,
 the short-session pause, connection replacement and removal during sharing.
-The trial simulates HTTP 403, 409 (older doors), 429 and 503 at the door
+For both sharing modes, the gate checks the final BYE and incoming close
+code 1000 for Stop, Quit, lock and sleep. The trial also covers a partial
+picture, a gate that stops reading, and cancellation before and during
+catalog preparation. The trial simulates HTTP 403, 409 (older doors), 429 and 503 at the door
 and cancels the minute-long wait after checking its duration.
 
 The TLS test creates temporary test certificates with OpenSSL. Only

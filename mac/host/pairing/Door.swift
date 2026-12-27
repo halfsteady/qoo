@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 enum DoorFailure: Error, Equatable {
     case handshake(Int), unexpected, closed(Int)
@@ -128,8 +129,23 @@ final class DoorLink: Sendable {
         }
     }
 
+    private let closing = Mutex(false)
+    private let stopped = Mutex(false)
+
+    func stopPictures() { stopped.withLock { $0 = true } }
+
     func close() {
+        let first = closing.withLock { closed in
+            defer { closed = true }
+            return !closed
+        }
+        guard first else { return }
         web.cancel(with: .normalClosure, reason: nil)
+        session.finishTasksAndInvalidate()
+    }
+
+    func abort() {
+        web.cancel()
         session.invalidateAndCancel()
     }
 
@@ -192,7 +208,8 @@ final class DoorLink: Sendable {
         return bytes
     }
 
-    func write(_ data: Data) async throws {
+    func write(_ data: Data, picture: Bool = false) async throws {
+        if picture && stopped.withLock({ $0 }) { return }
         var rest = data
         while !rest.isEmpty {
             let chunk = rest.prefix(Self.limit)

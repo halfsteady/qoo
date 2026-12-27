@@ -108,11 +108,13 @@ import SystemConfiguration
     }
 
     @objc private nonisolated func unavailable(_ note: Notification) {
+        let sleep = note.name == NSWorkspace.willSleepNotification
+        let locked = note.name == Notification.Name("com.apple.screenIsLocked")
         Task { @MainActor in
             #if QOO_PAIRING
             self.setup.cancelPending()
             #endif
-            self.host.stopListener()
+            self.host.stopListener(locked ? .locked : .unknown, sleep: sleep)
         }
     }
 

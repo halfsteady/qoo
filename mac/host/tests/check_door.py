@@ -37,7 +37,54 @@ def frame(kind, data=b"", target=0, more=0):
     return struct.pack(">IHHI", len(data), kind, more, target) + data
 
 
-async def exercise_host(test, macs, device, calls, failures):
+class MacFrames:
+    """Observe the actual client close code before Web.read answers it."""
+    def __init__(self, web):
+        self.reader = web.reader
+        self.stage = "header"
+        self.code = None
+        web.reader = self
+
+    async def readexactly(self, n):
+        data = await self.reader.readexactly(n)
+        if self.stage == "header":
+            self.closing = data[0] == 0x88
+            self.stage = "size" if data[1] & 127 >= 126 else "mask"
+        elif self.stage == "size":
+            self.stage = "mask"
+        elif self.stage == "mask":
+            self.mask = data
+            self.stage = "payload"
+        else:
+            if self.closing and n >= 2:
+                self.code = struct.unpack_from(">H", door.unmasked(data, self.mask))[0]
+            self.stage = "header"
+        return data
+
+
+async def exercise_host(test, macs, device, calls, failures, frames, front):
+    ends = ("stop", "quit", "lock", "sleep")
+    endings = ends + tuple("apps-" + mode for mode in ends)
+
+    def final_records(mode):
+        apps = mode.startswith("apps-")
+        action = mode.split("-")[-1]
+        code, reason = 0, b"Sharing was stopped on the Mac"
+        records = b""
+        if action in ("lock", "sleep"):
+            code = 3
+            if apps:
+                records += frame(3, bytes([0, 2, 1 if action == "lock" else 2, 0]))
+                reason = b"The Mac session is unavailable. Restart sharing on the Mac."
+            elif action == "lock":
+                records += frame(3, bytes([1, 2, 1, 0]))
+                reason = b"Screen locked. Reconnect to choose a window again."
+            else:
+                reason = b"Cannot determine the Mac screen lock state. Start sharing from the Mac login session."
+        if not apps:
+            records += frame(0x21, target=1)
+        return records + frame(2, struct.pack(">BH", code, len(reason)) + reason)
+
     async def expect(word):
         line = (await test.stdout.readline()).strip()
         assert line == word.encode(), (word, line[:60])
@@ -56,12 +103,22 @@ async def exercise_host(test, macs, device, calls, failures):
 
     async def view(mode, quiet):
         await expect("waiting")
-        app_mode = mode in ("apps", "brief")
+        app_mode = mode.startswith("apps-") or mode in ("apps", "brief")
         reader, writer = await asyncio.open_unix_connection(path)
         try:
+            if mode == "waiting":
+                press("stop")
+                assert await reader.read() == b""
+                return
             hello = frame(0x101, struct.pack(">IHHH4sfffBB", 0x514d4143, 1, 0, 4, b"demo", 0, 0, 1, 1, 1))
             writer.write(hello[:5])
             assert (await packet(reader, 1)).endswith(b"qoo-mac/1")
+            if mode == "apps-preparing":
+                await expect("preparing")
+                press("stop")
+                assert await reader.read() == final_records(mode)
+                assert frames[-1].code == 1000
+                return
             token = struct.pack(">Q", 37)
             writer.write(hello[5:] + frame(0x150, token))
             assert await packet(reader, 3) == bytes([int(not app_mode), 2, 0, 0])
@@ -90,9 +147,28 @@ async def exercise_host(test, macs, device, calls, failures):
                     assert await reader.read(1) == b""
                 finally:
                     door.SILENT = previous
-            elif mode == "stop":
-                press("stop")
-                assert await reader.read() == b""
+            elif mode in endings or mode == "partial":
+                press("end")
+                remaining = await reader.read()
+                if mode == "partial":
+                    # Fragments already submitted before Stop may be in flight.
+                    # No complete third picture, and BYE must still be intact.
+                    while len(remaining) >= 12:
+                        size, kind, more, window = struct.unpack_from(">IHHI", remaining)
+                        if kind != 0x22:
+                            break
+                        assert size == 65536 - 12 and more == 1 and window == 1
+                        remaining = remaining[12 + size:]
+                assert remaining == final_records(mode), (mode, remaining[:180])
+                assert frames[-1].code == 1000, (mode, frames[-1].code)
+            elif mode.startswith("blocked"):
+                wire = front.client
+                wire.pause_reading()
+                try:
+                    press("end")
+                    await asyncio.wait_for(expect("ended"), 2.5)
+                finally:
+                    wire.abort()
             elif mode == "replace":
                 press("replace")
                 assert await reader.read() == b""
@@ -117,7 +193,8 @@ async def exercise_host(test, macs, device, calls, failures):
     await expect("paired")
     assert not calls and not macs.live
     path = macs.path(device)
-    for mode in ("viewer", "stop", "apps", "brief", "replace", "refused", "limited", "remove"):
+    for mode in endings + ("waiting", "apps-preparing", "partial", "blocked", "blocked-sleep",
+                           "viewer", "apps", "brief", "replace", "refused", "limited", "remove"):
         count = len(calls)
         status = {"viewer": 503, "brief": 409, "refused": 403, "limited": 429}.get(mode)
         if status:
@@ -129,7 +206,8 @@ async def exercise_host(test, macs, device, calls, failures):
                 # A second session requires a new SHOW and a fresh choice.
                 await view(mode, quiet=False)
                 assert calls[count + 1] - calls[count] >= .95
-        await expect("ended")
+        if not mode.startswith("blocked"):
+            await expect("ended")
         await gone()
         if mode == "brief":
             assert calls[count + 1] - calls[count] >= .95  # legacy 409
@@ -158,6 +236,13 @@ async def trial(folder, secure, sharing=False):
     door.PING = 0.1
     calls, failures = [], []
     if sharing:
+        frames = []
+
+        async def watch(web, head, path):
+            frames.append(MacFrames(web))
+            await bridge(web, head, path)
+
+        macs.bridge = watch
         connect = macs.connect
 
         async def record(*args):
@@ -171,6 +256,14 @@ async def trial(folder, secure, sharing=False):
         macs.bridge = observe
     macs.menu = no_launcher
     async with loopback_gate.loopback(run.script("qoo-gate"), site, OWNER, folder, split=sharing) as (front, port):
+        if sharing:
+            bring_in = front.bring_in
+
+            async def track(reader, writer, host, client_port):
+                front.client = writer.transport
+                await bring_in(reader, writer, host, client_port)
+
+            front.bring_in = track
         args = ["build/door-tests", port]
         if secure:
             path = Path(folder)
@@ -205,9 +298,10 @@ async def trial(folder, secure, sharing=False):
             device = macs.pending["id"]
             await macs.change(OWNER["account"], "approve", device)
             if sharing:
-                await exercise_host(test, macs, device, calls, failures)
+                await exercise_host(test, macs, device, calls, failures, frames, front)
                 assert await test.wait() == 0
-                return ("explicit press, shared Server, two frames, second viewer refused, both stops, "
+                return ("explicit press, shared Server, two frames, second viewer refused, "
+                        "BYE then 1000 for Stop/Quit/lock/sleep in both modes, wait, preparation, partial picture, blocked gate, "
                         "removal, fresh picker, app reconnect, short session pause, replacement, 1011, 503, 403, 409, 429")
             web, initial = await connected
             # No viewer yet. A client that sends early data is disconnected.
