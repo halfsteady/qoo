@@ -755,8 +755,9 @@ class Macs:
             while data := await reader.read(PIECE):
                 await asyncio.wait_for(web.send(Web.BINARY, data), STUCK)
 
+        records = self.Records()
+
         async def to_viewer():
-            records = self.Records()
             while message := await web.read(PIECE):
                 kind, data = message
                 if kind != Web.BINARY or not waiting.done():
@@ -766,10 +767,6 @@ class Macs:
                 writer.write(data)
                 records.add(data)
                 await asyncio.wait_for(writer.drain(), STUCK)
-            # A line that breaks says nothing. With this the windows go, and are not
-            # left standing in grey for a Mac where somebody pressed Stop.
-            if web.left == 1000 and waiting.done():
-                waiting.result()[1].write(records.goodbye())
 
         try:
             server = await asyncio.start_unix_server(attach, path)
@@ -791,7 +788,13 @@ class Macs:
             for task in tasks:
                 task.cancel()
             if waiting.done() and not waiting.cancelled():
-                waiting.result()[1].close()
+                _, writer = waiting.result()
+                # A replacement can interrupt the reply to a normal close.
+                # Say goodbye once, here, even then. A broken line says nothing.
+                if web.left == 1000 and (bye := records.goodbye()):
+                    with contextlib.suppress(OSError):
+                        writer.write(bye)
+                writer.close()
             waiting.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             if why == "removed":

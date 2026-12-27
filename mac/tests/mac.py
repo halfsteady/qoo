@@ -3314,6 +3314,64 @@ def test_mac_door_goodbye_said(s):
         wait_for(lambda: not os.path.exists(path), "the end of it")
 
 
+def test_mac_door_replaced_during_close(s):
+    """The old viewer gets one goodbye even when replacement interrupts the close reply."""
+    import asyncio
+    door = run.script("qoo-door")
+
+    async def replaced(sent, expected):
+        ready, attached, closing = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        class Trial(door.Macs):
+            def __init__(self):
+                pass
+
+            def begin(self, web, head):
+                ready.set()
+
+        class Held(door.Web):
+            async def write(self, kind, data):
+                if kind == self.BINARY:
+                    attached.set()
+                elif kind == self.CLOSE:
+                    closing.set()
+                    await asyncio.Future()  # the replacement cancels the bridge here
+
+        def frame(kind, body):
+            mask = os.urandom(4)
+            return bytes([0x80 | kind, 0x80 | len(body)]) + mask + door.unmasked(body, mask)
+
+        path = os.path.join(s.runtime, "closing")
+        web = Held(asyncio.StreamReader(), None)
+        old = asyncio.create_task(Trial().bridge(web, [], path))
+        await ready.wait()
+        reader, writer = await asyncio.open_unix_connection(path)
+        try:
+            writer.write(b"ready")
+            await attached.wait()
+            web.reader.feed_data(frame(web.BINARY, sent))
+            assert await reader.readexactly(len(sent)) == sent
+            web.reader.feed_data(frame(web.CLOSE, struct.pack("!H", 1000)))
+            await closing.wait()
+            old.cancel("replaced")  # as Macs.connect does before reusing this path
+            await asyncio.gather(old, return_exceptions=True)
+            assert old.cancelled() and not os.path.exists(path)
+            assert await reader.read() == expected
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            if not old.done():
+                old.cancel()
+                await asyncio.gather(old, return_exceptions=True)
+
+    hello = struct.pack("!IHHI", 3, 1, 0, 0) + b"who"
+    bye = struct.pack("!IHHIBH", 3, 2, 0, 0, 0, 0)
+    why = b"Sharing ended on the Mac"
+    added = struct.pack("!IHHIBH", 3 + len(why), 2, 0, 0, 0, len(why)) + why
+    for sent, expected in ((hello, added), (hello + bye, b"")):
+        asyncio.run(asyncio.wait_for(replaced(sent, expected), 3))
+
+
 def test_mac_away_for_long(s):
     """Grey windows do not stand for ever for a Mac that does not come back."""
     s.env["QOO_MAC_AWAY"] = "3"
