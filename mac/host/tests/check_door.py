@@ -30,6 +30,8 @@ class Trial(door.Door):
         assert path in ("/mac/pair", "/mac/v1")
         assert not {"origin", "cookie"} & headers.keys()
         assert headers.get("sec-websocket-protocol") == door.MAC_PROTOCOL
+        if path == "/mac/pair":
+            assert "qoo-mac-app" not in headers
         return method, path, headers
 
 
@@ -63,6 +65,11 @@ class MacFrames:
 
 
 async def exercise_host(test, macs, device, calls, failures, frames, front):
+    local, other = "a" * 40, "b" * 40
+    newer = other + " 124"
+    offers = {"stop": newer, "quit": local + " 125", "lock": other + " 122", "sleep": None,
+              "apps-stop": newer, "apps-quit": newer, "apps-lock": other + " 123",
+              "apps-sleep": other + "  999", "waiting": other + " 124 https://other.example"}
     ends = ("stop", "quit", "lock", "sleep")
     endings = ends + tuple("apps-" + mode for mode in ends)
 
@@ -195,6 +202,7 @@ async def exercise_host(test, macs, device, calls, failures, frames, front):
     path = macs.path(device)
     for mode in endings + ("waiting", "apps-preparing", "partial", "blocked", "blocked-sleep",
                            "viewer", "apps", "brief", "replace", "refused", "limited", "remove"):
+        macs.offer = offers.get(mode)
         count = len(calls)
         status = {"viewer": 503, "brief": 409, "refused": 403, "limited": 429}.get(mode)
         if status:
@@ -209,6 +217,7 @@ async def exercise_host(test, macs, device, calls, failures, frames, front):
         if not mode.startswith("blocked"):
             await expect("ended")
         await gone()
+        assert macs.sources[count] == (None if mode == "apps-quit" else local + " 123"), mode
         if mode == "brief":
             assert calls[count + 1] - calls[count] >= .95  # legacy 409
             assert calls[count + 2] - left >= .95  # normal short app session
@@ -239,13 +248,18 @@ async def trial(folder, secure, sharing=False):
         frames = []
 
         async def watch(web, head, path):
+            if macs.offer is not None:
+                head.append("Qoo-Mac-App: " + macs.offer)
             frames.append(MacFrames(web))
             await bridge(web, head, path)
 
         macs.bridge = watch
         connect = macs.connect
 
+        macs.sources = []
+
         async def record(*args):
+            macs.sources.append(args[-1].get("qoo-mac-app"))
             calls.append(asyncio.get_running_loop().time())
             if failures:
                 raise door.Refused("Fixture", failures.pop())
@@ -300,7 +314,8 @@ async def trial(folder, secure, sharing=False):
             if sharing:
                 await exercise_host(test, macs, device, calls, failures, frames, front)
                 assert await test.wait() == 0
-                return ("explicit press, shared Server, two frames, second viewer refused, "
+                return ("app hint (newer, same, older, equal time, absent, malformed, unstamped), "
+                        "explicit press, shared Server, two frames, second viewer refused, "
                         "BYE then 1000 for Stop/Quit/lock/sleep in both modes, wait, preparation, partial picture, blocked gate, "
                         "removal, fresh picker, app reconnect, short session pause, replacement, 1011, 503, 403, 409, 429")
             web, initial = await connected

@@ -122,9 +122,9 @@ build/QooMacHostPairing: $(MENU) menu/main.swift $(wildcard pairing/*.swift) Mak
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) -D QOO_PAIRING $(filter %.swift,$^) -o $@
 
-host-app: $(HOST_BINARY) build/qoo-mac-host menu/Info.plist
+host-app: $(HOST_BINARY) build/qoo-mac-host menu/Info.plist host_info.py
 	mkdir -p "$(HOST_APP)/Contents/MacOS"
-	cp menu/Info.plist "$(HOST_APP)/Contents/Info.plist"
+	python3 -B host_info.py "$(HOST_APP)/Contents/Info.plist"
 	cp $(HOST_BINARY) "$(HOST_APP)/Contents/MacOS/QooMacHost"
 	cp build/qoo-mac-host "$(HOST_APP)/Contents/MacOS/qoo-mac-host"
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)/Contents/MacOS/qoo-mac-host"
@@ -177,6 +177,7 @@ build/door-tests: $(MENU) pairing/PairIndex.swift pairing/Site.swift pairing/Doo
 	$(SWIFTC) $(FLAGS) -D QOO_PAIRING -D QOO_DOOR_TRIAL $(filter %.swift,$^) -o $@
 
 check-door: build/door-tests
+	python3 -B tests/check_host_info.py
 	python3 -B tests/check_door.py
 
 # Separate compile-only host. No packaging or install target selects this

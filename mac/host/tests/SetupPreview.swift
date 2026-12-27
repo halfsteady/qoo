@@ -73,6 +73,10 @@ private struct UnusedStore: PairStore {
                 var state = HostState(phase: phase, pairing: true, ssh: ssh, automatic: ssh,
                     sharingApps: apps, count: count, hasTextEdit: count > 0,
                     connected: phase == .connected, allowed: typing, fault: fault, access: report)
+                if name.hasPrefix("update-") {
+                    state.updatePage = site.approvalPage
+                    state.warnAboutAccess = name != "update-signed"
+                }
                 state.retry = retry
                 state.checkingSite = setup.checkingSite
                 if let id = setup.savedID {
@@ -83,7 +87,7 @@ private struct UnusedStore: PairStore {
                 model.location = location
                 var size = HostHome.size(apps: model.apps.count)
                 if let height { size.height = height }
-                if name == "outside-narrow" { size.width = 500 }
+                if name.hasSuffix("-narrow") { size.width = 500 }
                 try snapshot(name, size: size, HostHome(model: model, guide: guide).frame(width: size.width, height: size.height))
             }
             func pair(_ name: String, _ step: PairSetup.Step, origin: DoorSite?, address: String = "") throws {
@@ -96,6 +100,9 @@ private struct UnusedStore: PairStore {
             try home("outside", location: .outside, screen: false)
             try home("outside-narrow", location: .outside, screen: false)
             try home("two-copies", location: .personal)
+            try home("update-ready")
+            try home("update-signed", phase: .sharing)
+            try home("update-narrow", location: .outside, phase: .connected, apps: true, height: 420)
             try pair("address", .edit, origin: nil)
             try pair("address-long", .edit, origin: nil, address: long.origin)
             try pair("lookup", .looking, origin: site)

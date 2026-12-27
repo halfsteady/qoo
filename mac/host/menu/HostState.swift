@@ -1,3 +1,5 @@
+import Foundation
+
 // Value-only projection shared by the window, status menu and previews.
 struct HostState: Equatable {
     enum Section: CaseIterable { case state, share, apps, typing, access }
@@ -19,6 +21,8 @@ struct HostState: Equatable {
     var origin: String?
     var suffix: String?
     var checkingSite = false
+    var updatePage: URL?
+    var warnAboutAccess = false
     var ssh = false
     var automatic = false
     var sharingApps = false

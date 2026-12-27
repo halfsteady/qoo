@@ -101,6 +101,19 @@ struct HostHome: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 14)
             }
+            if let page = state.updatePage {
+                Divider()
+                HStack(spacing: 8) {
+                    Text("A newer version is ready.")
+                    if state.warnAboutAccess {
+                        Text("macOS may ask for access again.").foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Link("Get It…", destination: page).fixedSize().help("Open the paired site in your browser")
+                }
+                .font(.callout)
+                .padding(.horizontal, 20).padding(.vertical, 10)
+            }
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
