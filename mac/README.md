@@ -1,39 +1,36 @@
 # Mac apps inside qoo (alpha)
 
-> **This is an alpha.** Mac windows are off by default. Windows of a real Mac
-> can be looked at. Typing and clicking in them is for TextEdit only so far: every other
-> app is for looking. The wire can still change from one day to the next.
+Mac windows are off by default. The app runs on the Mac and sends video to a
+Wayland window in qoo. The protocol may change. Sharing needs macOS 15.2 or
+later and a graphical login. Start with [one disposable window](host/first-try.md)
+after [enabling browser pairing](#connecting-a-mac-from-the-browsers-page-a-trial).
 
-| | |
+| What has been tried | Coverage |
 |---|---|
-| Showing Mac windows in qoo: open, close, size, full screen, menus, dialogs | works, with a pretend Mac |
-| Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
-| Choosing apps by name, listing them | works, with a pretend Mac |
-| Mac apps in the launcher here, with their icons; one connection for all of them | works, with a pretend Mac |
-| "Mac windows" in the launcher: waits until something is shared at the Mac | works, with a pretend Mac |
-| When the line breaks: windows turn grey, and go on where they were | works, with a pretend Mac |
-| Windows of a real Mac: one picked there, or all those of an app | works, for looking |
-| Typing and clicking in a real Mac's windows | works in TextEdit; no other app takes it yet |
-| Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
-| Clipboard, pointers an app draws itself | not yet |
-| Sound, the Mac's menu bar, files, dragging between apps | later |
+| Windows, menus, dialogs, resize, full screen, dragging and focus per cursor | Simulated Mac |
+| Listing and launching apps, icons, one connection, waiting and reconnecting | Simulated Mac |
+| Viewing a chosen window or all windows of a shared app | Real Mac over SSH |
+| Browser pairing | Tested with simulated windows. Typing and clicking through pairing have not been tried on a real Mac |
+| [Typing and clicking](host/README.md#optional-textedit-input-under-review) | *Let qoo type and click* is experimental and limited to background TextEdit documents in *My apps*. *One window* is view only |
+| Two cursors in two apps on one Mac login | Open question (see Turns below) |
+| [Clipboard](#the-clipboard) | Viewer paste tested with a simulated Mac |
+| App-drawn pointers, sound, Mac menu bar, files and dragging between apps | Future work |
 
 To build and test the Linux half: `./dev image`, then `./dev mac test`.
 
 ### Setting it up
 
-1. **At the Mac**: `make -C mac/host install` builds the host and puts it into
-   `~/Applications` (see [`host/README.md`](host/README.md)). Switch on Remote Login
-   (System Settings, General, Sharing).
-2. **Here**: `./dev mac bundle`, then `./dev mac setup NAME USER@ADDRESS`. NAME is
-   what the Mac is to be called here. It shows the Mac's key, to be compared with
-   what the Mac itself says, and prints one line for `~/.ssh/authorized_keys` there.
-   With that line this machine can start the host and do nothing else on the Mac.
-3. **At the Mac**: open Qoo Mac Host and add the apps. In its menu: **More**, **Share My
-   Apps via SSH**.
-4. **In qoo**: pick **Mac windows** in the Apps menu. Steps 3 and 4 may come in
-   either order: it waits ten minutes. The apps shared there then join it in the
-   menu, each with its own icon.
+For SSH, enable *Remote Login* in *System Settings → General → Sharing* on the Mac.
+
+1. On the Mac, `make -C mac/host install` puts **Qoo Mac Host** in `~/Applications`.
+2. On Linux, run `./dev mac bundle`, then `./dev mac setup NAME USER@ADDRESS`.
+   Choose a short name for this Mac. Compare the key with the one on the Mac
+   and put the printed line in `~/.ssh/authorized_keys` there to allow that key
+   to run only the SSH relay.
+3. In **Qoo Mac Host**, use **Add Apps…** and switch on the apps to share.
+   Choose **Qoo → More → Share My Apps via SSH…**.
+4. Open **Apps → Mac windows** on the intended qoo desktop. The viewer waits
+   up to ten minutes if opened first. Shared apps then appear in Apps.
 
 How to get to the Mac is kept in `~/.config/qoo/mac.ssh`, in the way ssh writes such
 things down, with the key of the Mac beside it. ssh reads that in place of
@@ -42,41 +39,32 @@ out of the menu again.
 
 ### Connecting a Mac from the browser's page (a trial)
 
-Without ssh: the Mac comes to qoo's own address, by https, and nothing listens on
-the Mac. Off by default, and tried so far with pretend windows only.
+The Mac connects to qoo over HTTPS without SSH. Enabling this publishes
+the machine's certificate name. See [signing in and HTTPS](../README.md#5-everybody-with-a-screen-of-their-own).
 
-1. **Here**: `sh mac/get-app.sh` if the page is to hand out the finished app for the Mac
-   (GitHub builds it from the same source, see below), `./dev mac bundle`, then share with
-   `qoo-share --door --tailnet --macs` (or write `macs` into `~/.config/qoo/share`,
-   which counts each time). That turns on https as well: the machine's name is
-   public then, as that of every machine with a certificate.
-2. In the Mac's browser, as the owner of this machine: **Connect a Mac**. The page has
-   the app to download and says the rest. Without a finished app it says how to build
-   one: `make -C mac/host install`, whose last line says **pairing and SSH**.
+1. On Linux, to offer a download, sign in to `gh` and run `sh mac/get-app.sh`.
+   It fetches the matching Apple silicon build from the [Mac app workflow](../.github/workflows/mac-app.yml)
+   and verifies its checksum. Run `./dev mac bundle` with or without a download,
+   then `qoo-share --door --tailnet --macs`. To keep this choice, add `macs`
+   to `~/.config/qoo/share`.
+2. On the Mac, open the HTTPS site as the machine owner. Choose **Connect a Mac**
+   and follow the page. It offers **Download for Mac** or a local build command.
+   The download is signed ad hoc. macOS may ask for permission again after updates.
+3. Choose **Approve** only if the site, Mac name and six digits match.
+   See [pairing and sharing](host/README.md#pairing-and-sharing-over-https)
+   for the Mac controls.
 
-The finished app comes from [a workflow](../.github/workflows/mac-app.yml): each push that
-changes `mac/host` is built, checked and packed on GitHub's macOS 27. `get-app.sh`
-takes the one that was built from exactly the `mac/host` you have, checks its sum and
-leaves it for the bundle. It is for Apple silicon. Its signature is an ad hoc one, so a
-Mac asks before it opens the app for the first time (**System Settings → Privacy &
-Security → Open Anyway**), and wants its permissions given again after each new version.
-A Developer ID and Apple's notarization will end both.
+[door.md](door.md) describes the pairing protocol. Outside the container,
+`qoo-share` starts a second `qoo-door --gate SOCKET --macs /absolute/path/to/qoo-mac`
+as the user running qoo. It shares the viewer's runtime, settings and data
+directories. `qoo-gate` passes it Mac requests and the caller's identity.
+Only one door at a time can use the private `macs.json` beside qoo's settings.
+It holds IDs, names, owner IDs and credential hashes.
 
-The Mac's side of the talk is in [door.md](door.md). Here `qoo-share` starts a
-second `qoo-door` for Macs, beside `qoo-gate` and outside of the container:
-`qoo-door --gate SOCKET --macs /absolute/path/to/qoo-mac`. The gate sends it what
-Macs and their page ask for, and says who asks. It runs as the user who has qoo,
-with the same runtime, settings and data directories as the viewer. The owner can
-compare codes, approve, deny and remove Macs. It stores IDs, names, owner IDs and
-credential hashes in a private `macs.json` beside qoo's settings. Only one door
-can use that file at a time.
-
-Approval adds **Mac windows** in Apps with the short ID and name. Open it
-on the desktop you want. The same rules for launching apps and sharing a
-desktop apply as with SSH. The viewer waits up to ten minutes if opened
-first. The Mac controls which apps or window to share and whether to allow
-input. Removal disconnects the Mac and takes its launcher entries away.
-SSH entries and `mac.ssh` stay separate.
+Approval adds **Mac windows** in Apps with the short ID and name. Only the owner
+can manage pairings. The launcher entry uses ordinary desktop permissions.
+People on that desktop may see what you share. **Remove** disconnects the Mac
+and removes its entries, leaving SSH entries and `mac.ssh` alone.
 
 ### By hand
 
@@ -93,11 +81,6 @@ machine without the container; launcher entries start the one that made them.
 has to find `qoo-mac-host` on the Mac, or be told where it is with
 `--program PATH`.
 
-Each window of a Mac app becomes an ordinary window in qoo. The app keeps
-running on macOS. Its picture comes over as video, and what qoo's cursors do
-in it goes back. Tiling, desktops, the overview, lending a window to an agent
-and all the rest then work on it without knowing that it is a Mac window.
-
 ```text
 qoo (Linux)                                      macOS, someone's login
 ┌──────────────────────────────┐                ┌─────────────────────────────┐
@@ -107,8 +90,8 @@ qoo (Linux)                                      macOS, someone's login
 └──────────────────────────────┘    keys ──►    └─────────────────────────────┘
 ```
 
-- **`viewer/`** is `qoo-mac`, a Wayland client in C. It runs beside qoo and
-  needs nothing from it but standard protocols.
+- **`viewer/`** is `qoo-mac`, a Wayland client in C. It can use qoo's
+  [hands protocol](../protocol/qoo-hands-v1.xml) to identify cursors.
 - **`host/`** is the host, in Swift: a small signed app in the Mac's login
   session, because macOS gives Screen Recording and Accessibility to an app.
 - **This file** is what the two agree on. Change it first, then the code.
@@ -145,8 +128,8 @@ What they learned, and we keep:
 
 ## How it is to behave
 
-This is the aim, not a report. On a real Mac none of it has been seen yet; the
-table at the top says what works, and with what.
+This section describes the design. See the [coverage table](#mac-apps-inside-qoo-alpha)
+for what has been tried.
 
 **One connection per running app.** `qoo-mac` is one process, but it opens a
 Wayland connection for each running Mac app (each *instance*, so an app started
@@ -250,10 +233,9 @@ host's end of the line, `qoo-mac-host --stdio`, exits with: **1 when nothing is
 shared**, 2 for what waiting does not mend (ssh itself exits with 255). When sharing is stopped at the Mac (BYE 0) the
 windows go at once, and so does `qoo-mac`; with `--stay` it waits ten minutes for
 sharing to be started again there, and then shows what is shared then. A paired Mac
-that closes its line in good order (1000) without a BYE counts as stopped, too. When the Mac is
-locked or goes to sleep, the windows of its apps turn grey in the same way as when
-the line breaks; a single window that somebody chose goes, since it has to be
-chosen again.
+that closes its line normally (1000) without a BYE counts as stopped too.
+Lock or sleep ends sharing on the Mac. The viewer can retain grey windows.
+Start sharing again on the Mac. For **One window**, choose the window again.
 
 ## The wire, version 1
 
@@ -316,7 +298,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 |---|---|
 | `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
 | `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
-| `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done (somebody pressed Stop), 1 wrong version, 2 bad message, 3 not now: nothing is shared, another viewer is connected, or the Mac was locked and somebody has to start again there, 4 replaced by another viewer. After 3, and after a stream that just ends, a viewer that was connected before tries again; after the others it does not |
+| `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done (somebody chose Stop Sharing), 1 wrong version, 2 bad message, 3 not now: nothing is shared, another viewer is connected, or the Mac was locked and somebody has to start again there, 4 replaced by another viewer. After 3, and after a stream that just ends, a viewer that was connected before tries again; after the others it does not |
 | `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking, or somebody at the Mac has it so for now), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change. While `session` is not 0 the viewer shows the windows grey. When it is 0 again, the next picture of each live window is a key picture. As it stops being 0 the viewer lets go of buttons and keys (LEAVE, FOCUS 0) and sends no input until it is 0 again; then FOCUS 1. The host lets go of everything by itself all the same. When `input` becomes 1 the viewer sends FOCUS 1 once more |
 
 ### Apps and windows
@@ -474,8 +456,8 @@ When somebody else goes on in the same window, whoever was there lets go first
 
 ### The clipboard
 
-*(To be agreed. The viewer can paste on the Mac; the host has none of it yet, and
-nobody has written copying to qoo.)*
+*Proposed. The viewer implements the paste request. The Mac host has no
+clipboard support yet.*
 
 In qoo every cursor has a clipboard of its own. A Mac has one, the pasteboard,
 for all its apps. The two are not kept the same. What a cursor has copied goes to
@@ -590,7 +572,7 @@ Eight seconds without a PONG, or without a PING, and the other side is gone.
 ## Not in version 1
 
 - On the clipboard: pictures, styled text and files.
-- The Mac's menu bar (its shortcuts work), sound, files and dragging between
+- The Mac's menu bar, sound, files and dragging between
   apps, input methods, 4:4:4 colour. Each has room in the wire.
 
 ## Testing
