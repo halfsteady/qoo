@@ -321,6 +321,10 @@ def run(case):
             port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             port.bind(("127.0.0.3" if case == "stop-busy" else "127.0.0.2", 6082))
             port.listen()
+        if case == "log":
+            env.update(QOO_LOG_MOST="200000", QOO_LOG_MS="100")
+            write(box / "ip", "")
+            write(runtime / "qoo-console.log", "old session")
         if case == "settings":
             write(box / ".config/qoo/settings", "terminal = foot -T kept\ndesktops = 4\ntermi")
         if case == "restart-windows":
@@ -377,6 +381,15 @@ def run(case):
             wait(lambda: up() or process.poll() is not None, "screen never started", 8)
             assert up(), (box / "console").read_text()
             print("screen", elapsed(), flush=True)
+            if case == "log":
+                log = runtime / "qoo-console.log"
+                assert "old session" not in log.read_text()
+                assert command(path, "spawn 1 yes noisy | head -c 400000")["ok"]
+                wait(lambda: "is left out" in log.read_text(), "console log to be trimmed", 2)
+                assert command(path, "spawn 1 echo still-here")["ok"]
+                wait(lambda: "still-here" in log.read_text(), "output after trimming")
+                assert log.stat().st_size < 100000 and "\0" not in log.read_text()
+                return
             if case == "restart-windows":
                 return restart_windows(path, home)
             if case in ("late-address", "late-docker"):
@@ -510,7 +523,7 @@ def run(case):
             print("stopped", elapsed(), flush=True)
 
 
-CASES = ("normal", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
+CASES = ("normal", "log", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
          "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
          "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw")

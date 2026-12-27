@@ -105,9 +105,11 @@ previous=
 while :; do
 	began=$SECONDS
 	read -r current </proc/sys/kernel/random/uuid || current=
+	# Start fresh, then append so qoo can trim the log while writers are active.
+	: >"$RUNTIME/qoo-console.log" || exit 1
 	QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
 		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} \
-		-s "'$(readlink -f "$0")' share '$current' '$previous'" >"$RUNTIME/qoo-console.log" 2>&1
+		-s "'$(readlink -f "$0")' share '$current' '$previous'" >>"$RUNTIME/qoo-console.log" 2>&1
 	status=$?
 	[ "$status" = 85 ] || break
 	previous=$current
