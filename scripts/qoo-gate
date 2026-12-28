@@ -362,6 +362,9 @@ def number_of(path):
 
 
 async def run(chosen):
+    if os.environ.pop("QOO_SHARE_LOG", None):
+        import qoo_log
+        qoo_log.start()
     stop = asyncio.Event()
     for number in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(number, stop.set)

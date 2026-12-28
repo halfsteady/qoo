@@ -25694,7 +25694,7 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
         self.fake, self.run, tools = (os.path.join(self.top, n) for n in ("fake", "run", "tools"))
         for d in ("fake/containers", "fake/nets", "fake/screens", "run", "tools", "scripts", "dist/bin", "collaboration/door/page"):
             os.makedirs(os.path.join(self.top, d))
-        for name in ("host.sh", "qoo-share", "qoo-gate", "qoo-door"):
+        for name in ("host.sh", "qoo-share", "qoo-gate", "qoo-door", "qoo_log.py"):
             shutil.copy(os.path.join(ROOT, "scripts", name), os.path.join(self.top, "scripts", name))
         for path, text in ((tools + "/docker", self.DOCKER),
                            (tools + "/tailscale", '#!/bin/sh\ncase "$1" in ip) cat "$FAKE/address" ;; *) cat "$FAKE/status" 2>/dev/null || echo "{}" ;; esac\n'),
@@ -25920,6 +25920,55 @@ def test_sharing_by_https(s):
     s.alive()
 
 
+def test_share_logs(s):
+    """A full log retains the start and recent output even at an abrupt exit.
+    The helper can fill its pipe without waiting for the door to read it."""
+    program = r"""
+import asyncio, os, runpy, sys
+import qoo_log
+
+async def exercise():
+    qoo_log.start()
+    print("first line")
+    for i in range(1200):
+        print("é" * 1000, i)
+    print("recent line")
+    print("too long " + "界" * 5000, end="")
+    print("lost part")
+    errors = runpy.run_path("qoo-door")["menu_errors"]
+    with errors() as fd:
+        assert not os.get_blocking(fd)
+        os.write(fd, b"qoo-mac: a name\033[31m\r\x00\n")
+        try:
+            while True:
+                os.write(fd, b"x" * 4096)
+        except BlockingIOError:
+            pass
+    print()
+    try:
+        raise ValueError("Cookie: dummy-cookie\n/mac/pair?dummy-code\x1b")
+    except Exception as error:
+        asyncio.get_running_loop().call_exception_handler(
+            {"exception": error, "message": "dummy-token", "request": "dummy-invitation"})
+    print("last line", file=sys.stderr)
+    os._exit(42)
+
+asyncio.run(exercise())
+"""
+    with tempfile.TemporaryFile("w+b", dir=s.dir) as log:
+        done = subprocess.run([sys.executable, "-B", "-c", program], cwd=os.path.join(ROOT, "scripts"),
+                              stdout=log, stderr=subprocess.STDOUT, timeout=10)
+        assert done.returncode == 42
+        assert log.tell() <= 1024 * 1024
+        log.seek(0)
+        text = log.read().decode()
+    assert text.startswith("first line\n") and text.endswith("last line\n")
+    assert text.count("is left out") == 1 and "recent line" in text
+    assert "ValueError" in text and "dummy-" not in text
+    assert "qoo-mac: a name" in text and "lost part" not in text
+    assert all(len(line.encode()) <= 4096 and (not line or line.isprintable()) for line in text.split("\n"))
+
+
 def test_sharing_with_macs(s):
     """Macs have a door of their own, outside of the container. It is there when it is asked
     for, or written down, and ends with the sharing. Without qoo-mac the rest goes on."""
@@ -25940,9 +25989,9 @@ def test_sharing_with_macs(s):
         assert good, said
         return said, "--macs-beside" in at.told("run")
 
-    def asks(path):
+    def asks(path, headers=""):
         with socket.create_connection(("127.0.0.1", at.port + 180), 10) as line:
-            line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}\r\n\r\n".encode())
+            line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}\r\n{headers}\r\n".encode())
             try:
                 return line.makefile("rb").read()
             except ConnectionResetError:
@@ -25967,17 +26016,30 @@ def test_sharing_with_macs(s):
     assert "Your Macs" not in said and not told and not doors() and asks("/mac") == b"", said
     said, told = share("--macs")
     assert f"Your Macs:   https://{name}:{at.port + 180}/mac" in said and told and len(doors()) == 1, said
+    logs = [at.run + "/qoo-last-" + part + ".log" for part in ("gate", "macs")]
+    for log, active in zip(logs, ("log", "macs.log")):
+        assert os.stat(log).st_mode & 0o777 == 0o600
+        assert os.path.samefile(log, f"{at.run}/qoo-gate-wayland-7-{at.port}/{active}")
     # (Tailscale does not know who this is. What is not for Macs goes to the other
     # door, which is in the container, and that is only said to be there.)
     for one in ("/mac", "/mac.js", "/api/macs", "/mac/v1", "/mac/pair"):
         assert b" 403 " in asks(one).split(b"\r\n")[0], one
     for one in ("/", "/mac/other", "/macs", "/page.css"):
         assert asks(one) == b"", one
+    headers = ("Cookie: dummy-cookie\r\nAuthorization: Bearer dummy-token\r\n"
+               "X-Pair: dummy-code\r\nX-Invitation: dummy-invitation\r\n")
+    assert b" 403 " in asks("/mac/pair", headers)
+    assert not asks("/dummy-path", headers)
+    assert all("dummy-" not in read(log) for log in logs)
     # Shared again, the door before it ends, and the new one has the list.
     with open(home + "/qoo/share", "w") as f:
         f.write("# always\nmacs\n")
     before = doors()
-    said, told = share()
+    with contextlib.ExitStack() as stack:
+        old = [stack.enter_context(open(log)) for log in logs]
+        said, told = share()
+        for previous, log in zip(old, logs):
+            assert not os.path.samefile(previous.fileno(), log)
     assert told and "https://" in said
     wait_for(lambda: len(doors()) == 1 and doors() != before, "the door before to end")
     said, told = share(QOO_MACS="0")
@@ -25985,6 +26047,13 @@ def test_sharing_with_macs(s):
     share()
     assert at.do("qoo-share", "stop", **display)[0]
     wait_for(lambda: not doors() and at.left() == ([], [], [], []), "all of it to end")
+    # Both helpers start but the container fails. Their private logs survive undo.
+    at.says("no-run")
+    good, said = at.do("qoo-share", "--port", str(at.port), "--door", "--tailnet", "--macs",
+                       "HEADLESS-1", **display)
+    assert not good and "could not start the viewer" in said, said
+    wait_for(lambda: not doors() and at.left() == ([], [], [], []), "failed share to be cleared")
+    assert "qoo-gate: http:" in read(logs[0]) and "qoo-door:" in read(logs[1])
     s.alive()
 
 

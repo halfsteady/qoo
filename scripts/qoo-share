@@ -302,6 +302,14 @@ if [ -n "$TAILNET" ]; then
 	HOST=$TS
 fi
 
+# Keep the last of each even if startup fails and the gate directory goes.
+# Each run gets its own inode, including while the previous one is stopping.
+keep_log() {
+	rm -f "$GATE/$1"
+	(umask 077; set -C; : >"$GATE/$1")
+	ln -fT "$GATE/$1" "$RUNTIME/qoo-last-$2.log"
+}
+
 # What the container is given, and what it does. The door talks to qoo itself,
 # and goes to the sockets of the screens that it has made for people.
 SERVE='websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1 &
@@ -326,10 +334,11 @@ if [ -n "$DOOR" ]; then
 		if [ -n "$MACS" ]; then
 			# The door for Macs is out here, too: it puts them into Apps, and starts
 			# qoo-mac. What is in the container needs nothing more for it.
+			keep_log macs.log macs
 			# shellcheck disable=SC2086
-			XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" setsid python3 -B "$SELF/qoo-door" \
+			QOO_SHARE_LOG=1 XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" setsid python3 -B "$SELF/qoo-door" \
 				--gate "$GATE/macs" --macs "$MAC_VIEWER" --page "$PAGE" $NAMES \
-				--while "$GATE/on" >"$GATE/macs.log" 2>&1 </dev/null &
+				--while "$GATE/on" 1<>"$GATE/macs.log" 2>&1 </dev/null &
 			for i in $(seq 50); do
 				if [ -S "$GATE/macs" ] || ! kill -0 $! 2>/dev/null; then break; fi
 				sleep 0.1
@@ -340,11 +349,12 @@ if [ -n "$DOOR" ]; then
 			fi
 		fi
 		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
-		setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
+		keep_log log gate
+		QOO_SHARE_LOG=1 setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
 			--door "$GATE/door" --while "$GATE/on" \
 			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
 			${SECURE:+${FULL:+--certificate "$FULL"}} ${MACS:+--macs "$GATE/macs"} \
-			>"$GATE/log" 2>&1 </dev/null &
+			1<>"$GATE/log" 2>&1 </dev/null &
 		GATE_PID=$!
 		echo "$GATE_PID" >"$GATE/pid"
 		for i in $(seq 80); do
