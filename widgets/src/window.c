@@ -194,6 +194,15 @@ static void frame_done(void *data, struct wl_callback *callback, uint32_t time) 
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
 
+/* The hub can ask qoo where to put a question as soon as it hears "shown".
+ * Wait for qoo to handle the first commit, even on a desktop out of sight
+ * where the next frame callback might never come. */
+static void first_commit(void *data, struct wl_callback *callback, uint32_t serial) {
+	wl_callback_destroy(callback);
+	report("shown");
+}
+static const struct wl_callback_listener first_listener = {first_commit};
+
 static void commit_frame(void) {
 	win.frame = wl_surface_frame(win.surface);
 	wl_callback_add_listener(win.frame, &frame_listener, NULL);
@@ -301,7 +310,7 @@ static void draw(void) {
 	commit_frame();
 	if (!win.shown) {
 		win.shown = true;
-		report("shown");
+		wl_callback_add_listener(wl_display_sync(win.display), &first_listener, NULL);
 	}
 }
 

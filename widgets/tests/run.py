@@ -2829,7 +2829,7 @@ export default function Reads() {
         q.cmd("sheet", 1, "mine")
         assert [i for i in mine_rows(q.s, 1) if i.startswith("card-")] == [f"card-{w['id']}"], sheet(q.s) # (nor something that somebody has open)
         q.cmd("sheet", 1, "close")
-        assert a["pid"] != w["pid"] and a["widget"] and a["y"] >= w["y"] + w["height"] and abs(a["x"] - w["x"]) < 40, (w, a)
+        assert a["pid"] != w["pid"] and a["widget"] and a["y"] >= w["y"] + w["height"] and a["x"] == w["x"], (w, a)
         q.cmd("place", w["id"], 200, 500)
         wait_for(lambda: (a := question(q)) and a["x"] < 500 and (a["y"] >= 700 or a["x"] >= 500 or a["y"] <= 500 - a["height"]), lambda: question(q))
         # Who may only use the widget does not decide that.
