@@ -28632,6 +28632,12 @@ def test_the_bar_on_a_phone_turned_sideways(s):
     menu = sheet(s, c)
     assert 0 <= menu["x"] <= 915 - menu["width"] and 34 <= menu["y"] <= 346 - menu["height"], menu
     assert row_in_view(s, "notices", c)["visible"]  # Scroll to the last row if necessary.
+    assert sheet_row(s, "people", c)["label"] == "Who is here…"
+    click_row(s, "people", c)
+    assert row_in_view(s, f"person-{alex.who}", c)["visible"]
+    s.cmd("sheet", c, "close")
+    assert where(s, alex) == (alex.who, 1)
+    tap(alex, "desktops", 1)
     click_row(s, "desktop-4", c)
     assert where(s, alex) == (None, 4)
     tap(alex, "desktops", 4)

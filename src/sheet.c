@@ -891,6 +891,10 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 			"More for this desktop…" : "This desktop and people…", ACT_LIST_DESKTOP);
 		row->b = sheet->rows[here].b;
 		snprintf(row->ref, sizeof(row->ref), "%s", sheet->rows[here].ref);
+		// A home's settings are for sharing it. The people are reached separately.
+		if (on && on->home) {
+			add_item(sheet, "people", qoo_cursor_admin(by) ? "All qooers…" : "Who is here…", ACT_OPEN_QOOERS);
+		}
 	}
 	add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	if (qoo_cursor_admin(by) && !is_lent(server, by)) {
