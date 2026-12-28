@@ -2430,19 +2430,19 @@ void qoo_qooers_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 }
 
-void qoo_qooers_scroll(struct qoo_launcher *launcher, int rows) {
+void qoo_qooers_scroll(struct qoo_launcher *launcher, int pixels) {
 	struct qoo_qooers *app = launcher->qooers;
 	double x, y;
 	qoo_cursor_glass(launcher->cursor, &x, &y);
-	x -= launcher->x;
+	double at = launcher->pressed ? launcher->cursor->press_x : x;
 	const struct wlr_box *list = &app->view[PANE_LIST];
 	enum pane pane = app->asks.does ? PANE_PICK : list->height && (!app->view[PANE_PAGE].height ||
-		x < list->x + list->width) ? PANE_LIST : PANE_PAGE;
+		at - launcher->x < list->x + list->width) ? PANE_LIST : PANE_PAGE;
 	int was = app->scroll[pane];
-	app->scroll[pane] += rows * 32;
+	app->scroll[pane] += pixels;
 	clamp(app);
 	if (app->scroll[pane] != was) {
-		const struct piece *p = piece_at(launcher, x + launcher->x, y);
+		const struct piece *p = piece_at(launcher, x, y);
 		snprintf(app->lit, sizeof(app->lit), "%s", p ? p->id : "");
 		app->keys = false;
 		anew(launcher);

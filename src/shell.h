@@ -144,6 +144,8 @@ struct qoo_launcher {
 	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;
 	struct qoo_qooers *qooers;
+	bool pressed, sliding; // a choice is made on release, unless the list moved
+	double slide_y;
 	bool drag_list; // opened by resting a drag on the bar
 
 	char query[128];
@@ -170,6 +172,7 @@ struct qoo_launcher {
 	xkb_keysym_t repeat_sym;
 	char repeat_text[8];
 };
+void qoo_launcher_slide(struct qoo_launcher *launcher);
 bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *window, char *where,
 	size_t size);
@@ -243,7 +246,7 @@ bool qoo_sheet_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym);
 struct qoo_output *qoo_sheet_drag_at(struct qoo_launcher *launcher, double lx, double ly,
 	uint32_t *window, int *desktop);
 void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly);
-void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows);
+void qoo_sheet_scroll(struct qoo_launcher *launcher, int pixels);
 void qoo_sheet_free(struct qoo_sheet *sheet);
 void qoo_sheet_leave(struct qoo_cursor *cursor);
 void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y);
@@ -270,7 +273,7 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 bool qoo_qooers_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym);
 void qoo_qooers_click(struct qoo_launcher *launcher, double lx, double ly);
 void qoo_qooers_motion(struct qoo_launcher *launcher, double lx, double ly);
-void qoo_qooers_scroll(struct qoo_launcher *launcher, int rows);
+void qoo_qooers_scroll(struct qoo_launcher *launcher, int pixels);
 void qoo_qooers_free(struct qoo_qooers *app);
 void qoo_qooers_leave(struct qoo_cursor *cursor);
 void qoo_qooers_opened_at(const struct qoo_qooers *app, double *x, double *y);
