@@ -424,6 +424,7 @@ const char *qoo_cursor_called(struct qoo_cursor *cursor) {
 static void set_admin(struct qoo_person *who, bool admin) {
 	qoo_access_before(who->server);
 	who->admin = admin;
+	qoo_notify_people(who->server, NULL);
 	qoo_access_after(who->server);
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &who->server->toplevels, link) {

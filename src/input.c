@@ -196,6 +196,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
 		device->wlr_device->name ? device->wlr_device->name : "?", cursor->id);
 	owner_here(cursor);
+	qoo_notify_people(device->server, NULL);
 	qoo_panel_update(device->server);
 
 	if (!old) {
@@ -1078,6 +1079,8 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	}
 	if (device->guest) {
 		qoo_guest_left(device);
+	} else if (!device->synthetic) {
+		qoo_notify_people(device->server, NULL);
 	}
 	qoo_panel_update(device->server);
 	free(device);

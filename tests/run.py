@@ -10118,6 +10118,130 @@ def test_a_question_has_time_to_be_read(s):
 test_a_question_has_time_to_be_read.env = {"QOO_QUESTION_MS": "2000", "QOO_LOCK_PASSWORD": "pw"}
 
 
+def desk_mouse(s, x):
+    wire = Wire(os.path.join(s.runtime, "wayland-0"))
+    wire.mouse()
+    wire.move(x, 300)
+    assert wire.sync()
+    return wire
+
+
+def test_a_question_needs_an_admin(s):
+    """A press stays with what it began on, while the question goes away and comes back."""
+    app = Told(s, 1)
+    w = app.new("behind")
+    first, second = desk_mouse(s, 300), desk_mouse(s, 800)
+    other = max(s.cursors())
+    me = person(s, 1)
+    level(s, 1, "admin", "off")
+    assert not s.q.cmd("person", person(s, other), "admin", "off")["ok"]
+    state = lambda: s.cmd("share", "asked")["request"]["state"]
+    question = lambda: next(n for n in s.notifications() if n.get("buttons"))
+    s.cmd("share", "ask", "helper")
+    note = question()
+    assert note["visible"]
+    x, y = middle(next(b for b in note["buttons"] if b["id"] == "allow"))
+    s.cmd("place", w, x - 100, y - 90)
+    s.cmd("move", 1, x, y)
+    app.listen()
+    s.cmd("button", 1, "left", "down")
+    second.line.close()
+    wait_for(lambda: list(s.cursors()) == [1], "the second mouse to leave")
+    assert not question()["visible"] and state() == "pending"
+    assert person(s, 1) == me and not next(p["admin"] for p in s.cmd("people")["people"] if p["id"] == me)
+    s.cmd("button", 1, "left", "up")
+    # That same place is now the app's. Its release cannot answer the question.
+    s.cmd("button", 1, "left", "down")
+    wait_for(lambda: app.heard("button"), "the press behind the question")
+    assert app.heard("button") == ["button behind down"], app.heard("button")
+    level(s, 1, "admin", "on")
+    assert question()["visible"] and question()["id"] == note["id"]
+    time.sleep(0.6)  # even after it will take a new press
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: len(app.heard("button")) == 2, "the app's release")
+    assert app.heard("button") == ["button behind down", "button behind up"] and state() == "pending"
+    s.cmd("button", 1, "left")
+    assert state() == "allowed"
+    first.line.close()
+
+
+def test_a_question_without_an_admin_times_out(s):
+    """An admin on a screen of their own cannot press it. Time passes all the same."""
+    first = desk_mouse(s, 300)
+    ada = Own(s, "Ada")
+    level(s, ada.cursor, "admin", "on")
+    level(s, 1, "admin", "off")
+    state = lambda: s.cmd("share", "asked")["request"]["state"]
+    questions = lambda: [n for n in s.notifications() if n.get("buttons") and n["visible"]]
+    assert s.cmd("share", "ask", "helper")["request"]["state"] == "pending"
+    assert not questions()
+    s.cmd("audience", ada.id, "end")
+    s.cmd("person", ada.who, "forget")
+    s.cmd("notify", 1, text="Ready")
+    assert not questions() and any(n["visible"] and n["summary"] == "Ready" for n in s.notifications())
+    time.sleep(1.2)
+    level(s, 1, "admin", "on")
+    assert questions() and state() == "pending"
+    wait_for(lambda: state() == "denied", "only the time left to answer", timeout=1.6)
+    assert not questions()
+    first.line.close()
+
+
+test_a_question_without_an_admin_times_out.env = {"QOO_QUESTION_MS": "2000"}
+
+
+def test_a_question_when_an_admin_disconnects(s):
+    """The first mouse leaves and returns. Its cursor stays, as do everyone's rights."""
+    first, second = desk_mouse(s, 300), desk_mouse(s, 800)
+    other = max(s.cursors())
+    assert other != 1
+    level(s, other, "admin", "off")
+    questions = lambda: [n for n in s.notifications() if n.get("buttons") and n["visible"]]
+    kit = s.cmd("person", "signed", "ts:21", "kit@example.com", "Kit")["person"]["id"]
+    entry = lambda: next(p["entry"] for p in s.cmd("people")["people"] if p["id"] == kit)
+    [note] = questions()
+    first.line.close()
+    wait_for(lambda: not s.cursors()[1]["devices"], "the first mouse to leave")
+    assert not questions() and entry() == "asked"
+    first = desk_mouse(s, 700)
+    assert questions() == [note]
+    loan = s.cmd("share", 1, "helper")["share"]
+    assert not questions() and entry() == "asked"
+    s.cmd("unshare", loan["id"])
+    assert questions() == [note]
+    answer(s, 1, note)
+    assert not questions() and entry() == "in"
+    first.line.close()
+    second.line.close()
+
+
+def test_a_window_question_needs_an_admin_on_that_screen(s):
+    window = Told(s, 1).new("letter")
+    first, second = desk_mouse(s, 300), desk_mouse(s, 800)
+    other = max(s.cursors())
+    level(s, other, "admin", "off")
+    s.cmd("output-add", "390x600")
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "Robin")
+    ticket = agent.cmd("ask-window", window)["request"]
+    question = lambda: next(n for n in s.notifications() if n.get("buttons"))
+    note = question()
+    assert note["visible"] and note["output"] == "HEADLESS-1"
+    s.cmd("move", 1, 1700, 300)
+    assert not question()["visible"]
+    s.cmd("move", other, 1800, 300)
+    assert question() == note  # no device on the first screen
+    s.cmd("move", other, 700, 300)
+    assert not question()["visible"]
+    assert agent.cmd("window-answer", ticket)["state"] == "refused"
+    assert refused(agent.cmd("focus", share["cursor"], window))
+    first.line.close()
+    second.line.close()
+
+
+test_a_window_question_needs_an_admin_on_that_screen.env = {"QOO_QUESTION_MS": "1200"}
+
+
 def test_a_notification_moved_under_a_click(s):
     """The old picture cannot be used to answer a different notification."""
     share, agent = lend(s, "helper")
@@ -31423,6 +31547,8 @@ TESTS = [
     test_a_guest_is_nobody_at_the_desk,
     test_a_guest_in_the_menus,
     test_a_notification_waits_its_turn, test_a_question_has_time_to_be_read,
+    test_a_question_needs_an_admin, test_a_question_without_an_admin_times_out,
+    test_a_question_when_an_admin_disconnects, test_a_window_question_needs_an_admin_on_that_screen,
     test_a_notification_moved_under_a_click,
     test_a_notification_changes_one_picture,
     test_nobody_else_answers_the_question,

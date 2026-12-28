@@ -783,6 +783,7 @@ struct qoo_cursor {
 	bool away;
 	struct qoo_output *away_output;
 	int away_desktop;
+	uint32_t question_screen; // monitor serial when questions were last laid out
 	uint32_t desks; // the serial of the last screen it was on that is not somebody's own
 	enum qoo_level before_share; // effective access before a change in a menu
 	bool comes_in; // they could go to the home that something is being said of (home.c)
@@ -1204,6 +1205,7 @@ void qoo_banner_press(struct qoo_cursor *cursor, uint32_t id, uint32_t button);
 bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id);
 void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor);
 void qoo_notify_relayout(struct qoo_server *server, bool redraw);
+void qoo_notify_people(struct qoo_server *server, struct qoo_cursor *moved);
 void qoo_notify_describe(struct qoo_server *server, FILE *out);
 
 /* sleep.c */

@@ -900,6 +900,8 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct qoo_server *server = cursor->server;
 	if (cursor->guest) {
 		qoo_guest_place(cursor);
+	} else {
+		qoo_notify_people(server, cursor);
 	}
 	bool live = qoo_cursor_live(cursor);
 	struct qoo_shadow *view = live ? qoo_cursor_view(cursor) : NULL;
@@ -2116,6 +2118,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	struct qoo_person *who = cursor->who;
 	free(cursor);
 	qoo_person_gone(who);
+	qoo_notify_people(server, NULL);
 	qoo_views_sync(server); // (a desktop kept going for it alone can stop)
 	qoo_panel_update(server);
 }

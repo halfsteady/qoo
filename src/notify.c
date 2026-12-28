@@ -262,6 +262,47 @@ static void changed_at(struct toast *toast, const struct wlr_box *box) {
 	}
 }
 
+static bool can_answer(struct qoo_cursor *cursor) {
+	return !cursor->guest && qoo_cursor_admin(cursor) &&
+		!qoo_grant_for_cursor(cursor->server, cursor->id);
+}
+
+/* A viewer may have left their cursor behind. Count the mice and keyboards at this
+ * monitor, including a viewer's, but not those on screens of their own. With nobody
+ * there, leave the question up as usual for whoever comes to the machine. */
+static bool hide_questions(struct qoo_output *output) {
+	bool somebody = false, admin = false;
+	struct qoo_device *device;
+	wl_list_for_each(device, &output->server->devices, link) {
+		struct qoo_cursor *cursor = device->cursor;
+		if (device->synthetic || !cursor || cursor->guest || qoo_cursor_output(cursor) != output) {
+			continue;
+		}
+		cursor->question_screen = output->serial;
+		admin = admin || can_answer(cursor);
+		somebody = true;
+	}
+	return somebody && !admin;
+}
+
+static bool has_question(struct qoo_notify *notify) {
+	if (!notify || wl_list_empty(&notify->toasts)) return false;
+	struct toast *first = wl_container_of(notify->toasts.next, first, link);
+	return first->question; // questions are always first
+}
+
+/* A device came or went, a cursor changed hands, or a pointer crossed to another
+ * monitor. Leave the layout alone on ordinary motion. */
+void qoo_notify_people(struct qoo_server *server, struct qoo_cursor *moved) {
+	if (!has_question(server->notify)) return;
+	if (moved) {
+		if (server->outputs.next == server->outputs.prev) return;
+		struct qoo_output *at = qoo_cursor_output(moved);
+		if (!at || moved->question_screen == at->serial || !qoo_cursor_has_devices(moved)) return;
+	}
+	notify_layout(server->notify);
+}
+
 static void notify_layout(struct qoo_notify *notify) {
 	struct qoo_server *server = notify->server;
 	struct qoo_output *output;
@@ -273,6 +314,7 @@ static void notify_layout(struct qoo_notify *notify) {
 		}
 	}
 	wl_list_for_each(output, &server->outputs, link) {
+		bool hide = has_question(notify) && hide_questions(output);
 		struct wlr_box area = output->usable;
 		int y = area.y + TOAST_MARGIN, shown = 0;
 		wl_list_for_each(toast, &notify->toasts, link) {
@@ -287,6 +329,10 @@ static void notify_layout(struct qoo_notify *notify) {
 			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
 				(!toast->question || area.width >= toast->box.width + 2 * TOAST_MARGIN) &&
 				y + toast->box.height <= area.y + area.height;
+			/* Absence alone buys no extra time. A lock or lack of room still does.
+			 * A hidden card takes neither a place in the stack nor a press. */
+			question_visible(toast, fits && !server->locked);
+			if (toast->question && hide) fits = false;
 			if (fits) {
 				toast->box.x = area.x + area.width - toast->box.width - TOAST_MARGIN;
 				toast->box.y = y;
@@ -313,7 +359,6 @@ static void notify_layout(struct qoo_notify *notify) {
 			} else if (was) {
 				changed_at(toast, &toast->there);
 			}
-			question_visible(toast, fits && !server->locked);
 			if (fits && !toast->shown && !was) {
 				qoo_fade_in(output, toast->node);
 			}
@@ -1058,8 +1103,7 @@ static struct qoo_cursor *at_the_desk(struct qoo_server *server) {
 	wl_list_for_each(cursor, &server->cursors, link) {
 		uint64_t seq = cursor->key_seq > cursor->pointer_seq ?
 			cursor->key_seq : cursor->pointer_seq;
-		if (!cursor->guest && qoo_cursor_admin(cursor) && (!best || seq > last) &&
-				!qoo_grant_for_cursor(server, cursor->id)) {
+		if ((!best || seq > last) && can_answer(cursor)) {
 			best = cursor;
 			last = seq;
 		}
@@ -1409,8 +1453,8 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		}
 		/* (A lent cursor does not get to answer for the person; nor does
 		 * somebody who has no say in who may do what.) */
-		if ((!pressed && button != BTN_RIGHT) || !qoo_cursor_admin(cursor) ||
-				qoo_grant_for_cursor(cursor->server, cursor->id) ||
+		if ((!pressed && button != BTN_RIGHT) || !toast->node->node.enabled ||
+				!can_answer(cursor) ||
 				qoo_now_msec() - toast->there_since < QUESTION_SETTLE_MS) {
 			return;
 		}

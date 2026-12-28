@@ -145,6 +145,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	qoo_sleep_schedule(qoo_cursor_output(cursor));
 	wlr_log(WLR_INFO, "cursor %u shared with \"%s\" (share %u)", cursor->id,
 		grant->label, grant->id);
+	if (!grant->own_cursor) qoo_notify_people(server, NULL);
 	qoo_panel_update(server);
 	return grant;
 }
@@ -176,6 +177,7 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 		cursor->fence = NULL; // its own again: the whole desktop
 		qoo_cursor_keep_on(cursor, NULL);
 	}
+	if (!agents) qoo_notify_people(server, NULL);
 	qoo_views_sync(server);
 	qoo_panel_update(server);
 }
