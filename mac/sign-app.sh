@@ -85,7 +85,8 @@ Apple may still be at it: xcrun notarytool info $(told id) --keychain-profile $P
 fi
 
 mkdir "$T/out" "$T/again"
-ditto -c -k --keepParent "$T/app/$APP" "$T/out/$ZIP"
+# (Without what this Mac notes about its files: that would come as ._ files beside them.)
+ditto -c -k --norsrc --noextattr --keepParent "$T/app/$APP" "$T/out/$ZIP"
 sum=$(shasum -a 256 "$T/out/$ZIP" | cut -d ' ' -f 1)
 sed "s/\"sha256\": \"[0-9a-f]*\"/\"sha256\": \"$sum\"/${TRY:-; s/\"signed\": false/\"signed\": true/}" "$FROM/$JSON" >"$T/out/$JSON"
 # What somebody gets who downloads it: that has to be right.
