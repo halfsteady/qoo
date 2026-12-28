@@ -41,6 +41,7 @@ inspect)
     esac ;;
 network) exit 0 ;;
 run)
+    if test -e fail-once; then rm fail-once; exit 1; fi
     if test -e container; then exit 1; fi
     : >container
     for arg do
@@ -467,7 +468,10 @@ def run(case):
                 queries = (box / "queries").read_text()
                 time.sleep(5.2)
                 assert (box / "queries").read_text() == queries, "polled Tailscale with no changes"
-            if case == "new-address":
+            if case in ("new-address", "retry-address"):
+                if case == "retry-address":
+                    wait(lambda: "is shared." in (runtime / "qoo-console-share.log").read_text(), "first share")
+                    (box / "fail-once").touch()
                 changed()
                 wait(lambda: page("127.0.0.3"), "no page at the new address", 10)
                 assert not page()
@@ -532,7 +536,7 @@ def run(case):
 
 
 CASES = ("normal", "log", "restart-log", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
-         "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
+         "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "retry-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
          "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw")
 

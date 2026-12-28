@@ -22,7 +22,7 @@ if [ "${1:-}" = share ]; then
 	session=$(identity "$QOO_SOCKET") || exit 1
 	# qoo-share stop can cancel this even before the first gate is ready.
 	login=$RUNTIME/qoo-share-$WAYLAND_DISPLAY-$session.login
-	: >"$login" || exit 1
+	echo "$PORT" >"$login" || exit 1
 	monitor=
 	if command -v ip >/dev/null; then
 		exec 3< <(exec ip monitor address 2>/dev/null)
@@ -72,6 +72,9 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 			tries=0
 			continue
 		fi
+		# A failed address change may have retired our old gate. The login
+		# file still says whether a stop or a manual replacement took over.
+		[ -e "$gate" ] || on=
 		wanted || exit 0
 		# Try soon while services start, then back off. Allow at least two minutes.
 		((++tries))

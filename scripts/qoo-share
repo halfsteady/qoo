@@ -41,11 +41,18 @@ IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 PREFIX=qoo-share-$WAYLAND_DISPLAY
 SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}
 
+fail() {
+	echo "qoo-share: $1" >&2
+	exit 1
+}
+
 # Which virtual screens were made to be shared at that port, and are there still. They
 # are written down, each with which qoo it is a screen of: the container can have ended by
 # itself, and that qoo too. (Its label says it as well, for one from before that was so.)
 stamp() { stat -c %i.%.9Y "$1" 2>/dev/null || true; }
 QOO=$(stamp "$SOCKET")
+LOGIN=$RUNTIME/$PREFIX-$QOO.login
+STARTING=$RUNTIME/$PREFIX.starting
 added_for() {
 	if [ -f "$RUNTIME/$PREFIX-$1.screen" ]; then
 		[ -z "$QOO" ] || while read -r one of; do
@@ -83,7 +90,10 @@ unsaid() {
 # for one that is to be kept ($2).
 end() {
 	added=$(added_for "$1")
-	docker rm -f "$PREFIX-$1" >/dev/null 2>&1 || true
+	if ! docker rm -f "$PREFIX-$1" >/dev/null 2>&1; then
+		# A viewer that ended by itself is already gone.
+		remaining=$(docker ps -aq --filter "name=^$PREFIX-$1\$") && [ -z "$remaining" ] || return 1
+	fi
 	unsaid "$1"
 	left=
 	for one in $added; do
@@ -94,16 +104,23 @@ end() {
 }
 
 if [ "${1:-}" = stop ]; then
-	rm -f "$RUNTIME/$PREFIX-$QOO.login"
+	# Cancel a start before waiting for it to undo its own work.
+	rm -f "$LOGIN" "$STARTING"
+	exec 8>>"$RUNTIME/$PREFIX.lock"
+	flock -w 10 8 || fail "still waiting for sharing to stop"
+	failed=
+	viewers=$(docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}') || failed=1
 	for port in $({
-		docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}'
-		ls "$RUNTIME"
+		printf '%s\n' "$viewers"
+		# The viewer can be gone while its gate and invitation remain.
+		ls "$RUNTIME" | sed "s/^qoo-gate-$WAYLAND_DISPLAY-/$PREFIX-/"
 	} | sed -n "s/^$PREFIX-\([0-9][0-9]*\)\(\.screen\)\{0,1\}\$/\1/p" | sort -u); do
-		end "$port"
+		end "$port" || { unsaid "$port"; failed=1; }
 	done
 	# (What says who comes ends when its file does.)
 	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*
 	docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
+	[ -z "$failed" ] || fail "Docker could not confirm that all viewers stopped"
 	echo "no screens are shared now"
 	exit 0
 fi
@@ -132,6 +149,15 @@ done
 [ -n "$SIGNIN" ] || MACS=
 [ -z "$MACS" ] || SECURE=1 # (the app on a Mac comes by https only)
 
+# Selecting a free port, replacing a viewer and undoing a failed start
+# all use the same names. Only one launcher may change them at a time.
+if [ -z "$CHECK" ]; then
+	exec 8>>"$RUNTIME/$PREFIX.lock"
+	flock -n 8 || fail "another share is starting or stopping"
+	: >"$STARTING"
+	trap 'rm -f "$STARTING"' EXIT
+fi
+
 if [ -z "$PORT" ]; then
 	# The first VNC port from 5900 that is free, along with its browser port.
 	PORT=$(python3 -c '
@@ -146,11 +172,6 @@ def free(port):
 print(next(p for p in range(5900, 5990) if free(p) and free(p + 180)))')
 fi
 WEB=$((PORT + 180))
-
-fail() {
-	echo "qoo-share: $1" >&2
-	exit 1
-}
 
 # What it takes, before anything is begun, or ended that is there now.
 docker info >/dev/null 2>&1 || fail "Docker does not answer: is it running, and may you use it?"
@@ -197,11 +218,13 @@ gate_runs() {
 # Can these be had, within so many seconds? If not, it says why.
 ports() {
 	python3 -c '
-import socket, sys, time
-until = time.time() + float(sys.argv[1])
-for at in sys.argv[2:]:
+import os, socket, sys, time
+until = time.time() + float(sys.argv[3])
+for at in sys.argv[4:]:
     host, port = at.rsplit(":", 1)
     while True:
+        if not sys.argv[1] and not os.path.exists(sys.argv[2]):
+            sys.exit("sharing stopped")
         with socket.socket() as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
@@ -210,7 +233,7 @@ for at in sys.argv[2:]:
             except OSError as error:
                 if time.time() > until:
                     sys.exit(f"port {port} of {host} cannot be had: {error.strerror}")
-        time.sleep(0.1)' "$@" 2>&1
+        time.sleep(0.1)' "$CHECK" "$STARTING" "$@" 2>&1
 }
 VNC_AT="127.0.0.1:$PORT $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT")"
 WEB_AT="127.0.0.1:$WEB ${TS:+$TS:$WEB}"
@@ -233,9 +256,10 @@ done
 # The port can take seconds to come free. The session may have ended,
 # or somebody may have stopped the share whose address was changing.
 same_session() {
+	[ -f "$STARTING" ] || fail "sharing stopped"
 	[ -z "$QOO" ] || [ "$(stamp "$SOCKET")" = "$QOO" ] || fail "the session ended"
 	[ -z "${QOO_LOGIN_SESSION:-}" ] ||
-		{ [ "$QOO_LOGIN_SESSION" = "$QOO" ] && [ -f "$RUNTIME/$PREFIX-$QOO.login" ]; } ||
+		{ [ "$QOO_LOGIN_SESSION" = "$QOO" ] && [ -f "$LOGIN" ]; } ||
 		fail "sharing stopped"
 }
 same_session
@@ -262,6 +286,7 @@ fi
 # What was begun and came to nothing is taken away again, however it ended.
 ADDED= KEPT= GATE= GATE_PID= NET= NAME= READY=
 undo() {
+	rm -f "$STARTING"
 	[ -z "$READY" ] || return 0
 	[ -z "$NAME" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
 	if [ -n "$GATE_PID" ]; then
@@ -278,10 +303,15 @@ undo() {
 trap undo EXIT
 trap 'exit 1' HUP INT TERM
 
+# A manual replacement on the login port takes over its address retries too.
+if [ -z "${QOO_LOGIN_SESSION:-}" ] && [ -f "$LOGIN" ] && [ "$(cat "$LOGIN" 2>/dev/null)" = "$PORT" ]; then
+	rm -f "$LOGIN"
+fi
+
 if [ -n "$OLD" ] || gate_runs || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
 	# (A virtual screen that is shared again stays, and goes with this one.)
 	case " $(added_for "$PORT") " in *" $SCREEN "*) KEPT=$SCREEN ;; esac
-	end "$PORT" "$SCREEN"
+	end "$PORT" "$SCREEN" || fail "could not stop the previous viewer"
 	rm -rf "$OLD_GATE"
 	WRONG=$(ports 5 $VNC_AT $WEB_AT) || fail "$WRONG"
 	same_session
@@ -343,8 +373,9 @@ if [ -n "$DOOR" ]; then
 			# shellcheck disable=SC2086
 			QOO_SHARE_LOG=1 XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" setsid python3 -B "$SELF/qoo-door" \
 				--gate "$GATE/macs" --macs "$MAC_VIEWER" --page "$PAGE" $NAMES \
-				--while "$GATE/on" 1<>"$LOG" 2>&1 </dev/null &
+				--while "$GATE/on" 8>&- 1<>"$LOG" 2>&1 </dev/null &
 			for i in $(seq 50); do
+				same_session
 				if [ -S "$GATE/macs" ] || ! kill -0 $! 2>/dev/null; then break; fi
 				sleep 0.1
 			done
@@ -361,20 +392,22 @@ if [ -n "$DOOR" ]; then
 			--door "$GATE/door" --while "$GATE/on" \
 			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
 			${SECURE:+${FULL:+--certificate "$FULL"}} ${MACS:+--macs "$GATE/macs"} \
-			3<>"$GATE/status" 1<>"$LOG" 2>&1 </dev/null &
+			8>&- 3<>"$GATE/status" 1<>"$LOG" 2>&1 </dev/null &
 		GATE_PID=$!
 		echo "$GATE_PID" >"$GATE/pid"
-		for i in $(seq 80); do
-			grep -Eq '^(http|no cert)' "$GATE/status" && break
-			kill -0 "$GATE_PID" 2>/dev/null || i=80
-			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$LOG")"
-			sleep 0.1
-		done
+		# Docker can prepare the network while the gate opens its ports.
 		if ! docker network inspect "$PREFIX-net" >/dev/null 2>&1; then
 			NET=$PREFIX-net
 			docker network create -o com.docker.network.bridge.enable_icc=false \
 				"$NET" >/dev/null || fail "could not make a network for it"
 		fi
+		for i in $(seq 80); do
+			same_session
+			grep -Eq '^(http|no cert)' "$GATE/status" && break
+			kill -0 "$GATE_PID" 2>/dev/null || i=80
+			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$LOG")"
+			sleep 0.1
+		done
 		PORTS="$VNC --network $PREFIX-net -v $GATE:$GATE"
 	fi
 	SERVE='wayvnc -S /tmp/wayvnc.ctl -o "$SCREEN" -f 60 -t 0.0.0.0 5900 &
@@ -391,23 +424,26 @@ if [ -n "$DOOR" ]; then
 	fi
 fi
 
+same_session
 NAME=$PREFIX-$PORT
 # shellcheck disable=SC2086
 docker run -d --rm --init --log-driver json-file --log-opt max-size=5m --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
 	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="${ADDED:-$KEPT}" \
-	"$IMAGE" sh -c "$SERVE" >/dev/null ||
+	"$IMAGE" sh -c "$SERVE" 8>&- >/dev/null ||
 	fail "could not start the viewer's container"
 # It is there when both of them listen, 5900 and what the browser comes to.
 listens() {
 	docker exec "$NAME" grep -q "$1" /proc/net/tcp /proc/net/unix 2>/dev/null
 }
 [ -n "$SIGNIN" ] && BROWSER="$GATE/door" || BROWSER=':17C0 .* 0A '
+LISTENING=
 for i in $(seq 50); do
-	listens ':170C .* 0A ' && listens "$BROWSER" && READY=1 && break
+	same_session
+	listens ':170C .* 0A ' && listens "$BROWSER" && LISTENING=1 && break
 	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || break
 	sleep 0.2
 done
-[ -n "$READY" ] ||
+[ -n "$LISTENING" ] ||
 	fail "the viewer for $SCREEN did not start (is that a screen? see qooctl outputs)"
 HTTP=http
 if [ -n "$SECURE" ] && [ -n "$GATE" ]; then
@@ -418,6 +454,7 @@ if [ -n "$SECURE" ] && [ -n "$GATE" ]; then
 	else
 		# The first certificate can take longer. The gate keeps trying.
 		for i in $(seq 50); do
+			same_session
 			[ -f "$GATE/on" ] && kill -0 "$GATE_PID" 2>/dev/null || break
 			! grep -q '^https' "$GATE/status" || { HTTP=https HOST=$CALLED; break; }
 			! grep -q '^no cert' "$GATE/status" || break
@@ -433,11 +470,11 @@ if [ -n "$GATE_PID" ]; then
 	# A stop or replacement during that wait must not put the old address back.
 	[ "$(cat "$GATE/pid" 2>/dev/null)" = "$GATE_PID" ] || fail "sharing stopped"
 	if ! kill -0 "$GATE_PID" 2>/dev/null || [ ! -f "$GATE/on" ]; then
-		READY=
 		fail "nobody can be let in any more: $(tail -1 "$LOG")"
 	fi
-	same_session
 fi
+same_session
+READY=1
 # (For whoever wants to invite somebody. A qoo from before that is told nothing.)
 [ -z "$DOOR" ] || timeout 5 qooctl address "$HTTP://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} >/dev/null 2>&1 || true
 AT="$HOST:$PORT   (no password)"
