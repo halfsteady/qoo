@@ -5,6 +5,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import signal
@@ -23,6 +24,43 @@ def script(name):
 
 
 gate, door = script("qoo-gate"), script("qoo-door")
+
+
+async def early(on):
+    """A request arrives while the viewer is still starting."""
+    log = script("qoo_log.py")
+    path = str(on.parent / "door")
+    chosen = SimpleNamespace(watch=[on], listen=[("127.0.0.1", 0)], certificate=None,
+                             tailscaled=None, door=path)
+    loop = asyncio.get_running_loop()
+    waiting, ready = asyncio.Event(), asyncio.Event()
+    on.touch()
+
+    async def ask(*args):
+        waiting.set()
+        return {"account": "test"}
+
+    async def serve(reader, writer):
+        who = json.loads(await reader.readline())
+        if who.get("account") == "test":
+            writer.write(await reader.readline())
+        writer.close()
+
+    with patch.dict(os.environ, QOO_SHARE_LOG="1"), patch.dict("sys.modules", qoo_log=log), \
+            patch.object(log, "start"), patch.object(loop, "add_signal_handler"), \
+            patch.object(gate.Gate, "ready", lambda *_: ready.set()), patch.object(gate, "who_is", ask):
+        task = asyncio.create_task(gate.run(chosen))
+        try:
+            await ready.wait()
+            reader, writer = await asyncio.open_connection(*chosen.at[0])
+            writer.write(b"GET / HTTP/1.1\r\n")
+            await waiting.wait()
+            async with await asyncio.start_unix_server(serve, path):
+                assert await reader.readline() == b"GET / HTTP/1.1\r\n"
+            writer.close()
+        finally:
+            on.unlink()
+            await task
 
 
 async def ending(on, when):
@@ -134,6 +172,7 @@ async def mac(on):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, QOO_SHARE_LOG=""):
         on = Path(folder) / "on"
+        asyncio.run(asyncio.wait_for(early(on), 5))
         for when in ("missing", "starting", "waiting"):
             asyncio.run(ending(on, when))
         asyncio.run(busy(on))

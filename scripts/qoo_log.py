@@ -73,8 +73,9 @@ def start():
     sys.excepthook = lambda kind, error, tb: log.report(error)
 
 
-def notifications(paths):
-    """Unlink with an O_PATH reference sends IN_ATTRIB before IN_DELETE_SELF."""
+def notifications(paths, mask=0x004 | 0x400 | 0x800):
+    """By default IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF. Unlink with an
+    O_PATH reference sends IN_ATTRIB before IN_DELETE_SELF."""
     try:
         import ctypes
         libc = ctypes.CDLL(None)
@@ -85,12 +86,34 @@ def notifications(paths):
     if fd < 0:
         return None
     for path in paths:
-        # IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF. Check the names on any
-        # event, so a touch or another hard link disappearing is harmless.
-        if add(fd, os.fsencode(path), 0x004 | 0x400 | 0x800) < 0:
+        if add(fd, os.fsencode(path), mask) < 0:
             os.close(fd)
             return None
     return fd
+
+
+async def opening(path):
+    """Give the viewer a moment to bind its socket while the gate starts."""
+    loop = asyncio.get_running_loop()
+    events = notifications([os.path.dirname(path) or "."], 0x100 | 0x80)  # IN_CREATE | IN_MOVED_TO
+    if events is None:
+        return
+    ready = asyncio.Event()
+
+    def check():
+        with contextlib.suppress(BlockingIOError):
+            os.read(events, 65536)
+        if os.path.exists(path):
+            ready.set()
+
+    try:
+        loop.add_reader(events, check)
+        check()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ready.wait(), 3)
+    finally:
+        loop.remove_reader(events)
+        os.close(events)
 
 
 @contextlib.contextmanager

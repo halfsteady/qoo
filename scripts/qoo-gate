@@ -158,6 +158,7 @@ class Gate:
         self.running = lambda: not self.stop.is_set()
         self.inside = {}  # how many there are, by address
         self.here = set()  # what is being done
+        self.opening = None
         self.status = None
         self.secure = None  # (with the certificate, once there is one)
         self.pair = b""
@@ -233,6 +234,10 @@ class Gate:
                 # (One connection asks for one thing: so its first line says where it is to go.)
                 begins = await asyncio.wait_for(reader.readuntil(b"\n"), FIRST)
                 to = macs if FOR_MACS.fullmatch(begins) else to
+            # The gate can be back a little before the viewer at a restart.
+            # Keep this request instead of sending the browser away again.
+            if to == self.chosen.door and self.opening and not self.opening.done():
+                await asyncio.shield(self.opening)
             door, there = await asyncio.wait_for(asyncio.open_unix_connection(to), 5)
             there.write(json.dumps(who).encode() + b"\n" + begins)
             up = asyncio.ensure_future(self.pass_on(reader, there))
@@ -391,6 +396,9 @@ async def run(chosen):
     for number in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(number, gate.stop.set)
     with qoo_log.watch(chosen.watch, gate.stop) as gate.running:
+        if sharing:
+            gate.opening = asyncio.create_task(qoo_log.opening(chosen.door))
+            gate.here.add(gate.opening)
         await serve(gate, sharing)
 
 
