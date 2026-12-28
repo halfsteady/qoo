@@ -1740,6 +1740,16 @@ async def serve(chosen, stop, running):
     for number in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(number, stop.set)
     try:
+        # The listening socket tells qoo-share that the door is ready.
+        # A connection alone does not tell us whether qoo is answering.
+        try:
+            reply = await asyncio.wait_for(qoo.cmd("cursors"), min(4, chosen.slow))
+        except asyncio.TimeoutError:
+            raise OSError("qoo did not answer") from None
+        if not reply.get("ok"):
+            raise OSError("qoo has stopped")
+        if stop.is_set() or (running and not running()):
+            return 0
         for host, port in chosen.listen:
             server = await asyncio.start_server(door.meet, host, port, limit=HEAD_MOST)
             listening.append(server)
@@ -1754,8 +1764,10 @@ async def serve(chosen, stop, running):
             print(f"qoo-door: {chosen.gate}", flush=True)
 
         async def with_qoo():
-            while (await qoo.cmd("cursors")).get("ok"):
+            while True:
                 await asyncio.sleep(2)
+                if not (await qoo.cmd("cursors")).get("ok"):
+                    return
 
         async def with_file():
             while running():

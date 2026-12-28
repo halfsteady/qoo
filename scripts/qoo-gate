@@ -159,6 +159,7 @@ class Gate:
         self.inside = {}  # how many there are, by address
         self.here = set()  # what is being done
         self.opening = None
+        self.waiting = 0
         self.status = None
         self.secure = None  # (with the certificate, once there is one)
         self.pair = b""
@@ -237,7 +238,15 @@ class Gate:
             # The gate can be back a little before the viewer at a restart.
             # Keep this request instead of sending the browser away again.
             if to == self.chosen.door and self.opening and not self.opening.done():
-                await asyncio.shield(self.opening)
+                if self.waiting >= 8:
+                    return
+                self.waiting += 1
+                try:
+                    await asyncio.shield(self.opening)
+                finally:
+                    self.waiting -= 1
+                if not self.running():
+                    return
             door, there = await asyncio.wait_for(asyncio.open_unix_connection(to), 5)
             there.write(json.dumps(who).encode() + b"\n" + begins)
             up = asyncio.ensure_future(self.pass_on(reader, there))

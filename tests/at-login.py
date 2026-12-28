@@ -26,7 +26,7 @@ cd "$BOX"
 echo "$*" >> docker.calls
 case "$1" in
 info) if test -f offline; then touch failed; exit 1; fi ;;
-image) echo 2 ;;
+image) test ! -f offline || exit 1; echo 2 ;;
 ps)
     if test -e stalled; then sleep 8; fi
     test -e container || exit 0
@@ -449,7 +449,7 @@ def run(case):
             if case == "settings":
                 assert command(path, "settings")["settings"]["terminal"] == "foot -T kept"
             if case == "quit-busy":
-                wait(lambda: (box / "docker.calls").exists() and "ps -q " in
+                wait(lambda: (box / "docker.calls").exists() and "ps -aq " in
                      (box / "docker.calls").read_text(), "share port check")
                 command(path, "quit")
                 assert process.wait(4) == 0
@@ -483,7 +483,7 @@ def run(case):
                 wait(lambda: (box / "docker.calls").read_text().count("exec ") >= 2, "the door")
                 if case == "stop-busy":
                     changed()
-                    wait(lambda: (box / "docker.calls").read_text().count("ps -q ") >= 2,
+                    wait(lambda: (box / "docker.calls").read_text().count("ps -aq ") >= 2,
                          "port check after address change", 9)
                 if case == "stop-retry":
                     (box / "offline").touch()

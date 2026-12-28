@@ -9,6 +9,9 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,6 +27,27 @@ def script(name):
 
 
 gate, door = script("qoo-gate"), script("qoo-door")
+
+
+def stalled(folder):
+    """Accept the control connection but never answer the first question."""
+    path = folder / "qoo.sock"
+    with socket.socket(socket.AF_UNIX) as qoo:
+        qoo.bind(str(path))
+        qoo.listen()
+        qoo.settimeout(5)
+        with subprocess.Popen([sys.executable, "-B", SCRIPTS / "qoo-door", "--gate", folder / "web",
+                               "--slow", ".2"], env={**os.environ, "QOO_SOCKET": str(path)},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                with qoo.accept()[0] as line:
+                    line.settimeout(5)
+                    assert line.makefile("rb").readline() == b"cursors\n"
+                    assert not (folder / "web").exists()
+                    out, err = child.communicate(timeout=3)
+                    assert child.returncode and not out and b"did not answer" in err, (out, err)
+            finally:
+                child.kill()
 
 
 async def early(on):
@@ -46,18 +70,33 @@ async def early(on):
             writer.write(await reader.readline())
         writer.close()
 
+    async def arrive():
+        waiting.clear()
+        reader, writer = await asyncio.open_connection(*chosen.at[0])
+        writer.write(b"GET / HTTP/1.1\r\n")
+        await waiting.wait()
+        return reader, writer
+
+    async def turned_away():
+        reader, writer = await arrive()
+        with contextlib.suppress(ConnectionResetError):
+            assert not await asyncio.wait_for(reader.read(), 1)
+        writer.close()
+
     with patch.dict(os.environ, QOO_SHARE_LOG="1"), patch.dict("sys.modules", qoo_log=log), \
             patch.object(log, "start"), patch.object(loop, "add_signal_handler"), \
             patch.object(gate.Gate, "ready", lambda *_: ready.set()), patch.object(gate, "who_is", ask):
         task = asyncio.create_task(gate.run(chosen))
         try:
             await ready.wait()
-            reader, writer = await asyncio.open_connection(*chosen.at[0])
-            writer.write(b"GET / HTTP/1.1\r\n")
-            await waiting.wait()
+            early = [await arrive() for _ in range(8)]
+            await turned_away()  # no ninth place
             async with await asyncio.start_unix_server(serve, path):
-                assert await reader.readline() == b"GET / HTTP/1.1\r\n"
-            writer.close()
+                for reader, writer in early:
+                    assert await reader.readline() == b"GET / HTTP/1.1\r\n"
+                    writer.close()
+            Path(path).unlink(missing_ok=True)
+            await turned_away()  # a later outage gets no extra wait
         finally:
             on.unlink()
             await task
@@ -71,7 +110,7 @@ async def ending(on, when):
 
     async def start(way):
         opened.append(way.host)
-        if when == "starting":
+        if when == "starting" and len(opened) == 1:
             on.unlink()
         elif when == "waiting":
             loop.call_soon(signals[signal.SIGTERM])
@@ -145,22 +184,24 @@ async def mac(on):
 
     on.touch()
     changed = []
-    chosen = SimpleNamespace(watch=on, listen=[], gate=None)
+    chosen = SimpleNamespace(watch=on, listen=[], gate=None, slow=1)
 
     async def connect(self, path):
         os.utime(on, ns=(2, 2))
 
     async def command(self, *words):
-        await asyncio.Event().wait()
+        return {"ok": True}
 
     async def poll(seconds):
+        if seconds == 2:
+            await asyncio.Event().wait()
         assert not changed
         replacement = on.with_suffix(".next")
         replacement.touch()
         replacement.replace(on)
         changed.append(True)
 
-    with patch.object(qoo_log, "notifications", return_value=None), \
+    with patch.object(qoo_log, "notifications", return_value=None, create=True), \
             patch.object(door, "socket_path", return_value="unused"), \
             patch.object(door.Qoo, "open", connect), patch.object(door.Qoo, "cmd", command), \
             patch.object(door, "Door", return_value=SimpleNamespace(ending=set(), macs=None, folder=on.parent / "unused")), \
@@ -172,6 +213,7 @@ async def mac(on):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, QOO_SHARE_LOG=""):
         on = Path(folder) / "on"
+        stalled(on.parent)
         asyncio.run(asyncio.wait_for(early(on), 5))
         for when in ("missing", "starting", "waiting"):
             asyncio.run(ending(on, when))

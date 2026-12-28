@@ -25902,7 +25902,7 @@ is_there = lambda name: os.path.exists(os.path.join(fake, name))
 if what == "info":
     sys.exit(is_there("no-docker"))
 elif what == "image":
-    if is_there("no-image"):
+    if is_there("no-docker") or is_there("no-image"):
         sys.exit("Error: No such image")
     print("" if is_there("old-image") else 2)
 elif what == "ps":

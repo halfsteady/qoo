@@ -174,7 +174,10 @@ fi
 WEB=$((PORT + 180))
 
 # What it takes, before anything is begun, or ended that is there now.
-docker info >/dev/null 2>&1 || fail "Docker does not answer: is it running, and may you use it?"
+if ! VIEWER=$(docker image inspect -f '{{index .Config.Labels "qoo.viewer"}}' "$IMAGE" 2>/dev/null); then
+	docker info >/dev/null 2>&1 || fail "Docker does not answer: is it running, and may you use it?"
+	fail "there is no image $IMAGE on this machine (./dev image makes it)"
+fi
 TS=
 if [ -n "$TAILNET" ]; then
 	TS=$(tailscale ip -4 2>/dev/null | head -1 || true)
@@ -182,8 +185,6 @@ if [ -n "$TAILNET" ]; then
 fi
 [ -z "$SIGNIN" ] || [ -S "${QOO_TAILSCALED:-/var/run/tailscale/tailscaled.sock}" ] ||
 	fail "Tailscale does not run here in a way that it can be asked who somebody is"
-VIEWER=$(docker image inspect -f '{{index .Config.Labels "qoo.viewer"}}' "$IMAGE" 2>/dev/null) ||
-	fail "there is no image $IMAGE on this machine (./dev image makes it)"
 if [ -n "$DOOR" ]; then
 	SELF=$(dirname "$(readlink -f "$0")")
 	PAGE=$SELF/../collaboration/door/page
@@ -241,7 +242,7 @@ WEB_AT="127.0.0.1:$WEB ${TS:+$TS:$WEB}"
 # which can go on without that. This one may want more than those. Of one that has just
 # been stopped, they are free in a moment.)
 HELD=
-[ -z "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ] ||
+[ -z "$OLD" ] || [ -z "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ] ||
 	HELD=$(docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' \
 		"$PREFIX-$PORT" 2>/dev/null || true)
 ! gate_runs || HELD="$HELD $(tr '\0' '\n' <"/proc/$pid/cmdline" | sed -n '/^--listen$/{n;p;}' | tr '\n' ' ')"
@@ -284,7 +285,14 @@ print(name, name if (told.get("CurrentTailnet") or {}).get("MagicDNSEnabled") el
 fi
 
 # What was begun and came to nothing is taken away again, however it ended.
-ADDED= KEPT= GATE= GATE_PID= NET= NAME= READY=
+ADDED= KEPT= GATE= GATE_PID= MAC_PID= NET= NAME= READY=
+stop_mac() {
+	if [ -n "$MAC_PID" ]; then
+		kill "$MAC_PID" 2>/dev/null || true
+		wait "$MAC_PID" 2>/dev/null || true
+		MAC_PID=
+	fi
+}
 undo() {
 	rm -f "$STARTING"
 	[ -z "$READY" ] || return 0
@@ -293,6 +301,7 @@ undo() {
 		kill "$GATE_PID" 2>/dev/null || true
 		wait "$GATE_PID" 2>/dev/null || true
 	fi
+	stop_mac
 	[ -z "$GATE" ] || rm -rf "$GATE"
 	[ -z "$NET" ] || docker network rm "$NET" >/dev/null 2>&1 || true
 	# shellcheck disable=SC2046
@@ -364,7 +373,7 @@ if [ -n "$DOOR" ]; then
 		GATE=$OLD_GATE
 		LISTEN="--gate $GATE/door"
 		mkdir -p -m 700 "$GATE"
-		rm -f "$GATE/on" "$GATE/door"
+		rm -f "$GATE/on" "$GATE/door" "$GATE/macs"
 		: >"$GATE/on"
 		if [ -n "$MACS" ]; then
 			# The door for Macs is out here, too: it puts them into Apps, and starts
@@ -374,17 +383,8 @@ if [ -n "$DOOR" ]; then
 			QOO_SHARE_LOG=1 XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" setsid python3 -B "$SELF/qoo-door" \
 				--gate "$GATE/macs" --macs "$MAC_VIEWER" --page "$PAGE" $NAMES \
 				--while "$GATE/on" 8>&- 1<>"$LOG" 2>&1 </dev/null &
-			for i in $(seq 50); do
-				same_session
-				if [ -S "$GATE/macs" ] || ! kill -0 $! 2>/dev/null; then break; fi
-				sleep 0.1
-			done
-			if [ ! -S "$GATE/macs" ]; then
-				echo "qoo-share: no Mac can connect: $(tail -1 "$LOG")" >&2
-				MACS=
-			fi
+			MAC_PID=$! MAC_LOG=$LOG
 		fi
-		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
 		# Reserve the few bytes for readiness before the log can use any space.
 		echo starting >"$GATE/status"
 		keep_log log gate
@@ -408,6 +408,19 @@ if [ -n "$DOOR" ]; then
 			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$LOG")"
 			sleep 0.1
 		done
+		if [ -n "$MACS" ]; then
+			for i in $(seq 50); do
+				same_session
+				if [ -S "$GATE/macs" ] || ! kill -0 "$MAC_PID" 2>/dev/null; then break; fi
+				sleep 0.1
+			done
+			if [ ! -S "$GATE/macs" ]; then
+				stop_mac
+				echo "qoo-share: no Mac can connect: $(tail -1 "$MAC_LOG")" >&2
+				MACS=
+			fi
+		fi
+		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
 		PORTS="$VNC --network $PREFIX-net -v $GATE:$GATE"
 	fi
 	SERVE='wayvnc -S /tmp/wayvnc.ctl -o "$SCREEN" -f 60 -t 0.0.0.0 5900 &
