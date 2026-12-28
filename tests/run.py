@@ -28221,6 +28221,33 @@ def test_the_bar_says_if_there_are_apps(s):
     s.alive()
 
 
+def test_a_full_window_list(s):
+    """A hidden window takes no place, and the one they are in keeps its place."""
+    out = screen_name(s)
+    s.cmd("output", out, "mode", "500x700")
+    first = Told(s, 1).new("first")
+    robin = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    s.cmd("person", person(s, robin), "admin", "off")
+    s.cmd("focus", robin, first)
+    # A different program opens the rest for another cursor.
+    app = Told(s, 1)
+    with open(app.fifo, "w") as f:
+        f.writelines(f"new next-{i}\n" for i in range(160))
+    wait_for(lambda: len(s.windows()) == 161, "all the windows")
+    last = max(s.windows())
+    assert s.cursors()[robin]["focus"] == first, s.cursors()[robin]["focus"]
+    for hidden in (False, True):
+        if hidden:
+            s.cmd("person", person(s, robin), "window", last, "nothing")
+        s.cmd("click", robin, *panel_item(s, "windows", 0, out))
+        told = sheet(s, robin)
+        ids = [r["id"] for r in told["rows"]]
+        assert len(ids) == 160 and (f"window-{last}" in ids) != hidden
+        assert told["selected"] >= 0 and ids[told["selected"]] == f"window-{first}"
+        s.cmd("sheet", robin, "close")
+    s.alive()
+
+
 def test_a_bar_with_little_room(s):
     """On a phone there is no room for a button for each window and desktop: there
     is a list of them, in which all are, and a menu for the window they are in.
@@ -30967,7 +30994,7 @@ TESTS = [
     test_find_a_window_or_start_an_app, test_find_what_can_be_said_in_public,
     test_find_only_what_i_can_see, test_what_was_found_changes, test_find_on_an_infinite_desktop,
     test_what_is_closed_is_not_told,
-    test_the_bar_says_if_there_are_apps, test_a_bar_with_little_room, test_a_main_screen_with_little_room,
+    test_the_bar_says_if_there_are_apps, test_a_full_window_list, test_a_bar_with_little_room, test_a_main_screen_with_little_room,
     test_a_bar_has_a_way_to_everything, test_a_list_goes_on_being_of_what_there_is,
     test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
