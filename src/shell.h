@@ -11,6 +11,15 @@ static inline bool qoo_phone_area(const struct wlr_box *area) {
 	return area->width < 636 || area->height <= 400;
 }
 
+/* Offer Fit and open in Fit on the same screens, also on a phone turned sideways. */
+static inline bool qoo_compact_bar(struct qoo_cursor *own, int width) {
+	if (width < QOO_PANEL_NARROW) return true;
+	if (!own) return false;
+	struct wlr_box area;
+	qoo_cursor_glass_area(own, 0, 0, &area);
+	return qoo_phone_area(&area);
+}
+
 /* draw.c */
 cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer);
 #define QOO_FINEST 4 // points to one, each way, at most

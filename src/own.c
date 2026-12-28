@@ -495,7 +495,7 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
  * so neither focusing a window nor a dialog appearing is enough. */
 void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	struct qoo_audience *audience = own_of(cursor);
-	if (!audience || audience->visiting || audience->width >= QOO_PANEL_NARROW ||
+	if (!audience || audience->visiting || !qoo_compact_bar(cursor, audience->width) ||
 			audience->near.id || cursor->focus != toplevel || qoo_toplevel_parent(toplevel)) {
 		return;
 	}

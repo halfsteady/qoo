@@ -28628,6 +28628,18 @@ def test_the_bar_on_a_phone_turned_sideways(s):
     tap(alex, "near", w)
     assert not alex.cmd("view")["near"]
 
+    # Back lasts until a new launch. Only the short screen opens in Fit.
+    s.cmd("audience", alex.id, "size", "915x435")
+    wide = Told(s, c).new("Wide")
+    assert not alex.cmd("view")["near"]
+    s.cmd("audience", alex.id, "size", "915x346")
+    assert not alex.cmd("view")["near"]
+    small = Told(s, c).new("Small")
+    assert alex.cmd("view")["near"] == small
+    tap(alex, "near", small)
+    alex.cmd("focus", wide)
+    assert not alex.cmd("view")["near"]
+
     tap(alex, "desktops", 1)
     menu = sheet(s, c)
     assert 0 <= menu["x"] <= 915 - menu["width"] and 34 <= menu["y"] <= 346 - menu["height"], menu
