@@ -138,12 +138,16 @@ static bool panel_has(struct qoo_panel *panel, struct qoo_toplevel *toplevel) {
 }
 
 static int panel_windows(struct qoo_panel *panel, struct qoo_toplevel **out,
-		int max) {
+		int max, struct qoo_cursor *reader) {
 	int n = 0;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &panel->server->toplevels, link) {
-		if (n < max && panel_has(panel, toplevel)) {
+		if (n == max && (!reader || reader->focus != toplevel)) continue;
+		if (!panel_has(panel, toplevel) || (reader && !qoo_sees(reader, toplevel))) continue;
+		if (n < max) {
 			out[n++] = toplevel;
+		} else if (n) {
+			out[n - 1] = toplevel; // keep the one they are in
 		}
 	}
 	for (int i = 1; i < n; i++) {
@@ -165,12 +169,10 @@ int qoo_panel_list(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_panel *panel = cursor->own ? cursor->panel : view ? view->panel :
 		output ? output->panel : NULL;
 	struct qoo_toplevel *windows[QOO_LISTED_MAX];
-	int n = panel && panel->output ? panel_windows(panel, windows, QOO_LISTED_MAX) : 0, found = 0;
-	while (n-- > 0 && found < max) {
-		if (qoo_sees(cursor, windows[n])) {
-			out[found++] = windows[n];
-		}
-	}
+	if (max > QOO_LISTED_MAX) max = QOO_LISTED_MAX;
+	int n = panel && panel->output ? panel_windows(panel, windows, max, cursor) : 0;
+	int found = 0;
+	while (n > 0) out[found++] = windows[--n];
 	return found;
 }
 
@@ -544,7 +546,7 @@ static void panel_render(struct qoo_panel *panel) {
 	bool narrow = w < QOO_PANEL_NARROW;
 
 	struct qoo_toplevel *windows[QOO_LISTED_MAX], *in = NULL;
-	int n = panel_windows(panel, windows, QOO_LISTED_MAX);
+	int n = panel_windows(panel, windows, QOO_LISTED_MAX, NULL);
 	for (int i = 0; i < n && panel->own; i++) {
 		in = panel->own->focus == windows[i] ? windows[i] : in;
 	}
