@@ -24837,7 +24837,7 @@ def test_who_has_gone_from_the_main_screen(s):
 def test_a_screen_that_does_not_get_its_size(s):
     """Somebody comes back from another device, and qoo answers all but how big it is to
     be. They are told that it takes too long, and the next one is let in."""
-    path = os.path.join(s.dir, "between.sock")
+    path, real = os.path.join(s.dir, "between.sock"), s.env["QOO_SOCKET"]
     held, free = threading.Event(), threading.Event()
     listening = socket.socket(socket.AF_UNIX)
     listening.bind(path)
@@ -24845,7 +24845,7 @@ def test_a_screen_that_does_not_get_its_size(s):
 
     def between(browser):
         qoo = socket.socket(socket.AF_UNIX)
-        qoo.connect(s.env["QOO_SOCKET"])
+        qoo.connect(real)  # (and not what the door is told while it starts)
 
         def back():
             with contextlib.suppress(OSError):
@@ -24864,7 +24864,7 @@ def test_a_screen_that_does_not_get_its_size(s):
             while True:
                 threading.Thread(target=between, args=(listening.accept()[0],), daemon=True).start()
     threading.Thread(target=all_of_them, daemon=True).start()
-    s.env["QOO_SOCKET"], real = path, s.env["QOO_SOCKET"]
+    s.env["QOO_SOCKET"] = path
     try:
         door, port = the_door(s, "--stay", "30", "--most", "1", "--slow", "2")
     finally:
