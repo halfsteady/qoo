@@ -26398,6 +26398,26 @@ def test_serving_a_session(s):
     there = ([name], [net], [gate], ["hw.sh", "qoo-gate"])
     nothing = ([], [], [], [])
     at.do("host.sh", "stop")
+    # A stale PID now belongs to another process group. It must neither keep
+    # the console from starting nor be told to stop.
+    os.mkdir(at.fake + "/scripts")
+    open(at.fake + "/scripts/hw.sh", "w").close()
+
+    def console():
+        return subprocess.run(["bash", os.path.join(ROOT, "scripts", "qoo-at-login")],
+                              env={**at.env, "QOO_REPO": at.fake}, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=5).returncode
+
+    with subprocess.Popen(["sleep", "60"], start_new_session=True) as other:
+        try:
+            with open(at.run + "/qoo-host.pid", "w") as f:
+                print(other.pid, file=f)
+            login = console()
+            good, said = at.do("host.sh", "stop")
+            assert good and "not running" in said and other.poll() is None, said
+            assert login == 0 and not os.path.exists(at.run + "/qoo-host.pid")
+        finally:
+            other.terminate()
     # Nothing of what it takes: it is said, and nothing is begun.
     at.says("no-docker")
     good, said = at.do("host.sh")
@@ -26410,6 +26430,7 @@ def test_serving_a_session(s):
     # another qoo, whose socket is none of its business.
     good, said = at.do("host.sh", QOO_HOST_SIGNIN="yes")
     assert good and "NO SIGN-IN" not in said and "You are an admin" in said and at.left() == there, (said, at.left())
+    assert console() == 2  # A real host still takes precedence at login.
     ran = at.told("run")
     assert f"-p 127.0.0.1:{at.port}:5900" in ran and "127.0.0.2:" not in ran and f"--network {net}" in ran, ran
     assert f"QOO_SOCKET={at.run}/qoo-wayland-7.sock" in ran and "/another/one" not in ran + at.told("qooctl.log"), ran

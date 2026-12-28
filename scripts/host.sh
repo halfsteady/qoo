@@ -22,7 +22,10 @@ LOG=$RUNTIME/qoo-host.log
 PORT=${QOO_HOST_PORT:-5902}
 
 running() {
-	[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+	# The number can belong to another process by now. Check the whole command.
+	PID=$(cat "$PIDFILE" 2>/dev/null) || return 1
+	case $PID in ''|0*|1|*[!0-9]*) return 1 ;; esac
+	printf 'sh\0scripts/hw.sh\0--headless\0' | cmp -s - "/proc/$PID/cmdline"
 }
 
 display() {
@@ -55,14 +58,14 @@ stop() {
 	# It does not answer, or has not come that far: tell it, and not only the
 	# script around it (they are a process group of their own).
 	if running; then
-		kill -TERM "-$(cat "$PIDFILE")" 2>/dev/null || true
+		kill -TERM "-$PID" 2>/dev/null || true
 		for i in $(seq 30); do
 			running || break
 			sleep 0.1
 		done
 	fi
 	if running; then
-		echo "qoo (process $(cat "$PIDFILE")) does not stop" >&2
+		echo "qoo (process $PID) does not stop" >&2
 		exit 1
 	fi
 	rm -f "$PIDFILE"
@@ -96,11 +99,13 @@ stop && BEFORE=" (the one that ran before is stopped)"
 QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1600x900}" QOO_DEFAULT_MOD=alt \
 	QOO_LOG_MOST="${QOO_LOG_MOST:-16777216}" \
 	XDG_RUNTIME_DIR=$RUNTIME setsid sh scripts/hw.sh --headless >> "$LOG" 2>&1 < /dev/null &
-echo $! > "$PIDFILE"
+child=$!
+echo "$child" > "$PIDFILE"
 # (By the clock, and not by how often: one that hangs takes a while to be asked.)
 UP=
 UNTIL=$(($(date +%s) + ${QOO_HOST_WAIT:-20}))
-while [ -z "$UP" ] && running; do
+# Our own child can still be setsid until it has started the shell.
+while [ -z "$UP" ] && kill -0 "$child" 2>/dev/null; do
 	WD=$(display)
 	if [ -n "$WD" ] && answers "$WD"; then
 		UP=1

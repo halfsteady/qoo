@@ -86,7 +86,8 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 	exit 0
 fi
 
-if [ -e "$RUNTIME/qoo-host.pid" ] && kill -0 "$(cat "$RUNTIME/qoo-host.pid")" 2>/dev/null; then
+if host=$(cat "$RUNTIME/qoo-host.pid" 2>/dev/null) && [[ $host =~ ^[1-9][0-9]*$ && $host != 1 ]] &&
+	printf 'sh\0scripts/hw.sh\0--headless\0' | cmp -s - "/proc/$host/cmdline"; then
 	echo "qoo runs already, for browsers only (./dev host). To have it on this screen:"
 	echo "  cd $R && ./dev host stop && qoo-at-login      (that closes what is open there)"
 	exit 2
