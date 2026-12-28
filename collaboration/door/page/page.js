@@ -241,7 +241,7 @@ function entry(next, title, intro, main = false, accounts = null) {
   const admitted = manual || next === 'in';
   if (next !== 'in') $('connect-mac').hidden = true;
   const ask = next === 'new' || next === 'asked';
-  if (manual && mode !== 'manual') field.value = read('name') || '';
+  if (manual && mode !== 'manual' && !field.value) field.value = read('name') || '';
   if (!manual) field.value = '';
   field.disabled = !manual;
   $('manual').hidden = !manual;
@@ -372,9 +372,12 @@ async function access(signal) {
   return data;
 }
 
-// A reload is for a socket we were about to replace, never a poll of
-// the chooser or a health check on an open line.
+// A browser can restore the whole chooser from its cache, even with
+// no-cache on the HTML. Check once on arrival and when replacing a line.
 const thisPage = new URL(import.meta.url).pathname;
+function changed(page) {
+  return typeof page === 'string' && /^\/[0-9a-f]{16}\/page\.js$/.test(page) && page !== thisPage;
+}
 let update = null;
 function hasDraft() {
   // Type normally has one space so the keyboard can send Backspace.
@@ -402,14 +405,16 @@ function preload(page) {
   });
 }
 
-function reloadPage(manual) {
-  if (!update) return false;
-  const marker = 'qoo.loaded.' + update.page;
+function reloadPage(manual, target = update) {
+  if (!target) return false;
+  const marker = 'qoo.loaded.' + target.page;
   try {
-    if (!manual && (!update.reader || sessionStorage.getItem(marker))) return false;
+    if (!manual && ((target.screen && !target.reader) || sessionStorage.getItem(marker))) return false;
     sessionStorage.setItem(marker, '1');
-    if (update.reader) {
-      sessionStorage.setItem('qoo.resume', JSON.stringify({ ...update, until: Date.now() + 30000 }));
+    // A chooser has no screen to reopen. Still skip the check on arrival
+    // if the door reports a different version on every request.
+    if (target.reader || !target.screen) {
+      sessionStorage.setItem('qoo.resume', JSON.stringify({ ...target, until: Date.now() + 30000 }));
     }
   } catch {
     // Without a way to remember the attempt, only a click may reload.
@@ -417,17 +422,17 @@ function reloadPage(manual) {
   }
   update = null;
   if (manual) cover(true);
-  $('connection').textContent = 'Updating the page…';
+  $(target.screen ? 'connection' : 'title').textContent = 'Updating the page…';
   location.reload();
   return true;
 }
-$('reload').onclick = () => reloadPage(true);
+$('reload')?.addEventListener('click', () => reloadPage(true));
 
 async function renew(session, choice, data) {
+  if (!$('update')) return false; // A plain /page.js can meet an earlier index.html.
   update = null;
   $('update').hidden = true;
-  if (typeof data.page !== 'string' || !/^\/[0-9a-f]{16}\/page\.js$/.test(data.page) ||
-      data.page === thisPage || choice.create) return false;
+  if (!changed(data.page) || choice.create) return false;
   const reader = choice.login !== null && typeof data.reader === 'string' &&
     /^[0-9a-f]{32}$/.test(data.reader) ? data.reader : null;
   const now = reader && !document.fullscreenElement && !choice.hadText && !hasDraft();
@@ -454,6 +459,7 @@ function takeReturn() {
     if (performance.getEntriesByType('navigation')[0]?.type === 'reload') return JSON.parse(saved);
   } catch { /* Storage is optional. */ }
 }
+let firstAnswer = true;
 let resume = takeReturn();
 if (resume) $('title').textContent = 'Updating the page…';
 function afterReload(data) {
@@ -473,6 +479,15 @@ function afterReload(data) {
   if (allowed(choice, data)) openScreen(choice, false, data);
 }
 
+async function renewChooser(page, current) {
+  try {
+    if (sessionStorage.getItem('qoo.loaded.' + page)) return false;
+  } catch { return false; }
+  const untouched = () => poll === current && !document.hidden && !document.fullscreenElement &&
+    document.activeElement === document.body && !field.value && !hasDraft();
+  return untouched() && await preload(page) && untouched() && reloadPage(false, { page });
+}
+
 async function refresh() {
   stopPolling();
   if (offline || $('lobby').hidden || document.hidden || asking) return;
@@ -480,10 +495,13 @@ async function refresh() {
   const deadline = setTimeout(() => current.abort(), 8000);
   try {
     const data = await access(current.signal);
-    if (poll === current) {
-      present(data);
-      if (resume) afterReload(data);
-    }
+    if (poll !== current) return;
+    const first = firstAnswer;
+    firstAnswer = false;
+    if (first && !resume && changed(data.page) && await renewChooser(data.page, current)) return;
+    if (poll !== current) return;
+    present(data);
+    if (resume) afterReload(data);
   } catch {
     if (poll === current) {
       if (mode !== 'manual') entry('checking', 'Can’t check access', 'We’ll try again in a few seconds.');
@@ -495,15 +513,16 @@ async function refresh() {
   }
 }
 
+// In earlier HTML the interruption message was outside the fullscreen element.
+const lostInside = $('screen').contains($('lost'));
 function show(id) {
-  // The interruption message shares the fullscreen element with the picture.
   $('lobby').hidden = id !== 'lobby';
-  $('screen').hidden = id === 'lobby';
+  $('screen').hidden = id === 'lobby' || (id === 'lost' && !lostInside);
   $('surface').hidden = id !== 'screen';
   $('lost').hidden = id !== 'lost';
   if (id === 'lobby') {
     update = null;
-    $('update').hidden = true;
+    if ($('update')) $('update').hidden = true;
   }
   document.title = 'qoo · ' + ({ lobby: 'Choose a screen', screen: 'Screen', lost: 'Disconnected' })[id];
   if (id === 'lobby') refresh();
@@ -1601,7 +1620,7 @@ async function checkResume(reopen, after, began = performance.now()) {
 function interrupted(session, data, reason, needsAccess = false, after) {
   if (session !== active) return;
   if (session.live) previous.hadText = session.hadText || !!hasDraft();
-  stop({ keepFullscreen: true });
+  stop({ keepFullscreen: lostInside });
   $('lost-title').textContent = 'Connection interrupted';
   $('reason').textContent = reason || 'We couldn’t confirm the connection to your screen.';
   $('retry').textContent = previous.who ? 'Resume as ' + previous.who : previous.screen === 'own' ? 'Resume my view' :
@@ -1921,5 +1940,5 @@ function visibility() {
 }
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pageshow', event => { if (event.persisted) visibility(); });
-$('startup').remove();
+$('startup')?.remove();
 refresh();

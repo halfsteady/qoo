@@ -66,7 +66,7 @@ Close code 1012 means the screen survived a stopped picture stream. If a persona
 
 After either kind of replacement the page keeps the picture covered and the viewer read-only until the new connection answers its own numbered `here` check. A silent replacement times out after 4.5 seconds. If the gateway lacks this check, return to the lobby and open a fresh view.
 
-When a connection is being replaced, the page compares its script URL with the one in the access reply. It checks that the new script is available before reloading. Ordinary visits, chooser polls and checks of a working connection never start an update.
+When a connection is being replaced, the page compares its script URL with the one in the access reply. It checks that the new script is available before reloading. A restored browser tab can bring back an old copy of the chooser and its script. On the first access reply only, an untouched chooser can reload once for a changed script and stay at the chooser. A later poll or a check of a working connection never starts an update. If only the old HTML was restored, the door answers its outdated script URL with a one-time reload or an **Open qoo again** link when it cannot reload safely.
 
 A signed-in tab can return once to the same screen after this automatic reload. For up to 30 seconds, session storage carries the script version, screen choice or named account ID and a mark that identifies the same reader at this door. The mark grants no access. The page checks the mark, screen permissions and the new connection before accepting input. A normal reload still opens the chooser. The tab remembers which versions it has tried so a stale page cannot keep reloading.
 
@@ -136,7 +136,7 @@ The owner's named accounts have a test of their own, which can run beside the fi
 node collaboration/door/page/tests/accounts.cjs
 ```
 
-To check automatic updates, deferred reloads and the return to a screen across a restart, run the following check.
+The update check uses Python 3 to load the door’s reply to an old script request. It also covers deferred reloads and the return to a screen across a restart.
 
 ```sh
 node collaboration/door/page/tests/renew.cjs

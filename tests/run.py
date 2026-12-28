@@ -18750,7 +18750,14 @@ def test_door_page_files(s):
     for plain, path in old.items():
         assert new[plain] != path, plain
         body, headers = get(path)
-        assert headers["Cache-Control"] == "no-cache" and body == get(new[plain])[0] == get(plain)[0], path
+        assert headers["Cache-Control"] == "no-cache", path
+        current = get(new[plain])[0]
+        assert current == get(plain)[0]
+        if plain == "/page.js":
+            assert body != current and new[plain].encode() in body and b"Open qoo again" in body
+            assert b"location.reload()" in body and b"sessionStorage" in body
+        else:
+            assert body == current, path
     s.alive()
 
 

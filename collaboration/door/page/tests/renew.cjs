@@ -217,10 +217,86 @@ async function renew(page, test) {
   }
 }
 
+// Restoring a tab can bring back the HTML alone or the old module as well.
+async function chooser(browser) {
+  const earlier = html.replace(/.*id="(?:startup|update)".*\n/g, '');
+  assert(!/id="(?:reload|startup)"/.test(earlier));
+  // Exercise the actual reply to a request for a script the door no longer has.
+  const fallback = require('node:child_process').execFileSync('python3', ['-B', '-c',
+    "import runpy, sys; sys.stdout.buffer.write(runpy.run_path(sys.argv[1])['earlier_page'](sys.argv[2]))",
+    path.join(root, '../../../scripts/qoo-door'), next]);
+  for (const test of ['restored', 'later poll', 'typed', 'focus', 'fullscreen', 'no storage',
+    'old HTML', 'old twice', 'old without storage', 'plain']) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    let visits = 0, checks = 0, fetched = 0;
+    const errors = [];
+    page.on('pageerror', e => errors.push(e));
+    if (['no storage', 'old without storage', 'plain'].includes(test)) {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'sessionStorage', { get() { throw Error('Storage blocked'); } });
+      });
+    }
+    await page.route('**/*', async route => {
+      const at = new URL(route.request().url()).pathname;
+      if (at === '/') {
+        ++visits;
+        if (visits > 2) return route.abort();
+        const old = test.startsWith('old') && (visits === 1 || test === 'old twice');
+        const body = test === 'plain' ? earlier :
+          (old ? earlier : html).replace('./page.js', old || visits === 1 ? first : next);
+        return route.fulfill({ contentType: 'text/html', body });
+      }
+      if (at === next) fetched++;
+      if (at === first && test.startsWith('old')) {
+        return route.fulfill({ contentType: 'text/javascript', body: fallback });
+      }
+      if (at === '/api/here') {
+        ++checks;
+        if (checks === 1) {
+          if (test === 'typed') await page.evaluate(() => { document.querySelector('#name').value = 'Draft'; });
+          if (test === 'focus') await page.evaluate(() => document.body.appendChild(document.createElement('input')).focus());
+          if (test === 'fullscreen') await page.evaluate(() => document.body.requestFullscreen());
+        }
+        const later = test === 'later poll';
+        const version = (checks === 1) === later ? first : next;
+        const people = later && checks === 2 ? [{ name: 'Kim' }] : [];
+        return route.fulfill({ json: { ok: true, people, page: version } });
+      }
+      const file = at === '/page.css' ? 'page.css' : 'page.js';
+      return route.fulfill({ path: path.join(root, file) });
+    });
+    try {
+      await page.goto('https://qoo.invalid/');
+      if (['old twice', 'old without storage'].includes(test)) {
+        const link = page.getByRole('link', { name: 'Open qoo again' });
+        if (test === 'old twice') await page.waitForFunction(() => performance.getEntriesByType('navigation')[0].type === 'reload');
+        await link.waitFor();
+        assert.equal(await link.getAttribute('href'), '/');
+        assert.equal(checks, 0);
+      } else {
+        await page.locator('#join button').waitFor();
+        if (test === 'later poll') {
+          await Promise.all([page.waitForResponse('**/api/here'),
+            page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
+          await page.waitForFunction(() => document.getElementById('people').textContent.includes('Kim'));
+          assert.equal(checks, 2);
+        }
+        if (test === 'typed') assert.equal(await page.inputValue('#name'), 'Draft');
+        if (test !== 'old HTML' && test !== 'restored') assert.equal(fetched, 0, test);
+      }
+      assert.equal(visits, ['old HTML', 'old twice', 'restored'].includes(test) ? 2 : 1, test);
+      assert.deepEqual(errors, [], test);
+    } catch (error) { console.error(test); throw error; }
+    finally { await page.close(); }
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
+    await chooser(browser);
     for (const test of ['named', 'changing', 'old gateway', 'same', 'wake', 'missing', 'blocked storage',
       'typing', 'clipboard', 'account', 'fullscreen', 'changed reader', 'removed', 'revoked',
       'admin', 'expired', 'stale HTML', 'hidden during update']) {
@@ -230,6 +306,6 @@ async function renew(page, test) {
       catch (error) { console.error(test); throw error; }
       finally { await page.close(); }
     }
-    console.log('PASS page updates on restart, checked return, changed identity and deferred reloads');
+    console.log('PASS restored choosers, earlier HTML, page updates on restart, checked return, changed identity and deferred reloads');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

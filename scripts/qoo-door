@@ -863,6 +863,23 @@ def page_files(options):
     return page
 
 
+def earlier_page(version):
+    """The cached HTML might predate the controls that today's script needs."""
+    return ("""const again = document.createElement('a');
+again.href = '/';
+again.textContent = 'Open qoo again';
+document.body.replaceChildren(again);
+try {
+  const marker = 'qoo.loaded.' + %s;
+  if (!sessionStorage.getItem(marker) && !sessionStorage.getItem('qoo.resume')) {
+    sessionStorage.setItem(marker, '1');
+    sessionStorage.setItem('qoo.resume', '{}');
+    location.reload();
+  }
+} catch {}
+""" % json.dumps(version)).encode()
+
+
 def accepts_gzip(headers):
     for entry in headers.get("accept-encoding", "").lower().split(","):
         coding, _, weight = entry.partition(";")
@@ -1057,11 +1074,13 @@ class Door:
             return await self.reply(writer, 200, "application/json", body, method, private=True, keep=keep)
         else:
             # An open page can ask for an old version after a restart.
-            # Give it today's files, but never cache them under the old name.
+            # Keep serving the viewer and styles, but never cache them under the old name.
             key = re.sub(r"^(/novnc)?/[0-9a-f]{16}/", r"\1/", path)
             if key not in self.page:
                 raise Refused("there is no such thing here", 404)
             kind, plain, packed, version = self.page[key]
+            if key == "/page.js" and path not in (key, version):
+                return await self.reply(writer, 200, kind, earlier_page(version), method, keep=keep)
             extra = ["Vary: Accept-Encoding"]
             if accepts_gzip(headers):
                 extra.append("Content-Encoding: gzip")
