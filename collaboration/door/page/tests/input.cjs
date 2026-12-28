@@ -312,6 +312,7 @@ async function run(page, main, phone = false) {
   const before = input.length, asked = probes.length;
   await network('offline');
   await visible('#cover');
+  assert.equal(await page.innerText('#connection'), 'Waiting for the network…');
   await page.keyboard.up('Shift');
   await send('mouseReleased', 220, 140, false);
   await seen(true);
@@ -326,7 +327,9 @@ async function run(page, main, phone = false) {
   await network('offline');
   await answer(first);
   await attempt(true);
-  await network('online');
+  await page.click('#check-line'); // no online event
+  assert.equal(await page.innerText('#connection'), 'Reconnecting…');
+  assert(await page.isHidden('#check-line'));
   await attempt(true);
   assert.equal(probes.length, asked + 2);
   await answer();

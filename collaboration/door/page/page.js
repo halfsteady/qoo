@@ -338,7 +338,8 @@ function socketURL(screen) {
 }
 
 $('ask').onclick = () => {
-  if (offline || asking || !['new', 'asked'].includes(mode) || $('ask').ariaDisabled === 'true' || Date.now() < askAfter) return;
+  if (asking || !['new', 'asked'].includes(mode) || $('ask').ariaDisabled === 'true' || Date.now() < askAfter) return;
+  networkLost(false);
   stopPolling();
   notice('');
   $('ask').ariaDisabled = 'true';
@@ -1269,7 +1270,7 @@ function interrupted(session, data, reason, needsAccess = false, after) {
   $('retry').textContent = previous.who ? 'Resume as ' + previous.who : previous.screen === 'own' ? 'Resume my view' :
     previous.login === null ? 'Resume main screen' : 'Resume admin screen';
   $('retry').disabled = false;
-  $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
+  $('retry').hidden = !offline && (needsAccess || (!data && previous.screen === 'main'));
   show('lost');
   if (data && !allowed(previous, data)) resetAccess();
   else if (needsAccess && !document.hidden) checkResume(false, after);
@@ -1341,7 +1342,8 @@ $('account').addEventListener('input', function prepare() {
 
 async function openScreen(choice, restarting = false, checkedAccess, generation) {
   if (active) return;
-  if (offline) return notice('Waiting for the network.');
+  if (offline && restarting) return;
+  networkLost(false);
   notice('');
   previous = choice;
   choice.login = login;
@@ -1472,6 +1474,7 @@ function leave() {
 $('cancel').onclick = $('leave').onclick = $('back').onclick = leave;
 $('retry').onclick = () => {
   if (!previous) return;
+  networkLost(false);
   previous.resuming = true;
   checkResume(true);
 };
@@ -1523,11 +1526,19 @@ window.addEventListener('pagehide', () => {
     notice('');
   }
 });
+function networkLost(gone) {
+  offline = gone;
+  $('connection').textContent = gone ? 'Waiting for the network…' : 'Reconnecting…';
+  $('check-line').hidden = $('check-again').hidden = !gone;
+  if (gone && !$('lost').hidden) $('retry').hidden = $('retry').disabled = false;
+}
+
 // A browser can report the network gone long before the socket closes.
 // Stop accepting input immediately. During the synchronous release of a
 // held key or drag, save only RFB key-up and pointer-up, never a press.
 window.addEventListener('offline', () => {
-  offline = true;
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return;
+  networkLost(true);
   stopPolling();
   const session = active;
   if (!session?.live) return;
@@ -1542,11 +1553,13 @@ window.addEventListener('offline', () => {
   };
   try { suspend(session); } finally { socket.send = send; }
 });
-window.addEventListener('online', () => {
+function tryAgain() {
   if (!offline) return;
-  offline = false;
+  networkLost(false);
   if (!document.hidden) visibility();
-});
+}
+$('check-line').onclick = $('check-again').onclick = tryAgain;
+window.addEventListener('online', tryAgain);
 function visibility() {
   if (offline) return;
   if (active?.restarting && document.hidden) return interrupted(active);

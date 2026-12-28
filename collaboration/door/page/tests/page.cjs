@@ -212,9 +212,10 @@ async function run(page, phone) {
   ];
   page.setDefaultTimeout(4000);
   page.on('pageerror', err => failures.push(err.message));
+  const loopback = ['http://localhost', 'http://127.0.0.1', 'http://[::1]'];
   const serve = route => {
     const url = new URL(route.request().url());
-    if (url.origin === base || url.origin === 'http://qoo.invalid') {
+    if (url.origin === base || url.origin === 'http://qoo.invalid' || loopback.includes(url.origin)) {
       if (['/', '/page.js', '/page.css'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
       }
@@ -229,6 +230,19 @@ async function run(page, phone) {
     failures.push(url.href);
     return route.abort();
   };
+  const local = await page.context().browser().newPage();
+  await local.route('**/*', serve);
+  await local.routeWebSocket('**/*', ws => ws.send(Buffer.from('ready')));
+  for (const origin of [...loopback, base]) {
+    await local.goto(origin);
+    await local.waitForSelector('#main');
+    await local.evaluate(() => dispatchEvent(new Event('offline')));
+    await local.click('#main'); // an explicit choice can always try
+    await local.waitForSelector('#state.live');
+    await local.evaluate(() => dispatchEvent(new Event('offline')));
+    assert.equal(await local.isVisible('#cover'), origin === base);
+  }
+  await local.close();
   await deviceClipboard(page.context().browser(), serve);
   const connect = ws => {
     sockets.push(ws);
@@ -941,6 +955,7 @@ async function signIn(page, base, remembered) {
   assert.equal(sockets.length, 0);
   await page.keyboard.press('Tab');
   await visible('#ask:focus');
+  await page.evaluate(() => dispatchEvent(new Event('offline')));
   await page.keyboard.press('Enter');
   await visible('text=Waiting for approval');
   await visible('#ask:focus[aria-disabled=true]');

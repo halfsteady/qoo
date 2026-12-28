@@ -76,7 +76,7 @@ After noVNC connects, a change in size or display density sends a message such a
 
 For example, if you open a screen on a phone and then join it on a laptop, the phone sets the size. Hiding the phone page sends `away` and lets the laptop set the size. Once the phone passes the wake checks it sends its size again, even if unchanged, and goes behind the laptop in the queue.
 
-If the browser reports a network loss, the page covers the screen and stops accepting input even if the socket remains open. When the browser reports a connection again, the page checks access and the screen before letting you continue. It discards taps made during the interruption.
+If the browser reports a network loss, the page covers the screen and stops accepting input even if the socket remains open. When the browser reports a connection again, the page checks access and the screen before letting you continue. It discards taps made during the interruption. Choose **Try again** to check sooner. A page opened on localhost or a loopback address keeps working when the network goes away.
 
 The main screen always scales locally. Its viewers send no size requests.
 
