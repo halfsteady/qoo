@@ -240,7 +240,6 @@ function entry(next, title, intro, main = false, accounts = null) {
   const manual = next === 'manual';
   const admitted = manual || next === 'in';
   if (next !== 'in') $('connect-mac').hidden = true;
-  const ask = next === 'new' || next === 'asked';
   if (manual && mode !== 'manual' && !field.value) field.value = read('name') || '';
   if (!manual) field.value = '';
   field.disabled = !manual;
@@ -274,10 +273,11 @@ function entry(next, title, intro, main = false, accounts = null) {
   if (!accounts && next !== 'checking') $('account').value = '';
   if ((admitted && ['asked', 'new'].includes(mode)) || (mode === 'out' && next !== 'out')) notice('');
   const button = $('ask');
+  const disabled = Date.now() < askAfter;
+  const ask = next === 'new' || (next === 'asked' && !disabled);
   if (!ask && document.activeElement === button) $('title').focus();
   button.hidden = !ask;
-  const disabled = String(Date.now() < askAfter);
-  if (button.ariaDisabled !== disabled) button.ariaDisabled = disabled;
+  if (button.ariaDisabled !== String(disabled)) button.ariaDisabled = String(disabled);
   const label = next === 'asked' ? 'Ask again' : 'Ask to come in';
   if (button.textContent !== label) button.textContent = label;
   // Why a new account could not be is said where its name is, if that is still there.
@@ -313,7 +313,7 @@ function present(data) {
       'Open this page from a device signed in to Tailscale.');
     if (you.state === 'out') return entry('out', 'Access denied', 'You don’t have access to this workspace.');
     if (you.state === 'asked') return entry('asked', 'Waiting for approval',
-      'Keep this page open. Your request went to the main screen. This page will update automatically when you’re let in.');
+      'Keep this page open. It will update automatically.');
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
   const main = offersMain(data);
@@ -321,7 +321,12 @@ function present(data) {
     'Apps run on the host. Home is your own desktop. Only you and admins can see it until you share it. Changes to shared windows affect everyone using them.' :
     'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
   if (main) intro += signed ? ' Only the owner can open the admin screen.' : ' Join the main screen to share the same view.';
-  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view', intro, main, accountsOf(data));
+  const again = you?.resume === true;
+  const join = $('join').lastElementChild.firstChild;
+  const action = again ? 'Return to my view' : 'Open my view';
+  if (join.nodeValue !== action) join.nodeValue = action;
+  const title = main ? 'Choose a screen' : signed ? 'You’re in' : 'Open your view';
+  entry(signed ? 'in' : 'manual', title, again && !main ? '' : intro, main, accountsOf(data));
   if (signed) {
     $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
     if (you.admin === true && you.owner !== true) $('identity').append(label('span', 'admin', 'badge'));

@@ -1118,6 +1118,8 @@ class Door:
                              "name": one["name"] if one else self.plain(visitor["name"]) or visitor["login"],
                              "color": one["color"] if one else None}
             if state == "in":
+                if one and one.get("audience"):
+                    answer["you"]["resume"] = True
                 answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
             if visitor["owner"]:  # (nobody else is told that there is such a thing)
                 if self.options.macs_beside:
@@ -1132,8 +1134,15 @@ class Door:
         when, answer = self.here
         if answer is None or time.monotonic() - when > 1:
             people = (await self.qoo.cmd("people")).get("people", [])
+
+            def called(one):
+                # Even before the owner first opens a screen and qoo knows whose it is.
+                if self.options.gate and one.get("cursor") == 1 and one["name"] == "1":
+                    return "Main screen"
+                return one.get("called") or one["name"]
+
             answer = {"ok": True, "main": not self.options.no_main, "people": [
-                {"name": one.get("called") or one["name"], "color": one["color"], "admin": one["admin"], "agent": one["agent"],
+                {"name": called(one), "color": one["color"], "admin": one["admin"], "agent": one["agent"],
                  "desktop": self.desktop(one.get("desktop_name") or "") if one.get("desktop_open") else None}
                 for one in people if one["here"]]}
             self.here = time.monotonic(), answer

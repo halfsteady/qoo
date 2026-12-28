@@ -229,7 +229,7 @@ const char *qoo_share_desktop(struct qoo_cursor *by, struct qoo_output *output, 
 bool qoo_notice_dot(struct qoo_cursor *by);
 void qoo_panel_notices(struct qoo_cursor *by);
 int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop,
-	char *text, size_t size, bool capital);
+	char *text, size_t size);
 int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
 void qoo_notice_time(struct qoo_cursor *by, uint64_t version, char *buf, size_t size);
 const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,

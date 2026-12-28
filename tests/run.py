@@ -20092,7 +20092,7 @@ def test_homes_in_the_bar(s):
     s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")
     tap(sam, "homes")
     told = {r["id"]: (r["label"], r.get("value")) for r in sheet(s, sam.cursor)["rows"] if r["id"]}
-    assert told == {f"home-of-{alex.who}": ("Alex", "1 window"), f"home-of-{kim.who}": ("Kim", "empty")}, told
+    assert told == {f"home-of-{alex.who}": ("Alex", "1 window"), f"home-of-{kim.who}": ("Kim", "No windows")}, told
     click_row(s, f"home-of-{alex.who}", sam.cursor)
     assert where(s, sam) == (alex.who, 1)
     assert bar(s, sam, *places) == [("home", 1, sam.who), *four, ("homes", 1, alex.who)]
@@ -20135,7 +20135,7 @@ def test_home_with_only_a_widget(s):
     tip = next(t["text"] for t in s.cmd("tips")["cursors"] if t["id"] == admin.cursor)
     assert "1 widget" in tip and "name it" not in tip, tip
     level(s, visitor.cursor, "window", widget, "nothing")
-    assert count() == "empty  ·  look only"
+    assert count() == "No windows  ·  look only"
 
 
 def test_others_menu_width(s):
@@ -20371,12 +20371,12 @@ def test_homes_shared_with_somebody(s):
     assert where(s, kim) == (kim.who, 1)
     tap(kim, "homes", 0)
     row = next(r for r in sheet(s, kim.cursor)["rows"] if r["id"] == f"home-of-{alex.who}")
-    assert row["value"] == "empty  ·  look only", row
+    assert row["value"] == "No windows  ·  look only", row
     kim.cmd("sheet", "close")
 
     # They hear of it also if they may do hardly anything there; and it is the way there.
     level(s, "everyone", "desktop", here, 1, "nothing")
-    for little, words in (("box", "empty  ·  a grey box"), ("open", "empty")):
+    for little, words in (("box", "No windows  ·  a grey box"), ("open", "No windows")):
         level(s, kim.cursor, "desktop", here, 1, "nothing")
         assert not told(kim)
         level(s, kim.cursor, "desktop", here, 1, little)
@@ -25627,7 +25627,8 @@ def test_signing_in_at_the_door(s):
     # The owner is in, and may have the main screen.
     told = here(me)
     assert (told["you"]["name"], told["you"]["state"], told["you"]["admin"], told["main"]) == ("Sam", "in", True, True), told
-    assert told["you"]["owner"] is True
+    assert told["you"]["owner"] is True and not told["you"].get("resume")
+    assert [p["name"] for p in told["people"]] == ["Main screen"], told
     assert not any(p.get("login") for p in s.cmd("people")["people"])  # (looking at the page is not coming in)
     mine = own(me).viewer()
     assert (mine.width, mine.height) == (1000, 700)
@@ -25699,10 +25700,11 @@ def test_signing_in_at_the_door(s):
     their = own(alex)
     their.viewer()
     is_here = lambda: next(p for p in s.cmd("people")["people"] if p["name"] == "Alexx")["audience"]
-    assert is_here()
+    assert is_here() and here(alex)["you"]["resume"]
     their.line.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     their.close()
     wait_for(lambda: not is_here(), "their screen to end", timeout=8)
+    assert not here(alex)["you"].get("resume")
     # Tailscale is started anew, and its interface is another one: open again there.
     def listens():
         with open("/proc/net/tcp") as file:
@@ -29077,8 +29079,8 @@ def test_a_bar_with_little_room(s):
     alex.cmd("click", *alex.item("desktops", 1))
     told = inside(sheet(s, alex.cursor))
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
-        ("home-1", "Home", "empty"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
-        ("desktop-3", "Mail", "empty"), ("this", "This desktop and people…", ""),
+        ("home-1", "Home", "No windows"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "No windows"),
+        ("desktop-3", "Mail", "No windows"), ("this", "This desktop and people…", ""),
         ("notices", "Notifications…", "")], told
     assert "Payroll" not in json.dumps(told) and told["rows"][told["selected"]]["id"] == "desktop-1"
     s.cmd("key", alex.cursor, "Down")

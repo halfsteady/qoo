@@ -822,7 +822,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 /* How many windows are there, for the end of its row. */
 static void windows_there(struct sheet_row *row, struct qoo_cursor *by, struct qoo_output *output,
 		int desktop) {
-	int n = qoo_desktop_count(by, output, desktop, row->value, sizeof(row->value), false);
+	int n = qoo_desktop_count(by, output, desktop, row->value, sizeof(row->value));
 	enum qoo_level level = output->home && by && by->who != qoo_home_owner(output) ?
 		qoo_level_on(by->who, output, desktop, NULL) : QOO_ALL;
 	if (!qoo_has(level, QOO_MOVE) && !qoo_has(level, QOO_USE) && !qoo_has(level, QOO_CLOSE) &&

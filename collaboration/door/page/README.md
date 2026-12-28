@@ -17,7 +17,7 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `you: null` | A prompt to use a device signed in to Tailscale |
 | `new` | Their login and **Ask to come in** |
 | `asked` | A waiting message that updates automatically and **Ask again** after a minute |
-| `in` | Their name, pointer colour, the participant list and **Open my view**. Only the machine owner sees **Open the admin screen** when the gateway offers it. |
+| `in` | Their name, pointer colour, the participant list and **Open my view** or **Return to my view** while their screen is still open. Only the machine owner sees **Open the admin screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
 Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`, and `as` or `new` for a named account. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
