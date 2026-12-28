@@ -50,14 +50,21 @@ def stalled(folder):
                 child.kill()
 
 
-async def early(on):
+async def early(on, leave=False):
     """A request arrives while the viewer is still starting."""
     log = script("qoo_log.py")
     path = str(on.parent / "door")
     chosen = SimpleNamespace(watch=[on], listen=[("127.0.0.1", 0)], certificate=None,
                              tailscaled=None, door=path)
     loop = asyncio.get_running_loop()
-    waiting, ready = asyncio.Event(), asyncio.Event()
+    waiting, ready, left = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    bring_in = gate.Gate.bring_in
+
+    async def brought(*args):
+        try:
+            await bring_in(*args)
+        finally:
+            left.set()
     on.touch()
 
     async def ask(*args):
@@ -85,16 +92,37 @@ async def early(on):
 
     with patch.dict(os.environ, QOO_SHARE_LOG="1"), patch.dict("sys.modules", qoo_log=log), \
             patch.object(log, "start"), patch.object(loop, "add_signal_handler"), \
+            patch.object(gate.Gate, "bring_in", brought), \
             patch.object(gate.Gate, "ready", lambda *_: ready.set()), patch.object(gate, "who_is", ask):
         task = asyncio.create_task(gate.run(chosen))
         try:
             await ready.wait()
             early = [await arrive() for _ in range(8)]
             await turned_away()  # no ninth place
-            async with await asyncio.start_unix_server(serve, path):
-                for reader, writer in early:
-                    assert await reader.readline() == b"GET / HTTP/1.1\r\n"
-                    writer.close()
+            if leave:
+                left.clear()
+                early.pop()[1].close()
+                await asyncio.wait_for(left.wait(), 1)
+                early.append(await arrive())  # takes the vacant place
+            with socket.socket(socket.AF_UNIX) as line:
+                line.bind(path)
+                # Delay listen until a real connect has been refused.
+                refused = asyncio.Event()
+                connect = asyncio.open_unix_connection
+
+                async def attempt(*args):
+                    try:
+                        return await connect(*args)
+                    except ConnectionRefusedError:
+                        refused.set()
+                        raise
+
+                with patch.object(asyncio, "open_unix_connection", attempt):
+                    await refused.wait()
+                    async with await asyncio.start_unix_server(serve, sock=line):
+                        for reader, writer in early:
+                            assert await reader.readline() == b"GET / HTTP/1.1\r\n"
+                            writer.close()
             Path(path).unlink(missing_ok=True)
             await turned_away()  # a later outage gets no extra wait
         finally:
@@ -214,7 +242,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, QOO_SHARE_LOG=""):
         on = Path(folder) / "on"
         stalled(on.parent)
-        asyncio.run(asyncio.wait_for(early(on), 5))
+        for leave in (False, True):
+            asyncio.run(asyncio.wait_for(early(on, leave), 5))
         for when in ("missing", "starting", "waiting"):
             asyncio.run(ending(on, when))
         asyncio.run(busy(on))

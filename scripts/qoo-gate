@@ -151,6 +151,21 @@ async def first_byte(line):
             await readable(line)
 
 
+class Arrival(asyncio.StreamReader):
+    """Notice a departure even with unread request bytes still in the buffer."""
+    def __init__(self):
+        super().__init__(limit=PIECE)
+        self.left = asyncio.get_running_loop().create_future()
+
+    def feed_eof(self):
+        self.left.cancel()
+        super().feed_eof()
+
+    def set_exception(self, exc):
+        self.left.cancel()
+        super().set_exception(exc)
+
+
 class Gate:
     def __init__(self, chosen):
         self.chosen = chosen
@@ -207,7 +222,7 @@ class Gate:
             begins = await asyncio.wait_for(first_byte(line), FIRST)
             if not begins or (begins == HELLO and not self.secure):
                 return
-            reader = asyncio.StreamReader(limit=PIECE)
+            reader = Arrival()
             protocol = asyncio.StreamReaderProtocol(reader)
             loop = asyncio.get_running_loop()
             how = {"ssl": self.secure, "ssl_handshake_timeout": FIRST} if begins == HELLO else {}
@@ -223,6 +238,31 @@ class Gate:
             if not self.inside[host]:
                 del self.inside[host]
 
+    async def connect(self, to, reader):
+        if to != self.chosen.door or not self.opening or self.opening.done():
+            return await asyncio.open_unix_connection(to)
+        # At a restart the gate can be back before the viewer. Only a few
+        # requests can wait, and one leaving must not cancel the shared wait.
+        if self.waiting >= 8:
+            raise ConnectionError()
+        self.waiting += 1
+        try:
+            await asyncio.wait((self.opening, reader.left), return_when=asyncio.FIRST_COMPLETED)
+            # The socket name appears at bind, just before listen. Only those
+            # woken by that first appearance get a few milliseconds of grace.
+            retries = 4 if not reader.left.done() and self.opening.result() else 0
+            while self.running() and not reader.left.done():
+                try:
+                    return await asyncio.open_unix_connection(to)
+                except ConnectionRefusedError:
+                    if not retries:
+                        raise
+                    retries -= 1
+                    await asyncio.sleep(0.01)
+            raise ConnectionError()
+        finally:
+            self.waiting -= 1
+
     async def bring_in(self, reader, writer, host, port):
         there = None
         try:
@@ -235,19 +275,7 @@ class Gate:
                 # (One connection asks for one thing: so its first line says where it is to go.)
                 begins = await asyncio.wait_for(reader.readuntil(b"\n"), FIRST)
                 to = macs if FOR_MACS.fullmatch(begins) else to
-            # The gate can be back a little before the viewer at a restart.
-            # Keep this request instead of sending the browser away again.
-            if to == self.chosen.door and self.opening and not self.opening.done():
-                if self.waiting >= 8:
-                    return
-                self.waiting += 1
-                try:
-                    await asyncio.shield(self.opening)
-                finally:
-                    self.waiting -= 1
-                if not self.running():
-                    return
-            door, there = await asyncio.wait_for(asyncio.open_unix_connection(to), 5)
+            door, there = await asyncio.wait_for(self.connect(to, reader), 5)
             there.write(json.dumps(who).encode() + b"\n" + begins)
             up = asyncio.ensure_future(self.pass_on(reader, there))
             down = asyncio.ensure_future(self.pass_on(door, writer))

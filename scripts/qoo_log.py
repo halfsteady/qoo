@@ -111,6 +111,7 @@ async def opening(path):
         check()
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(ready.wait(), 3)
+        return ready.is_set()
     finally:
         loop.remove_reader(events)
         os.close(events)
