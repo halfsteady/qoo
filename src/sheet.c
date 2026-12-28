@@ -5217,7 +5217,7 @@ static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	qoo_sheet_render(launcher);
 }
 
-static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys);
+static void sheet_scroll(struct qoo_launcher *launcher, int pixels, bool keys);
 
 bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
@@ -5314,7 +5314,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_Page_Up:
 		if (!sheet_commit(launcher)) return false;
-		sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6, true);
+		sheet_scroll(launcher, (sym == XKB_KEY_Page_Down ? 6 : -6) * ITEM_H, true);
 		return true;
 	case XKB_KEY_Delete:
 		/* In a text field Delete is never a request to remove the row. */
@@ -5580,14 +5580,14 @@ static void sheet_keep_in_sight(struct qoo_sheet *sheet, bool keys) {
 	}
 }
 
-void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
-	sheet_scroll(launcher, rows, false);
+void qoo_sheet_scroll(struct qoo_launcher *launcher, int pixels) {
+	sheet_scroll(launcher, pixels, false);
 }
 
-static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys) {
+static void sheet_scroll(struct qoo_launcher *launcher, int pixels, bool keys) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	int max = sheet->content_h - sheet->ch;
-	int scroll = sheet->scroll + rows * ITEM_H;
+	int scroll = sheet->scroll + pixels;
 	if (scroll > max) scroll = max;
 	if (scroll < 0) scroll = 0;
 	/* A key can also leave a field or its Remove button at the end of a page. */

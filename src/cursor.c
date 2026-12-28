@@ -926,6 +926,10 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		cursor_set_shown(cursor, live || away);
 	}
 	cursor_update_tag(cursor);
+	if (cursor->launcher && cursor->launcher->pressed) {
+		qoo_launcher_slide(cursor->launcher);
+		return;
+	}
 	if (away) {
 		qoo_panel_hover(cursor);
 		qoo_cursor_set_shape(cursor, QOO_SHAPE_NOT_ALLOWED);
@@ -1366,6 +1370,7 @@ static void cursor_guest_press(struct qoo_cursor *cursor, uint32_t time,
  * from now on). What it carries goes nowhere: that was not for this to say. */
 void qoo_cursor_release_buttons(struct qoo_cursor *cursor) {
 	uint32_t now = qoo_now_msec();
+	if (cursor->launcher) cursor->launcher->pressed = false;
 	qoo_visit_let_go(cursor);
 	cursor->held_whole = 0; // (nor is there anything to be said of it)
 	qoo_overview_let_go(cursor);
@@ -1398,6 +1403,21 @@ void qoo_cursor_drop_buttons(struct qoo_cursor *cursor) {
  * was one can be let go of.) */
 static bool fills_nothing(struct qoo_toplevel *toplevel) {
 	return qoo_toplevel_on_plane(toplevel) && toplevel->tile == QOO_TILE_NONE;
+}
+
+static void launcher_release(struct qoo_cursor *cursor, uint32_t button, double x, double y) {
+	struct qoo_launcher *launcher = cursor->launcher;
+	launcher->pressed = false;
+	if (launcher->sliding || button != BTN_LEFT || cursor->server->locked ||
+			(!qoo_cursor_live(cursor) && !turned_away(cursor)) ||
+			fabs(x - cursor->press_x) >= 6 || fabs(y - cursor->press_y) >= 6) {
+		return;
+	}
+	struct qoo_hit hit;
+	cursor_hit_test(cursor, x, y, &hit);
+	if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
+		qoo_launcher_click(cursor, cursor->press_x, cursor->press_y);
+	}
 }
 
 void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
@@ -1448,6 +1468,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			cursor->held_whole = 0;
 			double x, y;
 			qoo_cursor_glass(cursor, &x, &y);
+			if (cursor->launcher && cursor->launcher->pressed) {
+				launcher_release(cursor, button, x, y);
+			}
 			if (whole && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
 				qoo_panel_refused(cursor, whole, QOO_USE); // (it was to click in it)
 			}
@@ -1467,6 +1490,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	if (cursor->buttons_down++ == 0) {
 		qoo_cursor_glass(cursor, &cursor->press_x, &cursor->press_y);
 		qoo_own_pressed(cursor, true);
+	} else if (cursor->launcher && cursor->launcher->pressed) {
+		cursor->launcher->pressed = false;
+		return;
 	}
 	if (cursor->mode != QOO_MODE_PASSTHROUGH || carries(cursor)) {
 		return; // (that is to be let go of first)
@@ -1486,27 +1512,24 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	qoo_cursor_glass(cursor, &lx, &ly);
 	struct qoo_hit hit;
 	cursor_hit_test(cursor, lx, ly, &hit);
+	/* The shell first: launchers, notifications, the panel. */
+	if (hit.part == QOO_HIT_LAUNCHER) {
+		if (hit.launcher_owner == cursor && button == BTN_LEFT && cursor->buttons_down == 1) {
+			cursor->launcher->pressed = true;
+			cursor->launcher->sliding = false;
+			cursor->launcher->slide_y = ly;
+		}
+		return; // someone else's launcher is theirs alone
+	}
 	if (turned_away(cursor)) {
 		/* What is showing is closed to them. They can turn to another.
 		 * (The bar may have the others in a list.) */
-		if (hit.part == QOO_HIT_LAUNCHER) {
-			if (hit.launcher_owner == cursor && button == BTN_LEFT) {
-				qoo_launcher_click(cursor, lx, ly);
-			}
-		} else if (cursor->launcher) {
+		if (cursor->launcher) {
 			qoo_launcher_close(cursor);
 		} else if (hit.part == QOO_HIT_PANEL) {
 			qoo_panel_click(cursor, button, lx, ly);
 		}
 		return;
-	}
-
-	/* The shell first: launchers, notifications, the panel. */
-	if (hit.part == QOO_HIT_LAUNCHER) {
-		if (hit.launcher_owner == cursor && button == BTN_LEFT) {
-			qoo_launcher_click(cursor, lx, ly);
-		}
-		return; // someone else's launcher is theirs alone
 	}
 	if (hit.part == QOO_HIT_TOAST) {
 		/* (Even with a launcher of its own open: the question whether to lend

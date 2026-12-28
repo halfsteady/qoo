@@ -26558,6 +26558,67 @@ def test_named_accounts_need_an_owner(s):
     s.alive()
 
 
+def test_sliding_a_list(s):
+    """A swipe through a list never chooses anything, even at its end or back where it began."""
+    alex = Own(s, "Alex", "390x320")
+    c = alex.cursor
+    s.cmd("person", alex.who, "admin", "on")
+
+    def down(x, y):
+        alex.cmd("move", x, y)
+        alex.cmd("button", "left", "down")
+
+    def up():
+        alex.cmd("button", "left", "up")
+
+    alex.cmd("launcher", "open")
+    apps = lambda: alex.cmd("launcher")["launcher"]
+    menu = apps()
+    x, y = menu["x"] + 48, menu["first_row_y"] + 20
+    down(x, y)
+    assert apps()
+    alex.cmd("move", x, y - 90)
+    up()
+    assert apps()["selected"] >= 2 and not s.windows()
+    down(x, y)
+    alex.cmd("move", x + 25, y)
+    alex.cmd("move", x, y)
+    up()
+    assert apps() and not s.windows()
+    # The choice changes under a stationary finger.
+    down(x, y)
+    s.type(c, "foot")
+    up()
+    assert apps() and not s.windows()
+    menu = apps()
+    y = menu["first_row_y"] + menu["results"].index("Foot") * menu["row_height"] + 20
+    down(x, y)
+    alex.cmd("move", x + 1, y + 2)
+    assert apps() and not s.windows()
+    up()
+    w = wait_for(lambda: next(iter(s.windows()), None), "one launch at release")
+    assert not s.cursors()[c]["launcher"]
+
+    def slide(*what):
+        alex.cmd("sheet", *what)
+        rows = lambda: sheet(s, c)["rows"]
+        row = next(r for r in rows() if r["id"] and r["visible"] and r["enabled"] and r["y"] > 110)
+        x, y = row["x"] + 15, row["y"] + row["height"] // 2
+        down(x, y)
+        alex.cmd("move", x, y - 48)
+        up()
+        assert sheet_row(s, row["id"], c)["y"] < row["y"], row
+
+    slide("window", w)
+    assert s.windows()[w]["tile"] == "none"
+    slide("settings", "general")
+    for i in range(10):
+        s.cmd("person", "new", text=f"Guest {i}")
+    slide("qooers")
+    assert sheet(s, c)["kind"] == "qooers"
+    s.alive()
+
+
 def test_sheets_on_a_phone(s):
     """A fingertip fits the choices on either side of a turn. Even the last one is reachable."""
     out = screen_name(s)
@@ -31139,7 +31200,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_two_admins_check_the_same_box, test_two_admins_change_permissions, test_two_admins_choose_the_same_permission,
     test_admin_button_at_a_limited_place,
-    test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
+    test_sliding_a_list, test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape, test_inviting_somebody,

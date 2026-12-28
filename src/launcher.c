@@ -5,6 +5,7 @@
  * keyboard (and nobody else's), and what it launches opens for that cursor.
  * Several cursors can each have a launcher open at the same time.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,6 +89,7 @@ static void popup_counts(struct qoo_launcher *launcher, bool there) {
 	}
 	struct wlr_box was = launcher->drawn;
 	uint32_t was_in = launcher->drawn_in;
+	launcher->pressed = false; // the popup moved under the press
 	launcher->drawn = now;
 	launcher->drawn_in = in;
 	if (cursor->glass) {
@@ -144,6 +146,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	}
 	if (does != launcher->does) {
 		launcher->does = does;
+		if (!launcher->sliding) launcher->pressed = false; // no longer the same choice
 		launcher->cursor->menu_gen++;
 	}
 	popup_counts(launcher, true);
@@ -1213,13 +1216,35 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	}
 }
 
+/* A finger on the browser page comes through as a left drag. A swipe
+ * stays a swipe even if it comes back, or the list is already at its end. */
+void qoo_launcher_slide(struct qoo_launcher *launcher) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	double x, y;
+	qoo_cursor_glass(cursor, &x, &y);
+	if (!launcher->sliding && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
+		return;
+	}
+	launcher->sliding = true;
+	int delta = launcher->slide_y - y;
+	if (!launcher->sheet && !launcher->qooers) {
+		int rows = delta / LAUNCHER_ROW;
+		launcher->slide_y -= rows * LAUNCHER_ROW;
+		if (rows) qoo_launcher_scroll(cursor, rows);
+	} else if (delta) {
+		launcher->slide_y -= delta;
+		if (launcher->sheet) qoo_sheet_scroll(launcher, delta);
+		else qoo_qooers_scroll(launcher, delta);
+	}
+}
+
 void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 	struct qoo_launcher *launcher = owner->launcher;
 	if (launcher->sheet) {
-		qoo_sheet_scroll(launcher, rows * 2);
+		qoo_sheet_scroll(launcher, rows * 64);
 		return;
 	} else if (launcher->qooers) {
-		qoo_qooers_scroll(launcher, rows * 2);
+		qoo_qooers_scroll(launcher, rows * 64);
 		return;
 	}
 	int max = launcher->nresults - list_rows(launcher);
