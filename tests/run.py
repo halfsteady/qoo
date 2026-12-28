@@ -18719,6 +18719,8 @@ def test_door_page_files(s):
         js = re.search(r'src="(/[0-9a-f]{16}/page\.js)"', html)[1]
         css = re.search(r'href="(/[0-9a-f]{16}/page\.css)"', html)[1]
         module = re.search(r"/novnc/[0-9a-f]{16}/core/rfb\.js", get(js)[0].decode())[0]
+        told = json.loads(get("/api/here")[0])
+        assert told["page"] == js and "reader" not in told
         return {"/page.js": js, "/page.css": css, "/novnc/core/rfb.js": module}
 
     old = links()
@@ -18748,7 +18750,14 @@ def test_door_page_files(s):
     for plain, path in old.items():
         assert new[plain] != path, plain
         body, headers = get(path)
-        assert headers["Cache-Control"] == "no-cache" and body == get(new[plain])[0] == get(plain)[0], path
+        assert headers["Cache-Control"] == "no-cache", path
+        current = get(new[plain])[0]
+        assert current == get(plain)[0]
+        if plain == "/page.js":
+            assert body != current and new[plain].encode() in body and b"Open qoo again" in body
+            assert b"location.reload()" in body and b"sessionStorage" in body
+        else:
+            assert body == current, path
     s.alive()
 
 
@@ -25353,7 +25362,9 @@ def test_signing_in_at_the_door(s):
     questions = lambda: [n for n in s.notifications() if n["summary"].startswith("Let ")]
     # Nobody in particular: told nothing, and let in nowhere.
     for nobody in ("127.0.0.4", "127.0.0.5", "127.0.0.6"):
-        assert here(nobody) == {"ok": True, "signin": True, "main": False, "you": None, "people": []}
+        told = here(nobody)
+        assert re.fullmatch(r"/[0-9a-f]{16}/page\.js", told.pop("page"))
+        assert told == {"ok": True, "signin": True, "main": False, "you": None, "people": []}
         for way in (own, main):
             assert "cannot be told who you are" in way(nobody).reason()
     # Somebody who writes such a line themselves: it is no first line any more.
@@ -25382,6 +25393,8 @@ def test_signing_in_at_the_door(s):
     assert "not been let in yet" in main(alex).reason() and len(questions()) == 1
     answer(s, 1, note)
     wait_for(lambda: here(alex)["you"]["state"] == "in", "them to be let in")
+    reader = here(alex)["reader"]
+    assert re.fullmatch("[0-9a-f]{32}", reader) and reader == here(alex)["reader"] != here(me)["reader"]
     their = own(alex).viewer()
     names = {p["name"]: p for p in s.cmd("people")["people"]}
     assert names["Alexx"]["login"] == "alex@example.com" and names["Alexx"]["audience"], names  # (and not Sam's)

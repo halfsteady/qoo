@@ -863,6 +863,23 @@ def page_files(options):
     return page
 
 
+def earlier_page(version):
+    """The cached HTML might predate the controls that today's script needs."""
+    return ("""const again = document.createElement('a');
+again.href = '/';
+again.textContent = 'Open qoo again';
+document.body.replaceChildren(again);
+try {
+  const marker = 'qoo.loaded.' + %s;
+  if (!sessionStorage.getItem(marker) && !sessionStorage.getItem('qoo.resume')) {
+    sessionStorage.setItem(marker, '1');
+    sessionStorage.setItem('qoo.resume', '{}');
+    location.reload();
+  }
+} catch {}
+""" % json.dumps(version)).encode()
+
+
 def accepts_gzip(headers):
     for entry in headers.get("accept-encoding", "").lower().split(","):
         coding, _, weight = entry.partition(";")
@@ -881,6 +898,7 @@ class Door:
         self.turn = asyncio.Lock()  # of making one, or taking it away
         self.macs = Macs(options) if options.macs else None
         self.page = {} if self.macs else page_files(options)
+        self.readers = secrets.token_bytes(32)
         self.inside = 0
         self.here = (0, None)
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
@@ -1042,19 +1060,27 @@ class Door:
                 told = await asyncio.wait_for(self.who_is_here(visitor), self.options.slow)
             except asyncio.TimeoutError:
                 raise Refused("It takes too long to answer. Try again in a moment.", 503) from None
+            told = {**told, "page": self.page["/page.js"][3]}
+            if visitor and (told.get("you") or {}).get("state") == "in":
+                # Compare the reader across a reload without keeping a login in
+                # the tab. This mark lasts only for this door and grants nothing.
+                who = json.dumps([visitor["account"], visitor["login"]]).encode()
+                told["reader"] = hashlib.blake2s(who, key=self.readers, digest_size=16).hexdigest()
             if session := os.environ.get("QOO_SCREEN_SESSION"):
-                told = {**told, "session": session}
+                told["session"] = session
                 if previous := os.environ.get("QOO_RESTARTED_FROM"):
                     told["restartedFrom"] = previous
             body = json.dumps(told).encode()
             return await self.reply(writer, 200, "application/json", body, method, private=True, keep=keep)
         else:
             # An open page can ask for an old version after a restart.
-            # Give it today's files, but never cache them under the old name.
+            # Keep serving the viewer and styles, but never cache them under the old name.
             key = re.sub(r"^(/novnc)?/[0-9a-f]{16}/", r"\1/", path)
             if key not in self.page:
                 raise Refused("there is no such thing here", 404)
             kind, plain, packed, version = self.page[key]
+            if key == "/page.js" and path not in (key, version):
+                return await self.reply(writer, 200, kind, earlier_page(version), method, keep=keep)
             extra = ["Vary: Accept-Encoding"]
             if accepts_gzip(headers):
                 extra.append("Content-Encoding: gzip")
