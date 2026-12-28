@@ -1602,7 +1602,22 @@ bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientatio
 void qoo_plane_pinch(struct qoo_cursor *cursor, char what, double scale, double dx,
 		double dy) {
 	int desktop;
-	struct qoo_output *output = cursor->own ? NULL : movable(cursor, &desktop);
+	if (what == 'b') {
+		cursor->pinch = (struct qoo_gesture){0};
+		cursor->pinch_from = 0;
+	}
+	if (cursor->own || cursor->pinch.cursor || qoo_visit_covers(cursor)) {
+		struct qoo_cursor *in = qoo_own_gesture(cursor, &cursor->pinch, what == 'b');
+		if (!in || !qoo_plane_movable(in) || what == 'e') {
+			cursor->pinch_from = 0;
+		} else if (what == 'b') {
+			cursor->pinch_from = qoo_own_zoom(in);
+		} else if (cursor->pinch_from > 0 && scale > 0) {
+			qoo_own_pinch(in, cursor->pinch_from * scale, dx, dy);
+		}
+		return;
+	}
+	struct qoo_output *output = movable(cursor, &desktop);
 	if (!output || desktop != output->desktop) {
 		cursor->pinch_from = 0;
 		return;

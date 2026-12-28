@@ -20685,6 +20685,87 @@ def at_desk_visit(s, desk, who):
     wait_for(lambda: desk.whose() == who, f"the home of {who} on the monitor")
 
 
+def visiting_gestures(s, how):
+    """Only the visitor's picture moves. The keys and horizontal swipe take the same route."""
+    owner = Own(s, "Alex", home=True)
+    home = f"home:{owner.who}"
+    s.cmd("desktop-infinite", home, 1, "on")
+    w = s.spawn_window(owner.cursor, "foot -T Letter -w 240x160 -e cat")["id"]
+    original = place(s, w)
+    if how == "monitor":
+        one = Desk(s)
+        at_desk_visit(s, one, owner.who)
+        inside = one.visit()["id"]
+        here = lambda: one.whose()
+    else:
+        one = Own(s, "Kim", home=True)
+        if how == "admin":
+            s.cmd("person", one.who, "admin", "on")
+        else:
+            level(s, one.cursor, "desktop", home, 1, how)
+        one.cmd("desktop", "home", owner.who)
+        inside = one.cursor
+        here = lambda: where(s, one)[0]
+    start = look(s, owner.cursor)
+    one.cmd("move", 180, 170)
+    # Touch and trackpad pinches in a browser arrive as Ctrl plus a wheel step.
+    one.cmd("key", "ctrl", "down")
+    one.cmd("scroll", -1)
+    one.cmd("key", "ctrl", "up")
+    was = look(s, inside)["zoom"]
+    assert was > 1 and look(s, owner.cursor) == start
+    one.cmd("pinch", "begin")
+    one.cmd("pinch", "by", .8)
+    one.cmd("pinch", "by", 1.25, 12, -4)
+    one.cmd("pinch", "end")
+    assert abs(look(s, inside)["zoom"] - was * 1.25) < .01
+    assert look(s, owner.cursor) == start
+
+    def swipe(dx, dy=0, end="end", fingers=3):
+        one.cmd("swipe", "begin", fingers)
+        one.cmd("swipe", "by", dx, dy)
+        one.cmd("swipe", end)
+
+    swipe(-260, end="cancel")
+    swipe(-260, fingers=2)
+    swipe(0, -220)
+    assert here() == owner.who
+    swipe(-260)
+    assert here() is None and where(s, one)[1] == 1
+    if how != "monitor":
+        one.cmd("desktop", "home", owner.who)
+        swipe(260)
+        assert here() == one.who
+        # An end meant for a previous visit cannot take the new picture along.
+        one.cmd("desktop", "home", owner.who)
+        one.cmd("swipe", "begin")
+        one.cmd("swipe", "by", -260, 0)
+        one.cmd("desktop", "home")
+        one.cmd("swipe", "end")
+        assert here() == one.who
+    assert look(s, owner.cursor) == start and where(s, owner) == (owner.who, 1)
+    assert place(s, w) == original and s.windows()[w]["home"] == owner.who
+
+
+def test_gestures_visiting_at_the_monitor(s):
+    visiting_gestures(s, "monitor")
+
+
+def test_gestures_visiting_as_admin(s):
+    visiting_gestures(s, "admin")
+
+
+def test_gestures_visiting_to_use(s):
+    visiting_gestures(s, "use")
+
+
+def test_gestures_visiting_to_see(s):
+    visiting_gestures(s, "see")
+    share, agent = lend(s, "only looking", how="new-view")
+    for command in ("swipe", "pinch"):
+        assert refused(agent.cmd(command, share["cursor"], "begin"))
+
+
 def test_visit_from_the_main_screen(s):
     """An admin at the monitor goes to somebody's own desktop there, works in it, and comes
     back: by the bar, by a key, and from its menu."""
@@ -31472,6 +31553,8 @@ TESTS = [
     test_home_invitation_on_a_phone, test_home_invitation_behind_welcome,
     test_window_sharing_notice, test_shared_desktop_from_qooers,
     test_desktop_invitation_follows_its_name,
+    test_gestures_visiting_at_the_monitor, test_gestures_visiting_as_admin,
+    test_gestures_visiting_to_use, test_gestures_visiting_to_see,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,

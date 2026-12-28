@@ -454,6 +454,10 @@ static void own_desktop(struct qoo_cursor *cursor, xkb_keysym_t sym, bool take) 
 	}
 }
 
+void qoo_own_adjacent(struct qoo_cursor *cursor, int by) {
+	own_desktop(cursor, by < 0 ? XKB_KEY_Left : XKB_KEY_Right, false);
+}
+
 static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	struct qoo_server *server = device->server;
 	struct qoo_cursor *cursor = device->cursor;

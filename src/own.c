@@ -696,6 +696,37 @@ double qoo_own_dense(struct qoo_cursor *cursor) {
 
 /* See qoo_plane_step, _toggle, _nudge, _reveal, _scroll and _pinch, which these
  * are for them. */
+struct qoo_cursor *qoo_own_gesture(struct qoo_cursor *cursor,
+		struct qoo_gesture *place, bool begin) {
+	struct qoo_cursor *in = cursor->own ? cursor : qoo_visit_under(cursor);
+	if (!in || cursor->server->locked || cursor->buttons_down ||
+			in->mode != QOO_MODE_PASSTHROUGH || !qoo_cursor_live(in)) {
+		return NULL;
+	}
+	if (in != cursor) {
+		if (begin && qoo_visit_drive(cursor)) {
+			qoo_visit_point(cursor, in, qoo_now_msec());
+		}
+		if (qoo_visit_driver(in) != cursor) return NULL;
+	}
+	struct qoo_output *at = NULL;
+	int d = qoo_cursor_desktop(in, &at);
+	if (!at || at->going) return NULL;
+	if (begin) {
+		*place = (struct qoo_gesture){in->id, at->serial, d};
+	}
+	return place->cursor == in->id && place->output == at->serial &&
+		place->desktop == d ? in : NULL;
+}
+
+void qoo_own_pinch(struct qoo_cursor *cursor, double zoom, double dx, double dy) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (!audience) return;
+	zoom_at(audience, fabs(zoom - 1) < 0.05 ? 1 : zoom, cursor->guest_x, cursor->guest_y);
+	qoo_own_pan(cursor, -dx, -dy);
+	moved(cursor);
+}
+
 void qoo_own_step(struct qoo_cursor *cursor, int by, bool here) {
 	struct qoo_audience *audience = roomy(cursor);
 	if (!audience) {

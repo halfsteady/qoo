@@ -705,6 +705,12 @@ struct qoo_dwell {
 	bool row, pending;
 };
 
+/* A gesture can outlive the visit or desktop where it began. */
+struct qoo_gesture {
+	uint32_t cursor, output;
+	int desktop;
+};
+
 /* One independent pointer + keyboard focus. */
 struct qoo_cursor {
 	struct wl_list link;
@@ -731,6 +737,7 @@ struct qoo_cursor {
 	struct {
 		bool on;
 		struct qoo_output *output;
+		struct qoo_gesture own;
 		char way, was; // 'x' or 'y'; overview 'o'pen or 'c'losed to begin with
 		double dx, dy, vx, vy;
 		uint32_t time;
@@ -814,6 +821,7 @@ struct qoo_cursor {
 	uint32_t pan_scrolled;   // when it last moved one with the wheel
 	uint32_t ctrl_scrolled;  // last step of a Ctrl+wheel gesture
 	bool ctrl_zoom;          // it began on the desktop, outside an app
+	struct qoo_gesture pinch;
 	double pinch_from;       // how big things were when two fingers went down
 	bool edging;             // it holds a window against the edge of one
 	bool grab_plane;         // what it pressed (grab_surface) is on one
@@ -1860,6 +1868,10 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down);
 void qoo_own_focused(struct qoo_cursor *cursor);
 bool qoo_own_can_step(struct qoo_cursor *cursor, int by);
 void qoo_own_reset(struct qoo_cursor *cursor, bool all);
+struct qoo_cursor *qoo_own_gesture(struct qoo_cursor *cursor,
+	struct qoo_gesture *place, bool begin);
+void qoo_own_pinch(struct qoo_cursor *cursor, double zoom, double dx, double dy);
+void qoo_own_adjacent(struct qoo_cursor *cursor, int by);
 void qoo_own_step(struct qoo_cursor *cursor, int by, bool here);
 void qoo_own_toggle(struct qoo_cursor *cursor, bool here);
 bool qoo_own_nudge(struct qoo_cursor *cursor, int dx, int dy);

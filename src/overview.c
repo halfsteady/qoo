@@ -1417,15 +1417,19 @@ void qoo_swipe_begin(struct qoo_cursor *cursor, uint32_t fingers) {
 	}
 	memset(&cursor->swipe, 0, sizeof(cursor->swipe));
 	struct qoo_output *output = qoo_cursor_output(cursor);
-	cursor->swipe.on = output && !output->going && !output->swiping && !output->visit &&
-		!(output->overview && output->overview->drag_window) &&
-		fingers >= 3 && !cursor->server->locked &&
-		!qoo_grant_dedicated(cursor->server, cursor) &&
-		cursor->mode == QOO_MODE_PASSTHROUGH;
-	if (cursor->swipe.on) {
+	if (fingers < 3 || cursor->server->locked || cursor->mode != QOO_MODE_PASSTHROUGH) return;
+	if (cursor->own || (output && output->visit)) {
+		/* A private picture follows the row in its own bar on release.
+		 * It must not slide the monitor or borrow its overview. */
+		if (!qoo_own_gesture(cursor, &cursor->swipe.own, true)) return;
+	} else {
+		if (!output || output->going || output->swiping ||
+				(output->overview && output->overview->drag_window) ||
+				qoo_grant_dedicated(cursor->server, cursor)) return;
 		cursor->swipe.output = output;
 		output->swiping = cursor;
 	}
+	cursor->swipe.on = true;
 	cursor->swipe.time = qoo_now_msec();
 }
 
@@ -1441,10 +1445,9 @@ static double swipe_way(struct qoo_cursor *cursor, struct qoo_output *output) {
 
 void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
 	struct qoo_output *output = cursor->swipe.output;
-	if (!output) {
-		return;
-	}
-	if (output != qoo_cursor_output(cursor) || cursor->server->locked) {
+	if (!cursor->swipe.on) return;
+	if (cursor->server->locked || (output ? output != qoo_cursor_output(cursor) || output->visit :
+			!qoo_own_gesture(cursor, &cursor->swipe.own, false))) {
 		qoo_swipe_end(cursor, true);
 		return;
 	}
@@ -1462,6 +1465,7 @@ void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
 		}
 		cursor->swipe.way = x >= y ? 'x' : 'y';
 	}
+	if (!output) return;
 	struct qoo_overview *ov = output->overview;
 	if (cursor->swipe.way == 'x') {
 		double way = swipe_way(cursor, output);
@@ -1505,23 +1509,30 @@ void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
 
 void qoo_swipe_end(struct qoo_cursor *cursor, bool cancelled) {
 	struct qoo_output *output = cursor->swipe.output;
-	if (!output) {
-		return;
-	}
+	if (!cursor->swipe.on) return;
 	cursor->swipe.on = false;
 	cursor->swipe.output = NULL;
-	output->swiping = NULL;
-	cancelled = cancelled || qoo_cursor_output(cursor) != output;
+	if (output) {
+		output->swiping = NULL;
+		cancelled = cancelled || qoo_cursor_output(cursor) != output || output->visit;
+	} else if (cursor->swipe.way != 'x') {
+		return;
+	}
 	if (cursor->server->locked) {
 		return;
 	}
-	struct qoo_overview *ov = output->overview;
+	struct qoo_overview *ov = output ? output->overview : NULL;
 	bool resting = qoo_now_msec() - cursor->swipe.time > 80;
 	double vx = resting ? 0 : cursor->swipe.vx, vy = resting ? 0 : cursor->swipe.vy;
 	if (cursor->swipe.way == 'x') {
 		double way = -cursor->swipe.dx / SWIPE_WAY, speed = -vx;
 		int by = cancelled ? 0 : way > 0.35 || (way > 0.05 && speed > 0.5) ? 1 :
 			way < -0.35 || (way < -0.05 && speed < -0.5) ? -1 : 0;
+		if (!output) {
+			struct qoo_cursor *in = qoo_own_gesture(cursor, &cursor->swipe.own, false);
+			if (by && in) qoo_own_adjacent(in, by);
+			return;
+		}
 		int from = output->desktop;
 		if (by) {
 			qoo_desktop_go(output, from + by, cursor, false);
