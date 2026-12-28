@@ -1132,6 +1132,7 @@ none); it, `selected` and `run_row` count all rows from zero.
 | `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way; on an infinite desktop, move the view |
 | on an infinite desktop: drag its empty part, or the wheel there | move the view |
 | `Mod`+wheel, `Mod+plus`, `Mod+minus`, or a pinch | zoom in and out |
+| `Ctrl`+wheel or a browser pinch starting on empty space | zoom the infinite desktop at the pointer |
 | `Mod+0` | see everything; again for 100% |
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |

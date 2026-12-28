@@ -1544,6 +1544,19 @@ void qoo_plane_let_go(struct qoo_cursor *cursor) {
  * it is none of this one's business. */
 bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
 		double delta, bool wheel, uint32_t mods, bool empty) {
+	/* A browser sends a pinch as Ctrl with the wheel. Keep it with the
+	 * desktop or the app where it began, even across a window edge. */
+	uint32_t now = qoo_now_msec();
+	if ((mods & WLR_MODIFIER_CTRL) && !(mods & cursor->server->mod)) {
+		if (!cursor->ctrl_scrolled || now - cursor->ctrl_scrolled >= QOO_SCROLL_MS) {
+			cursor->ctrl_zoom = empty;
+		}
+		cursor->ctrl_scrolled = now ? now : 1;
+		cursor->pan_scrolled = 0;
+		if (!cursor->ctrl_zoom) return false;
+	} else {
+		cursor->ctrl_scrolled = 0;
+	}
 	if (cursor->own) {
 		return qoo_own_scroll(cursor, orientation, delta, wheel, mods, empty);
 	}
@@ -1555,8 +1568,7 @@ bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientatio
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
 	bool on_map = desktop == output->desktop &&
 		map_part_at(output->plane, lx, ly) != MAP_NONE;
-	uint32_t now = qoo_now_msec();
-	if ((mods & cursor->server->mod) || on_map) {
+	if ((mods & (cursor->server->mod | WLR_MODIFIER_CTRL)) || on_map) {
 		if (desktop == output->desktop && orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 			double was = state(output, desktop)->zoom, zoom = was * exp(-delta * 0.012);
 			if ((was < 1 && zoom > 1) || (was > 1 && zoom < 1)) {
@@ -1569,7 +1581,7 @@ bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientatio
 		}
 		return true;
 	}
-	bool going = cursor->pan_scrolled && now - cursor->pan_scrolled < 350;
+	bool going = cursor->pan_scrolled && now - cursor->pan_scrolled < QOO_SCROLL_MS;
 	if (!empty && !going) {
 		return false;
 	}

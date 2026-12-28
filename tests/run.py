@@ -12992,6 +12992,50 @@ def test_infinite_desktop(s):
     s.alive()
 
 
+def test_ctrl_wheel_on_an_infinite_desktop(s):
+    """A pinch stays with the desktop or app it started on, on either screen."""
+    app = Told(s, 1)
+    w = app.new("Paper")
+    s.cmd("place", w, 440, 310)
+    alex = Own(s, "Alex", "1600x900")
+
+    def pinch(c, x, y):
+        # The browser brackets each wheel step with its own Ctrl press.
+        s.cmd("move", c, x, y)
+        s.cmd("key", c, "ctrl", "down")
+        s.cmd("scroll", c, 1)
+        s.cmd("key", c, "ctrl", "up")
+
+    ground = (1050, 620)
+    pinch(1, *ground)
+    assert place(s, w) == (440, 310) and infinite(s) is None
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    for c in (alex.cursor, 1):
+        def corner():
+            return place(s, w) if c == 1 else alex.spot("Paper", 0, 0)
+
+        # Start in the app, then cross onto bare ground.
+        x, y = corner()
+        start = look(s, c)
+        app.listen()
+        pinch(c, x + 80, y + 90)
+        pinch(c, *ground)
+        assert look(s, c) == start
+        wait_for(lambda: app.heard("scroll") == ["scroll Paper"], "only the first step in the app")
+        time.sleep(.4)
+
+        # Start on the ground. The pointer's point stays put as we zoom.
+        app.listen()
+        pinch(c, *ground)
+        zoom = look(s, c)["zoom"]
+        assert zoom < 1
+        for before, after, anchor in zip((x, y), corner(), ground):
+            assert abs(after - (anchor + (before - anchor) * zoom)) <= 2, (before, after, anchor, zoom)
+        x, y = corner()
+        pinch(c, x + 70, y + 80)
+        assert look(s, c)["zoom"] < zoom and not app.heard("scroll")
+
+
 def test_infinite_desktop_zoom(s):
     """Seen from further away, or closer by, an infinite desktop is used just
     the same: clicks, typing, menus, moving and resizing land where they
@@ -31117,7 +31161,7 @@ TESTS = [
     test_animations,
     test_desktop_preview, test_the_size_of_a_desktop_preview,
     test_infinite_desktop,
-    test_infinite_desktop_zoom,
+    test_infinite_desktop_zoom, test_ctrl_wheel_on_an_infinite_desktop,
     test_infinite_desktop_menus,
     test_infinite_desktop_has_bounds,
     test_infinite_desktop_map,

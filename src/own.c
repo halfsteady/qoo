@@ -772,7 +772,7 @@ bool qoo_own_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
 	if (!audience || cursor->mode == QOO_MODE_MOVE || cursor->mode == QOO_MODE_RESIZE) {
 		return false;
 	}
-	if (mods & cursor->server->mod) {
+	if (mods & (cursor->server->mod | WLR_MODIFIER_CTRL)) {
 		if (orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 			double was = audience->zoom, zoom = was * exp(-delta * 0.012);
 			zoom = (was < 1 && zoom > 1) || (was > 1 && zoom < 1) ? 1 : zoom;
@@ -782,7 +782,7 @@ bool qoo_own_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
 		return true;
 	}
 	uint32_t now = qoo_now_msec();
-	bool going = cursor->pan_scrolled && now - cursor->pan_scrolled < 350;
+	bool going = cursor->pan_scrolled && now - cursor->pan_scrolled < QOO_SCROLL_MS;
 	if (!empty && !going) {
 		return false;
 	}

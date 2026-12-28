@@ -92,7 +92,7 @@ This is an experiment. We don’t know whether Samsung DeX reports movement with
 
 ## Scrolling and zoom
 
-Scroll over an app to scroll its contents. On an infinite desktop, scroll over empty space to pan or hold **Mod** and scroll vertically to zoom at the pointer. A trackpad pinch that the browser reports as Ctrl and a wheel, like a touch pinch in the picture, sends **Ctrl** with the scroll. Whether that zooms the contents depends on the app.
+Scroll over an app to scroll its contents. On an infinite desktop, scroll over empty space to pan or hold **Mod** and scroll vertically to zoom at the pointer. A trackpad pinch that the browser reports as Ctrl and a wheel, like a touch pinch in the picture, sends **Ctrl** with the scroll. Start on the empty part of an infinite desktop to zoom there. Start over a window to let the app handle the gesture. A pinch that crosses a window edge stays with the place where it began.
 
 The viewer sends discrete steps. Small wheel movements add up at the same point while you scroll. One wheel event sends at most one step in each direction, even for a large movement. The toolbar takes no wheel input for the app behind it.
 

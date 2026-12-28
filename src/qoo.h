@@ -57,6 +57,7 @@
 #define QOO_TITLEBAR 26
 #define QOO_CONTROL_WIDTH 30  // one title bar button
 #define QOO_PANEL_HEIGHT 34
+#define QOO_SCROLL_MS 350 // how long two steps can be part of one gesture
 #define QOO_PANEL_NARROW 640 // less than this, and there are lists only
 #define QOO_MAX_FORWARDED_BUTTONS 8
 #define QOO_MAX_SWALLOWED_KEYS 8
@@ -811,6 +812,8 @@ struct qoo_cursor {
 	bool pan_map, pan_moved; // by its map; it has been moved
 	double pan_x, pan_y;     // where the pointer was
 	uint32_t pan_scrolled;   // when it last moved one with the wheel
+	uint32_t ctrl_scrolled;  // last step of a Ctrl+wheel gesture
+	bool ctrl_zoom;          // it began on the desktop, outside an app
 	double pinch_from;       // how big things were when two fingers went down
 	bool edging;             // it holds a window against the edge of one
 	bool grab_plane;         // what it pressed (grab_surface) is on one
