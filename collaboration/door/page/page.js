@@ -909,13 +909,21 @@ let following, mousePlace, warned;
 const phoneMouse = navigator.maxTouchPoints || navigator.userAgentData?.platform === 'Android' ||
   /Android/.test(navigator.userAgent);
 const follow = $('follow');
+// Browsers end capture whenever somebody leaves the page, and coming back can
+// bring a new screen. Once capture has worked on this device, the first click
+// in the picture after that starts it again. Esc ends it until they have been
+// away. The button turns it off.
+let wanted = read('followMouse') === 'yes', resting = false;
+function keepFollowing(on) {
+  if (wanted !== on) save('followMouse', (wanted = on) ? 'yes' : 'no');
+}
 function offerMouse(event) {
   if (!phoneMouse || !active?.live || active.paused || !event.target.matches?.('#display canvas')) return;
   const { left, top, width, height } = event.target.getBoundingClientRect();
   const x = (event.clientX - left) / width, y = (event.clientY - top) / height;
   const moved = mousePlace && Math.hypot((x - mousePlace.x) * width, (y - mousePlace.y) * height) > 8;
   mousePlace = { x, y, canvas: event.target };
-  if (!moved) return;
+  if (!moved && !wanted) return;
   if (event.target.requestPointerLock && document.exitPointerLock) follow.hidden = false;
   else if (!warned) {
     warned = true;
@@ -944,7 +952,7 @@ function trackPointer(socket, mount, session) {
   };
 }
 
-const mouseHelp = 'Press Esc or choose Stop following the mouse to get the browser arrow back.';
+const mouseHelp = 'Press Esc to get the browser arrow back. Choose Stop following the mouse to turn this off.';
 function stopFollowing(message) {
   const lock = following;
   if (!lock) return;
@@ -961,30 +969,42 @@ function stopFollowing(message) {
   collapseLater();
 }
 function refused(lock) {
-  if (lock && lock === following && !lock.events)
-    stopFollowing('The browser didn’t let qoo follow the mouse. Keep using the browser arrow.');
+  if (!lock || lock !== following || lock.events) return;
+  resting = true;
+  stopFollowing('The browser didn’t let qoo follow the mouse. Keep using the browser arrow.');
 }
+const unheard = 'The browser didn’t report mouse movement without a button. The browser arrow is back.';
 follow.onclick = () => {
-  if (following) return stopFollowing();
+  if (following) {
+    keepFollowing(false);
+    return stopFollowing();
+  }
+  capture();
+};
+function capture(again = false) {
   if (follow.hidden || !active?.live || active.paused || document.hidden || $('transfer').open) return;
+  resting = false;
   const { canvas } = mousePlace;
   const place = active.pointer;
   const still = place && place.width === canvas.width && place.height === canvas.height ? place.pixel : null;
   const x = still ? (256 * still[0] + still[1]) / canvas.width : .5;
   const y = still ? (256 * still[2] + still[3]) / canvas.height : .5;
-  const lock = following = { canvas, x, y, session: active, still, unknown: !still };
+  const lock = following = { canvas, x, y, session: active, still, unknown: !still, again, presses: 0 };
   lock.timer = setTimeout(() => refused(lock), 6000);
   try {
     // Some browsers signal failure only by event, others also reject.
     lock.canvas.requestPointerLock()?.catch(() => refused(lock));
   } catch { refused(lock); }
-};
+}
 document.addEventListener('pointerlockerror', () => refused(following));
 document.addEventListener('pointerlockchange', () => {
   const lock = following;
   const canvas = document.pointerLockElement;
   if (!canvas) {
-    if (lock?.events) stopFollowing();
+    if (lock?.events) {
+      resting = true; // Esc. Somebody who left is seen by blur, before or after this.
+      stopFollowing();
+    }
     return;
   }
   if (!lock || lock.canvas !== canvas) return document.exitPointerLock(); // Late grant after leaving.
@@ -999,14 +1019,20 @@ document.addEventListener('pointerlockchange', () => {
   controls(true);
   lock.session.rfb.focus();
   feedback(mouseHelp);
-  lock.timer = setTimeout(() => {
-    if (lock === following) stopFollowing('The browser didn’t report mouse movement without a button. The browser arrow is back.');
+  if (!lock.again) lock.timer = setTimeout(() => {
+    if (lock === following) stopFollowing(unheard);
   }, 6000);
 });
-addEventListener('blur', () => stopFollowing());
+function wentAway() {
+  stopFollowing();
+  resting = false;
+}
+addEventListener('blur', wentAway);
+document.addEventListener('visibilitychange', () => { if (document.hidden) wentAway(); });
 addEventListener('keydown', event => {
   if (following && event.key === 'Escape') {
     event.stopImmediatePropagation();
+    resting = true;
     stopFollowing();
   }
 }, true);
@@ -1034,7 +1060,17 @@ function relativeMouse(event) {
   }
   lock.unknown = false;
   if (move && (event.movementX || event.movementY)) lock.still = null;
-  if (move && !event.buttons && (event.movementX || event.movementY)) clearTimeout(lock.timer);
+  if (move && !event.buttons && (event.movementX || event.movementY)) {
+    clearTimeout(lock.timer);
+    lock.heard = true;
+    keepFollowing(true);
+  }
+  // Nobody asked for this capture just now. If the browser has stopped telling
+  // of movement, more clicks would all go to the same old place.
+  if (lock.again && !lock.heard && event.type === 'mousedown' && ++lock.presses === 3) {
+    resting = true;
+    return stopFollowing(unheard);
+  }
   const x = Math.max(0, Math.min(width - 1, lock.x * width + (move ? event.movementX : 0)));
   const y = Math.max(0, Math.min(height - 1, lock.y * height + (move ? event.movementY : 0)));
   lock.x = x / width;
@@ -1050,7 +1086,8 @@ function relativeMouse(event) {
     if (over($('bar'))) {
       const control = [...$('bar').querySelectorAll('button, label')].find(over);
       stopFollowing();
-      if (control && control !== follow) control.click();
+      if (control === follow) keepFollowing(false);
+      else control?.click();
       return;
     }
   }
@@ -1074,7 +1111,7 @@ function relativeMouse(event) {
 // stay. It goes once the mouse is heard of without a button, and comes back when
 // a click turns up somewhere else without a word of the way there.
 {
-  let at, moves = 0;
+  let at, moves = 0, again = false;
   const arrow = shown => $('display').classList.toggle('arrow', shown);
   const far = event => !at || Math.hypot(event.clientX - at.x, event.clientY - at.y) > 8;
   const heard = event => { at = { x: event.clientX, y: event.clientY }; };
@@ -1092,12 +1129,23 @@ function relativeMouse(event) {
     }
   });
   mouse('pointerdown', event => {
+    again = false;
     if (far(event)) arrow(true);
     else if (moves >= 3) return;
     offerMouse(event);
+    again = wanted && !resting && !follow.hidden && mousePlace?.canvas === event.target;
     moves = 0; // (One may come with every click. That is not following it.)
   });
-  mouse('pointerup', () => {});
+  // noVNC finishes the click or drag first. The press lets the page ask for
+  // capture for a few seconds; after a longer drag the next click does it.
+  mouse('pointerup', () => {
+    const canvas = again && mousePlace?.canvas;
+    again = false;
+    if (canvas) setTimeout(() => {
+      if (!following && canvas === mousePlace?.canvas && document.hasFocus() &&
+        navigator.userActivation?.isActive !== false) capture(true);
+    });
+  });
   arrow(true);
 }
 
