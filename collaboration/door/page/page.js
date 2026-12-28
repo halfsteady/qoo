@@ -923,6 +923,27 @@ function offerMouse(event) {
   }
 }
 
+// noVNC flushes each RFB PointerEvent (including touch and wheel) on its
+// own. Remember the actual framebuffer pixel, after scaling and tap grouping.
+// Until the mouse moves, keep that pixel even if CSS pixels are now coarser.
+function trackPointer(socket, mount, session) {
+  const send = socket.send.bind(socket);
+  socket.send = data => {
+    if (data instanceof Uint8Array && data[0] === 5 && (data.length === 6 || data.length === 7)) {
+      const canvas = mount.querySelector('canvas');
+      if (canvas) {
+        const { width, height } = canvas;
+        if (following?.sending && following.still && following.session === session) {
+          data = data.slice();
+          data.set(following.still, 2);
+        }
+        session.pointer = { width, height, pixel: data.slice(2, 6) };
+      }
+    }
+    send(data);
+  };
+}
+
 const mouseHelp = 'Press Esc or choose Stop following the mouse to get the browser arrow back.';
 function stopFollowing(message) {
   const lock = following;
@@ -946,7 +967,12 @@ function refused(lock) {
 follow.onclick = () => {
   if (following) return stopFollowing();
   if (follow.hidden || !active?.live || active.paused || document.hidden || $('transfer').open) return;
-  const lock = following = { ...mousePlace, session: active };
+  const { canvas } = mousePlace;
+  const place = active.pointer;
+  const still = place && place.width === canvas.width && place.height === canvas.height ? place.pixel : null;
+  const x = still ? (256 * still[0] + still[1]) / canvas.width : .5;
+  const y = still ? (256 * still[2] + still[3]) / canvas.height : .5;
+  const lock = following = { canvas, x, y, session: active, still, unknown: !still };
   lock.timer = setTimeout(() => refused(lock), 6000);
   try {
     // Some browsers signal failure only by event, others also reject.
@@ -995,7 +1021,19 @@ function relativeMouse(event) {
   event.preventDefault();
   const { left, top, width, height } = lock.canvas.getBoundingClientRect();
   if (!width || !height) return stopFollowing();
-  const move = event.type === 'mousemove';
+  if (lock.skip) {
+    if (!event.buttons) lock.skip = false;
+    return;
+  }
+  let move = event.type === 'mousemove';
+  if (lock.unknown && !move) {
+    // No known place on this framebuffer. Show the pointer without
+    // sending the press or any part of the drag that might follow.
+    lock.skip = !!event.buttons;
+    move = true;
+  }
+  lock.unknown = false;
+  if (move && (event.movementX || event.movementY)) lock.still = null;
   if (move && !event.buttons && (event.movementX || event.movementY)) clearTimeout(lock.timer);
   const x = Math.max(0, Math.min(width - 1, lock.x * width + (move ? event.movementX : 0)));
   const y = Math.max(0, Math.min(height - 1, lock.y * height + (move ? event.movementY : 0)));
@@ -1004,7 +1042,7 @@ function relativeMouse(event) {
   const clientX = left + x, clientY = top + y;
 
   // Pointer Lock targets the canvas even over the toolbar.
-  if (event.type === 'mousedown' && event.button === 0 && event.buttons === 1) {
+  if (!move && event.type === 'mousedown' && event.button === 0 && event.buttons === 1) {
     const over = element => {
       const r = element.getBoundingClientRect();
       return clientX >= r.left && clientX < r.right && clientY >= r.top && clientY < r.bottom;
@@ -1016,11 +1054,12 @@ function relativeMouse(event) {
       return;
     }
   }
-  const init = { clientX, clientY, buttons: event.buttons, button: event.button,
+  const init = { clientX, clientY, buttons: lock.skip ? 0 : event.buttons, button: event.button,
     ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
     bubbles: true, cancelable: true };
   lock.sending = true;
   try {
+    if (move) return lock.canvas.dispatchEvent(new MouseEvent('mousemove', init));
     if (event.type === 'mouseup') return releaseMouse(lock.canvas, init);
     if (event.type === 'wheel') {
       lock.canvas.dispatchEvent(new WheelEvent('wheel', { ...init, deltaMode: event.deltaMode,
@@ -1403,6 +1442,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       else if (session.paused && ['copy', 'clip'].includes(reply?.to)) session[reply.to] = null;
     });
     socket.addEventListener('close', event => lost(session, event.reason, event.code));
+    if (phoneMouse) trackPointer(socket, mount, session);
     const rfb = session.rfb = new RFB(mount, socket);
     if (replacement) rfb.viewOnly = true;
     rfb.scaleViewport = true;
