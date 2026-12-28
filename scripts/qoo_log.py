@@ -1,5 +1,6 @@
-"""The gate and Mac door each have a private, seekable log (qoo-share)."""
+"""Host helpers shared by the gate and Mac door (qoo-share)."""
 import asyncio
+import contextlib
 import os
 import sys
 import traceback
@@ -70,3 +71,65 @@ def start():
     sys.stdout = sys.stderr = log = Log(open(1, "r+b", buffering=0, closefd=False))
     asyncio.get_running_loop().set_exception_handler(lambda loop, context: log.report(context.get("exception")))
     sys.excepthook = lambda kind, error, tb: log.report(error)
+
+
+def notifications(paths):
+    """Unlink with an O_PATH reference sends IN_ATTRIB before IN_DELETE_SELF."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None)
+        add = libc.inotify_add_watch
+        fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    except (ImportError, AttributeError, OSError):
+        return None
+    if fd < 0:
+        return None
+    for path in paths:
+        # IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF. Check the names on any
+        # event, so a touch or another hard link disappearing is harmless.
+        if add(fd, os.fsencode(path), 0x004 | 0x400 | 0x800) < 0:
+            os.close(fd)
+            return None
+    return fd
+
+
+@contextlib.contextmanager
+def watch(paths, stop):
+    """Stop as soon as any --while name no longer refers to the original file."""
+    loop = asyncio.get_running_loop()
+    with contextlib.ExitStack() as stack:
+        held = {}
+        for path in paths:
+            try:
+                fd = os.open(path, os.O_PATH)
+                stack.callback(os.close, fd)  # pin the inode against reuse
+                held[path] = os.fstat(fd)
+            except OSError:
+                stop.set()
+                break
+
+        def running():
+            try:
+                if any(not os.path.samestat(was, os.stat(path)) for path, was in held.items()):
+                    stop.set()
+            except OSError:
+                stop.set()
+            return not stop.is_set()
+
+        if held and not stop.is_set():
+            events = notifications(held)
+            if events is not None:
+                stack.callback(os.close, events)
+
+                def changed():
+                    with contextlib.suppress(BlockingIOError):
+                        os.read(events, 65536)
+                    running()
+
+                loop.add_reader(events, changed)
+                stack.callback(loop.remove_reader, events)
+
+            # Catch a replacement between open and registering the watches.
+            # Both callers also poll in case an ancestor directory moves.
+            running()
+        yield running

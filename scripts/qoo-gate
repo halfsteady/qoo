@@ -154,6 +154,8 @@ async def first_byte(line):
 class Gate:
     def __init__(self, chosen):
         self.chosen = chosen
+        self.stop = asyncio.Event()
+        self.running = lambda: not self.stop.is_set()
         self.inside = {}  # how many there are, by address
         self.here = set()  # what is being done
         self.status = None
@@ -280,7 +282,11 @@ def brought_by(host):
     raise OSError(f"this machine does not have the address {host}")
 
 
-async def listen(host, port, interface):
+class Stopped(Exception):
+    """Stop requested while waiting for a port."""
+
+
+async def listen(host, port, interface, gate=None):
     line = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         line.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -289,13 +295,21 @@ async def listen(host, port, interface):
             # Tailscale that brought it.
             line.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface[0].encode() + b"\0")
         for left in reversed(range(20)):  # (one that is about to end may have it still)
+            if gate and not gate.running():
+                raise Stopped()
             try:
                 line.bind((host, port))
                 return line
             except OSError:
                 if not left:
                     raise
-                await asyncio.sleep(0.25)
+                if gate:
+                    try:
+                        await asyncio.wait_for(gate.stop.wait(), 0.25)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(0.25)
     except BaseException:
         line.close()
         raise
@@ -311,7 +325,7 @@ class Way:
 
     async def open(self):
         interface = brought_by(self.host)
-        line = await listen(self.host, self.port, interface)
+        line = await listen(self.host, self.port, interface, self.gate)
         try:
             line.setblocking(False)
             line.listen(100)
@@ -343,6 +357,8 @@ class Way:
         try:
             if not self.server or self.interface != brought_by(self.host):
                 await self.close()
+                if not self.gate.running():
+                    return
                 await self.open()
                 print(f"qoo-gate: http://{self.host}:{self.port}/ is there again", flush=True)
             self.lost = False
@@ -362,41 +378,50 @@ class Way:
                 self.server = self.line = None
 
 
-def number_of(path):
-    try:
-        return os.stat(path).st_ino
-    except OSError:
-        return None
-
-
 async def run(chosen):
     sharing = os.environ.pop("QOO_SHARE_LOG", None)
-    if sharing:
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    try:
         import qoo_log
+    finally:
+        sys.path.pop(0)
+    if sharing:
         qoo_log.start()
-    stop = asyncio.Event()
-    for number in (signal.SIGINT, signal.SIGTERM):
-        asyncio.get_running_loop().add_signal_handler(number, stop.set)
-    watched = {path: number_of(path) for path in chosen.watch}
     gate = Gate(chosen)
+    for number in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(number, gate.stop.set)
+    with qoo_log.watch(chosen.watch, gate.stop) as gate.running:
+        await serve(gate, sharing)
+
+
+async def serve(gate, sharing):
+    chosen = gate.chosen
     ways = [Way(gate, host, port) for host, port in chosen.listen]
     try:
         for way in ways:
+            if not gate.running():
+                return
             await way.open()
             print(f"qoo-gate: http://{way.host}:{way.port}/", flush=True)
+        if not gate.running():
+            return
         if sharing:
             gate.status = 3
             gate.ready(b"http")
         chosen.at = [(way.host, way.port) for way in ways]
         if chosen.certificate:
             gate.here.add(asyncio.ensure_future(gate.certificate()))
-        while not stop.is_set() and all(was and number_of(path) == was for path, was in watched.items()):
+        while not gate.stop.is_set():
             try:
-                await asyncio.wait_for(stop.wait(), 0.5)
+                await asyncio.wait_for(gate.stop.wait(), 0.5)
             except asyncio.TimeoutError:
                 pass
             for way in ways:
+                if not gate.running():
+                    return
                 await way.look()
+    except Stopped:
+        pass
     finally:
         # Stop accepting before taking the count. Each connection looks after its own children.
         for way in ways:
