@@ -16,7 +16,10 @@ function screen(ws, input, probes, sizes, areas) {
   const replies = [Buffer.from([1, 1]), Buffer.alloc(4), init];
   ws.onMessage(data => {
     if (typeof data === 'string') {
-      if (data.startsWith('here ')) probes.push(data.slice(5));
+      if (data.startsWith('here ')) {
+        probes.push(data.slice(5));
+        areas.push('here');
+      }
       else if (!main && data.startsWith('size ')) sizes.push(data);
       else if (main || (data !== 'away' && !data.startsWith('size '))) input.push(data);
     } else if (replies.length) {
@@ -575,6 +578,7 @@ async function run(page, main, phone = false) {
 
   // Offer continuous updates. The server may resize while we are away.
   const full = [150, 1, 0, 0, 0, 0, 3, 32, 2, 88];
+  areas.length = 0;
   const empty = [150, 1, 0, 0, 0, 0, 0, 0, 0, 0];
   lines.at(-1).send(Buffer.from([150]));
   // The browser knows before the WebSocket does. Do not queue any input
@@ -614,7 +618,7 @@ async function run(page, main, phone = false) {
   assert.deepEqual(input.slice(before).map(m => m.slice(0, 2)), [[4, 0], [5, 0]],
     'Only releases of input held before offline');
   assert.equal(lines.length, 1);
-  assert.deepEqual(areas.splice(0), [full]);
+  assert.deepEqual(areas.splice(0), ['here', full, empty, 'here', full]);
 
   // Transfers require a deliberate request. Leave one reply in flight.
   await page.click('#clipboard');
@@ -638,15 +642,21 @@ async function run(page, main, phone = false) {
   let release;
   delay = new Promise(resolve => { release = resolve; });
   await wake();
+  const resized = [...full.slice(0, -1), 89];
+  // A resize during a check already wants pictures. Hiding again cancels it.
+  lines.at(-1).send(Buffer.from([0, 0, 0, 1, 0, 0, 0, 0, 3, 32, 2, 88, 255, 255, 255, 33]));
+  await attempt(true);
+  assert.deepEqual(areas.splice(0), [empty, empty, 'here', resized, full]);
+  await seen(true);
+  await wake();
   await answer();
   await attempt(true);
-  assert.deepEqual(areas.splice(0), [empty, empty]);
+  assert.deepEqual(areas.splice(0), [empty, 'here', full]);
   release();
   delay = null;
   await visible('#controls');
   await attempt(false);
-  const resized = [...full.slice(0, -1), 89];
-  assert.deepEqual(areas.splice(0), [resized]);
+  assert.deepEqual(areas, []);
   await page.click('#clipboard');
   await page.click('#by-hand summary');
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
@@ -658,12 +668,12 @@ async function run(page, main, phone = false) {
   await wake();
   await (await access).finished();
   await attempt(true);
-  assert.deepEqual(areas.splice(0), [empty]);
+  assert.deepEqual(areas.splice(0), [empty, 'here', full]);
   await answer();
   await visible('#controls');
   await attempt(false);
 
-  assert.deepEqual(areas.splice(0), [resized]);
+  assert.deepEqual(areas, []);
 
   // Lose the line mid-check. A delayed answer must not unlock its successor.
   await seen(true);
@@ -675,7 +685,7 @@ async function run(page, main, phone = false) {
   await page.click('#retry');
   await page.locator('#state.live').waitFor({ state: 'attached' });
   assert.equal(lines.length, 2);
-  assert.deepEqual(areas.splice(0), [empty]);
+  assert.deepEqual(areas.splice(0), [empty, 'here', full, 'here']);
   assert.notEqual(probes.at(-1), stale);
   await answer(stale);
   await attempt(true);

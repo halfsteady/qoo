@@ -1042,14 +1042,16 @@ function trackViewer(socket, mount, session) {
   // keeps the changes for us. Disabling the extension would end it for
   // good in noVNC. Leave servers without the extension alone.
   const empty = new Uint8Array([150, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-  let area;
+  let area, showing = true;
   session.pictures = visible => {
+    if (showing === visible) return;
+    showing = visible;
     if (area && socket.readyState === WebSocket.OPEN) send(visible ? area : empty);
   };
   socket.send = data => {
     if (data instanceof Uint8Array && data.length === 10 && data[0] === 150) {
       area = data[1] ? data.slice() : null; // noVNC reuses the send buffer
-      if (area && session.paused) data = empty;
+      if (area && !showing) data = empty;
     }
     // Remember the actual framebuffer pixel after scaling and tap grouping.
     // Keep that pixel even if CSS pixels are now coarser.
@@ -1303,10 +1305,10 @@ function cover(visible) {
 function suspend(session) {
   cancelCheck(session);
   session.id = null;
+  session.pictures(false);
   if (session.paused) return;
   session.paused = true;
   session.pauseSize?.();
-  session.pictures(false);
   stopFollowing();
   clearTransfer();
   feedback('');
@@ -1366,7 +1368,6 @@ function verify(session) {
   for (const up of session.releases || []) session.socket.send(up);
   session.releases = null;
   session.paused = false;
-  session.pictures(true);
   fitScreen();
   session.remeasure?.();
   if (changed) feedback('Select a window to type.');
@@ -1386,6 +1387,9 @@ function wake(session, checkedAccess) {
   };
   check.timer = setTimeout(() => interrupted(session, check.data), 4500);
   askHere(session);
+  // Bring the picture up to date during the checks. Keep input covered
+  // and size control with the other viewers until both answers arrive.
+  session.pictures(true);
   if (checkedAccess) return;
   access(check.controller.signal).then(data => {
     if (session.check !== check) return;
@@ -1423,6 +1427,7 @@ function stop({ keepFullscreen = false } = {}) {
   $('typing').replaceWith($('typing').cloneNode(false));
   if (!keepFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!session) return;
+  if (session.check) session.pictures(false);
   session.openCheck?.abort();
   cancelCheck(session);
   clearTimeout(session.deadline);
