@@ -574,7 +574,11 @@ def test_one_vnc_server_many_viewers(s):
 
     two.close()
     wait_for(lambda: len(s.cursors()) == 1, "the second cursor to go away")
+    # The first viewer still gets pictures after the second leaves. Let
+    # wayvnc finish that change before it has to set up another seat.
+    one.frame()
     three = Vnc(5913)
+    three.frame()
     three.pointer(900, 200)
     wait_for(lambda: len(s.cursors()) == 2, "a cursor for the new viewer")
     s.alive()
