@@ -136,6 +136,7 @@ enum qoo_node_kind {
 
 enum qoo_cursor_mode {
 	QOO_MODE_PASSTHROUGH,
+	QOO_MODE_TITLE, // held still, possibly the first of two clicks
 	QOO_MODE_MOVE,
 	QOO_MODE_RESIZE,
 	QOO_MODE_PAN, // an infinite desktop, or a place on its map, is in its hand

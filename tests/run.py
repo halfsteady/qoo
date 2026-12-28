@@ -1684,6 +1684,55 @@ def test_launcher_belongs_to_one_cursor(s):
     s.alive()
 
 
+def test_title_press(s):
+    """A title press is not a drag, even on a window that would come free."""
+    for own in (False, True):
+        view = Own(s, "Alex", "1280x800", home=True) if own else None
+        if own:
+            wait_for_home_size(s, view.who, 1280, 800)
+        cursor = view.cursor if own else 1
+        title = "tablet" if own else "main"
+        window = s.spawn_window(cursor, f"foot -T {title} -w 600x400 sleep 100")["id"]
+
+        def frame():
+            w = s.windows()[window]
+            return w["tile"], w["x"], w["y"], w["width"], w["height"]
+
+        def point(x, y):
+            return view.spot(title, x, y) if own else (frame()[1] + x, frame()[2] + y)
+
+        def drag(at, dx, dy):
+            before = frame()
+            s.cmd("move", cursor, *at)
+            s.cmd("button", cursor, "left", "down")
+            assert frame() == before, (title, before, frame())
+            s.cmd("move", cursor, at[0] + dx, at[1] + dy)
+            s.cmd("button", cursor, "left", "up")
+
+        floating = frame()[3:]
+        for tile, state in (("max", "maximized"), ("left", "left")):
+            s.cmd("tile", window, tile)
+            width = (1280 if own else 1600) // (2 if tile == "left" else 1)
+            wait_for(lambda: frame()[0] == state and frame()[3] == width, state)
+            before = frame()
+            s.cmd("click", cursor, *point(100, 14))
+            assert frame() == before, (title, before, frame())
+            drag(point(150, 14), 2, 1)
+            assert frame() == before, (title, before, frame())
+            at = point(before[3] // 2, 14)
+            drag(at, 80, 120)
+            wait_for(lambda: frame()[0] == "none" and frame()[3:] == floating, "a real drag")
+            x, y = point(floating[0] // 2, 14)
+            assert abs(x - at[0] - 80) <= 1 and abs(y - at[1] - 120) <= 1, (at, frame())
+
+        for state in ("maximized", "none"):
+            at = point(90, 14)
+            for _ in range(2):
+                s.cmd("click", cursor, *at)
+            wait_for(lambda: frame()[0] == state, f"double click to {state}")
+    s.alive()
+
+
 def test_window_controls(s):
     """Title bar buttons, half-screen tiling and minimize."""
     a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
@@ -30671,7 +30720,7 @@ TESTS = [
     test_move_a_keyboard_between_cursors,
     test_panel,
     test_launcher_belongs_to_one_cursor,
-    test_window_controls,
+    test_title_press, test_window_controls,
     test_full_screen,
     test_full_screen_desktop,
     test_desktop_menu,
