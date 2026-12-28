@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -6,24 +7,25 @@ import Security
 struct BuildAccess {
     static let key = "QooBuildAccess"
     private let hash: Data
+    private let signer: Signer?
     private var worked: UInt8 = 0
     private var earlier: UInt8 = 0
     private(set) var needsNotice = false
 
-    // Only used to choose the wording of the update hint. Match Apple's
-    // Developer ID Application requirement (TN3127), not a team name.
-    static let developerID: Bool = {
-        var code: SecCode?
-        var rule: SecRequirement?
-        let requirement = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
-            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule
-        else { return false }
-        return SecCodeCheckValidity(code, [], rule) == errSecSuccess
-    }()
+    // A local comparison for the reminder only. Never persist a team ID.
+    struct Signer {
+        fileprivate let digest: Data
 
-    static func runningHash() -> Data? {
+        init?(identifier: String?, team: String?) {
+            guard let identifier, !identifier.isEmpty, !identifier.utf8.contains(0),
+                  let team, !team.isEmpty, !team.utf8.contains(0) else { return nil }
+            digest = Data(SHA256.hash(data: Data((identifier + "\0" + team).utf8)))
+        }
+    }
+
+    static var developerID: Bool { running?.signer != nil }
+
+    static let running: (hash: Data, signer: Signer?)? = {
         var running: SecCode?
         var code: SecStaticCode?
         var info: CFDictionary?
@@ -32,22 +34,45 @@ struct BuildAccess {
               SecCodeCopySigningInformation(code, [], &info) == errSecSuccess,
               let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data,
               !hash.isEmpty else { return nil }
-        return hash
-    }
 
-    init(hash: Data, previous: Data?) {
+        // Match Apple's Developer ID Application requirement (TN3127).
+        // Keep tracking build changes even if validation or team lookup fails.
+        var rule: SecRequirement?
+        let requirement = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule,
+              SecCodeCheckValidity(running, [], rule) == errSecSuccess,
+              SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess,
+              let details = info as? [String: Any] else { return (hash, nil) }
+        return (hash, Signer(identifier: details[kSecCodeInfoIdentifier as String] as? String,
+                             team: details[kSecCodeInfoTeamIdentifier as String] as? String))
+    }()
+
+    // Records are hash, optional signer digest (bit 7), then flags.
+    // Bits 0–1 are successes in that build. Bits 2–3 carry earlier
+    // successes still missing there. Legacy records have no signer.
+    private static let hasSigner: UInt8 = 0x80
+
+    init(hash: Data, signer: Signer? = nil, previous: Data?) {
         self.hash = hash
-        // Bits 0–1 are successes in the recorded build. Bits 2–3 carry
-        // earlier successes still missing there. Older records use only 0–1.
-        guard let previous, previous.count > 1, let flags = previous.last, flags <= 0x0f else { return }
+        self.signer = signer
+        guard let previous, previous.count > 1, let flags = previous.last, flags & 0x70 == 0 else { return }
         let current = flags & 3
-        let pending = flags >> 2
-        if previous.dropLast() == hash {
+        let pending = (flags >> 2) & 3
+        var previousHash = previous.dropLast()
+        var sameSigner = false
+        if flags & Self.hasSigner != 0, previousHash.count > SHA256.byteCount {
+            let digest = previousHash.suffix(SHA256.byteCount)
+            previousHash = previousHash.dropLast(SHA256.byteCount)
+            sameSigner = signer?.digest == digest
+        }
+        if previousHash == hash {
             worked = current
             earlier = pending & ~current
         } else {
             earlier = current | pending
-            needsNotice = true
+            needsNotice = !sameSigner
         }
     }
 
@@ -62,8 +87,13 @@ struct BuildAccess {
         return earlier & bit != 0
     }
 
-    // Leave the previous record in place until the first confirmed share.
-    // Closing and relaunching before sharing must not consume the reminder.
-    var record: Data? { needsNotice ? nil : hash + Data([worked | (earlier << 2)]) }
+    // Cancelling a reminder must leave it pending across restarts.
+    var record: Data? {
+        guard !needsNotice else { return nil }
+        let flags = worked | (earlier << 2)
+        guard let signer else { return hash + Data([flags]) }
+        return hash + signer.digest + Data([flags | Self.hasSigner])
+    }
+
     mutating func acknowledge() { needsNotice = false }
 }
