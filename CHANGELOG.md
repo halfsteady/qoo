@@ -21,6 +21,13 @@
 - Whoever is taken away from the main screen takes along what they had open: it is not offered to the next one with that number.
 - Whoever opens an app that is open already, on another desktop, is taken there on a screen of their own, too.
 - **Mine: what you have open, and who else may use it.** A page in Apps for everybody, with a live picture of each of your windows and widgets on every desktop. Go to one, have it come to you, close it, or share it: switches say what everyone, or one of them, may do with it. *What I open* says the same for all that you open from then on. Until you say something, others may use and move what you open, and not close it. Whoever may type in a window you can also let close it. An admin's word counts before yours, and admins see there what everybody has open. It is remembered after a restart.
+- On a phone the controls sit below the picture so you can reach the bottom of an app. On a wide screen with a mouse they float over it until you type.
+- *Clipboard* keeps *Send* in sight when the phone keyboard opens.
+- Turn a phone sideways and *Fit* stays beside the window's name. Tap the desktop name for the other desktops and *Who is here*.
+- Slide a finger to scroll through Apps, menus, Settings and Qooers. Lift it after a tap to choose a row.
+- A full *Windows* list keeps the window you are in and counts only windows you can see.
+- If the browser loses the network, qoo covers the screen and stops taking input. Choose *Try again* if the browser misses your return.
+- The logs for sharing qoo and Mac windows keep the start and the latest lines when they fill up.
 - Fixed: on a phone with a mouse, such as with Samsung DeX, the pointer could not be seen in the browser until a button was pressed. Some browsers there do not say where the mouse is before that. The browser's own arrow stays now, for as long as that is so. Where the browser can, the page also offers **Let qoo follow the mouse** after a few clicks, so that qoo's pointer moves along without a button; Esc gives the mouse back. That one is an experiment: not every browser says more then.
 - Fixed: whoever this machine belongs to was no admin on the main screen by a browser if somebody else at that place there had been limited before, and the button for the desktops of others did nothing. They are an admin there now for as long as they are there, and nothing of that is kept for others.
 - **Easier to start on a phone.** An app that you open on a narrow screen of your own comes up at a size that can be read; *Back* shows the whole desktop again. And the page in the browser puts first what you opened last on that device. It opens nothing by itself.
