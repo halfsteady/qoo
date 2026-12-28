@@ -967,6 +967,7 @@ struct qoo_toplevel {
 	/* tree is the outer frame; surface_tree holds the client's content. */
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
+	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
 	struct wlr_scene_rect *border[4];
 	struct wlr_scene_rect *titlebar;
 	struct wlr_scene_buffer *title;

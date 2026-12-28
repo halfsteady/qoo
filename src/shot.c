@@ -200,6 +200,10 @@ static void part_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *dat
 	if (!shows || buffer->opacity < 1) {
 		return;
 	}
+	/* Opaque rectangles start at the surface origin, even when the
+	 * scene buffer starts farther in because of a clip. */
+	x -= buffer->node.x;
+	y -= buffer->node.y;
 	int n = 0;
 	const pixman_box32_t *rects =
 		pixman_region32_rectangles(&shows->surface->opaque_region, &n);

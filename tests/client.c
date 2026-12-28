@@ -9,6 +9,7 @@
  *
  *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...]
  *                                  open a window (for the launch with TOKEN)
+ *                                  SSD- asks for a frame, FULL for full screen
  *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
@@ -25,6 +26,7 @@
  *                                  say that only that is new. With frame, report
  *                                  when it is time to draw the next one
  *     plain NAME                   draw all of it, without any of those
+ *     geometry NAME X Y W H        the part of the surface that is the window
  *     part NAME PARENT X Y W H RRGGBB  a surface of its own, in a window
  *     swap NAME RRGGBB             take that away, and at once put another there
  *     gone NAME                    take it away, and draw nothing after that
@@ -54,6 +56,7 @@
 #include "primary.h"
 #include "shell.h"
 #include "tag.h"
+#include "decoration.h"
 
 #define KEY_N 49
 
@@ -81,6 +84,7 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct wl_subcompositor *parts;
 static struct xdg_wm_base *shell;
+static struct zxdg_decoration_manager_v1 *decorations;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
 static struct xdg_toplevel_tag_manager_v1 *tags;
@@ -349,6 +353,9 @@ static void window_new(const char *name, const char *parent, const char *token,
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
 	for (int i = 0; tags && i < count; i++) {
 		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
+	}
+	if (decorations && !strncmp(name, "SSD-", 4)) {
+		zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, surface->toplevel);
 	}
 	if (!strncmp(name, "FULL", 4)) {
 		xdg_toplevel_set_fullscreen(surface->toplevel, NULL);
@@ -783,6 +790,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 		wl_seat_add_listener(seat, &seat_listener, NULL);
 	} else if (!strcmp(what, xdg_activation_v1_interface.name)) {
 		activation = wl_registry_bind(registry, number, &xdg_activation_v1_interface, 1);
+	} else if (!strcmp(what, zxdg_decoration_manager_v1_interface.name)) {
+		decorations = wl_registry_bind(registry, number, &zxdg_decoration_manager_v1_interface, 1);
 	} else if (!strcmp(what, xdg_toplevel_tag_manager_v1_interface.name)) {
 		tags = wl_registry_bind(registry, number, &xdg_toplevel_tag_manager_v1_interface, 1);
 	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
@@ -860,6 +869,10 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "child")) {
 		struct surface *of = by_name(word[2]);
 		xdg_toplevel_set_parent(it->toplevel, of ? of->toplevel : NULL);
+	} else if (!strcmp(word[0], "geometry") && it->toplevel) {
+		xdg_surface_set_window_geometry(it->xdg, atoi(word[2]), atoi(word[3]),
+			atoi(word[4]), atoi(word[5]));
+		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "size")) { // (by itself, and at once)
 		it->width = atoi(word[2]);
 		it->height = atoi(word[3]);

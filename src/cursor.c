@@ -1008,6 +1008,14 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		}
 	}
 
+	if (grabbing) {
+		/* Both grabs measured from the visible buffer. Its offset within
+		 * the surface is the margin clipped away by the scene. A fresh
+		 * hit already includes that offset. */
+		sx += cursor->grab_node->x;
+		sy += cursor->grab_node->y;
+	}
+
 	/* In a widget everybody is by themselves, and in nobody's way. */
 	struct qoo_toplevel *widget = dragging ? NULL : qoo_widget_of(surface);
 	if (cursor->in != widget) {
