@@ -10,6 +10,8 @@ import contextlib
 import fcntl
 import gc
 import glob
+import gzip
+import http.client
 import importlib.machinery
 import importlib.util
 import json
@@ -18689,6 +18691,164 @@ class Browser:
             Vnc._connect = staticmethod(was)
 
 
+def check_page_script(page):
+    # Only the location of noVNC changes when the door serves the script.
+    original, count = re.subn(rb"/novnc/[0-9a-f]{16}/core/rfb\.js", b"/novnc/core/rfb.js", page)
+    with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
+        assert count == 1 and original == file.read()
+
+
+def test_door_page_files(s):
+    """What the page asks for can be kept until the files change, compressed or plain."""
+    page = shutil.copytree(os.path.join(ROOT, "collaboration", "door", "page"), os.path.join(s.dir, "page"))
+    novnc = os.path.join(s.dir, "novnc")
+    os.makedirs(os.path.join(novnc, "core"))
+    rfb = shutil.copy("/usr/share/novnc/core/rfb.js", os.path.join(novnc, "core"))
+    options = ("--page", page, "--novnc", novnc)
+    door, port = the_door(s, *options)
+
+    def get(path, encoding="identity", method="GET"):
+        ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
+                                     headers={"Accept-Encoding": encoding})
+        with urllib.request.urlopen(ask, timeout=10) as reply:
+            assert reply.status == 200, path
+            return reply.read(), reply.headers
+
+    def links():
+        html = get("/")[0].decode()
+        js = re.search(r'src="(/[0-9a-f]{16}/page\.js)"', html)[1]
+        css = re.search(r'href="(/[0-9a-f]{16}/page\.css)"', html)[1]
+        module = re.search(r"/novnc/[0-9a-f]{16}/core/rfb\.js", get(js)[0].decode())[0]
+        return {"/page.js": js, "/page.css": css, "/novnc/core/rfb.js": module}
+
+    old = links()
+    for plain, path in {"/": "/", **old}.items():
+        body, headers = get(plain)
+        assert headers["Cache-Control"] == "no-cache", plain
+        uncompressed, headers = get(path, "gzip;q=0")
+        assert uncompressed == body and "Content-Encoding" not in headers, path
+        assert headers["Vary"] == "Accept-Encoding", path
+        cache = "no-cache" if path == "/" else "private, max-age=31536000, immutable"
+        assert headers["Cache-Control"] == cache, path
+        packed, headers = get(path, "br, gzip")
+        assert headers["Cache-Control"] == cache and headers["Vary"] == "Accept-Encoding", path
+        assert headers["Content-Encoding"] == "gzip" and gzip.decompress(packed) == body, path
+        empty, headers = get(path, "gzip", "HEAD")
+        assert not empty and headers["Content-Encoding"] == "gzip" and int(headers["Content-Length"]) == len(packed), path
+
+    # A page left open across a change can still load its modules. The script
+    # itself changes because it imports the new version of noVNC.
+    door.terminate()
+    door.wait(timeout=10)
+    for name in (rfb, os.path.join(page, "page.css")):
+        with open(name, "a") as file:
+            file.write("\n/* changed */\n")
+    door, port = the_door(s, *options)
+    new = links()
+    for plain, path in old.items():
+        assert new[plain] != path, plain
+        body, headers = get(path)
+        assert headers["Cache-Control"] == "no-cache" and body == get(new[plain])[0] == get(plain)[0], path
+    s.alive()
+
+
+def test_door_connection(s):
+    """One connection serves several files and checks who may be told about people each time."""
+    alex = "127.0.0.3"
+    port, *_ = door_with_a_sign_in(s, {alex: machine(alex, 8, "alex@example.com", "Alex")})
+    who = s.cmd("person", "signed", "ts:8", "alex@example.com", "Alex")["person"]["id"]
+    s.cmd("person", who, "enter", "on")
+
+    def get(line, path, connection):
+        line.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: {connection}\r\n"
+                     "Accept-Encoding: gzip\r\n\r\n".encode())
+        with http.client.HTTPResponse(line) as reply:
+            reply.begin()
+            assert reply.status == 200 and reply.headers["Connection"] == connection, path
+            if path == "/api/here":
+                assert "Content-Encoding" not in reply.headers and reply.headers["Cache-Control"] == "no-store"
+                return json.load(reply)
+            return gzip.decompress(reply.read())
+
+    with socket.create_connection(("127.0.0.1", port), 10, (alex, 0)) as line:
+        assert b"Open my view" in get(line, "/", "keep-alive")
+        check_page_script(get(line, "/page.js", "close"))
+        assert line.recv(1) == b""
+    with socket.create_connection(("127.0.0.1", port), 10, (alex, 0)) as line:
+        told = get(line, "/api/here", "keep-alive")
+        assert told["you"]["state"] == "in" and told["people"], told
+        s.cmd("person", who, "enter", "off")
+        told = get(line, "/api/here", "close")
+        assert told["you"]["state"] == "out" and told["people"] == [], told
+        assert line.recv(1) == b""
+    # An ambiguous or unfinished request cannot become the next one.
+    for extra, status in (("Content-Length: 1\r\n\r\nx", 400),
+                          ("Content-Length: 0\r\nContent-Length: 0\r\n\r\n", 400),
+                          ("Transfer-Encoding: chunked\r\n\r\n", 400),
+                          ("\r\nGET /page", 200)):
+        with socket.create_connection(("127.0.0.1", port), 10, (alex, 0)) as line:
+            line.sendall(f"GET / HTTP/1.1\r\nHost: localhost\r\n{extra}".encode())
+            with http.client.HTTPResponse(line) as reply:
+                reply.begin()
+                assert reply.status == status and reply.headers["Connection"] == "close", extra
+                reply.read()
+            assert line.recv(1) == b""
+    s.alive()
+
+
+def test_door_beside_macs(s):
+    """With both doors, the first request chooses one for the whole connection."""
+    owner, guest = "127.0.0.2", "127.0.0.3"
+    macs = os.path.join(s.dir, "macs-door")
+    other = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"),
+                              "--gate", macs, "--macs", "/bin/true"], env=s.env, text=True,
+                             stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(other)
+    assert other.stdout.readline().strip() == f"qoo-door: {macs}"
+    port, *_ = door_with_a_sign_in(s, {owner: machine(owner, 7, "me@example.com", "Sam"),
+                                      guest: machine(guest, 8, "alex@example.com", "Alex")}, "--macs", macs)
+    origin = f"http://127.0.0.1:{port}"
+
+    def ask(path, status, source=owner, first=False, method="GET", **headers):
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=10, source_address=(source, 0))) as line:
+            if not first:
+                line.request("GET", "/")
+                page = line.getresponse()
+                assert page.status == 200 and b"Open my view" in page.read() and line.sock
+            line.request(method, path, headers=headers)
+            reply = line.getresponse()
+            body = reply.read()
+            assert reply.status == status, (path, reply.status)
+            if status == 307:
+                assert reply.headers["Location"] == path and reply.headers["Cache-Control"] == "no-store" and not body
+            else:
+                assert "Location" not in reply.headers
+            if path != "/api/here":
+                assert reply.headers["Connection"] == "close"
+            return body
+
+    gate, door = script("qoo-gate"), script("qoo-door")
+    for path in door.MAC_TARGETS | {"/mac?x", "/api/macs?x", "/mac/", "/mac.html", "/", "/ws", "/api/here"}:
+        assert bool(gate.FOR_MACS.fullmatch(f"GET {path} HTTP/1.1\r\n".encode())) == (path in door.MAC_TARGETS)
+    for path in (*door.MAC_PAGE, "/mac/app", "/api/macs"):
+        ask(path, 307)
+    assert b"/mac.js" in ask("/mac", 200, first=True)
+    assert "macs" in json.loads(ask("/api/macs", 200, first=True))
+    ask("/mac?x", 404)
+    ask("/mac?x", 404, first=True)
+    # No need to wait for the body to send the browser to the right door.
+    ask("/api/macs", 307, method="POST", Origin=origin, **{"Content-Length": "40"})
+    ask("/api/macs", 403, method="POST")
+    ask("/mac", 403, Origin="http://elsewhere.example")
+    ask("/api/macs", 421, Host="elsewhere.example")
+    ask("/mac", 403, **{"Sec-Fetch-Site": "cross-site"})
+    headers = {"Tailscale-User-Login": "me@example.com", "X-Forwarded-For": owner}
+    ask("/api/macs", 403, guest, **headers)
+    told = json.loads(ask("/api/here", 200, guest, **headers))
+    assert told["you"]["login"] == "alex@example.com" and not told["you"]["owner"] and "macs" not in told
+    s.alive()
+
+
 def test_one_address(s):
     """scripts/qoo-door: one address that everybody comes in by, each with a
     browser of their own, and has a screen of their own or joins the main one."""
@@ -25090,7 +25250,8 @@ def door_with_a_sign_in(s, known, *more, **as_tailscale):
     open(alive, "w").close()
     tailscale(os.path.join(s.dir, "tailscaled"), known, **as_tailscale)
     inside = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--gate", door,
-                               "--stay", "1", "--name", "qoo.example.invalid"], env=s.env, text=True,
+                               "--stay", "1", "--name", "qoo.example.invalid",
+                               *(["--macs-beside"] if "--macs" in more else [])], env=s.env, text=True,
                               stdout=subprocess.PIPE, stderr=s.log)
     s.helpers.append(inside)
     assert inside.stdout.readline().strip() == f"qoo-door: {door}" and os.stat(door).st_mode & 0o077 == 0
@@ -25115,7 +25276,7 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
         line = socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(come_from, 0))
         line.sendall(before)
         line.sendall(f"GET /api/here HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTailscale-User-Login: me@example.com\r\n"
-                     "X-Forwarded-For: 127.0.0.2\r\n\r\n".encode())
+                     "X-Forwarded-For: 127.0.0.2\r\nConnection: close\r\n\r\n".encode())
         said = b""
         while more := line.recv(65536):
             said += more
@@ -25289,8 +25450,7 @@ def test_signing_in_at_the_door(s):
     assert here(me)["you"]["state"] == "in"
     # A good deal at once arrives whole; and it all ends with its file.
     page = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/page.js"), timeout=10).read()
-    with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
-        assert page == file.read()
+    check_page_script(page)
     os.unlink(alive)
     assert server.wait(8) == 0
     s.alive()
@@ -25324,7 +25484,8 @@ def test_https_at_the_door(s):
 
     def asks(line, path):
         with line:
-            line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\nOrigin: https://{name}:{port}\r\n\r\n".encode())
+            line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n"
+                         f"Origin: https://{name}:{port}\r\nConnection: close\r\n\r\n".encode())
             said = b""
             while more := line.recv(65536):
                 said += more
@@ -25344,8 +25505,7 @@ def test_https_at_the_door(s):
     for host, called in ((me, "Sam"), (alex, "Alex")):
         assert json.loads(asks(secure(host, first[1]), "/api/here"))["you"]["name"] == called == here(host)["you"]["name"]
     page = asks(secure(me, first[1]), "/page.js")
-    with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
-        assert page == file.read()
+    check_page_script(page)
     # A screen of their own, with pictures going down and keys going up.
     line = secure(me, first[1])
     own = Browser(port, "screen=own&name=Sam&width=1000&height=700", line=line,
@@ -31336,6 +31496,7 @@ TESTS = [
     test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
+    test_door_page_files, test_door_connection, test_door_beside_macs,
     test_one_address, test_a_smaller_picture_by_the_door, test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
