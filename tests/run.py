@@ -21846,6 +21846,45 @@ def test_banner_on_a_shared_desktop(s):
     assert "Draft saved" in sheet_row(s, "notice-1", alex.cursor)["label"]
 
 
+def test_signin_banner(s):
+    """Admins see a way to People on their own screen, with no second set of answers."""
+    owner = s.cmd("person", "signed", "owner", "ts:1", "kit@example.invalid", "Kit")["person"]
+    kit = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x844")["audience"]
+    ada = Own(s, "Ada", home=True)
+    sol = Own(s, "Sol", home=True)
+    s.cmd("person", ada.who, "admin", "on")
+    screen = lambda: app_banner(shot_image(s.cmd("shot", "audience", kit["id"])))
+    baseline = screen()
+    before, plain = app_banner(ada.picture()), app_banner(sol.picture())
+    ask = lambda: s.cmd("person", "signed", "ts:2", "pip@example.invalid", "Pip")["person"]["id"]
+    pip = ask()
+    wait_for(lambda: screen() != baseline and app_banner(ada.picture()) != before, "both admins told")
+    assert app_banner(sol.picture()) == plain and len(s.notifications()) == 1
+    s.cmd("click", kit["cursor"], 190, 72)
+    page = sheet(s, kit["cursor"])
+    assert page["kind"] == "qooers" and page["page"] == "people"
+    assert sheet_row(s, f"in-{pip}", kit["cursor"])["visible"] and len(s.notifications()) == 1
+    s.cmd("sheet", kit["cursor"], "close")
+    s.cmd("move", kit["cursor"], 30, 700)
+    assert ask() == pip and screen() == baseline  # the same request
+    assert app_banner(ada.picture()) != before
+    s.cmd("person", pip, "enter", "on")
+    wait_for(lambda: app_banner(ada.picture()) == before, "answered elsewhere")
+    s.cmd("person", "signed", "ts:3", "lee@example.invalid", "Lee")
+    wait_for(lambda: screen() != baseline and app_banner(ada.picture()) != before, "a new request")
+    s.cmd("person", ada.who, "admin", "off")
+    wait_for(lambda: app_banner(ada.picture()) == before, "no longer an admin")
+    assert screen() != baseline
+    s.cmd("lock")
+    s.cmd("person", "signed", "ts:4", "sky@example.invalid", "Sky")
+    s.type(1, "pw\n")
+    wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
+    assert screen() == baseline  # neither the old banner nor a new one from behind the lock
+
+
+test_signin_banner.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_three_banners(s):
     """The fourth sender displaces the oldest card. All three expire,
     leaving just the unread dot and the entries in the clock."""
@@ -31702,7 +31741,7 @@ TESTS = [
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_own_app_banner, test_shared_home_app_banner,
-    test_banner_on_a_shared_desktop, test_three_banners,
+    test_banner_on_a_shared_desktop, test_signin_banner, test_three_banners,
     test_notify_self, test_dismiss_after_last_window, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,

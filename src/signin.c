@@ -184,6 +184,7 @@ static void ask(struct qoo_person *who) {
 	}
 	who->asked = qoo_notify_ask(server, who->name, "Keep out", yes, summary, body, ASK_MS);
 	who->asked_at = now;
+	qoo_banner_signin(server, who->asked);
 }
 
 /* They may come in, or are asked about, or may not: then they are shown out.
