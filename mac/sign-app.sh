@@ -99,11 +99,20 @@ echo "Signed, and Apple has accepted it: build-mac/signed/$ZIP"
 
 # (get-app.sh looks for this name, too)
 TAG=mac-app-$(said tree | cut -c 1-12)
-case $(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || :) in
-true) gh release upload "$TAG" --clobber "build-mac/signed/$ZIP" "build-mac/signed/$JSON" ;;
-false) die "$TAG is out already, and stays as it is" ;;
-*) gh release create "$TAG" --draft --target "$(said commit)" --title "Qoo Mac Host, $(said built)" \
-	--notes "For Macs with Apple silicon and macOS $(said least) or later. Open the zip and drag the app into Applications." \
-	"build-mac/signed/$ZIP" "build-mac/signed/$JSON" >/dev/null ;;
-esac
-echo "It is a draft on GitHub, for you only: $TAG"
+draft() {
+	is=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>&1) || :
+	case $is in
+	true) gh release upload "$TAG" --clobber "build-mac/signed/$ZIP" "build-mac/signed/$JSON" ;;
+	false) die "$TAG is out already, and stays as it is" ;;
+	*"release not found"*)
+		gh release create "$TAG" --draft --target "$(said commit)" --title "Qoo Mac Host, $(said built)" \
+			--notes "For Macs with Apple silicon and macOS $(said least) or later. Open the zip and drag the app into Applications." \
+			"build-mac/signed/$ZIP" "build-mac/signed/$JSON" >/dev/null ;;
+	*) echo "$is" >&2; return 1 ;;
+	esac
+}
+for pause in 3 10 0; do
+	if draft; then echo "It is a draft on GitHub, for you only: $TAG"; exit 0; fi
+	sleep $pause
+done
+die "GitHub did not take it. The signed app stays in build-mac/signed"

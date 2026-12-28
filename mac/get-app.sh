@@ -14,6 +14,10 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 said() { sed -n "s/.*\"$1\": \"\{0,1\}\([0-9a-z]*\).*/\1/p" "$T/Qoo-Mac-Host.json"; }
 sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
+again() { # COMMAND...: three tries, for a line that breaks now and then
+	for pause in 2 5; do "$@" && return; echo "get-app: once more" >&2; sleep $pause; done
+	"$@"
+}
 take() { # SIGNED
 	[ "$(said tree)" = "$WANT" ] || die "that is from another mac/host"
 	[ "$(said signed)" = "$1" ] || die "that should say signed: $1"
@@ -23,18 +27,26 @@ take() { # SIGNED
 }
 
 TAG=mac-app-$(echo "$WANT" | cut -c 1-12)
-if [ "${QOO_APP:-}" != main ] && gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-	gh release download "$TAG" -R "$REPO" -p 'Qoo-Mac-Host.*' -D "$T"
+there() { # is there a signed one? Whoever cannot tell does not hand out the other instead
+	told=$(gh release view "$TAG" -R "$REPO" 2>&1) || case $told in
+	*"release not found"*) told= ;;
+	*) echo "$told" >&2; return 1 ;;
+	esac
+}
+told=
+[ "${QOO_APP:-}" = main ] || again there || die "GitHub does not say whether there is a signed one"
+if [ -n "$told" ]; then
+	again gh release download "$TAG" -R "$REPO" --clobber -p 'Qoo-Mac-Host.*' -D "$T"
 	take true
 	echo "get-app: build-mac/app/Qoo-Mac-Host.zip, signed ($TAG)"
 	exit 0
 fi
-RUNS=$(gh run list -R "$REPO" -w mac-app.yml -s success ${QOO_APP:+-b "$QOO_APP"} -L 30 --json databaseId,headSha \
+RUNS=$(again gh run list -R "$REPO" -w mac-app.yml -s success ${QOO_APP:+-b "$QOO_APP"} -L 30 --json databaseId,headSha \
 	--jq '.[] | "\(.databaseId):\(.headSha)"')
 for one in $RUNS; do
 	COMMIT=${one#*:}
 	[ "$(git rev-parse -q --verify "$COMMIT:mac/host" 2>/dev/null)" = "$WANT" ] || continue
-	gh run download "${one%:*}" -R "$REPO" -n Qoo-Mac-Host -D "$T"
+	again gh run download "${one%:*}" -R "$REPO" -n Qoo-Mac-Host -D "$T"
 	[ "$(said commit)" = "$COMMIT" ] || die "that is from another commit"
 	take false
 	echo "get-app: build-mac/app/Qoo-Mac-Host.zip, built from $COMMIT, not signed"

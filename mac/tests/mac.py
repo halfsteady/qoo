@@ -3560,6 +3560,9 @@ if name == "xcrun":
 if name == "spctl": sys.exit(0)
 if name == "gh":
     hub = os.path.join(box, "hub")
+    if has("broken") and a[0] != "repo":  # (so often)
+        left = int(open(os.path.join(box, "broken")).read())
+        if left: open(os.path.join(box, "broken"), "w").write(str(left - 1)); sys.exit("TLS handshake timeout")
     if a[0] == "repo": out("some/repo")
     if a[:2] == ["run", "list"]:
         out(open(os.path.join(hub, "runs-" + (after("-b") if "-b" in a else "all"))).read().strip())
@@ -3663,7 +3666,18 @@ def test_mac_app_signed(s):
 
     assert "signed (mac-app-" in do("sh", "mac/get-app.sh")
     assert packed(app) == (about, files)
+    put("broken", "1")
+    assert "signed (mac-app-" in do("sh", "mac/get-app.sh"), "a line that broke once should not matter"
+    put("broken", "9")
+    assert "does not say" in do("sh", "mac/get-app.sh", fails=True), "the other one instead of the signed one"
+    put("broken", "2")
     do("sh", "mac/sign-app.sh")  # (Once more: the draft is replaced.)
+    os.rename(os.path.join(box, "bin", "spctl"), os.path.join(box, "spctl"))
+    with open(os.path.join(box, "bin", "spctl"), "w") as f:  # (The line breaks once the app is signed.)
+        f.write('#!/bin/sh\necho 2 >"$BOX/broken"\n')
+    os.chmod(os.path.join(box, "bin", "spctl"), 0o755)
+    assert "It is a draft" in do("sh", "mac/sign-app.sh")
+    os.rename(os.path.join(box, "spctl"), os.path.join(box, "bin", "spctl"))
     put("out", "")
     assert "stays as it is" in do("sh", "mac/sign-app.sh", fails=True)
     # A signed one that is not what it says is not taken.
