@@ -240,7 +240,9 @@ async function run(page, main, phone = false) {
     window.WebSocket = class extends WebSocket {
       constructor(...args) {
         super(...args);
-        for (const key of ['send', 'close', 'binaryType', 'onerror', 'onmessage', 'onopen', 'protocol', 'readyState']) {
+        // Like a native WebSocket the send method can be wrapped.
+        Object.defineProperty(this, 'send', { enumerable: true, writable: true, value: this.send });
+        for (const key of ['close', 'binaryType', 'onerror', 'onmessage', 'onopen', 'protocol', 'readyState']) {
           if (Object.hasOwn(this, key)) continue;
           Object.defineProperty(this, key, {
             enumerable: true, get: () => super[key], set: value => { super[key] = value; }
@@ -300,6 +302,39 @@ async function run(page, main, phone = false) {
   assert.equal(await cursor(), 'default', 'The arrow went with a drag');
   await page.waitForTimeout(60); // Flush noVNC's throttled mouse events.
   const extra = presses() - pressed;
+
+  // The browser knows before the WebSocket does. Do not queue any input
+  // behind a stalled line, even if the tab goes away and comes back.
+  const network = type => page.evaluate(type => window.dispatchEvent(new Event(type)), type);
+  await page.keyboard.down('Shift');
+  await send('mousePressed', 220, 140, true);
+  await page.waitForTimeout(60);
+  const before = input.length, asked = probes.length;
+  await network('offline');
+  await visible('#cover');
+  await page.keyboard.up('Shift');
+  await send('mouseReleased', 220, 140, false);
+  await seen(true);
+  await seen(false);
+  await attempt(true);
+  assert.equal(probes.length, asked);
+  assert.deepEqual(input.slice(before), []);
+  await network('online');
+  await attempt(true);
+  assert.equal(probes.length, asked + 1);
+  const first = probes.at(-1);
+  await network('offline');
+  await answer(first);
+  await attempt(true);
+  await network('online');
+  await attempt(true);
+  assert.equal(probes.length, asked + 2);
+  await answer();
+  await visible('#controls');
+  await page.waitForTimeout(60);
+  assert.deepEqual(input.slice(before).map(m => m.slice(0, 2)), [[4, 0], [5, 0]],
+    'Only releases of input held before offline');
+  assert.equal(lines.length, 1);
 
   // Transfers require a deliberate request. Leave one reply in flight.
   await page.click('#clipboard');
@@ -363,12 +398,12 @@ async function run(page, main, phone = false) {
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
   assert.deepEqual(input.filter(m => typeof m === 'string'),
     ['type q', 'clip sample', 'copy', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');
-  assert.equal(input.filter(m => m[0] === 4 && m[1] === 1).length, 4);
-  assert.equal(presses() - extra, 4);
+  assert.equal(input.filter(m => m[0] === 4 && m[1] === 1).length, 5);
+  assert.equal(presses() - extra, 5);
   assert(!input.some(m => m[0] === 6), 'Unexpected RFB clipboard write');
   assert.deepEqual(await page.evaluate(() => clipboardCalls), []);
   assert.deepEqual(errors, []);
-  console.log('PASS', main ? 'admin' : 'personal', 'real noVNC key, pointer and text traffic, both wake orders, replacement and manual clipboard only');
+  console.log('PASS', main ? 'admin' : 'personal', 'real noVNC key, pointer and text traffic, offline and online, both wake orders, replacement and manual clipboard only');
 }
 
 (async () => {
