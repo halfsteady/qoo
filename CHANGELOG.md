@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sharing again right after it stopped leaves no second door for Macs running.
 - **Home: a desktop of your own.** Everybody with a screen of their own has one, from their first visit on. It is the first in the bar, and what you open there only you see, and admins. Right-click it for its name, colour and background, to make it infinite, and to let others in, with the same switches as everywhere. It is as large as your screen. Whoever you let in is told so on their own screen, and can go there from that. Windows go there and back from their menu, or along with Mod+Ctrl+Shift+0. Admins find everybody's behind one button at the end of the row, also on the main screen: there it takes the place of the desktops for all until one goes back. Nobody can remove one. Who was here before finds it beside the desktops they know, and starts where they were. A new one says in a line who sees what is there, until the first window.
 - **Minimized stays minimized.** What was minimized before a restart is so again when it is opened again, and the card that asks says it. It also says which windows were on a desktop of your own, and with whom you share that.
 - Somebody who is let into a desktop hears of it also when they may do little there. A menu about somebody's own desktop closes when that is shared no more or its owner is forgotten. Only the owner sees and changes its name. And nobody can be forgotten while the file with these desktops cannot be read: whoever took their name would have got theirs.

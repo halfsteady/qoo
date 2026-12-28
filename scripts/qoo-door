@@ -1683,6 +1683,15 @@ def options(argv):
     return chosen
 
 
+def which(path):
+    """This very file, and not a later one with its name. (None: it is not there.)"""
+    try:
+        one = os.stat(path)
+    except OSError:
+        return None
+    return one.st_dev, one.st_ino, one.st_mtime_ns
+
+
 async def run(chosen):
     if os.environ.pop("QOO_SHARE_LOG", None):
         import qoo_log
@@ -1691,6 +1700,8 @@ async def run(chosen):
     # The Wayland socket has the name that the control socket is called after.
     display = os.environ.get("WAYLAND_DISPLAY") or re.sub(r"^qoo-(.*)\.sock$", r"\1", os.path.basename(path))
     chosen.display = os.path.join(os.path.dirname(path), display)
+    # (Shared again there is another file by that name, maybe before anybody has looked.)
+    began = which(chosen.watch) if chosen.watch else None
     qoo, listening = Qoo(), []
     await qoo.open(path)
     door = Door(chosen, qoo)
@@ -1717,7 +1728,7 @@ async def run(chosen):
                 await asyncio.sleep(2)
 
         async def with_file():
-            while not chosen.watch or os.path.exists(chosen.watch):
+            while not chosen.watch or (began and which(chosen.watch) == began):
                 await asyncio.sleep(0.5)
             stop.set()
         until = [asyncio.ensure_future(one) for one in (with_qoo(), with_file(), stop.wait())]
