@@ -134,7 +134,7 @@ def machine():
         box = Path(folder)
         runtime = box / "run"
         runtime.mkdir(mode=0o700)
-        for name in ("hw.sh", "qoo-share", "qoo-gate", "qoo-door"):
+        for name in ("hw.sh", "qoo-share", "qoo-gate", "qoo-door", "qoo_log.py"):
             (box / "scripts").mkdir(exist_ok=True)
             shutil.copy(ROOT / "scripts" / name, box / "scripts" / name)
         login = box / "scripts/qoo-at-login"

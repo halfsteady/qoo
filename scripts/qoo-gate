@@ -156,8 +156,15 @@ class Gate:
         self.chosen = chosen
         self.inside = {}  # how many there are, by address
         self.here = set()  # what is being done
+        self.status = None
         self.secure = None  # (with the certificate, once there is one)
         self.pair = b""
+
+    def ready(self, state):
+        # qoo-share opened this file before starting us. Keep using that inode
+        # if another gate replaces ours while a certificate is on its way.
+        if self.status is not None:
+            os.pwrite(self.status, state.ljust(8) + b"\n", 0)
 
     async def certificate(self):
         """Have the one for our name, and the next one before it ends. (Tailscale sees to
@@ -179,6 +186,7 @@ class Gate:
                 wait = AGAIN
                 if why != said:
                     print(f"qoo-gate: no {'newer ' if self.secure else ''}certificate for {name}: {why}", flush=True)
+            self.ready(b"https" if self.secure else b"no cert")
             said = why
             await asyncio.sleep(wait)
 
@@ -362,6 +370,10 @@ def number_of(path):
 
 
 async def run(chosen):
+    sharing = os.environ.pop("QOO_SHARE_LOG", None)
+    if sharing:
+        import qoo_log
+        qoo_log.start()
     stop = asyncio.Event()
     for number in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(number, stop.set)
@@ -372,6 +384,9 @@ async def run(chosen):
         for way in ways:
             await way.open()
             print(f"qoo-gate: http://{way.host}:{way.port}/", flush=True)
+        if sharing:
+            gate.status = 3
+            gate.ready(b"http")
         chosen.at = [(way.host, way.port) for way in ways]
         if chosen.certificate:
             gate.here.add(asyncio.ensure_future(gate.certificate()))

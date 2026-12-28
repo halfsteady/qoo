@@ -419,6 +419,29 @@ class MacSource(collections.namedtuple("MacSource", "tree time")):
         return found and cls(found[1], int(found[2]))
 
 
+@contextlib.contextmanager
+def menu_errors():
+    """The short-lived qoo-mac menu helper must never wait for its log."""
+    loop = asyncio.get_running_loop()
+    read, write = os.pipe2(os.O_NONBLOCK)
+
+    def drain():
+        with contextlib.suppress(BlockingIOError):
+            if data := os.read(read, 65536):
+                sys.stderr.write(data.decode(errors="replace"))
+
+    try:
+        loop.add_reader(read, drain)
+        yield write
+    finally:
+        loop.remove_reader(read)
+        os.close(write)
+        try:
+            drain()
+        finally:
+            os.close(read)
+
+
 class Macs:
     """One door, one owner, one waiting request. A label never chooses a socket."""
 
@@ -511,16 +534,17 @@ class Macs:
     async def menu(self, device, name=None):
         args = ["--menu", "--label", device[-6:] + " · " + name] if name else ["--no-launcher"]
         try:
-            proc = await asyncio.create_subprocess_exec(self.viewer, *args, "--socket", self.path(device),
-                                                        stdout=asyncio.subprocess.DEVNULL)
-            try:
-                if await asyncio.wait_for(proc.wait(), 5) == 0:
-                    return
-            finally:
-                if proc.returncode is None:
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.kill()
-                    await proc.wait()
+            with menu_errors() as errors:
+                proc = await asyncio.create_subprocess_exec(self.viewer, *args, "--socket", self.path(device),
+                                                            stdout=asyncio.subprocess.DEVNULL, stderr=errors)
+                try:
+                    if await asyncio.wait_for(proc.wait(), 5) == 0:
+                        return
+                finally:
+                    if proc.returncode is None:
+                        with contextlib.suppress(ProcessLookupError):
+                            proc.kill()
+                        await proc.wait()
         except (OSError, asyncio.TimeoutError):
             pass
         raise Refused("Can’t update Mac windows in Apps.", 503)
@@ -1102,8 +1126,11 @@ class Door:
             await web.close("It takes too long to open. Try again in a moment.", 1013)
         except OSError:
             await web.close("The connection to qoo was lost.", 1011)
-        except Exception:
-            traceback.print_exc()
+        except Exception as error:
+            # Exception messages can contain a whole request, including credentials.
+            for frame in traceback.extract_tb(error.__traceback__):
+                print(f"{frame.filename}:{frame.lineno} {frame.name}", file=sys.stderr)
+            print(type(error).__name__, file=sys.stderr)
             await web.close("Something went wrong here.", 1011)
         finally:
             for task in tasks:
@@ -1590,6 +1617,9 @@ def options(argv):
 
 
 async def run(chosen):
+    if os.environ.pop("QOO_SHARE_LOG", None):
+        import qoo_log
+        qoo_log.start()
     path = socket_path()
     # The Wayland socket has the name that the control socket is called after.
     display = os.environ.get("WAYLAND_DISPLAY") or re.sub(r"^qoo-(.*)\.sock$", r"\1", os.path.basename(path))
