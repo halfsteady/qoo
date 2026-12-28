@@ -74,6 +74,7 @@ import collections
 import contextlib
 import fcntl
 import glob
+import gzip
 import hashlib
 import ipaddress
 import json
@@ -398,6 +399,7 @@ class Screen:
 
 MAC_PROTOCOL = "qoo-mac-v1"
 MAC_PAGE = {"/mac": "mac.html", "/mac.css": "mac.css", "/mac.js": "mac.js"}
+MAC_TARGETS = {*MAC_PAGE, "/api/macs", "/mac/app", "/mac/pair", "/mac/v1"}  # FOR_MACS in qoo-gate
 MAC_MOST, MAC_WAIT = 8, 120
 MAC_APP = 64 << 20  # no app is as big as that
 
@@ -637,12 +639,6 @@ class Macs:
             one["answer"].set_result(key)
 
     async def page(self, reader, account, method, path, headers):
-        origin = headers.get("origin")
-        host = headers["host"].lower()
-        if headers.get("sec-fetch-site", "none") not in ("none", "same-origin") or \
-                (origin is not None or method == "POST") and \
-                (origin or "").lower() not in ("http://" + host, "https://" + host):
-            raise Refused("Open this page from qoo.", 403)
         if path == "/api/macs" and method == "POST":
             if headers.get("x-qoo-token") != self.token:
                 raise Refused("Reload this page and try again.", 403)
@@ -832,16 +828,59 @@ class Macs:
                 await web.close("The connection was lost.", 1011)
 
 
+def page_files(options):
+    """Only the public page and viewer code. Never pack an answer about a person."""
+    files, versions = {}, {}
+    for path, name in PAGE.items():
+        if path != "/":
+            with open(os.path.join(options.page, name), "rb") as file:
+                files[path] = file.read()
+
+    # All relative imports must stay in the same version of the viewer.
+    viewer = hashlib.sha256()
+    for folder in ("core", "vendor"):
+        for name in sorted(glob.iglob(folder + "/**/*.js", root_dir=options.novnc, recursive=True)):
+            if not re.fullmatch(r"(?:core|vendor)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\.js", name):
+                continue
+            with open(os.path.join(options.novnc, name), "rb") as file:
+                body = files["/novnc/" + name] = file.read()
+            viewer.update(name.encode() + b"\0" + hashlib.sha256(body).digest())
+    prefix = "/novnc/" + viewer.hexdigest()[:16]
+    for path in files:
+        if path.startswith("/novnc/"):
+            versions[path] = prefix + path[len("/novnc"):]
+
+    files["/page.js"] = files["/page.js"].replace(b"/novnc/core/rfb.js", prefix.encode() + b"/core/rfb.js")
+    html = files["/index.html"]
+    for path in ("/page.css", "/page.js"):
+        versions[path] = "/" + hashlib.sha256(files[path]).hexdigest()[:16] + path
+        html = html.replace(b"." + path.encode(), versions[path].encode())
+    files["/index.html"] = html
+    page = {path: (TYPES[os.path.splitext(path)[1]], body,
+                   gzip.compress(body, compresslevel=5, mtime=0), versions.get(path))
+            for path, body in files.items()}
+    page["/"] = page["/index.html"]
+    return page
+
+
+def accepts_gzip(headers):
+    for entry in headers.get("accept-encoding", "").lower().split(","):
+        coding, _, weight = entry.partition(";")
+        if coding.strip() == "gzip":
+            if not weight:
+                return True
+            q = re.fullmatch(r"\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*", weight)
+            return bool(q and float(q[1]) > 0)
+    return False
+
+
 class Door:
     def __init__(self, options, qoo):
         self.options, self.qoo = options, qoo
         self.screens = {}   # by the number of the person
         self.turn = asyncio.Lock()  # of making one, or taking it away
         self.macs = Macs(options) if options.macs else None
-        self.page = {}
-        for path, name in PAGE.items():
-            with open(os.path.join(options.page, name), "rb") as file:
-                self.page[path] = TYPES[os.path.splitext(name)[1]], file.read()
+        self.page = {} if self.macs else page_files(options)
         self.inside = 0
         self.here = (0, None)
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
@@ -892,11 +931,19 @@ class Door:
         """A connection; with a sign-in, that of `visitor`."""
         try:
             try:
-                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
-                method, target, headers = self.understand(head)
-                await self.answer(reader, writer, visitor, method, target, headers)
+                later = False
+                while True:
+                    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 4 if later else 10)
+                    method, target, version, headers = self.understand(head)
+                    # No pipelining. Reuse only when nothing followed this head.
+                    keep = (version == "HTTP/1.1" and method == "GET"
+                            and headers.get("connection", "").lower() in ("", "keep-alive")
+                            and "upgrade" not in headers and not getattr(reader, "_buffer", True))
+                    if not await self.answer(reader, writer, visitor, method, target, headers, keep, later):
+                        break
+                    later = True
             except Refused as why:
-                await self.reply(writer, why.code, "text/plain; charset=utf-8", str(why).encode() + b"\n")
+                await self.reply(writer, why.code, "text/plain; charset=utf-8", str(why).encode() + b"\n", private=True)
         except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
             pass  # (gone, or it is taking its time)
         finally:
@@ -909,19 +956,20 @@ class Door:
     def understand(self, head):
         lines = head.decode("latin-1").split("\r\n")
         first = lines[0].split(" ")
-        if len(first) != 3 or not first[2].startswith("HTTP/1."):
+        if len(first) != 3 or first[2] not in ("HTTP/1.0", "HTTP/1.1") or not re.fullmatch("[A-Z]+", first[0]):
             raise Refused("that was not understood")
         headers = {}
-        for line in lines[1:]:
+        for line in lines[1:-2]:
             name, colon, value = line.partition(":")
-            if colon:
-                name = name.strip().lower()
-                if name in headers and (name in ("host", "origin", "sec-websocket-key") or
-                                        (self.macs and first[1].startswith(("/mac", "/api/macs")))):
-                    raise Refused("that was not understood")
-                headers[name] = value.strip()
+            name = name.lower()
+            if not colon or not re.fullmatch(r"[a-z0-9!#$%&'*+.^_`|~-]+", name):
+                raise Refused("that was not understood")
+            if name in headers and (name in ("host", "origin", "sec-websocket-key", "content-length", "connection") or
+                                    first[1] in MAC_TARGETS):
+                raise Refused("that was not understood")
+            headers[name] = value.strip()
         self.called(headers.get("host", ""))
-        return first[0], first[1], headers
+        return *first, headers
 
     def called(self, host):
         """It answers to its number and to the names it was given. (To any
@@ -941,13 +989,27 @@ class Door:
         if not visitor or not visitor.get("account") or visitor.get("owner") is not True:
             raise Refused("Sign in as the owner.", 403)
         account = visitor["account"]
-        if path in ("/mac/pair", "/mac/v1"):
+        app = path in ("/mac/pair", "/mac/v1")
+        if app:
             if "origin" in headers:
                 raise Refused("Use the Mac app.", 403)
             if method != "GET" or headers.get("sec-websocket-protocol") != MAC_PROTOCOL or \
                     "upgrade" not in {word.strip().lower() for word in headers.get("connection", "").split(",")}:
                 raise Refused("Expected a Mac connection.")
             head = self.upgrade(headers)
+        else:
+            origin = headers.get("origin")
+            host = headers["host"].lower()
+            if headers.get("sec-fetch-site", "none") not in ("none", "same-origin") or \
+                    (origin is not None or method == "POST") and \
+                    (origin or "").lower() not in ("http://" + host, "https://" + host):
+                raise Refused("Open this page from qoo.", 403)
+
+        # The gate chose a door from the first request. Ask for a new
+        # connection, preserving even a POST without reading its body.
+        if not self.macs:
+            return await self.reply(writer, 307, "text/plain", b"", method, path, private=True)
+        if app:
             who = await asyncio.wait_for(self.signed(visitor), 10)
             if who["entry"] != "in" or not who["owner"]:
                 raise Refused("Sign in as the owner.", 403)
@@ -957,13 +1019,15 @@ class Door:
             kind, body = await self.macs.page(reader, account, method, path, headers)
             await self.reply(writer, 200, kind, body, method, private=True)
 
-    async def answer(self, reader, writer, visitor, method, target, headers):
-        if self.macs:
-            if target not in MAC_PAGE and target not in ("/api/macs", "/mac/app", "/mac/pair", "/mac/v1"):
-                raise Refused("there is no such thing here", 404)
+    async def answer(self, reader, writer, visitor, method, target, headers, keep, later):
+        if target in MAC_TARGETS and (self.macs or (later and visitor and self.options.macs_beside)):
             return await self.mac(reader, writer, visitor, method, target, headers)
+        if self.macs:
+            raise Refused("there is no such thing here", 404)
         if method not in ("GET", "HEAD"):
             raise Refused("there is nothing to send here", 405)
+        if "transfer-encoding" in headers or "expect" in headers or headers.get("content-length", "0") != "0":
+            raise Refused("the request must have no body")
         try:
             parts = urlsplit(target)
         except ValueError:
@@ -983,34 +1047,37 @@ class Door:
                 if previous := os.environ.get("QOO_RESTARTED_FROM"):
                     told["restartedFrom"] = previous
             body = json.dumps(told).encode()
-            await self.reply(writer, 200, "application/json", body, method)
+            return await self.reply(writer, 200, "application/json", body, method, private=True, keep=keep)
         else:
-            await self.reply(writer, 200, *self.file(path), method)
+            # An open page can ask for an old version after a restart.
+            # Give it today's files, but never cache them under the old name.
+            key = re.sub(r"^(/novnc)?/[0-9a-f]{16}/", r"\1/", path)
+            if key not in self.page:
+                raise Refused("there is no such thing here", 404)
+            kind, plain, packed, version = self.page[key]
+            extra = ["Vary: Accept-Encoding"]
+            if accepts_gzip(headers):
+                extra.append("Content-Encoding: gzip")
+                plain = packed
+            return await self.reply(writer, 200, kind, plain, method, extra=extra, immutable=path == version, keep=keep)
 
-    def file(self, path):
-        if path in self.page:
-            return self.page[path]
-        elif re.fullmatch(r"/novnc/(core|vendor)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\.js", path):
-            where = os.path.join(self.options.novnc, path[len("/novnc/"):])
-        else:
-            raise Refused("there is no such thing here", 404)
-        try:
-            with open(where, "rb") as file:
-                return TYPES[os.path.splitext(where)[1]], file.read()
-        except OSError:
-            raise Refused("there is no such thing here", 404) from None
-
-    async def reply(self, writer, code, kind, body, method="GET", to=None, private=False):
-        words = {200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+    async def reply(self, writer, code, kind, body, method="GET", to=None, *,
+                    private=False, extra=(), immutable=False, keep=False):
+        words = {200: "OK", 302: "Found", 307: "Temporary Redirect",
+                 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
                  409: "Conflict", 421: "Misdirected Request", 429: "Too Many Requests", 503: "Service Unavailable"}
+        cache = "no-store" if private else "private, max-age=31536000, immutable" if immutable else "no-cache"
         head = [f"HTTP/1.1 {code} {words.get(code, 'Error')}", f"Content-Type: {kind}",
-                f"Content-Length: {len(body)}", "Cache-Control: no-store" if private else "Cache-Control: no-cache", "Connection: close"]
+                f"Content-Length: {len(body)}", f"Cache-Control: {cache}",
+                "Connection: keep-alive" if keep else "Connection: close"]
+        head.extend(extra)
         head += [f"{name}: {value}" for name, value in SAFE.items()]
         head += [f"Location: {to}"] if to else []
         app = kind == "application/zip"
         head += ['Content-Disposition: attachment; filename="Qoo-Mac-Host.zip"'] if app else []
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
         await asyncio.wait_for(writer.drain(), 300 if app else 20)
+        return keep
 
     async def who_is_here(self, visitor):
         """Everybody, and the desktop each of them is on; and with a sign-in who
