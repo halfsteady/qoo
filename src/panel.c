@@ -542,6 +542,11 @@ static void panel_render(struct qoo_panel *panel) {
 	qoo_text_size(PANEL_FONT, "Ag", 0, &tw, &th);
 	double ty = (h - th) / 2.0;
 	bool narrow = w < QOO_PANEL_NARROW;
+	if (!narrow && panel->own) { // A phone on its side still needs Fit beside the window.
+		struct wlr_box area;
+		qoo_cursor_glass_area(panel->own, 0, 0, &area);
+		narrow = qoo_phone_area(&area);
+	}
 
 	struct qoo_toplevel *windows[QOO_LISTED_MAX], *in = NULL;
 	int n = panel_windows(panel, windows, QOO_LISTED_MAX);
