@@ -28604,6 +28604,42 @@ def test_a_bar_with_little_room(s):
     s.alive()
 
 
+def test_the_bar_on_a_phone_turned_sideways(s):
+    """Fit stays beside the window either way up. The desktop list still leads
+    to the other desktops and to who is here, even on a very short screen."""
+    alex = Own(s, "Alex", "412x849", home=True)
+    c = alex.cursor
+    w = s.spawn_window(c, "foot -T Notes -w 720x520 sleep 100")["id"]
+    alex.cmd("view", "back")
+    compact = [("apps", 0), ("desktops", 1), ("near", w), ("menu", w), ("windows", 0)]
+    assert items(s, c) == compact
+
+    # The same width with more than 400 points below the bar gets the full strip.
+    s.cmd("audience", alex.id, "size", "915x435")
+    assert {"home", "desktop", "cursor", "clock"} <= {kind for kind, _ in items(s, c)}
+    for size in ("915x434", "915x346"):
+        s.cmd("audience", alex.id, "size", size)
+        assert items(s, c) == compact, size
+
+    tap(alex, "near", w)
+    for size in ("412x849", "915x346"):
+        s.cmd("audience", alex.id, "size", size)
+        assert alex.cmd("view")["near"] == w and items(s, c) == compact, size
+    tap(alex, "near", w)
+    assert not alex.cmd("view")["near"]
+
+    tap(alex, "desktops", 1)
+    menu = sheet(s, c)
+    assert 0 <= menu["x"] <= 915 - menu["width"] and 34 <= menu["y"] <= 346 - menu["height"], menu
+    assert row_in_view(s, "notices", c)["visible"]  # Scroll to the last row if necessary.
+    click_row(s, "desktop-4", c)
+    assert where(s, alex) == (None, 4)
+    tap(alex, "desktops", 4)
+    click_row(s, "this", c)
+    click_row(s, "settings", c)
+    assert row_in_view(s, f"person-{alex.who}", c)["visible"]
+
+
 def test_a_main_screen_with_little_room(s):
     """The lists are on the main screen too, if it is a phone's: also for one who
     is at a desktop that is closed to them, and wants another. A program that
@@ -31232,7 +31268,8 @@ TESTS = [
     test_find_a_window_or_start_an_app, test_find_what_can_be_said_in_public,
     test_find_only_what_i_can_see, test_what_was_found_changes, test_find_on_an_infinite_desktop,
     test_what_is_closed_is_not_told,
-    test_the_bar_says_if_there_are_apps, test_a_full_window_list, test_a_bar_with_little_room, test_a_main_screen_with_little_room,
+    test_the_bar_says_if_there_are_apps, test_a_full_window_list, test_a_bar_with_little_room,
+    test_the_bar_on_a_phone_turned_sideways, test_a_main_screen_with_little_room,
     test_a_bar_has_a_way_to_everything, test_a_list_goes_on_being_of_what_there_is,
     test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
