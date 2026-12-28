@@ -88,6 +88,7 @@ import struct
 import sys
 import tempfile
 import time
+import traceback
 import unicodedata
 import zlib
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -1127,10 +1128,9 @@ class Door:
             await web.close("The connection to qoo was lost.", 1011)
         except Exception as error:
             # Exception messages can contain a whole request, including credentials.
-            if hasattr(sys.stderr, "report"):
-                sys.stderr.report(error)
-            else:
-                print(f"qoo-door: {type(error).__name__} while serving a browser", file=sys.stderr)
+            for frame in traceback.extract_tb(error.__traceback__):
+                print(f"{frame.filename}:{frame.lineno} {frame.name}", file=sys.stderr)
+            print(type(error).__name__, file=sys.stderr)
             await web.close("Something went wrong here.", 1011)
         finally:
             for task in tasks:

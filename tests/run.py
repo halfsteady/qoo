@@ -25931,6 +25931,35 @@ def test_sharing_by_https(s):
     s.alive()
 
 
+def test_browser_door_log(s):
+    """The browser door runs alone, without the host's log helper. Keep the
+    call stack when opening a screen fails, but nothing from the request."""
+    program = """
+import asyncio, runpy, sys
+door = runpy.run_path(sys.argv[1])
+
+async def interrupted(self, web, said, visitor, asked):
+    raise RuntimeError("dummy-message " + asked["name"])
+
+door["Door"].let_in = interrupted
+asyncio.run(door["run"](door["options"](["--listen", "127.0.0.1:0"])))
+"""
+    path = os.path.join(ROOT, "scripts", "qoo-door")
+    with tempfile.TemporaryFile("w+", dir=s.dir) as log:
+        server = subprocess.Popen([sys.executable, "-B", "-c", program, path], env=s.env,
+                                  stdout=subprocess.PIPE, stderr=log, text=True)
+        s.helpers.append(server)
+        port = int(server.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+        with contextlib.closing(Browser(port, "screen=own&name=dummy-name", Cookie="dummy-cookie")) as page:
+            assert page.reason() == "Something went wrong here." and page.code == 1011
+        server.terminate()
+        assert server.wait(5) == 0
+        log.seek(0)
+        text = log.read()
+    assert re.search(r"qoo-door:\d+ come_in\n<string>:\d+ interrupted\nRuntimeError", text), text
+    assert "dummy-" not in text
+
+
 def test_share_logs(s):
     """A full log retains the start and recent output even at an abrupt exit.
     The helper can fill its pipe without waiting for the door to read it."""
@@ -31049,7 +31078,7 @@ TESTS = [
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
     test_sign_in_while_locked, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
-    test_told_to_stop, test_a_session_that_dies, test_sharing_by_https, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_sharing_by_https, test_browser_door_log, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
     test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
