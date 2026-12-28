@@ -736,6 +736,7 @@ function typingControls(session) {
     stopFollowing();
     reset();
     keys.hidden = false;
+    fitControls();
     tip('Select a text field in the remote app, then choose Type. Your words go straight into the app.', 'seenTypeTip');
   };
   let committed;
@@ -745,6 +746,7 @@ function typingControls(session) {
     if (event.relatedTarget === input || keys.contains(event.relatedTarget)) return;
     arm(false);
     keys.hidden = true;
+    fitControls();
     collapseLater();
   }
   keys.addEventListener('focusout', leaveTyping);
@@ -788,6 +790,16 @@ function typingControls(session) {
   $('touch').hidden = false;
 }
 
+// A touch laptop or a phone with a monitor and mouse can spare the
+// space under the floating controls until the keyboard comes up.
+const finePointer = matchMedia('(any-pointer: fine)');
+function fitControls() {
+  const screen = $('screen');
+  const dock = innerWidth < 900 || !finePointer.matches || !$('keys').hidden || screen.classList.contains('keyboard');
+  screen.classList.toggle('touch', navigator.maxTouchPoints > 0 && dock);
+}
+finePointer.addEventListener('change', fitControls);
+
 // Some browsers resize the layout for the keyboard. Others only shrink and
 // pan the visual viewport. In both cases watchSize measures the final mount.
 function fitScreen() {
@@ -800,6 +812,7 @@ function fitScreen() {
   if (keyboard) active.openingKeyboard = false;
   const restored = !keyboard && screen.classList.contains('keyboard');
   screen.classList.toggle('keyboard', keyboard);
+  fitControls();
   screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
   screen.style.setProperty('--view-top', overlay ? viewport.offsetTop + 'px' : '');
   if (keyboard && document.activeElement === $('outgoing')) $('outgoing').scrollIntoView({ block: 'center' });
@@ -1011,7 +1024,7 @@ function relativeMouse(event) {
   if (!width || !height) return stopFollowing();
   const move = event.type === 'mousemove';
   if (move && !event.buttons && (event.movementX || event.movementY)) clearTimeout(lock.timer);
-  // On touch screens the bar lies outside the picture. Keep a local
+  // The bar may lie inside or outside the picture. Keep a local
   // pointer over it, but never take a drag away from the remote app.
   const bar = $('bar'), bounds = bar.getBoundingClientRect();
   const px = (lock.over?.x ?? left + lock.x * width) + (move ? event.movementX : 0);
@@ -1362,7 +1375,6 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
   previous = choice;
   choice.login = login;
   const session = active = { live: false, own: choice.screen === 'own', restarting, generation };
-  $('screen').classList.toggle('touch', navigator.maxTouchPoints > 0);
   show('screen');
   nameAccount(choice, checkedAccess || {});
   const replacement = choice.connected;

@@ -8,7 +8,7 @@ const novnc = process.env.NOVNC || '/usr/share/novnc';
 
 // RFB 3.8 with a single 800x600 display and no extensions. After the
 // handshake, record every key, pointer and clipboard message on this line.
-function screen(ws, input, probes) {
+function screen(ws, input, probes, sizes) {
   const main = new URL(ws.url()).searchParams.get('screen') === 'main';
   const hello = Buffer.from('RFB 003.008\n');
   const init = Buffer.from([3, 32, 2, 88, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255,
@@ -17,6 +17,7 @@ function screen(ws, input, probes) {
   ws.onMessage(data => {
     if (typeof data === 'string') {
       if (data.startsWith('here ')) probes.push(data.slice(5));
+      else if (!main && data.startsWith('size ')) sizes.push(data);
       else if (main || (data !== 'away' && !data.startsWith('size '))) input.push(data);
     } else if (replies.length) {
       ws.send(replies.shift());
@@ -167,8 +168,57 @@ async function phoneMouse(page, main, input, click, seen) {
   }
 }
 
+async function wideMouse(page, click, sizes) {
+  const display = page.locator('#display');
+  const check = async (width, height, delay = 450) => {
+    await page.waitForTimeout(delay);
+    assert.equal((await display.boundingBox()).height, height);
+    assert.deepEqual(sizes.splice(0), ['size ' + width + 'x' + height + '@1']);
+  };
+  assert.equal((await display.boundingBox()).height, 800);
+  await page.evaluate(() => plug(false));
+  await check(1280, 734);
+  await page.evaluate(() => plug(true));
+  await check(1280, 800);
+  await page.setViewportSize({ width: 880, height: 800 });
+  await check(880, 734);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await check(1280, 800);
+  await page.waitForSelector('#quick');
+  await page.click('#quick');
+  await check(1280, 734, 900);
+  await page.keyboard.press('Escape');
+  await check(1280, 800);
+
+  // A local click on the floating bar still reaches its button.
+  const canvas = page.locator('#display canvas');
+  await click(300, 200);
+  await click(400, 300);
+  await page.locator('#follow').evaluate(el => el.click());
+  await page.waitForSelector('#follow[aria-pressed=true]');
+  const stop = await page.locator('#follow').boundingBox();
+  await canvas.dispatchEvent('mousemove', {
+    movementX: Math.round(stop.x + stop.width / 2 - 400),
+    movementY: Math.round(stop.y + stop.height / 2 - 300)
+  });
+  await page.waitForSelector('#bar.pointing');
+  await canvas.dispatchEvent('mousedown', { buttons: 1 });
+  await page.waitForSelector('#follow[aria-pressed=false]');
+  assert(!await page.locator('#bar.pointing').count());
+}
+
 async function run(page, main, phone = false) {
-  const input = [], probes = [], lines = [], errors = [];
+  const input = [], probes = [], lines = [], errors = [], sizes = [];
+  if (phone === 'wide') await page.addInitScript(() => {
+    const media = window.matchMedia.bind(window);
+    const mouse = new EventTarget();
+    window.plug = present => {
+      mouse.matches = present;
+      mouse.dispatchEvent(new Event('change'));
+    };
+    window.matchMedia = query => query === '(any-pointer: fine)' ? mouse : media(query);
+    plug(true);
+  });
   const here = { ok: true, people: [], main: true };
   if (main) {
     here.signin = true;
@@ -201,7 +251,7 @@ async function run(page, main, phone = false) {
   await page.routeWebSocket('**/*', ws => {
     assert.equal(new URL(ws.url()).searchParams.get('screen'), main ? 'main' : 'own');
     lines.push(ws);
-    screen(ws, input, probes);
+    screen(ws, input, probes, sizes);
   });
   const visible = selector => page.locator(selector).waitFor();
   const seen = hidden => page.evaluate(hidden => {
@@ -276,9 +326,10 @@ async function run(page, main, phone = false) {
     await send('mouseReleased', x, y, false);
   };
   if (phone) {
-    await phoneMouse(page, main, input, click, seen);
+    if (phone === 'wide') await wideMouse(page, click, sizes);
+    else await phoneMouse(page, main, input, click, seen);
     assert.deepEqual(errors, []);
-    console.log('PASS', main ? 'admin' : 'personal', 'phone mouse');
+    console.log('PASS', phone === 'wide' ? 'wide touch screen with mouse' : main ? 'admin phone mouse' : 'personal phone mouse');
     return;
   }
   const cursor = () => page.evaluate(() => getComputedStyle(document.querySelector('#display canvas')).cursor);
@@ -392,6 +443,9 @@ async function run(page, main, phone = false) {
       await run(phone, main, true);
       await phone.close();
     }
+    const wide = await browser.newPage({ hasTouch: true, viewport: { width: 1280, height: 800 } });
+    await run(wide, false, 'wide');
+    await wide.close();
   }
   finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
