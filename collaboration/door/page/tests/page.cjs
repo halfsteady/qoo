@@ -249,6 +249,7 @@ async function run(page, phone) {
     const index = sockets.length - 1;
     ws.onMessage(data => {
       if (!data.startsWith('here ')) frames.push([index, data]);
+      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one' }));
     });
     if (sockets.length === 1) ws.close({ code: 1013, reason: 'Too many screens <b>now</b>' });
     else if (sockets.length !== 2) ws.send(Buffer.from('ready'));
@@ -369,6 +370,7 @@ async function run(page, phone) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   sockets[1].send(Buffer.from('ready'));
   await visible('#state.live');
+  await visible('#feedback');
   assert.match(await page.innerText('#feedback'), /Tap Apps or the grid/);
   await visible('#touch');
   await visible('#clipboard');
@@ -494,7 +496,8 @@ async function run(page, phone) {
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
-  assert.equal(await page.innerText('#state'), 'My view · shared windows');
+  assert.equal(await page.innerText('#state'), 'My view');
+  await visible('#feedback');
   assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Back.*Apps → Mine/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
@@ -820,11 +823,15 @@ async function displayDensity(browser, base, serve) {
   const page = await browser.newPage({ viewport: { width: 390, height: 750 }, deviceScaleFactor: 2.625 });
   page.setDefaultTimeout(4000);
   const frames = [], urls = [], errors = [];
+  let homeHint = false;
   page.on('pageerror', err => errors.push(err.message));
   await page.route('**/*', serve);
   await page.routeWebSocket('**/*', ws => {
     urls.push(new URL(ws.url()));
-    ws.onMessage(data => { if (!data.startsWith('here ')) frames.push(data); });
+    ws.onMessage(data => {
+      if (!data.startsWith('here ')) frames.push(data);
+      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one', homeHint }));
+    });
     ws.send(Buffer.from('ready'));
   });
   await page.addInitScript(() => {
@@ -875,6 +882,18 @@ async function displayDensity(browser, base, serve) {
   if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-wide.png'), scale: 'css' });
   await page.click('#leave');
   assert(await page.evaluate(() => watched.onchange === null));
+  // A fresh Home already shows how to start. Resizing must not add a second hint.
+  homeHint = true;
+  await page.evaluate(() => localStorage.clear());
+  await metrics(1);
+  await page.goto(base);
+  await page.fill('#name', 'Alex');
+  await page.click('#join button');
+  await page.locator('#state.live').waitFor();
+  await metrics(1, 1024);
+  await page.waitForTimeout(850);
+  assert(await page.isHidden('#feedback'));
+  assert(await page.evaluate(() => !localStorage.getItem('qoo.seenWindowsTip') && !localStorage.getItem('qoo.seenDesktopTip')));
   assert.deepEqual(errors, []);
   await page.close();
 }

@@ -25161,8 +25161,15 @@ def test_a_line_that_is_asked_about(s):
     alex, robin = come(), come("Robin")
     first = here(alex)
     assert first["ok"] and first["to"] == "here" and first["screen"] == "own" and first["visit"]
+    assert first["homeHint"] is True
     assert here(alex) == here(alex, "x" * 32) == first
     assert here(robin)["visit"] != first["visit"]
+    # The hint describes each new connection, even when the screen is already in use.
+    other = next(c["id"] for c in s.cursors().values() if c["name"] == "Robin")
+    s.cmd("desktop", other, 1)
+    joined = come("Robin")
+    assert not here(joined).get("homeHint")
+    joined.line.close()
     second = come()  # (another device of theirs: the same screen)
     assert here(second) == first
     # Whatever else takes its time: an app that is slow over what was copied, and

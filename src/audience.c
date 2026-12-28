@@ -1508,7 +1508,9 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		}
 		audience->keeper = bound ? server->ipc_current : NULL;
 	}
-	fprintf(out, "{\"ok\":true,\"joined\":%s,\"audience\":", there ? "true" : "false");
+	fprintf(out, "{\"ok\":true,\"joined\":%s,", there ? "true" : "false");
+	if (bound && qoo_own_home_hint(audience)) fputs("\"home_hint\":true,", out);
+	fputs("\"audience\":", out);
 	write_audience(audience, out);
 	fputc('}', out);
 	qoo_panel_update(server);

@@ -981,7 +981,7 @@ function watchSize(session, mount, openingSize) {
   function sendSize() {
     if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
     const { width, height, wire } = screenSize(mount);
-    windowTip(width);
+    if (session.showTips) windowTip(width);
     if (!width || !height || wire === last) return;
     session.socket.send('size ' + wire);
     last = wire;
@@ -1466,6 +1466,11 @@ function hereReply(session, reply) {
   session.id = null;
   if (typeof reply.session === 'string') session.generation = reply.session;
   if (session.own && typeof reply.key === 'string') previous.key = reply.key;
+  // The first picture of a new Home already says how to start.
+  if (session.own && session.showTips === undefined) {
+    session.showTips = !reply.homeHint;
+    if (session.showTips && !session.check) windowTip($('display').clientWidth);
+  }
   if (previous.create && accountId(reply.as)) {
     previous.as = reply.as;
     previous.color = reply.color;
@@ -1674,7 +1679,7 @@ function showScreenLabel(session) {
     return;
   }
   if (!admin) {
-    $('state').textContent = session.own ? 'My view · shared windows' : 'Main, shared';
+    $('state').textContent = session.own ? 'My view' : 'Main, shared';
     $('shared').textContent = 'Main, shared';
     return;
   }
@@ -1808,7 +1813,6 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       askHere(session);
       cover(false);
       rfb.focus();
-      if (session.own) windowTip(mount.clientWidth);
       collapseLater();
     });
     rfb.addEventListener('credentialsrequired', () => lost(session, 'This screen requires credentials.'));

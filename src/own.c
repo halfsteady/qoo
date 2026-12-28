@@ -1177,6 +1177,13 @@ static bool shared(struct qoo_output *out) {
 	return false;
 }
 
+/* A first-use hint lives in the picture, so a viewer need not draw another. */
+bool qoo_own_home_hint(struct qoo_audience *audience) {
+	struct qoo_output *out = audience->output;
+	return audience->own && out && out->home_new && audience->who &&
+		audience->who == qoo_home_owner(out);
+}
+
 /* Why there is nothing to see. A new home's hint lives only in the
  * owner's picture, below their menus and out of the pointer's way. */
 static void notice(struct qoo_audience *audience) {
@@ -1191,8 +1198,7 @@ static void notice(struct qoo_audience *audience) {
 	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
 	struct qoo_output *out = audience->output;
 	int now = audience->server->locked ? LOCKED : qoo_own_waits(audience) ? WAITING : QUIET;
-	bool hint = now == QUIET && audience->own && out && out->home_new && audience->who &&
-		audience->who == qoo_home_owner(out);
+	bool hint = now == QUIET && qoo_own_home_hint(audience);
 	if (hint) now = shared(out) ? SHARED_HOME : NEW_HOME;
 	if (now && now != audience->noticed) {
 		const char *font = hint ? "Sans 11" : "Sans 13";
