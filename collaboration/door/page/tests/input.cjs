@@ -84,10 +84,17 @@ async function phoneMouse(page, main, input, click, seen) {
   await page.keyboard.press('Escape');
   await unlocked();
 
+  // Re-enter without moving. Press at the last captured pixel.
+  const press = async (x, y) => {
+    await send('mousedown', 1);
+    await send('mouseup');
+    assert.deepEqual(await packets(), [[1, x, y], [0, x, y]]);
+  };
+  await start();
+  await press(400, 220);
+
   // Motion is clamped to the picture. Drags are released at its edge
   // before focus or the connection is lost, including noVNC's capture.
-  await start();
-  await packets();
   await send('mousemove', 0, -3000, 3000);
   await send('mousedown', 1);
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -99,19 +106,39 @@ async function phoneMouse(page, main, input, click, seen) {
   // Locked mouse events target the canvas even over the stop button.
   await start();
   const stop = await button.boundingBox();
-  const [x, y] = point(300, 200);
+  const [x, y] = point(0, bottom);
   await send('mousemove', 0, Math.round(stop.x + stop.width / 2 - x), Math.round(stop.y + stop.height / 2 - y));
   await send('mousedown', 1);
   await unlocked();
   const toolbar = await packets();
   assert.equal(toolbar.length, 1, 'Only the move should reach the screen under the toolbar');
   assert.equal(toolbar[0][0], 0);
+  // A finger put the pointer elsewhere and the browser changed scale.
+  await page.touchscreen.tap(...point(160, 240));
+  const [, tx, ty] = (await packets()).at(-1);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 750, height: 410 });
+  await page.waitForFunction(w => document.querySelector('#display canvas').getBoundingClientRect().width !== w, rect.width);
   await start();
+  await press(tx, ty);
   await button.evaluate(el => el.click());
   await unlocked();
+  await page.setViewportSize(size);
+  await page.waitForFunction(w => document.querySelector('#display canvas').getBoundingClientRect().width === w, rect.width);
+
+  // A different framebuffer has no known pixel. Swallow the whole first click.
+  await canvas.evaluate(el => el.width++);
   await start();
+  await send('mousedown', 1);
+  await send('mousemove', 1, 40, 30);
+  await send('mouseup');
+  const shown = await packets();
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0][0], 0);
   await page.evaluate(() => document.exitPointerLock());
   await unlocked();
+  await canvas.evaluate(el => el.width--);
+  await click(...point(300, 200));
   await start();
   await page.focus('#typing');
   await unlocked();
@@ -240,7 +267,9 @@ async function run(page, main, phone = false) {
     window.WebSocket = class extends WebSocket {
       constructor(...args) {
         super(...args);
-        for (const key of ['send', 'close', 'binaryType', 'onerror', 'onmessage', 'onopen', 'protocol', 'readyState']) {
+        // Like a native WebSocket the send method can be wrapped.
+        Object.defineProperty(this, 'send', { enumerable: true, writable: true, value: this.send });
+        for (const key of ['close', 'binaryType', 'onerror', 'onmessage', 'onopen', 'protocol', 'readyState']) {
           if (Object.hasOwn(this, key)) continue;
           Object.defineProperty(this, key, {
             enumerable: true, get: () => super[key], set: value => { super[key] = value; }
