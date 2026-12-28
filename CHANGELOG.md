@@ -22,6 +22,8 @@
 - Whoever opens an app that is open already, on another desktop, is taken there on a screen of their own, too.
 - **Mine: what you have open, and who else may use it.** A page in Apps for everybody, with a live picture of each of your windows and widgets on every desktop. Go to one, have it come to you, close it, or share it: switches say what everyone, or one of them, may do with it. *What I open* says the same for all that you open from then on. Until you say something, others may use and move what you open, and not close it. Whoever may type in a window you can also let close it. An admin's word counts before yours, and admins see there what everybody has open. It is remembered after a restart.
 - On a phone the controls sit below the picture so you can reach the bottom of an app. On a wide screen with a mouse they float over it until you type.
+- In the browser, pinch over empty space on an infinite desktop to zoom at the pointer. Pinch over an app to let the app handle it.
+- Small wheel and trackpad movements add up even if the pointer drifts a little as you scroll.
 - The browser releases held keys when you switch away from the picture, even if you let go over *Type* or another control.
 - *Clipboard* keeps *Send* in sight when the phone keyboard opens.
 - Turn a phone sideways and apps still open in *Fit*, with the button beside the window's name. Tap the desktop name for the other desktops and *Who is here*.
