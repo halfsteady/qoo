@@ -371,11 +371,27 @@ static void aim(struct qoo_audience *audience) {
 /* Their cursor is on another desktop now, and so are they. */
 static void turn(struct qoo_audience *audience, struct qoo_output *output,
 		int desktop) {
+	/* The desktop parks their focus. Remember only whether the same window
+	 * should fill their phone again when that focus comes back. */
+	bool phone = !audience->visiting && qoo_compact_bar(audience->cursor, audience->width);
+	if (audience->output && audience->output->home &&
+			qoo_home_owner(audience->output) == audience->who && phone) {
+		audience->home_near = audience->near.id;
+		audience->near.id = 0;
+	}
 	bool repaint = audience->output != output && (output->home ||
 		(audience->output && audience->output->home));
 	audience->output = output;
 	if (repaint) qoo_audience_wallpaper(audience);
 	audience->desktop = desktop;
+	if (audience->home_near && output->home && qoo_home_owner(output) == audience->who) {
+		/* Their focus may still be parked until this move finishes. */
+		struct qoo_toplevel *window = qoo_toplevel_by_id(audience->server, audience->home_near);
+		if (phone && can_be_near(audience, window)) {
+			near_to(audience, window, 0);
+		}
+		audience->home_near = 0;
+	}
 	audience->near.zoom = 0; // (there is nothing there that has to stay put)
 	qoo_own_aim(audience);
 	changed(audience);
@@ -664,6 +680,7 @@ static void full(struct qoo_audience *audience, struct qoo_cursor *cursor) {
 void qoo_own_reset(struct qoo_cursor *cursor, bool all) {
 	struct qoo_audience *audience = roomy(cursor);
 	if (audience) {
+		audience->home_near = 0;
 		if (all) {
 			fit(audience);
 		} else {
@@ -677,6 +694,7 @@ static void zoom_at(struct qoo_audience *audience, double zoom, double px, doubl
 	zoom = within(zoom, least_zoom(audience), ZOOM_MOST);
 	zoom = fabs(zoom - 1) < 0.03 ? 1 : zoom;
 	if (zoom != audience->zoom) {
+		audience->home_near = 0;
 		look(audience,
 			audience->x + (px - audience->mx) * (1 / audience->zoom - 1 / zoom),
 			audience->y + (py - audience->my) * (1 / audience->zoom - 1 / zoom), zoom);
@@ -746,6 +764,7 @@ void qoo_own_toggle(struct qoo_cursor *cursor, bool here) {
 	if (!audience) {
 		return;
 	}
+	audience->home_near = 0;
 	if (audience->zoom == 1) {
 		fit(audience);
 	} else if (here) {
@@ -912,8 +931,10 @@ const char *qoo_own_command(struct qoo_cursor *cursor, const char *what, char *r
 			zoom_at(audience, zoom, a, b);
 		}
 	} else if (!strcmp(what, "fit")) {
+		audience->home_near = 0;
 		fit(audience);
 	} else if (!strcmp(what, "reset")) {
+		audience->home_near = 0;
 		look(audience, audience->x, audience->y, 1);
 	} else if (!strcmp(what, "to")) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server,

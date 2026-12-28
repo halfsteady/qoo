@@ -134,6 +134,7 @@ struct qoo_audience {
 	struct other *other;           // the pointers of others who are there
 	int nother;
 	struct near near;
+	uint32_t home_near; // the window fitted on their phone when they left Home
 	bool moved;
 };
 
