@@ -902,12 +902,18 @@ function releaseMouse(canvas, init) {
 
 // Track only currently held input. Release through the same canvas before
 // switching noVNC to view-only, including a drag started by a touch gesture.
-function heldInput(mount) {
+function trackInput(session, mount) {
   const keys = new Map();
   let drag;
   mount.addEventListener('keydown', event => {
-    if (event.repeat && !keys.has(event.code)) event.stopImmediatePropagation();
-    else keys.set(event.code, { key: event.key, code: event.code, location: event.location });
+    // On Apple devices noVNC sends a whole Caps Lock tap on either
+    // edge. A synthetic release would toggle it again.
+    if (event.code === 'CapsLock' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform)) return;
+    if (event.repeat && !keys.has(event.code)) {
+      event.preventDefault();
+      return event.stopImmediatePropagation();
+    }
+    keys.set(event.code, { key: event.key, code: event.code, location: event.location });
   }, true);
   mount.addEventListener('keyup', event => keys.delete(event.code), true);
   for (const type of ['mousedown', 'mousemove', 'mouseup']) {
@@ -922,11 +928,17 @@ function heldInput(mount) {
       if (kind === 'drag' || kind === 'longpress') drag = type === 'gestureend' ? null : { clientX, clientY };
     }, true);
   }
-  return () => {
+  // The matching keyup may go to Type, a dialog or another window.
+  // Release keys alone so a change of focus never ends a drag.
+  session.releaseKeys = () => {
     const canvas = mount.querySelector('canvas');
     for (const key of keys.values()) canvas?.dispatchEvent(new KeyboardEvent('keyup', key));
     keys.clear();
-    if (drag) releaseMouse(canvas, { ...drag, buttons: 0, cancelable: true });
+  };
+  mount.addEventListener('blur', session.releaseKeys, true);
+  session.release = () => {
+    session.releaseKeys();
+    if (drag) releaseMouse(mount.querySelector('canvas'), { ...drag, buttons: 0, cancelable: true });
     drag = null;
   };
 }
@@ -1053,6 +1065,7 @@ document.addEventListener('pointerlockchange', () => {
   }, 6000);
 });
 function wentAway() {
+  active?.releaseKeys();
   stopFollowing();
   resting = false;
 }
@@ -1485,7 +1498,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
   for (const node of [$('state'), $('shared')]) node.removeAttribute('title');
   controls(true);
   const mount = document.createElement('div');
-  session.release = heldInput(mount);
+  trackInput(session, mount);
   $('display').append(mount);
   session.deadline = setTimeout(() => lost(session, 'The screen took too long to open.'), 20000);
   try {

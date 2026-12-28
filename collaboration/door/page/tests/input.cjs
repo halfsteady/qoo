@@ -26,7 +26,7 @@ function screen(ws, input, probes, sizes) {
       while (data.length) {
         const type = data[0];
         const length = type === 2 ? 4 + 4 * data.readUInt16BE(2) :
-          type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6 }[type];
+          type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6, 255: 12 }[type];
         assert(length && length <= data.length, 'Unexpected client message ' + type);
         if (type >= 4) input.push([...data.subarray(0, length)]);
         data = data.subarray(length);
@@ -285,6 +285,43 @@ async function wideMouse(page, click, sizes) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.followMouse')), 'yes');
 }
 
+async function hardwareKeys(page, line, input) {
+  // As on wayvnc, negotiate QEMU extended keys. Observe the physical
+  // scan codes even where noVNC uses different keysyms on a Mac.
+  const update = Buffer.alloc(16);
+  update.writeUInt16BE(1, 2);
+  update.writeInt32BE(-258, 12);
+  line.send(update);
+  const canvas = page.locator('#display canvas');
+  const keys = async () => {
+    await page.waitForTimeout(60);
+    return input.splice(0).filter(m => m[0] === 255).map(m => m[3] ? m[11] : -m[11]);
+  };
+  for (const [key, code, control] of [['Alt', 0x38, '#typing'], ['Meta', 0xdb, '#clipboard']]) {
+    await canvas.focus();
+    await page.keyboard.down(key);
+    await page.focus(control);
+    await page.keyboard.up(key);
+    await canvas.focus();
+    await page.keyboard.press('x');
+    assert.deepEqual(await keys(), [code, -code, 0x2d, -0x2d], key + ' released before x');
+  }
+
+  await page.keyboard.down('a');
+  await page.keyboard.down('a'); // repeat while still held
+  await page.evaluate(() => dispatchEvent(new Event('blur')));
+  await page.keyboard.down('a'); // stale repeat after the browser released it
+  await page.keyboard.up('a');
+  assert.deepEqual(await keys(), [0x1e, 0x1e, -0x1e]);
+
+  // On a Mac the keydown alone sends one tap. Leaving the picture
+  // before keyup must not send another one.
+  await page.keyboard.down('CapsLock');
+  await page.focus('#typing');
+  await page.keyboard.up('CapsLock');
+  assert.deepEqual(await keys(), [0x3a, -0x3a]);
+}
+
 async function run(page, main, phone = false) {
   const input = [], probes = [], lines = [], errors = [], sizes = [];
   if (phone === 'wide') await page.addInitScript(() => {
@@ -392,6 +429,12 @@ async function run(page, main, phone = false) {
   await answer();
   // Even an unsolicited ServerCutText must leave the device clipboard alone.
   lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
+  if (phone === 'keyboard') {
+    await hardwareKeys(page, lines.at(-1), input);
+    assert.deepEqual(errors, []);
+    console.log('PASS held keys, repeat, focus changes and Mac Caps Lock');
+    return;
+  }
   if (!phone) await attempt(false);
 
   // The pointer is in the picture. The browser shows its own arrow as long as it
@@ -569,6 +612,10 @@ async function run(page, main, phone = false) {
       await run(phone, main, true);
       await phone.close();
     }
+    const mac = await browser.newPage();
+    await mac.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'MacIntel' }));
+    await run(mac, false, 'keyboard');
+    await mac.close();
     const wide = await browser.newPage({ hasTouch: true, viewport: { width: 1280, height: 800 } });
     await run(wide, false, 'wide');
     await wide.close();
