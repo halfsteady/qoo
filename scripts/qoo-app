@@ -22,10 +22,10 @@ running() {
 	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
 }
 
-if ! running; then
+start() {
 	# The container's session bus lives where qoo can reach it too, so that
 	# notifications from these apps appear on the desktop.
-	mkdir -p -m 700 "$BUS_DIR" "$RUNTIME/qoo-cursors"
+	mkdir -p -m 700 "$RUNTIME/qoo-cursors"
 	rm -f "$BUS_DIR/bus"
 	docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" \
 		-v "$RUNTIME/$SESSION:/qoo/wayland" \
@@ -39,15 +39,24 @@ if ! running; then
 		-e XCURSOR_PATH=/usr/local/share/icons:/usr/share/icons \
 		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
 		"$IMAGE" dbus-daemon --session --nofork --address=unix:path=/tmp/run/bus \
-		>/dev/null 2>&1 || true   # lost a race with another launch: fine
-	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-		running && docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null && break
+		>/dev/null || { echo "qoo-app: could not start the $IMAGE container" >&2; exit 1; }
+}
+
+# Take turns starting the helper. A second launch must not remove the first
+# one's bus, or have to wait for the first app to close.
+mkdir -p -m 700 "$BUS_DIR"
+(
+	flock 9
+	if ! running; then start; fi
+	# Docker can report running before dbus-daemon has bound its socket.
+	for i in $(seq 20); do
+		[ ! -S "$BUS_DIR/bus" ] || break
 		sleep 0.1
 	done
-	running || { echo "qoo-app: could not start the $IMAGE container" >&2; exit 1; }
-	QOO_SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$SESSION.sock} \
-		qooctl notify-bus "$BUS_DIR/bus" >/dev/null 2>&1 || true
-fi
+	[ -S "$BUS_DIR/bus" ] || { echo "qoo-app: the session bus did not start" >&2; exit 1; }
+) 9<"$BUS_DIR"
+QOO_SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$SESSION.sock} \
+	qooctl notify-bus "$BUS_DIR/bus" >/dev/null 2>&1 || true
 
 # The agent's way in, put where the container finds it: a second name for the
 # same socket, in the folder the two share. Those of loans that are over go.
