@@ -302,6 +302,15 @@ async function wheels(page, input, seen, wake, answer, click) {
   await wheel(-500, { deltaX: 500 });
   assert.deepEqual(await read(), [16, 0, 32, 0, 64, 0, 8, 0]);
 
+  // A fine wheel can move the mouse a little. Measure drift from the
+  // start of the gesture, even when each individual move is small.
+  for (const clientX of [200, 201, 202, 203, 204]) await wheel(10, { clientX });
+  assert.deepEqual(await read(), [16, 0]);
+  for (const clientX of [220, 222, 224, 226, 229]) await wheel(10, { clientX });
+  assert.deepEqual(await read(), []);
+  await wheel(40, { clientX: 237 }); // exactly eight pixels from the new start
+  assert.deepEqual(await read(), [16, 0]);
+
   // A partial step cannot finish after a pause, with different modifiers,
   // over another window or after a wake.
   await wheel(48);

@@ -970,7 +970,7 @@ function wheelControls(session, mount) {
     event.preventDefault();
     const { clientX, clientY, buttons, deltaMode, ctrlKey, shiftKey, altKey, metaKey, timeStamp } = event;
     const old = session.wheel;
-    if (!old || timeStamp - old.time > 350 || old.clientX !== clientX || old.clientY !== clientY ||
+    if (!old || timeStamp - old.time > 350 || Math.hypot(clientX - old.clientX, clientY - old.clientY) > 8 ||
         old.ctrlKey !== ctrlKey || old.shiftKey !== shiftKey || old.altKey !== altKey || old.metaKey !== metaKey) {
       session.wheel = { clientX, clientY, ctrlKey, shiftKey, altKey, metaKey, x: 0, y: 0 };
     }
