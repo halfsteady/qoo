@@ -15315,6 +15315,7 @@ class Told:
                                     capture_output=True, text=True, check=True).stdout.strip()
             made = [os.path.join(ROOT, "tests", "client.c")]
             for name, xml in (("shell", f"{shared}/stable/xdg-shell/xdg-shell.xml"),
+                              ("decoration", f"{shared}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"),
                               ("tag", f"{shared}/staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
                               ("idle", f"{shared}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"),
@@ -15434,6 +15435,49 @@ def test_an_agents_full_screen_turns_no_screen(s):
         wait_for(lambda: s.windows()[its]["fullscreen"] and s.windows()[its]["visible"], "it to be shown")
         assert s.cursors()[1]["focus"] == its
         s.cmd("fullscreen", its, "off")
+    s.alive()
+
+
+def test_window_geometry_keeps_the_title_clear(s):
+    """Neither the window nor a part of it can paint over its title. A menu can."""
+    from PIL import Image
+    s.cmd("move", 1, 600, 350)
+    app = Told(s, 1)
+    window = app.new("SSD-browser")
+    s.cmd("move", 1, 1500, 850)
+
+    def title_strip(label):
+        c = s.windows()[window]["content"]
+        x, y = c["x"], c["y"]
+        with Image.open(s.screenshot(label)) as image:
+            return image.crop((x, y - 9, x + c["width"], y)).convert("RGB")
+
+    app.do("geometry", "SSD-browser", 16, 0, 284, 200)
+    frame = s.windows()[window]
+    assert frame["content"]["y"] - frame["y"] > 9, frame
+    before = title_strip("before")
+    # The blue surface and the white page both start nine pixels above the window.
+    app.do("geometry", "SSD-browser", 16, 9, 284, 191)
+    app.do("part", "page", "SSD-browser", 80, 0, 220, 30, "ffffff")
+    c = s.windows()[window]["content"]
+    assert (c["width"], c["height"]) == (284, 191), c
+    x, y = c["x"], c["y"]
+    wait_for(lambda: s.pixel("page", x + 150, y) == (255, 255, 255), "the page below the title")
+    assert title_strip("title") == before, "the app painted over the title"
+
+    # A held button must keep reporting surface coordinates, just like the press.
+    app.listen()
+    s.cmd("drag", 1, x + 40, y + 40, x + 68, y + 74)
+    wait_for(lambda: len(app.heard("at")) == 2, "the press and release")
+    assert app.heard("at") == ["at SSD-browser 56 49", "at SSD-browser 84 83"]
+
+    # The menu straddles the top left corner. Use the part outside the frame.
+    s.click_window(1, window)
+    app.do("menu", "menu", "SSD-browser")
+    wait_for(lambda: s.pixel("menu", x - 20, y - 12) == (51, 102, 153), "the menu outside the window")
+    app.listen()
+    s.cmd("click", 1, x - 20, y - 12)
+    assert wait_for(lambda: app.heard("button"), "the press")[0] == "button menu down"
     s.alive()
 
 
@@ -30726,6 +30770,7 @@ TESTS = [
     test_an_agents_container,
     test_an_agents_container_is_ended_once,
     test_an_agents_full_screen_turns_no_screen,
+    test_window_geometry_keeps_the_title_clear,
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
     test_a_launch_is_good_for_a_window_it_opened,

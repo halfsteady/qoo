@@ -611,9 +611,13 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 		}
 	}
 
-	/* The scene helper already shifts the surface by its geometry offset
-	 * (an app's invisible shadow margin), so content starts at the frame. */
+	/* The scene helper shifts the surface by its geometry offset. When we
+	 * draw the frame, keep the app's shadow margin off it, too. Popups
+	 * are siblings of content_tree and may extend past the frame. */
 	wlr_scene_node_set_position(&toplevel->surface_tree->node, b, b + t);
+	if (toplevel->ssd) {
+		wlr_scene_subsurface_tree_set_clip(&toplevel->content_tree->node, &geo);
+	}
 
 	wlr_scene_node_set_position(&toplevel->border[0]->node, 0, 0);
 	wlr_scene_rect_set_size(toplevel->border[0], outer_w, b);
@@ -2315,8 +2319,9 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->controls = wlr_scene_buffer_create(toplevel->tree, NULL);
 	qoo_scene_set_buffer(toplevel->controls, controls_buffer(false));
 	wlr_scene_node_set_enabled(&toplevel->controls->node, false);
-	toplevel->surface_tree =
-		wlr_scene_xdg_surface_create(toplevel->tree, xdg_toplevel->base);
+	toplevel->surface_tree = wlr_scene_tree_create(toplevel->tree);
+	toplevel->content_tree =
+		wlr_scene_xdg_surface_create(toplevel->surface_tree, xdg_toplevel->base);
 	toplevel->surface_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->surface_tree;
 
