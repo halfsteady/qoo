@@ -37,6 +37,7 @@
         <h1 id="title" tabindex="-1" aria-live="polite">Checking access…</h1>
         <div id="access-status" role="status" aria-atomic="true"></div>
         <p id="intro"></p>
+        <p id="startup">If this page does not open, <a href="/">try again</a>.</p>
         <p id="notice" role="alert" dir="auto" hidden></p>
         <button id="check-again" hidden>Try again</button>
         <button id="ask" class="primary" hidden>Ask to come in</button>
@@ -114,6 +115,7 @@
         <button id="cancel">Leave screen</button>
       </div>
       <div id="controls">
+        <p id="update" hidden>A new page is ready. <button id="reload">Reload</button></p>
         <p id="feedback" role="status" hidden></p>
         <div id="compact">
           <span id="shared" hidden>Main, shared</span>
@@ -178,14 +180,14 @@
         <textarea id="incoming" rows="3" aria-label="Text from the screen" readonly hidden></textarea>
       </details>
     </dialog>
+    <main id="lost" hidden>
+      <section class="message">
+        <h1 id="lost-title">Screen disconnected</h1>
+        <p id="reason" dir="auto" role="alert"></p>
+        <button class="primary" id="retry">Reconnect</button>
+        <button id="back">Back to screens</button>
+      </section>
+    </main>
   </section>
-  <main id="lost" hidden>
-    <section class="message">
-      <h1 id="lost-title">Screen disconnected</h1>
-      <p id="reason" dir="auto" role="alert"></p>
-      <button class="primary" id="retry">Reconnect</button>
-      <button id="back">Back to screens</button>
-    </section>
-  </main>
 </body>
 </html>

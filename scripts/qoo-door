@@ -881,6 +881,7 @@ class Door:
         self.turn = asyncio.Lock()  # of making one, or taking it away
         self.macs = Macs(options) if options.macs else None
         self.page = {} if self.macs else page_files(options)
+        self.readers = secrets.token_bytes(32)
         self.inside = 0
         self.here = (0, None)
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
@@ -1042,8 +1043,14 @@ class Door:
                 told = await asyncio.wait_for(self.who_is_here(visitor), self.options.slow)
             except asyncio.TimeoutError:
                 raise Refused("It takes too long to answer. Try again in a moment.", 503) from None
+            told = {**told, "page": self.page["/page.js"][3]}
+            if visitor and (told.get("you") or {}).get("state") == "in":
+                # Compare the reader across a reload without keeping a login in
+                # the tab. This mark lasts only for this door and grants nothing.
+                who = json.dumps([visitor["account"], visitor["login"]]).encode()
+                told["reader"] = hashlib.blake2s(who, key=self.readers, digest_size=16).hexdigest()
             if session := os.environ.get("QOO_SCREEN_SESSION"):
-                told = {**told, "session": session}
+                told["session"] = session
                 if previous := os.environ.get("QOO_RESTARTED_FROM"):
                     told["restartedFrom"] = previous
             body = json.dumps(told).encode()

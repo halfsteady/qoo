@@ -169,6 +169,7 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 .message { width: min(448px, 100%); overflow-wrap: anywhere }
 .message h1 { font-size: 28px }
 #screen { position: fixed; inset: 0; background: #090f1d; overflow: hidden }
+#lost { position: absolute; inset: 0; overflow: auto; background: var(--bg) }
 #surface, #display { position: absolute; inset: 0; overflow: hidden }
 /* Browsers fix the fullscreen element to the whole layout. Size its child there. */
 #screen:not(:fullscreen), #screen:fullscreen #surface {
@@ -184,7 +185,7 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #controls { position: absolute; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%); pointer-events: none }
 #bar, #compact, #keys { pointer-events: auto }
 #screen.keyboard #controls { bottom: 8px }
-#bar, #compact, #feedback, #keys { background: #0e1933f5; border: 1px solid #ffffff38; border-radius: 16px; box-shadow: 0 3px 16px #0003; color: white }
+#bar, #compact, #feedback, #update, #keys { background: #0e1933f5; border: 1px solid #ffffff38; border-radius: 16px; box-shadow: 0 3px 16px #0003; color: white }
 #compact { display: flex; align-items: center }
 #shared, #state.shared { color: #ffd191; font-weight: 650; font-size: 13px; white-space: nowrap }
 #shared { padding: 0 6px 0 14px }
@@ -200,6 +201,8 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #keys button[data-key^="Arrow"] { font-size: 21px; line-height: 1 }
 #keys button:active, #ctrl[aria-pressed=true] { background: #9debd7; color: #0b2343 }
 #compact:has(#handle[hidden]) { display: none }
+#update { width: max-content; max-width: 90vw; margin: 0 auto 5px; padding-left: 12px; font-size: 14px }
+#reload { display: inline-flex; width: auto; min-height: 40px; background: transparent; border: 0; text-decoration: underline; pointer-events: auto }
 #feedback { width: max-content; max-width: min(90vw, 360px); padding: 9px 15px; margin: 0 auto 8px; overflow-wrap: anywhere }
 /* A modal dialog is positioned against the layout viewport, even when the
    keyboard leaves only a smaller, panned part of it visible. */
@@ -337,6 +340,11 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
   #controls:has(:is(#keys, #follow):not([hidden])) #bar :is(.screen-detail, #leave span span) { display: none }
   #controls:has(:is(#keys, #follow):not([hidden])) #bar :is(#leave, #clipboard) { padding-inline: 5px }
 }
+
+/* Leave a way back if the script never starts. */
+#startup { animation: wait-for-page 6s step-end }
+#startup a { color: inherit }
+@keyframes wait-for-page { from { visibility: hidden } to { visibility: visible } }
 
 #connect-mac { display: inline-block; margin-top: 16px; color: inherit; font-weight: 600; }
 #connect-mac[hidden] { display: none; }
