@@ -35,7 +35,7 @@ function screen(ws, input, probes) {
   ws.send(hello);
 }
 
-async function phoneMouse(page, main, input, click, seen) {
+async function phoneMouse(page, main, input, click, seen, renew) {
   const button = page.locator('#follow');
   const canvas = page.locator('#display canvas');
   const rect = await canvas.boundingBox();
@@ -54,9 +54,10 @@ async function phoneMouse(page, main, input, click, seen) {
   await click(...point(300, 200));
   assert(await offered());
 
+  const followed = () => page.waitForSelector('#follow[aria-pressed=true]');
   const start = async () => {
     await button.evaluate(el => el.click());
-    await page.waitForSelector('#follow[aria-pressed=true]');
+    await followed();
   };
   const unlocked = async () => {
     await page.waitForFunction(() => !document.pointerLockElement &&
@@ -147,6 +148,52 @@ async function phoneMouse(page, main, input, click, seen) {
   await page.locator('#clipboard').evaluate(el => el.click());
   await unlocked();
   await page.click('#done');
+
+  // It has worked once. After leaving the page the next click brings it back.
+  const kept = () => page.evaluate(() => localStorage.getItem('qoo.followMouse'));
+  const left = () => page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  const free = async () => {
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => document.pointerLockElement), null);
+  };
+  assert.equal(await kept(), 'no', 'Stop following the mouse turns it off');
+  await click(...point(300, 200));
+  await free();
+  await start();
+  await send('mousemove', 0, 5, 5);
+  assert.equal(await kept(), 'yes');
+  await page.keyboard.press('Escape');
+  await unlocked();
+  await click(...point(200, 150));
+  await free(); // Esc holds until they have been away.
+  await left();
+  await packets();
+  await click(...point(300, 200));
+  await followed();
+  assert.deepEqual((await packets()).filter(([mask], i, all) => mask || all[i - 1]?.[0]), [[1, 300, 200], [0, 300, 200]],
+    'The click that brings it back still counts, once');
+  await press(300, 200);
+  await press(300, 200);
+  await send('mousedown', 1);
+  await unlocked();
+  assert.match(await page.textContent('#feedback'), /without a button/);
+  assert(!(await packets()).some(([mask]) => mask), 'A third click without movement is not sent');
+  await click(...point(200, 150));
+  await free();
+  await renew(); // Away, and back to a new line and picture.
+  assert(!await offered());
+  await click(...point(160, 240));
+  await followed();
+  assert(await offered());
+  await packets();
+  await press(160, 240);
+  await send('mousemove', 0, 5, 5);
+  await button.evaluate(el => el.click());
+  await unlocked();
+  await left();
+  await click(...point(300, 200));
+  await free(); // Turned off.
+  await packets();
 
   if (!main) {
     await start();
@@ -298,7 +345,17 @@ async function run(page, main, phone = false) {
     await send('mouseReleased', x, y, false);
   };
   if (phone) {
-    await phoneMouse(page, main, input, click, seen);
+    const renew = async () => {
+      await seen(true);
+      await wake();
+      await lines.at(-1).close({ code: 1013, reason: 'Try again in a moment.' });
+      await visible('#retry:enabled');
+      await page.click('#retry');
+      await page.locator('#state.live').waitFor({ state: 'attached' });
+      await answer();
+      await visible('#controls');
+    };
+    await phoneMouse(page, main, input, click, seen, renew);
     assert.deepEqual(errors, []);
     console.log('PASS', main ? 'admin' : 'personal', 'phone mouse');
     return;
