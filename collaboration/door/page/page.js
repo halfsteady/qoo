@@ -1034,13 +1034,26 @@ function offerMouse(event) {
   }
 }
 
-// noVNC flushes each RFB PointerEvent (including touch and wheel) on its
-// own. Remember the actual framebuffer pixel, after scaling and tap grouping.
-// Until the mouse moves, keep that pixel even if CSS pixels are now coarser.
-function trackPointer(socket, mount, session) {
+// noVNC flushes each pointer event and update area on its own.
+function trackViewer(socket, mount, session) {
   const send = socket.send.bind(socket);
+  // EnableContinuousUpdates comes at negotiation and on each resize.
+  // While covered, subscribe to an empty rectangle. wayvnc
+  // keeps the changes for us. Disabling the extension would end it for
+  // good in noVNC. Leave servers without the extension alone.
+  const empty = new Uint8Array([150, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  let area;
+  session.pictures = visible => {
+    if (area && socket.readyState === WebSocket.OPEN) send(visible ? area : empty);
+  };
   socket.send = data => {
-    if (data instanceof Uint8Array && data[0] === 5 && (data.length === 6 || data.length === 7)) {
+    if (data instanceof Uint8Array && data.length === 10 && data[0] === 150) {
+      area = data[1] ? data.slice() : null; // noVNC reuses the send buffer
+      if (area && session.paused) data = empty;
+    }
+    // Remember the actual framebuffer pixel after scaling and tap grouping.
+    // Keep that pixel even if CSS pixels are now coarser.
+    if (phoneMouse && data instanceof Uint8Array && data[0] === 5 && (data.length === 6 || data.length === 7)) {
       const canvas = mount.querySelector('canvas');
       if (canvas) {
         const { width, height } = canvas;
@@ -1293,6 +1306,7 @@ function suspend(session) {
   if (session.paused) return;
   session.paused = true;
   session.pauseSize?.();
+  session.pictures(false);
   stopFollowing();
   clearTransfer();
   feedback('');
@@ -1352,6 +1366,7 @@ function verify(session) {
   for (const up of session.releases || []) session.socket.send(up);
   session.releases = null;
   session.paused = false;
+  session.pictures(true);
   fitScreen();
   session.remeasure?.();
   if (changed) feedback('Select a window to type.');
@@ -1611,7 +1626,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       else if (session.paused && ['copy', 'clip'].includes(reply?.to)) session[reply.to] = null;
     });
     socket.addEventListener('close', event => lost(session, event.reason, event.code));
-    if (phoneMouse) trackPointer(socket, mount, session);
+    trackViewer(socket, mount, session);
     const rfb = session.rfb = new RFB(mount, socket);
     if (replacement) rfb.viewOnly = true;
     rfb.scaleViewport = true;
