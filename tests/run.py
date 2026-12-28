@@ -15481,6 +15481,39 @@ def test_window_geometry_keeps_the_title_clear(s):
     s.alive()
 
 
+def test_closing_window_keeps_its_clip(s):
+    """A subsurface outside the geometry stays hidden while the rest fades out."""
+    from PIL import Image
+    # A busy machine can miss the entire 130 ms animation. Count only
+    # a frame where the green page is still visible.
+    for attempt in range(3):
+        app = Told(s, 1)
+        window = app.new("SSD-closing")
+        app.do("geometry", "SSD-closing", 16, 20, 268, 180)
+        app.do("part", "margin", "SSD-closing", 80, 0, 100, 18, "ff00ff")
+        app.do("part", "page", "SSD-closing", 80, 60, 100, 60, "00ff00")
+        s.cmd("move", 1, 1500, 850)
+        settled(s)
+        x, y = inside(s, window, 114, 0)
+        # Told.do waits after the command. Catch the first frames of the fade.
+        with open(app.fifo, "w") as fifo:
+            fifo.write("hide SSD-closing\n")
+        wait_for(lambda: window not in s.windows(), "the unmap", interval=0.002)
+        with Image.open(s.screenshot(f"closing-{attempt}")) as image:
+            image = image.convert("RGB")
+            r, g, b = image.getpixel((x, y + 70))
+            if g <= max(r, b) + 30:
+                continue
+            r, g, b = image.getpixel((x, y - 10))
+            assert min(r, b) < g + 30, (r, g, b)
+            return
+    raise AssertionError("missed the closing window in all three captures")
+
+
+test_closing_window_keeps_its_clip.env = {"QOO_ANIMATIONS": "on"}
+test_closing_window_keeps_its_clip.settings = ""
+
+
 def test_keys_stay_out_of_another_windows_menu(s):
     """While a menu is open an app sends it every key. An agent that is in
     another window of that app does not type into it."""
@@ -30771,6 +30804,7 @@ TESTS = [
     test_an_agents_container_is_ended_once,
     test_an_agents_full_screen_turns_no_screen,
     test_window_geometry_keeps_the_title_clear,
+    test_closing_window_keeps_its_clip,
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
     test_a_launch_is_good_for_a_window_it_opened,

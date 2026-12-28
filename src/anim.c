@@ -268,15 +268,17 @@ static struct wlr_fbox part_of(struct wlr_scene_buffer *from, struct wlr_buffer 
 	return (struct wlr_fbox){part.x * x, part.y * y, part.width * x, part.height * y};
 }
 
-/* `gone`: something in it that has just been switched off, and is wanted all
- * the same (what is in a window, as the window closes). */
+/* On close, descend into the surface trees just disabled by unmap.
+ * A disabled buffer inside one was already invisible (e.g. a subsurface
+ * wholly outside the window geometry). Keep it out of the copy. */
 static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 		int x, int y, struct wlr_scene_node *gone) {
 	if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &tree->children, link) {
-			if (child->enabled || child == gone || node == gone) {
+			if (child->enabled || (child->type == WLR_SCENE_NODE_TREE &&
+					(child == gone || node == gone))) {
 				mirror_add(mirror, child, x + child->x, y + child->y,
 					node == gone ? child : gone);
 			}
