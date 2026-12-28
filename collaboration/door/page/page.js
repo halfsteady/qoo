@@ -876,7 +876,8 @@ function watchSize(session, mount, openingSize) {
   checkDensity();
   // Chromium can change the ratio without delivering a media query event.
   // Check only the ratio here, with no layout read or network traffic at rest.
-  const fallback = setInterval(checkDensity, 2000);
+  let fallback = setInterval(checkDensity, 2000);
+  session.pauseSize = () => clearInterval(fallback);
   // A hidden viewer drops out of the size queue. Only rejoin after both
   // wake checks succeed, even when the viewport is exactly as it was.
   session.away = () => {
@@ -884,7 +885,11 @@ function watchSize(session, mount, openingSize) {
     session.socket.send('away');
     last = null;
   };
-  session.remeasure = sendSize;
+  session.remeasure = () => {
+    checkDensity();
+    fallback = setInterval(checkDensity, 2000);
+    sendSize();
+  };
   session.stopWatching = () => {
     clearInterval(fallback);
     clearTimeout(timer);
@@ -1287,6 +1292,7 @@ function suspend(session) {
   session.id = null;
   if (session.paused) return;
   session.paused = true;
+  session.pauseSize?.();
   stopFollowing();
   clearTransfer();
   feedback('');
