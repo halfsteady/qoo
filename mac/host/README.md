@@ -66,8 +66,10 @@ automatic sharing on launch. Review your choices before enabling it again.
    control restrictions apply as with SSH.
 
 The host reads the saved credential only when starting a paired share.
-A changed build may show a one-time Keychain reminder before connecting.
-Check the app and site. If reading fails, review Keychain access and choose
+Qoo skips its one-time Keychain reminder when it has verified both builds
+as Developer ID apps with the same signing identifier and team. macOS may
+still ask for access. Check the app and site before allowing it.
+If reading fails, review Keychain access and choose
 **Try Again** beside the same sharing mode.
 Closing setup or granting access never starts sharing.
 A single session holds the account lock without a local SSH listener.

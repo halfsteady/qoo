@@ -48,7 +48,54 @@ import Foundation
         print("PASS running copy in either Applications folder, two copies, downloads and temporary paths")
     }
 
+    static func signerChecks() throws {
+        let a = Data(repeating: 1, count: 20), b = Data(repeating: 2, count: 20)
+        let team = "fixture-team"
+        let signer = BuildAccess.Signer(identifier: "host", team: team)
+        let renewed = BuildAccess.Signer(identifier: "host", team: team)
+        try check(signer != nil && renewed != nil)
+        try check(BuildAccess.Signer(identifier: nil, team: team) == nil)
+        try check(BuildAccess.Signer(identifier: "host", team: "") == nil)
+        try check(BuildAccess.Signer(identifier: "host\0", team: team) == nil)
+
+        var first = BuildAccess(hash: a, signer: signer, previous: nil)
+        first.observe(AccessReport(screen: true, control: true))
+        try check(first.record?.count == a.count + 32 + 1)
+        try check(first.record?.range(of: Data(team.utf8)) == nil)
+        let same = BuildAccess(hash: a, signer: signer, previous: first.record)
+        try check(!same.needsNotice && same.record == first.record)
+
+        // Only the routine notice goes away. A real failure still gets help.
+        var update = BuildAccess(hash: b, signer: renewed, previous: first.record)
+        try check(!update.needsNotice && update.record != nil)
+        update.observe(AccessReport(screen: false, control: true))
+        let again = BuildAccess(hash: b, signer: renewed, previous: update.record)
+        try check(!again.needsNotice && again.changedSinceSuccess(.screen) && !again.changedSinceSuccess(.control))
+        let next = BuildAccess(hash: Data([3]), signer: renewed, previous: again.record)
+        try check(!next.needsNotice && next.changedSinceSuccess(.screen) && next.changedSinceSuccess(.control))
+
+        for other in [nil, BuildAccess.Signer(identifier: "host", team: "other"),
+                      BuildAccess.Signer(identifier: "different", team: team)] {
+            let changed = BuildAccess(hash: b, signer: other, previous: first.record)
+            try check(changed.needsNotice && changed.record == nil && changed.changedSinceSuccess(.screen))
+        }
+        // An ad hoc or legacy record has no evidence about the previous signer.
+        let legacy = a + Data([3])
+        var transition = BuildAccess(hash: b, signer: signer, previous: legacy)
+        try check(transition.needsNotice && transition.record == nil)
+        transition.acknowledge()
+        try check(!BuildAccess(hash: a, signer: renewed, previous: transition.record).needsNotice)
+        let upgraded = BuildAccess(hash: a, signer: signer, previous: legacy)
+        try check(!upgraded.needsNotice && upgraded.record == first.record)
+        let unknown = BuildAccess(hash: a, previous: first.record)
+        try check(unknown.record == legacy)
+        try check(BuildAccess(hash: b, signer: signer, previous: unknown.record).needsNotice)
+        try check(BuildAccess(hash: b, signer: signer, previous: a + Data([0x83])).needsNotice)
+        print("PASS verified signer continuity, changed and unknown identities, legacy records and access help")
+    }
+
     static func guideChecks() throws {
+        try signerChecks()
         let full = AccessReport(screen: true, control: true)
         let view = AccessReport(screen: true, control: false)
         let missing = AccessReport(screen: false, control: true)

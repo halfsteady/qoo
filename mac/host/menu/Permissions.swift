@@ -54,9 +54,9 @@ enum AccessKind {
     private var saved: Data?
 
     func beginTrackingBuild() {
-        guard let hash = BuildAccess.runningHash() else { return }
+        guard let running = BuildAccess.running else { return }
         saved = UserDefaults.standard.data(forKey: BuildAccess.key)
-        build = BuildAccess(hash: hash, previous: saved)
+        build = BuildAccess(hash: running.hash, signer: running.signer, previous: saved)
         #if !QOO_PAIRING
         // This variant has no paired-share action.
         build?.acknowledge()
