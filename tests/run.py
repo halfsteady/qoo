@@ -26370,6 +26370,12 @@ def test_sharing_with_macs(s):
     said, told = share(QOO_MACS="0")
     assert not told and "http://" in said
     share()
+    # It ends as well when the next one's file is there before it has looked again.
+    on = f"{at.run}/qoo-gate-wayland-7-{at.port}/on"
+    open(on + ".next", "w").close()
+    os.replace(on + ".next", on)
+    wait_for(lambda: not doors(), "the door to see that this is another file")
+    share()
     assert at.do("qoo-share", "stop", **display)[0]
     wait_for(lambda: not doors() and at.left() == ([], [], [], []), "all of it to end")
     # Both helpers start but the container fails. Their private logs survive undo.
