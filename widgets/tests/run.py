@@ -1650,6 +1650,21 @@ def test_gallery_removed():
                             maker=SimpleNamespace(there=lambda: False))
         g = hub.Gallery(h, 1, 1, None)
         g.view = "on"
+        for _ in range(24):
+            library.Kept.new({"trial": {"base": None}}).remove()
+        page = library.Kept.new({"page": {"url": "https://example.org"}})
+        page.remove()
+        await g.put()
+        assert [r["id"] for r in g.told["gone"]] == [page.id]
+        with patch.object(library, "read_json", wraps=library.read_json) as read, \
+                patch.object(os, "listdir", wraps=os.listdir) as scan:
+            await g.put()
+            assert [r["id"] for r in g.told["gone"]] == [page.id]
+            assert read.call_count == 1, read.call_count
+            scan.assert_not_called()
+        library.Kept.back(page.id)
+        await g.put()
+        assert not g.told["gone"]
         for n in range(24):
             kept = library.Kept.new({"version": 1, "name": str(n)})
             kept.remove()
@@ -1665,6 +1680,15 @@ def test_gallery_removed():
                 await g.put()
                 assert read.call_count <= 12, read.call_count
                 scan.assert_not_called()
+        # A damaged entry must leave room for the next one, and reappear once repaired.
+        path = os.path.join(library.home(), "gone", kept.id, "about.json")
+        saved = library.read(path)
+        library.write(path, "{")
+        await g.put()
+        assert [r["name"] for r in g.told["gone"]] == [str(i) for i in range(22, 10, -1)]
+        library.write(path, saved)
+        await g.put()
+        assert g.told["gone"][0]["id"] == kept.id
         who["admin"] = False
         await g.put()
         assert [r["id"] for r in g.told["gone"]] == [first]

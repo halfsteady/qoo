@@ -67,7 +67,7 @@ function showMacs(macs) {
     $('setup').open = false;
   }
   $('match').hidden = !macs.length;
-  $('replace').hidden = !macs.some(mac => mac.outdated);
+  $('replace').hidden = !macs.some(mac => mac.outdated || mac.outdated === null);
   const updating = !$('count').hidden;
   $('count').hidden = false;
   $('count').textContent = macs.length;
@@ -98,7 +98,7 @@ function showMacs(macs) {
     const status = row.querySelector('.status');
     status.classList.toggle('live', mac.connected);
     status.textContent = (mac.connected ? 'Connected' : 'Offline') +
-      (mac.outdated ? ', a newer app is ready' : '');
+      (mac.outdated === null ? ', its app may be older' : mac.outdated ? ', a newer app is ready' : '');
     rows.delete(mac.id);
   }
   for (const row of rows.values()) row.remove();

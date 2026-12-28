@@ -194,9 +194,17 @@ class Removed:
         # Between changes keep just the IDs, never the names or permissions.
         stamp = (info.st_ino, info.st_mtime_ns, info.st_nlink, admin)
         if self.stamp == stamp:
-            ids = self.ids
-        else:
-            ids = os.listdir(folder)
+            found, _ = self._read(folder, self.ids, admin, mine)
+            if len(found) == len(self.ids):
+                return found
+            # A cached entry is no longer visible. Fill its place from older ones.
+        found, complete = self._read(folder, os.listdir(folder), admin, mine)
+        self.stamp = stamp if complete else None
+        self.ids = [w["id"] for w in found]
+        return found
+
+    def _read(self, folder, ids, admin, mine):
+        complete = True
         times = {}
         for id in ids:
             if not admin and not mine(id):
@@ -204,7 +212,7 @@ class Removed:
             try:
                 times[id] = os.stat(os.path.join(folder, id)).st_mtime_ns
             except FileNotFoundError:
-                continue
+                complete = False
         found = []
         for id in sorted(times, key=times.get, reverse=True):
             about = read_json(about_file(os.path.join(folder, id)), None)
@@ -213,9 +221,10 @@ class Removed:
                               "icon": about.get("icon", "square"), "at": times[id] // 10**9})
                 if len(found) == 12:
                     break
-        self.stamp = stamp if len(found) == min(12, len(times)) else None
-        self.ids = [w["id"] for w in found]
-        return found
+            elif not about or about.get("version") != 0:
+                # A cancelled creation has version zero. Retry unreadable entries.
+                complete = False
+        return found, complete
 
 
 def all_kept():

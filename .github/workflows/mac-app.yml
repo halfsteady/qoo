@@ -27,11 +27,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Compile the tests
-        run: make -j3 build/menu-tests build/QooMacHost build/relay-tests build/qoo-mac-host build/foreground-tests build/foreground-queue-tests build/input-tests build/qoo-input-probe
+        run: make -j3 build/menu-tests build/door-tests build/QooMacHost build/relay-tests build/qoo-mac-host build/foreground-tests build/foreground-queue-tests build/input-tests build/qoo-input-probe
       - name: Check
         # Some of them wait for a tenth of a second at most, and this machine is shared: three tries.
         run: |
-          for check in check-install check-input check-foreground check-menu; do
+          for check in check-install check-input check-foreground check-menu check-door; do
             for try in 1 2 3; do
               if make "$check"; then echo "$check: went well at try $try"; continue 2; fi
             done

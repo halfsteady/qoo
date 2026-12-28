@@ -1,59 +1,32 @@
 # qoo
 
-A Wayland compositor (window manager) in which **every cursor has its own
-focus**. Several mice and keyboards — or programs — each drive their own
-cursor, and what one of them clicks or types never disturbs the others.
-
-![Two cursors at work: one in its launcher, one typing in a terminal](docs/desktop.png)
-
-*Cursor 1 (blue) is searching its launcher while a scripted agent (orange)
-types in its own terminal. Window frames and panel buttons take the colour of
-the cursor focused on them.*
+qoo is a Linux desktop (a Wayland compositor) where **each cursor has its own
+keyboard focus**. Two people can type in different apps at once. An agent
+can work on another desktop while you keep yours in view.
 
 ## Try it
 
-Everything is built in a container, and the demo runs in one: for that the machine
-needs only Docker.
+The demo needs Docker and a browser or VNC viewer. It runs in a container
+with this checkout mounted read-only. **There is no password.** It listens on
+localhost and, if available, your Tailscale address. Run it only where you
+trust everyone who can reach it.
 
-    ./dev image        # once, and after an update: build the container image
-    ./dev demo         # a desktop to play with (1 below); ./dev demo stop ends it
+    ./dev image        # build once and again after updates
+    ./dev demo
 
-**To have it for yourself**, on a Linux machine that runs Docker, Python and
-Tailscale, from your other devices:
+Open the printed browser link twice to get two cursors. Run `./dev demo stop`
+when you finish. To use your own files and apps, see [hosting a session](#5-everybody-with-a-screen-of-their-own).
 
-    ./dev image
-    ./dev host
+[Mac windows](mac/README.md) are experimental. See [hardware coverage and other
+limits](#what-is-not-there-yet) before using qoo as your everyday desktop.
 
-1. Open the printed link (by default `http://<this-machine>:6082/`) on another device
-   that is signed in to your Tailscale as you: a laptop, a phone. (On the machine itself, use a
-   VNC viewer at `localhost:5902`: who comes from there cannot be told apart.)
-2. You are an admin. Choose a screen of your own, or the main one. The windows are the
-   same on both: each screen looks at them for itself.
-3. Give the link to somebody on your tailnet, and *Let Alex in?* is asked on the main
-   screen. Until you answer they wait. What each may do is in **Qooers**, behind *Admin*
-   in the bar, and *Invite…* there has the link.
-4. `./dev host stop` ends it. That closes the apps, and so does `./dev host` typed again:
-   save your work first.
-
-qoo runs on this machine. The launcher offers local apps and some that run in
-a container. Both can see your real files. More about it is under 2 and 5.
-
-    ./dev test         # end-to-end tests, headless
-
-To share the end-to-end tests among isolated containers, see
-[tests/parts.py](tests/parts.py). Each takes the next test as it finishes.
+![Blue searches Apps while an orange agent types in another window](docs/desktop.png)
 
 ### 1. From another computer (browser or VNC)
 
-    ./dev demo
-
-then open `http://<this-machine>:6080/vnc.html?autoconnect=1&resize=scale`
-(or point a VNC viewer at `<this-machine>:5900`).
-
-**Every browser tab or viewer that connects gets its own cursor.** Open the
-link twice — or once on a laptop and once on a phone or tablet — and each one
-has its own pointer and its own keyboard focus. It listens only on localhost
-and the machine's Tailscale address, with no password.
+For the running demo, open `http://<this-machine>:6080/vnc.html?autoconnect=1&resize=scale`
+or point a VNC viewer at `<this-machine>:5900`. Each tab or viewer gets its own
+cursor.
 
 Click **Apps** in the panel, or right-click the desktop, to open your
 launcher. Shortcuts use Alt in the demo. In a browser on a Mac that means the
@@ -85,8 +58,8 @@ qoo uses `loginctl` and logind to borrow the display and input devices from
 that login, without root. Quit with `Mod+Shift+E` on the attached keyboard
 or Ctrl+C in the terminal that started qoo.
 
-To load a new bundle without logging out, open **Quit qoo** in the launcher
-and choose **Restart qoo**, or run `qooctl quit restart`. This closes everyone's
+To load a new bundle without logging out, choose **Apps → Quit → Restart qoo**
+(search for **Quit qoo**) or run `qooctl quit restart`. This closes everyone's
 windows. Save your work first. Restart is available with `./dev hw` and
 `scripts/qoo-at-login` while the screen is unlocked. With the login script,
 the browser page can reconnect after checking access again. If startup fails,
@@ -103,22 +76,7 @@ notifications reach the desktop too, though without a cursor's colour: the
 container hides which program sent them.
 `./dev hw --headless` runs the same bundle with no screen, for checking it.
 
-No screen free, or you are somewhere else? `./dev host` runs that bundle on
-the machine with no screen at all and serves it to a browser (port 6082)
-or a VNC viewer (5902), the way the demo is served. You get the same mix
-of local and container apps as on the machine's own screen, with access to
-your real files. The default browser address is `http://<this-machine>:6082/`.
-Everybody has **a screen of their own**, or, as an admin, joins the main one (see 5 below). It listens on
-the machine's Tailscale address, and Tailscale says who somebody is: you come
-in as an admin, and anybody else is asked about on the main screen first.
-Whoever you let in may do everything until you say otherwise, which includes a
-terminal as you. `./dev host stop` ends it. Typed again, `./dev host` starts a new
-one, and what was open in the old one closes. It looks first whether all is there
-that the new one takes (Docker and its image, Tailscale, the ports): if not, it
-says so and leaves the old one running. After an update of qoo, `./dev image`
-comes before it. (`QOO_HOST_SIGNIN=off ./dev host` does
-without a sign-in: then anyone on your tailnet has all of that, by the VNC port
-too. With one, that port is for this machine only.)
+To run this bundle without a monitor, see [hosting a session](#5-everybody-with-a-screen-of-their-own).
 
 Only one monitor, and you want a second screen, or someone else wants to
 work beside you? From a terminal inside qoo:
@@ -141,8 +99,8 @@ Plug in two mice and two keyboards:
   mouse moved most recently and has no keyboard yet. **Wiggle your mouse, then
   type**, and the two are paired.
 
-If a pairing comes out crossed, `Super+2` on a keyboard sends that keyboard to
-cursor 2 (see below).
+If a pairing comes out crossed, `Mod+2` sends that keyboard to cursor 2.
+See [Keys and mouse](#keys-and-mouse) for the modifier and other shortcuts.
 
 ### 3. From a script or an agent
 
@@ -325,7 +283,7 @@ counts: not a lent cursor's, nor one in the first half second, which may have
 been meant for what was there before. The question lasts only as long as the program that
 asked is still connected. `qooctl share ask-view NAME` asks for less: to
 **watch only**. Such a share gets pictures, and is told which windows, desktops and
-screens there are; qoo refuses it everything else. A program that sends `bind` on its
+screens there are. It cannot click or type. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
@@ -366,7 +324,7 @@ after them leaves none behind. `new-strict` is that, and whoever watches is
 disconnected each time they are to see less, also when the screen is locked. The audience goes on, with what
 you chose for it, and has another `"socket"` in `audiences`.
 
-    WAYLAND_DISPLAY=/run/user/1000/qoo-wayland-0-audience-5f3a91c2-1-0 wayvnc -d 127.0.0.1 5910
+    WAYLAND_DISPLAY="<socket returned by qooctl>" wayvnc -d 127.0.0.1 5910
 
 qoo asks nobody who they are: whoever can open that socket is let in, so what
 you put in front of it has to ask. And it does not keep out a program that runs
@@ -427,12 +385,11 @@ once: type its address (and a name, or it takes the one the install gives
 itself), or have qoo find the ones this machine's Controlplaine knows and pick
 from those. The one on this machine is there to start with. Choose one, and it
 is asked which tasks it has, there and then, with the one you lent to last
-time marked. Pick a task, say what goes for this loan (what it may do, on
-which desktops, how its programs run), and press *Lend*: that is the question
-and the answer in one, and nothing more is asked. What you choose there is for
-that loan; *Save as the usual permissions* makes it where the next one starts.
-From the menu of a desktop, it is that desktop that is offered. A loan is to a
-task, which means to every terminal in it. Each install has its own
+time marked. Pick a task, choose permissions, desktops and where programs run,
+then press *Lend to* followed by the task name. There is no second prompt.
+*Save as the usual permissions* keeps these choices for the next loan.
+Choose *Lend a cursor to an agent…* from a desktop's menu to offer that
+desktop. A loan goes to every terminal in the task. Each install has its own
 connection, so there can be loans to several at once. The agent is then in the
 list of qooers, with everybody else, and is ended there or from its pill. Until it
 has come, or if it does not, the list says what its install says.
@@ -449,13 +406,12 @@ is, or it is not added), and `GET /api/federation/peers` of the one on
 this machine to find the others. An address is `https://`, or `http://`
 for this machine only.
 
-**What it may do is what anybody may**, and is said in the same places: see
-*Who may do what* below. As it comes, an agent may do everything; choose *Own
-apps* for new agents (Qooers → *Somebody new*, or *It may* when you lend) and it works
-in the windows it opens, and only looks at yours. Whatever it may do, some
-things stay a person's: notifications for you, the bars and launchers of other
-programs, qoo's settings, and what anybody may do. A window of its that fills
-the screen does so on a desktop of its own, without turning yours to it.
+Agents start with the usual [permissions](#who-may-do-what). To let an agent
+work in its own windows and only look at yours, leave just *See* and *Open apps*
+on under *Qooers → Somebody new → Default permissions for agents*. For one
+loan use *See* and *Open* under *It may*. Agents cannot use your notifications,
+third-party bars or launchers, qoo's settings or permission controls. Their full-screen
+windows get separate desktops without switching yours.
 
 A window it opens in an app of yours is its own as well. In an app that it
 started, what you open from inside one of its windows is its; start that app
@@ -517,67 +473,58 @@ ends with all that is in it, soon after the last window from it has closed.
 
 ### 5. Everybody with a screen of their own
 
-One address, and whoever opens it in a browser says what they are called and
-has a screen: the same desktops and windows as everybody, with a bar of their
-own. They go to another desktop, and nobody else's screen turns. On an infinite
-one each looks from where they like, as near as they like. On the same desktop
-they see each other's pointers and can work in the same windows. A click on somebody's
-name in the bar goes to the desktop that they are on. It is a view of their own and
-not a private one: what they do in a window is there for everybody who may see that
-window. Or they choose
-*Join the main screen* and have a cursor on that one, beside whoever is there.
-(With a sign-in only whoever the machine belongs to can do that, and it says *Open the
-admin screen*.)
+On Linux with Docker, Python and Tailscale, run `./dev image` once and after
+updates, then `./dev host`. **Apps in this session can read your real files.**
+Someone allowed to open a terminal can run commands as you. Check
+[permissions](#who-may-do-what) before inviting anyone.
 
-`./dev host` serves it. By hand, from inside a session on a machine that has
-wayvnc and noVNC:
+Open the printed link (normally `http://<this-machine>:6082/`) from another
+device signed in to Tailscale as you. On the host itself use a VNC viewer at
+`localhost:5902`. Save your work before `./dev host stop` or another `./dev host`.
+Both close the apps. If the startup checks fail, the previous session keeps running.
+
+Choose *Open my view*. New visitors start on [Home](#home-a-desktop-of-your-own).
+You get your own bar and can switch desktops or zoom without
+moving anyone else's view. On a shared desktop you can see each other's pointers
+and work in the same windows. Click a name in the bar to visit a desktop you
+have access to. Only the owner can choose *Open the admin screen* to share the main
+view with whoever is there.
+
+You can also serve an existing session by hand with wayvnc and noVNC.
+These commands omit sign-in. Anyone who can connect can choose *Join the main
+screen* and act as admin.
 
     qoo-door                          # http://127.0.0.1:6100, for this machine only
     qoo-door --listen 192.0.2.7:6100  # `qoo-door --help` has the rest
 
-On a phone or a tablet, *Type* at the bottom opens its keyboard for the window you
-are in, and what you write arrives as it is, in any alphabet. (On the main screen:
-only letters, digits and signs of an American keyboard.) While it is open there is a
-row above it with the keys a phone does not have: *Esc*, *Tab*, the arrows, and *Ctrl*,
-which goes with the next one you press.
+On a phone or tablet, tap a text field in the app, then *Type* to open the keyboard.
+This sends text in any alphabet on both kinds of screen. The extra keys include
+*Esc*, *Tab*, the arrows and *Ctrl*, which goes with the next key you press.
+
 The bar has two lists there: tap the name of the desktop for all of them, and the
 name of the window for all windows on it, the ones opened last first. *More* beside
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
 is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
-When you see the whole desktop on a phone, opening an app brings its new window
-up close for you. Tap *Back* to see the desktop again.
-
-*Fit*, in the corner of the bar, brings the window you are in up close: all of it if it
-can be read like that, else as wide as the phone. *Back* returns to where you were, also
-when the phone has been turned. Only your
-view is another: the window stays as it is, for everybody who may see it. It is
-before all others for you then, also when somebody puts
-one over it. Go to another window and that one is fitted. Of one that is
-higher than the screen then, press near the top or the bottom of what you see to get
-to the rest. On a wider screen of your own it is in the window's menu.
+On a phone, opening an app from the whole desktop brings its new window up
+close. *Fit* does the same for the current window. It stays in front for you
+alone. Press near the top or bottom to see more of a tall window. Switch
+windows to fit the next one. *Back* restores your view even after rotating
+the phone. On a wider screen use *Fit to my screen* and *Back to the view
+before* in the window menu.
 
 A phone has two or three points where its browser counts one. The page says so
 (`scale=3` as it comes in, `size 390x750@3` later), and the picture is made as sharp as
 that, as long as it stays below six million points (`qoo-door --points`) and there
 is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
 
-A page that is reloaded, or a laptop that was shut for a moment, finds its
-screen as it was. Who comes back later starts on the desktop they were on, and
-the windows they had are still there: windows belong to the desktops. On the
-own screens there is no overview of all desktops or map. Notifications from
-apps appear in the corner. Tap the clock or choose *Notifications* in the
-desktop list to catch up.
+After a reload or a short absence the page checks the connection and your
+access before accepting input. Held keys and buttons are released. Your
+screen returns to the same desktop. A screen of your own has no overview or
+map. Tap the clock or choose *Notifications…* in the desktop list to catch up.
 
-*Clipboard* at the bottom takes text from the device you are at to your clipboard in
-qoo, and the other way, each time you say so: with one press where the page comes by
-https and the browser allows it. Nothing is passed on by itself. *Type*
-beside it is a field for any letter there is, whatever keyboard you have. Both are at
-the main screen as well, for the cursor that is yours there.
-Whoever comes back to the page, to another tab or with a phone from their pocket,
-goes on where they were: the page asks first whether the line still holds and
-whether they may still come in. Until it knows, nothing is typed or clicked. Keys
-and buttons that were held when they left are let go.
+*Clipboard* moves text between your device and your qoo clipboard on request.
+One press suffices over HTTPS if the browser allows it.
 
 You can have your screen open on a laptop and on a phone. The first one you look at
 decides how big it is, and the other shows that as large as it can. Put that one away,
@@ -586,42 +533,28 @@ while you look at it, because the program that sends it has ended, the page fetc
 again by itself; if that happens twice in a row, or while you are away, it asks you first.
 (The main screen it opens again only when you say so.)
 
-**Signing in** is by Tailscale: `./dev host`, and `qoo-share --door --tailnet`,
-ask it whose machine a connection comes from. Nobody types a password, and
-nobody can say they are somebody else.
+**Signing in.** `./dev host` and `qoo-share --door --tailnet` use the Tailscale
+account of the connecting device. Anyone at your unlocked laptop can come in
+as you. Permissions follow the account across devices, which share one screen.
+A name used before sign-in has separate permissions.
 
-- You, whose machine this is, are let in at once and are an admin.
-- Somebody new is asked about on the main screen: *Let Alex in?* Until that is
-  answered they wait, and see nothing. *Qooers* has the same at the top of its
-  list, to answer later, and *Show out* on somebody's page. Under *Somebody new*
-  you can choose that they come in at once.
-- **The first evening** goes like this. They open the address, press *Ask to come in*,
-  and wait. You get the question on the main screen for two minutes; after that, or
-  if the screen is locked, it is in *Qooers*. You answer, and they open
-  their screen. (They can ask again after a minute.)
-- What you say of somebody goes with their Tailscale account, whatever they are
-  called and whichever device they come from. Two devices of one person share one
-  screen. Somebody who was here before by name only is somebody else, as far as
-  that goes: what was said of that name is not said of the account.
-- **You can make named accounts** besides your own: one for work that has only the desktops
-  for that, one for films, one to see what somebody with fewer rights would see. On the page
-  where you choose a screen, under *Named accounts*, type a new name or choose one from
-  before. Each has a screen of its own, and what it may do is up to you, in *Qooers*.
-  (*New…* there makes one before anybody is in as it.) Nobody signs in to such an account:
-  only you come in as one, and only you are told on that page that they are there. An app
-  that is opened there still has your files, as everywhere: what an account may do is about
-  desktops and windows. qoo remembers up to 64 people, these accounts among them, and always
-  has a place for you.
-- The main screen is yours alone: only you can join it, also when others are
-  admins. *Admin* in its bar says so, and opens *Qooers*. You, and
-  whoever is at that screen, stay an admin whatever another admin says.
-- A machine with a tag, or one that Tailscale does not know, is nobody's, and is
-  not let in. Nor is a browser on this machine itself: any program here could
-  be behind that. (It has the VNC port, which is for this machine only.)
+- The owner is always an admin. *Admin* in the main screen's bar opens *Qooers*.
+- New visitors press *Ask to come in* and wait. The question *Let Alex in?*
+  appears on the main screen for two minutes. You can also answer in *Qooers*,
+  including after unlocking. Visitors can ask again after a minute.
+- Use *Show out* on a person's page to end their visit. To admit new arrivals
+  automatically, choose *Somebody new → Let them in*.
+- Only the owner sees *Named accounts* on the browser page and can enter as
+  one. Choose an account or fill in *New account* and press *Create*. You can
+  also use *New…* in *Qooers*. Each account has its own screen and permissions
+  and uses the same files. qoo remembers up to 64 people including named
+  accounts and keeps a place for the owner.
+- Tagged and unknown devices cannot sign in. A browser on the host cannot
+  identify a visitor either. The local VNC port is available there.
 
-**By https as well**: `qoo-share --door --tailnet --secure` (or `QOO_SECURE=1`) has the same
-port answer `https://<this-machine>.<tailnet>.ts.net:6082/` too, with the certificate that
-Tailscale gets for this machine's name. HTTPS certificates have to be on in Tailscale's admin
+**HTTPS.** `qoo-share --door --tailnet --secure` (or `QOO_SECURE=1`) offers
+HTTPS on the printed browser port, using a certificate for the machine's
+Tailscale name. HTTPS certificates have to be on in Tailscale's admin
 page, and that name is then in the public list of certificates, as for any website. What goes
 over Tailscale is encrypted either way; but browsers keep their clipboard and some keys for
 pages that came by https. Plain `http://` stays, by address and by name. A newer certificate
@@ -632,7 +565,9 @@ them](https://tailscale.com/docs/features/sharing) in Tailscale: only this one, 
 an invitation that is used once. Copy the link from *Invite…* in *Qooers*. It uses
 https when the certificate and name are ready at sharing time. They open the link
 and ask to come in. Sharing is about the whole machine, so look at your access rules
-first: port 6082 is all they need. To end it, end the sharing there, and *Keep out* here.
+first. They need only the printed browser port (6082 by default for `./dev host`).
+To end access, stop sharing in Tailscale and choose *Show out* if present or
+*Keep out* if away in *Qooers*.
 
 **Going back to an older qoo** — before updating, keep a copy of
 `~/.config/qoo/settings` and the files beside it, including `settings.homes`
@@ -644,21 +579,16 @@ A version that predates homes leaves `settings.homes` alone. If it forgets
 someone and adds the same name or account again, a newer qoo cannot tell
 the two people apart. It may give the new person the old home and its
 invitations. Before reusing a name or account, return to the newer version
-with the matching files and use *Forget* there first.
+with the matching files and choose *Forget them* (or *Remove this account*
+for a named account) in *Qooers* first.
 
-It is as good as Tailscale's word: whoever is at an unlocked laptop of yours is
-you. And an agent that runs on this machine as you is not kept out by any of it.
+**Without sign-in** (`qoo-door` by itself, `qoo-share --door --tailnet --no-signin`
+or `QOO_HOST_SIGNIN=off ./dev host`), anyone can use any name and its permissions.
+The last command also opens the VNC port to the tailnet.
+One name (up to 39 UTF-8 bytes) opens one screen. `qoo-door --no-main`
+leaves out the main screen. Listen only where you trust everyone who can connect.
 
-**Without that, a name is what somebody says it is** (`qoo-door` by itself,
-`qoo-share --door --tailnet --no-signin`): what you say about "Alex" goes for whoever calls
-themselves that, and two who say the same name share one screen, which is as big
-as the window of the first of them. (A name has up to 39 letters, fewer if they
-are not plain ones.) And whoever can open the main screen has the run of the
-session (`qoo-door --no-main` leaves it out). So listen only where everybody who
-can reach it may do that.
-
-Either way it turns away other web pages, and answers to its own names only, so
-that no page somebody here has open can reach in through their browser.
+The door checks the host name and browser origin in both modes.
 
 A program can do the same over the control socket, and put its own way in
 before it. The screen is an *audience* (above) that has everything a screen has:
@@ -669,17 +599,14 @@ before it. The screen is an *audience* (above) that has everything a screen has:
 
 ### Who may do what
 
-Whoever is here is a **qooer**: people at the main screen, people with one of
-their own, agents (which have that written beside their name, and are the same
-otherwise). Whoever sits at the main screen is an **admin**: they may do
-everything, and say what the others may. Nothing that is said of everybody takes
-that from an admin, and nothing can be said of them by name: to limit somebody, turn
-off *Admin* first. (The first one at the main screen always starts as an admin, and
-so does whoever this machine belongs to, by a browser. Of the others there it is
-remembered.) For all others there are switches, each on or off, in
-whatever combination you like:
+A **qooer** is a person or agent behind a cursor. The first cursor on the main
+screen starts as an admin, as does the machine's owner in a signed-in browser.
+qoo remembers the choice for others. Admins have full access and set permissions
+for others. Turn off *Admin* before limiting someone. The owner stays an admin. Agents cannot be admins.
 
-| | |
+For everyone else you can combine these switches.
+
+| Switch | What it allows |
 |---|---|
 | *See* | what is in a window, and where it is |
 | *Move & resize* | also tile it, minimize it, pin it, send it to another desktop |
@@ -696,20 +623,17 @@ In a window that they may move and not click in, any place of it does what its t
 be closed by whoever may click in it. *Open apps* is said of somebody in general or of a
 desktop, not of a single window.
 
-As it comes, everybody may do everything but **close** what others have opened. To say
-something else:
+By default people and agents can see, use and move windows on shared desktops,
+open apps and close their own windows. To change that, choose where the rule applies.
 
-- in general: on their page in **Qooers**, or right-click somebody's pill. There you
-  also make somebody an admin;
-- on a **desktop**: right-click it in the bar, for everybody or one of them. A
-  desktop of somebody's own is one that the others do not *See*, or where that is
-  all that is on. Who is on a desktop that is closed to them is taken to one that is not.
-  If there is none, whoever has a desktop of their own goes there, and anybody else with
-  a screen of their own waits;
-- for a while: *Keep them to* the desktop they are on, in their menu: off all
-  others, of every screen, also ones that are added later. *Remove this limit* is
-  below it then, and what was said of those before is so again;
-- for a **window**: right-click its title, for everybody or one of them.
+- Open a person's page in **Qooers** or right-click their pill for general permissions.
+- Right-click a desktop in the bar to change access for everyone or by person.
+  Anyone who loses access goes to another available desktop, then Home if they
+  have one. Someone with no desktop available waits.
+- To restrict someone to the current desktop, choose *Keep them to* followed by
+  its name (*Keep it to* for an agent). This excludes even new desktops on other
+  screens until you choose *Remove this limit*.
+- Right-click a window title for rules about that window.
 
 What is nearest counts: a window before its desktop, and that before what is
 said in general; somebody by name before everybody. *Reset* takes back what was said, and
@@ -748,17 +672,19 @@ who is here, and their own name and colour, in *Settings → Who is here*.
 
 ### What is mine, and who else may use it
 
-*Mine*, in *Apps*, is for everybody. It shows all that you have open, on every desktop, with
-a live picture of each window and who else may use it. Choose one (or go to it with the
-arrow keys) and *Go to it*, *Bring it here*, *Share…* or *Close*; click twice, or press
-Enter, and you are there. *Widgets* and *Apps* are apart if you have both, and with ten or
-more there is a field to find one. Admins have *Everybody's* there as well, by whose they are.
+Open *Apps → Mine → Open now* for live pictures of your windows. On a
+shared monitor, personal desktops may be hidden. Select a window with the
+arrow keys and press Enter or double-click it to go there. You can
+also choose *Go to it*, *Bring it here* (*Bring* on narrow screens), *Share…*
+or *Close*. Filter by *Widgets* or *Apps* if you have both. Search appears at
+ten items. Admins also have *Everybody’s*, with *Who may use it…* for someone
+else's window (*Share…* on narrow screens).
 
-Whoever opens a window says what others may do with it: *Share…*, or *Share this
-window…* in its own menu. There are the switches from above, for everyone and for single people,
-and *Stop sharing* keeps it to yourself. *What I open* is the same for all that you open
-from then on; what is open already stays as it is until you press *Use it for what is
-open, too*.
+*Share…* or *Share this window…* in the window menu sets permissions for
+everyone or by person. *Stop sharing* keeps the window between you and admins.
+On a shared Home the button is *Stop sharing this window*. *What I open*
+sets defaults for new windows. To change existing windows as well, choose
+*Apply to open windows too* (*Apply to open windows* on narrow screens).
 
 - That can only take away from what others may do where the window is, with one exception:
   whoever may click and type in it, you can also let move and close it.
@@ -775,28 +701,28 @@ open, too*.
     qooctl person 2 gives now                      # and with what is open
     qooctl sheet 2 mine ; qooctl sheet 2 mine 5    # the page; the switches for window 5
 
-What somebody may not see is not named to them either: a desktop that is
-closed to them is "another desktop", and a window that is not there for them
-is not counted. What was said of people is remembered by their name (and goes
-with them to another one), and of desktops by their place; of a window, for as
-long as it is there. As with agents, this keeps things tidy between people who
-mean well: somebody who may open a terminal has one as you.
+A hidden window is left out of counts. A hidden desktop is called “another desktop”.
+Permissions follow a person through a rename and a desktop by its position.
 
-![Qooers: who is here, and what one of them may do, in general and on each desktop](docs/people.png)
+![An earlier version of Qooers showing a person's desktops and windows](docs/people.png)
+
+*The table is now called Permissions. Individual switches replace the presets shown here.*
 
 ### Home: a desktop of your own
 
-Everybody who comes in with a screen of their own and is remembered gets a desktop that is
-only theirs. It is there from their first visit on, without anybody making it, and new people start
-there. **Home** is the first in their bar, before the desktops for all. What you open there
-stays there: others do not see it, nor that it is there.
+New visitors with a remembered account or name start on **Home**, the first
+desktop in their bar. By default only they and admins can see it.
 
-Right-click *Home* to give it a name, a colour or a background of its own, to make it
-infinite, and to say **who else may come**, with the same switches as everywhere: everyone,
-or one of them. Whoever you let in finds a note about it under *Notifications* that leads
-there, and the button with the two houses at the end of the row. A window of yours goes from
-one to the other in its own menu (*Move to your own desktop*, *Move to a desktop for all*),
-or along with `Mod+Ctrl+Shift+0` and back with `Mod+Ctrl+Shift+1`…`9`.
+Right-click *Home* to change its name, colour or background, make it infinite,
+or choose *Share this desktop*. Invited people can visit from *Notifications*
+or the two houses at the end of the row.
+
+To share one window from a private Home, choose *Share this window… → Move
+just this window…* and pick a destination. People there may see it immediately.
+*Share the whole desktop…* includes widgets. In the window menu, use *Move to
+your own desktop* to take a window home or pick a destination under *Move to a
+shared desktop* to take it back. The shortcuts are `Mod+Ctrl+Shift+0` and
+`Mod+Ctrl+Shift+1`…`9`.
 
 - Admins can go to everybody's, from a screen of their own and from the main screen: the same
   button lists them, and so does somebody's page in *Qooers*. They can change there what the
@@ -818,9 +744,8 @@ or along with `Mod+Ctrl+Shift+0` and back with `Mod+Ctrl+Shift+1`…`9`.
 - When somebody is forgotten, their windows are not: an admin finds them in the same list, as
   *Left behind*.
 
-What it is like is in `~/.config/qoo/settings.homes`, which only you can read. As with all of
-this, it keeps things tidy between people who mean well: somebody who may open a terminal has
-one as you.
+qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
+[limits on access to files](#5-everybody-with-a-screen-of-their-own) apply here.
 
     qooctl homes                                   # all of them, and their windows
     qooctl homes 3                                 # those that cursor 3 may go to
@@ -867,7 +792,7 @@ one as you.
   *Desktop 1 is showing, with its four windows. The second desktop was made
   for an editor in full screen and has its name; the third is called Mail.*
 - **Infinite desktops.** Right-click a desktop in the panel and tick
-  *Infinite*, and it has no edges: windows can lie anywhere, and the screen
+  *Infinite: no edges, zoom in and out*. Windows can lie anywhere, and the screen
   is what you see of it. It has a grid, and an ∞ in the panel. **Move about**
   by dragging its empty part (or anything, with the middle button and
   `Mod`), with the wheel or two fingers over it, or with
@@ -880,19 +805,16 @@ one as you.
   and close the menu. Only your view changes. Windows can be clicked, typed in,
   moved and resized at any size. A **map** in the corner shows where the
   windows are and what you see of them: click or drag in it to go there. It
-  goes away by itself at 100% (*Map in the corner* in Settings → Desktops
+  goes away by itself at 100% (*The map in the corner* in Settings → Desktops
   keeps it, or leaves it out). You cannot get lost: the view stops where the
   last window would go out of sight, and going to a window, from the panel
   or with `Mod+Tab`, brings it into view. Any desktop can be infinite, or
-  all of them (Settings → Desktops), and it is remembered. Untick it and the
-  windows are all put back on the screen. What is different there: windows
-  do not snap at the edges (the keys for halves and quarters still work, and
-  mean a part of what you see), there is nothing to maximize to, and no pinning
-  in a window's menu. *Full screen* gives a window a desktop of its own, and
-  afterwards it is back in its place. People at the same screen share the
-  view, and somebody with a screen of their own has their own; a cursor lent to
-  a program cannot move yours, only that of an infinite desktop nobody is
-  looking at.
+  all of them (*Settings → Desktops → Every desktop is infinite*). Turn it
+  off to put the windows back on screen. Infinite desktops have no edge or
+  keyboard snapping and no maximize command. Full screen still gives a window
+  a desktop of its own by default. It returns to its place afterwards. People
+  at the same screen share the view. A lent cursor can only move the view
+  on an infinite desktop nobody is watching.
 
   ![An infinite desktop seen from further away, with the map in the corner](docs/infinite.png)
 
@@ -911,13 +833,8 @@ one as you.
   goes too; everybody else stays on the desktop they were on, out of sight,
   and small dots on each desktop in the panel show who is where. A person
   who stayed behind comes over as soon as they touch their mouse or
-  keyboard. A cursor lent to a program does not, and does not have to: the
-  desktop it is on **carries on out of sight**, and it goes from desktop to
-  desktop by itself without turning anyone's screen. So an agent can build
-  something on desktop 3 while you write on desktop 1; its pill in the
-  panel is faint and says where it is, and going there shows you what it
-  has been doing. Right-click a qooer's pill to tick the desktops it may
-  use, keep it to the one it is on, or go to where it is.
+  keyboard. A [lent cursor](#4-lending-a-cursor-to-an-agent) keeps working
+  out of sight. Right-click its pill to change desktop permissions or visit it.
 
   ![Two pictures taken at the same moment: the desktop on the screen, and the one an agent is working on out of sight](docs/background.png)
 
@@ -926,9 +843,8 @@ one as you.
 
   ![An agent's cursor kept to one desktop, ringed because someone is pointing at its name in the panel](docs/qooers.png)
 
-  *Ann points at the agent's pill: a ring shows where its pointer is, and a
-  note says what it was lent for, where it is and which desktops it is kept
-  to. Nothing changes for the agent.*
+  *Hovering over the agent's pill highlights its pointer. The wording of the
+  note has changed since this screenshot.*
 - **Right-click menus.** On a desktop in the panel; on a title bar or a
   window's button in the panel (snap, full screen, pin, move to another
   desktop or screen, minimize, close); on a qooer's pill (rename, colour,
@@ -940,8 +856,8 @@ one as you.
 
   ![Two menus open at once, one in each cursor's colour](docs/menus.png)
 
-  *Ann has right-clicked the desktop called Mail; Ben has right-clicked a
-  title bar and is choosing a quarter of the screen for his window.*
+  *Two cursors using different menus in an earlier build. For the desktop on
+  the left, the lending command is now Lend a cursor to an agent…*
 
 - **Several screens.** Each has its own panel, its own desktops and its own
   wallpaper. A window opens on the screen its cursor is on, maximizes to
@@ -988,10 +904,10 @@ each panel lists only what is on the desktop its screen is showing.*
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
   quarters. Double-click a title bar to maximize.
-- **Pinning.** `Mod+P` keeps a window **on top** of the ones that are not
-  pinned, whoever brings them forward. `Mod+Shift+P` shows it on **every
-  desktop** of its screen. A pinned window says so in its title bar; both
-  switches are in the window's right-click menu, and `qooctl pin 5 top`.
+- **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
+  toggle whether it stays above other windows. To show window 5 on every desktop
+  of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or
+  press `Mod+Shift+P` to return it to one desktop.
 - **Full screen.** `Mod+Shift+F`, an app's own way of asking (F11 in a
   browser, a video's button), or `qooctl fullscreen 5`: the window takes its
   whole screen, with no frame and no panel. As on a Mac it gets **a desktop
@@ -1003,11 +919,8 @@ each panel lists only what is on the desktop its screen is showing.*
   Only that screen is affected. With `fullscreen = window` it covers the
   desktop it is on instead, and the panel is back whenever another window
   comes to the front.
-- **Qooers.** That is what qoo calls whoever is behind a cursor: a person at
-  the desk, someone watching from a browser, a program you lent one to.
-  Each has a name and a colour, which you can change (right-click its pill,
-  or their page in *Qooers*) and which are remembered. What each may do is in *Who may do
-  what*, above.
+- **Qooers.** Right-click a pill or open the person's page in
+  [Qooers](#who-may-do-what) to change their name or colour.
 - **Background**: one of eight generated styles (`backdrop = ocean`), or a
   picture, PNG or JPEG, scaled to cover each screen (`wallpaper =
   ~/Pictures/hills.jpg`). Both are in Settings → Appearance, which lists
@@ -1020,13 +933,13 @@ each panel lists only what is on the desktop its screen is showing.*
   script: `qooctl notify 2 'Build finished' 'All tests passed'`. A program that is
   connected to the control socket itself can say `notify self` and what it has to say:
   that goes to whoever its window is for, and takes the place of what it said before.
-  Click the clock or choose *Notifications* in the desktop list on a narrow
+  Click the clock or choose *Notifications…* in the desktop list on a narrow
   bar. Each person has up to 20 recent messages in memory. On your own
   screen a dot marks new messages by the clock, or on the desktop list
-  button if the clock is hidden. Open the list to clear the dot.
-  You can click a live message to use its default action. Once it fades
-  or is dismissed, click to visit the window it came from if you can
-  still see it. *Clear* empties your history alone and leaves banners up.
+  button if the clock is hidden. Opening the list clears the dot and dismisses
+  banners on your own screen. Click a live message to use its default action.
+  A faded message can take you to its window if you still have access.
+  *Clear* removes your history up to the moment you opened the list.
   Each entry shows when it arrived. If an app has several windows on
   the same connection you must be able to see them all then and now,
   and still have access to the original desktops. You can visit a window
@@ -1035,14 +948,13 @@ each panel lists only what is on the desktop its screen is showing.*
   Messages addressed to a cursor alone stay with that person. Agents have
   only their own. Qoo skips questions, ambiguous senders and messages that
   arrive while locked. Earlier messages are checked again after unlock.
-- **Lock the screen** with `Mod+L`, *Lock screen* in the launcher or
+- **Lock the screen** with `Mod+L`, *Apps → Lock* (search for *Lock screen*) or
   `qooctl lock`. Automatic locking is off by default. Set `lock_after` to a
   positive number of idle minutes to enable it. Activity on a screen of
   someone's own can also keep the session awake. The lock covers every
   screen and stops every cursor. No app hears a key or a click from anyone
   until the password is typed, on any keyboard. The password is your login
-  password, checked through PAM. (In the demo container there is no login
-  password, so it is `qoo`; set `QOO_LOCK_PASSWORD` to choose another.)
+  password, checked through PAM. The demo password is `qoo`.
 - **Monitor sleep** is off by default. In *Settings → General*, choose
   5, 10 or 30 minutes after the last input at the machine. The monitor
   stays on while someone watches the main screen remotely or a visible
@@ -1069,8 +981,8 @@ listing qoo's windows.*
 ### Widgets
 
 A clock, a to-do list, the news or a drawing can lie on the desktop itself, under the windows.
-Right-click the desktop and choose *Add a widget…*: take one that is there, or say what you
-want and it is made while you wait. Try it, have it changed, and keep it or dismiss it. Everybody
+Right-click the desktop button in the bar and choose *Add a widget…*. Pick an
+existing widget or describe one to make. Try it, have it changed, and keep it or dismiss it. Everybody
 on that desktop can use a widget at the same time, each with a pointer of their own.
 
 They are built apart from qoo: `./dev widgets bundle` puts them where qoo finds them at its next
@@ -1096,9 +1008,8 @@ that clicked. To use a third-party bar instead of the built-in panel:
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
-- *General* has the shortcut key, terminal, screenshot command, automatic
-  locking, monitor sleep, and whether to **open again what was open** after
-  a restart.
+- *General* has the shortcut key, terminal, screenshot command, *Lock when
+  nobody is here*, *Monitor sleep* and *Open again what was open*.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1106,32 +1017,31 @@ the cursor that opened it.
   which of them are infinite.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
-- *Qooers*: the way to the app of that name, and to lending a cursor to an agent.
-  For others than admins it is *Who is here*.
+- *Qooers* offers *Open Qooers* and *Lend a cursor to an agent…*.
+  Non-admins have just *Who is here* and *About*.
 - *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
 
-![Lending a cursor to an agent: which task, and what it may do](docs/settings.png)
+![The Appearance page in an earlier build](docs/appearance.png)
 
-![The Appearance page: background styles, pictures found in the Pictures folder, the clock](docs/appearance.png)
+*For agent settings, use Qooers. The separate Agents page shown here is gone.*
 
 What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
 same from a script, and `qooctl settings` lists what has been set.
 
-After a restart, qoo shows whoever comes back what was open: a picture of
-each desktop with every window in its place, and whose it was. Open all of
-it, only your own, or click one window to open just that. They come back on
-their desktops, in their old places where they fit. qoo asks once, when you
-first move the pointer. Until you decide, the first row in **Apps** brings
-the same card back; its × forgets it. Only an admin sees what others had
-open, and it is still theirs when an admin opens it. What comes back inside
+After a restart, *Welcome back* shows saved apps by desktop. Choose an app,
+reopen everything or choose *Only mine* if offered. Windows return to their
+previous positions where they fit. Choose *Not now* to decide later. The
+*Open again what was open* row in **Apps** brings back the card. Its ×
+forgets the list. Only admins can see and reopen other people's apps.
+The apps still belong to whoever opened them originally. What comes back inside
 each app is up to that app. Limits on a window come back with it, and an
 admin can undo them in **Qooers**.
 
 In *Settings → General* you can choose *Ask*, *In Apps* (it is there, and
 nobody is asked) or *Off*. Every few seconds, if anything changed, qoo saves
 the person, desktop, position and app ID in `settings.reopen` beside the
-settings file. Only apps picked from the launcher by their desktop entry
+settings file (`settings.homes` for Home). Only apps picked by desktop entry
 and terminals are saved. Commands, file names, window titles and the apps of agents
 and guests are left out. *Off* clears the list.
 
@@ -1143,8 +1053,8 @@ and views. The original screen keeps its own settings for when it returns.
 
 Each infinite desktop remembers where you were looking and how far you
 had zoomed in or out. The main screen and each person's own screen keep
-their views separately in `settings.views`, even with the offer to reopen
-apps turned off. If you move before an app comes back, its window returns
+their views separately in `settings.views` (`settings.homes` for Home),
+even with the offer to reopen apps turned off. If you move before an app comes back, its window returns
 to its place on the desktop and your view stays where you put it.
 
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
@@ -1177,7 +1087,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     output * scale 2             # every screen
     autostart = waybar           # one line per program
 
-`qoo -h` lists the environment variable behind each setting. The environment
+`qoo -h` lists common environment variables. The environment
 wins over what Settings kept, which wins over the config file, so
 `QOO_MOD=alt qoo` does what it says. A script that only means to propose
 something puts it in `QOO_DEFAULT_MOD` (or the same for any other setting),
@@ -1195,15 +1105,15 @@ name, or of a word in it, keeps the apps first, and so does a command. `foot` op
 a terminal; `invoice` goes to the invoice that is open.
 
 On a screen of your own you find what you may see on any desktop that is open to
-you, and only your view moves. *View only* is one you can look at and not type
+you, and only your view moves. *view only* marks a window you cannot type
 into; *put away* is one that comes back when you go there. Whoever may open no
 apps where they are can still search with the shortcut. *Apps* on a monitor is
 before everybody who looks at that: what is not on the desktop that is showing
-is found there only if nothing was said of who may see it, or its desktop. While
-the list is open a row stays with its window, also when that is called something
-else; if it is closed the row is empty, and does nothing.
+is found there only if nothing was said of who may see it, or its desktop.
+A row stays put if a window changes name. If it closes, the row reads
+*This window is not there any more* and does nothing.
 
-In `qooctl launcher CURSOR`, `windows` has them (`gone` for an empty row) and
+In `qooctl launcher CURSOR`, `windows` has them (`gone` for a closed window) and
 `results` the apps. `first_window` is the row of the first of them (−1: there is
 none); it, `selected` and `run_row` count all rows from zero.
 
@@ -1228,9 +1138,9 @@ none); it, `selected` and `run_row` count all rows from zero.
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
 | `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side; back the other way |
 | `Mod+P` | keep my window on top of the others; again to stop |
-| `Mod+Shift+P` | show my window on every desktop of its screen; again to stop |
+| `Mod+Shift+P` | stop showing my window on every desktop |
 | `Mod+,` | Settings |
-| right-click a desktop, a title bar, a panel button or a pill | its menu |
+| right-click a desktop button, title bar, panel button or pill | its menu |
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
 | drag a window edge, or `Mod`+right-drag | resize |
@@ -1313,11 +1223,6 @@ that, in the compositor:
 - **Locking is the one thing that is not per cursor.** A lock that left
   another cursor free to work would not be a lock.
 
-One consequence worth knowing: an app that puts all its windows in one process
-(one browser, `foot --server`, anything under Xwayland) is one app, so two
-cursors in two of its windows share a keyboard. Separate processes are
-separate.
-
 Remote viewers plug into the same model: qoo implements the standard
 virtual-pointer, virtual-keyboard, screen-capture and transient-seat
 protocols, so `wayvnc -t` gives each viewer a seat of its own, which qoo turns
@@ -1325,25 +1230,14 @@ into a cursor.
 
 ## Why this foundation
 
-Built on **wlroots 0.19** in C (what Ubuntu 26.04 ships). It is the only stack
-where everything the first milestone needs already exists: a headless backend
-for tests, screen capture, synthetic input, and a small reference compositor
-to start from. Smithay (Rust) would have meant writing the headless backend
-and screen capture ourselves. The trade-off is visual effects: the wlroots
-scene graph has no blur, rounded corners or shaders, so that will later mean
-SceneFX or our own render pass. All drawing is confined to `draw.c`,
-`toplevel.c` and `cursor.c` to keep that swap contained.
-
-Prior art: X11's Multi-Pointer X (2009) had per-pointer focus but no window
-manager or toolkit followed; sway and river have real multi-seat; KWin,
-Mutter, Hyprland and niri are single-seat by design. Nobody appears to ship
-the private-seat-per-app design. A good survey of the multi-seat state of the
-art: <https://blinry.org/multi-seat-wayland/>.
+qoo is written in C using **wlroots 0.19**. It provides a headless backend
+for tests, screen capture and synthetic input. For more background, see
+[this survey of multi-seat Wayland](https://blinry.org/multi-seat-wayland/).
 
 ## What is not there yet
 
-- **Mac apps as windows in qoo**: an alpha, kept apart in
-  [`mac/`](mac/README.md). Looking works; typing and clicking is being tried.
+- **[Mac windows](mac/README.md)** are an opt-in alpha. See the test table
+  for what has been tried on a real Mac.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
 - **Third-party screen lockers** (swaylock and others use a separate
   protocol). Only the built-in lock is supported. Of an app's notification
@@ -1363,16 +1257,12 @@ art: <https://blinry.org/multi-seat-wayland/>.
 - **Touchpad gestures** are qoo's own: apps are not told of swipes and
   pinches. Both have been tried by command (`qooctl swipe`, `qooctl pinch`),
   not yet on a real touchpad.
-- **Infinite desktops** seen from closer by than 100% are enlarged pictures:
-  apps are not asked to draw themselves sharper. Where everything lies on one
-  is kept while qoo runs, like the windows themselves.
-- **Two people at one monitor** (or two viewers of one VNC share) see the same
-  desktop. For another one, the second person comes in by a browser and has a
-  screen of their own. Desktops that are only seen on those, or only used by a
-  lent cursor, have the panel but not notifications or other apps' bars, and a
-  window dragged there cannot be dropped onto another desktop.
-- **On the main screen, from a phone or a tablet**, only what an American keyboard
-  has can be typed. A screen of one's own takes everything.
+- **Infinite desktops** above 100% enlarge the existing picture. Apps
+  draw at the same resolution.
+- **Two people at one monitor** or on one VNC share see the same desktop.
+  Use [a screen of your own](#5-everybody-with-a-screen-of-their-own) for
+  separate views. Those screens have their own notifications and panel but
+  lack third-party bars and drag-and-drop between desktops.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **Software rendering** is the default for `./dev hw`. It uses Pixman
   unless you set `WLR_RENDERER`.
@@ -1393,6 +1283,9 @@ checked (an account with no password, say), the way out is `qooctl quit`
 from an SSH session.
 
 ## Layout
+
+Run the headless end-to-end tests with `./dev test`. To split them among
+containers, see [tests/parts.py](tests/parts.py).
 
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping

@@ -19980,6 +19980,43 @@ def test_home_invitation_on_a_phone(s):
     assert not recent_dot(s, other) and not s.notifications()
 
 
+def test_home_invitation_behind_welcome(s):
+    """An invitation waits behind Welcome back and outlives its banner and a lock."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        visitor = Own(q, "Kim", home=True)
+        home.launch(q, "notebook", visitor.cursor)
+    with home.session("back", asks=True, QOO_LOCK_PASSWORD="open sesame") as q:
+        owner, visitor, other = [Own(q, name, home=True) for name in ("Alex", "Kim", "Jo")]
+        c = visitor.cursor
+        banner = lambda: app_banner(visitor.picture())
+        empty = banner()
+        visitor.cmd("move", 80, 500)
+        assert sheet(q, c)["title"] == "Welcome back, Kim"
+        behind = banner()
+        tap(owner, "home", 1, "right")
+        press(q, f"who-{visitor.who}", "see", owner.cursor)
+        assert recent_dot(q, visitor) and not recent_dot(q, other) and not q.notifications()
+        assert home.card(q, c) and banner() == behind
+        time.sleep(6.5)  # The six-second banner expires behind the question.
+        assert home.card(q, c) and banner() == behind
+        pick(q, "answer", "Not now", c)
+        assert not sheet(q, c) and not q.windows() and banner() == empty
+        assert recent_dot(q, visitor) and where(q, visitor) == (visitor.who, 1)
+
+        q.cmd("lock")
+        assert q.cmd("locked")["locked"]
+        q.type(1, "open sesame\n")
+        assert not q.cmd("locked")["locked"]
+        assert banner() == empty and recent_dot(q, visitor)
+        assert not recent_dot(q, other) and not q.notifications()
+        tap(visitor, "clock")
+        note = sheet_row(q, "notice-1", c)
+        assert note["enabled"] and "Alex" in note["label"] and "Look only" in note["label"], note
+        click_row(q, "notice-1", c)
+        assert where(q, visitor) == (owner.who, 1) and not recent_dot(q, visitor)
+
+
 def test_window_sharing_notice(s):
     """One opening, even if another is in the same app. Taking it back drops the link."""
     owner, visitor, other = [Own(s, name, home=True) for name in ("Alex", "testing", "Jo")]
@@ -30782,7 +30819,8 @@ TESTS = [
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_home_with_only_a_widget, test_others_menu_width, test_find_others, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
-    test_home_invitation_on_a_phone, test_window_sharing_notice, test_shared_desktop_from_qooers,
+    test_home_invitation_on_a_phone, test_home_invitation_behind_welcome,
+    test_window_sharing_notice, test_shared_desktop_from_qooers,
     test_desktop_invitation_follows_its_name,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
