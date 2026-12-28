@@ -3624,7 +3624,8 @@ def signing(s):
             f.write(json.dumps(dict(commit=commit, sha256=digest(folder), arch="arm64", least="15.2", built="2026-12-28",
                                     signed=False, tree=tree, time=1)) + "\n")
     put("hub/runs-all", f"12:{commit}\n11:{commit}\n")
-    put("hub/runs-main", f"11:{commit}\n")
+    put.main = f"11:{commit}\n"
+    put("hub/runs-main", put.main)
     put("identities", "Apple Development\nDeveloper ID Application\n")
     put("apple", "Accepted")
     return box, repo, do, put, os.path.join(box, "hub", "mac-app-" + tree[:12])
@@ -3727,6 +3728,13 @@ def test_mac_app_not_signed(s):
     assert "nothing is signed" in do("sh", "mac/sign-app.sh", "--try", "--from", one)
     assert packed(one) == was and not os.path.exists(draft)
     assert not os.path.exists(os.path.join(repo, "build-mac", "signed"))
+
+    # What is taken from a folder by hand makes no draft, even from where get-app.sh puts it.
+    put("identities", "Developer ID Application\n"), put("apple", "Accepted"), put("hub/runs-main", put.main)
+    do("git", "checkout", "-q", "mac/host")
+    do("env", "QOO_APP=main", "sh", "mac/get-app.sh")
+    do("sh", "mac/sign-app.sh", "--from", "build-mac/app")
+    assert packed(os.path.join(repo, "build-mac", "signed"))[0]["signed"] and not os.path.exists(draft)
 
 
 TESTS = [honest(v) for k, v in list(globals().items()) if k.startswith("test_")]

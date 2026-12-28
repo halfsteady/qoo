@@ -11,7 +11,8 @@
 # It takes what GitHub built on main from this very mac/host (get-app.sh), builds nothing itself,
 # and leaves the signed app in build-mac/signed and as a draft among the releases on GitHub.
 # Only those who may push there see a draft. On the machine with qoo get-app.sh takes it.
-#   --from FOLDER   the app is there (Qoo-Mac-Host.zip and .json); no draft is made
+#   --from FOLDER   the app is there (Qoo-Mac-Host.zip and .json); no draft is made. Only for a
+#                   folder you trust: nothing but the .json beside it says what the app is
 #   --try           with no certificate and without Apple, to see that the rest goes well; no draft
 set -eu
 die() { echo "sign-app: $*" >&2; exit 1; }
@@ -41,9 +42,10 @@ if [ -z "$TRY" ]; then
 		die "Apple does not take the sign-in kept as $PROFILE (xcrun notarytool store-credentials $PROFILE)"
 	echo "Your certificate is there, and Apple knows you."
 fi
+PUBLISH=''
 if [ -z "$FROM" ]; then
 	QOO_APP=main sh mac/get-app.sh
-	FROM=$PWD/build-mac/app
+	FROM=$PWD/build-mac/app PUBLISH=1
 fi
 
 T=$(mktemp -d)
@@ -55,7 +57,7 @@ ditto -x -k "$FROM/$ZIP" "$T/app"
 codesign --verify --deep --strict "$T/app/$APP"
 [ "$(plutil -extract QooSource raw "$T/app/$APP/Contents/Info.plist")" = "$(said tree)" ] || die "the app is from another source"
 
-[ -n "$TRY" ] || echo "Signing it. macOS asks for the key, twice: choose Allow."
+[ -n "$TRY" ] || echo "Signing it. macOS asks for the key, maybe more than once: choose Allow."
 # The same two as in host/Makefile, the inner one first.
 for part in "$T/app/$APP/Contents/MacOS/qoo-mac-host" "$T/app/$APP"; do
 	codesign --force --options runtime "--timestamp${TRY:+=none}" --sign "$WHO" "$part"
@@ -63,7 +65,7 @@ done
 codesign --verify --deep --strict "$T/app/$APP"
 if [ -z "$TRY" ]; then
 	# What Apple has for Developer ID Application, and nothing else.
-	codesign --verify -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$T/app/$APP"
+	codesign --verify -R='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$T/app/$APP"
 	ditto -c -k --keepParent "$T/app/$APP" "$T/send.zip"
 	echo "Apple checks it now. That mostly takes a few minutes."
 	sent=0
@@ -75,7 +77,8 @@ if [ -z "$TRY" ]; then
 	Invalid/*|Rejected/*)
 		xcrun notarytool log "$(told id)" --keychain-profile "$PROFILE" || :
 		die "Apple did not accept it. Why is above" ;;
-	*) die "no answer from Apple (status: $(told status), notarytool ended with $sent). Start this again later" ;;
+	*) die "no answer from Apple (status: $(told status), submission: $(told id), notarytool ended with $sent).
+Apple may still be at it: xcrun notarytool info $(told id) --keychain-profile $PROFILE. Or start this again later" ;;
 	esac
 	xcrun stapler staple -q "$T/app/$APP"
 	spctl --assess --type execute "$T/app/$APP" || die "this Mac would not open it"
@@ -95,7 +98,7 @@ xcrun stapler validate -q "$T/again/$APP"
 mkdir -p build-mac/signed
 mv "$T/out/$ZIP" "$T/out/$JSON" build-mac/signed/
 echo "Signed, and Apple has accepted it: build-mac/signed/$ZIP"
-[ "$FROM" = "$PWD/build-mac/app" ] || exit 0
+[ -n "$PUBLISH" ] || exit 0
 
 # (get-app.sh looks for this name, too)
 TAG=mac-app-$(said tree | cut -c 1-12)
