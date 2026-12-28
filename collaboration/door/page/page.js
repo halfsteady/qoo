@@ -794,6 +794,7 @@ function fitScreen() {
   screen.classList.toggle('keyboard', keyboard);
   screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
   screen.style.setProperty('--view-top', overlay ? viewport.offsetTop + 'px' : '');
+  if (keyboard && document.activeElement === $('outgoing')) $('outgoing').scrollIntoView({ block: 'center' });
   if (restored) window.scrollTo(0, 0);
 }
 $('screen').addEventListener('focusin', event => {

@@ -201,7 +201,14 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #keys button:active, #ctrl[aria-pressed=true] { background: #9debd7; color: #0b2343 }
 #compact:has(#handle[hidden]) { display: none }
 #feedback { width: max-content; max-width: min(90vw, 360px); padding: 9px 15px; margin: 0 auto 8px; overflow-wrap: anywhere }
-#transfer { width: min(394px, 94vw); max-height: 90dvh; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 20px }
+/* A modal dialog is positioned against the layout viewport, even when the
+   keyboard leaves only a smaller, panned part of it visible. */
+#transfer {
+  top: var(--view-top, 0px);
+  bottom: calc(100% - var(--view-height, 100%) - var(--view-top, 0px));
+  width: min(394px, 94vw); max-height: calc(var(--view-height, 100dvh) * .9); overflow: auto;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 20px;
+}
 #transfer::backdrop { background: #071024aa }
 #transfer header { margin-bottom: 16px }
 #transfer h2 { margin: 0 }

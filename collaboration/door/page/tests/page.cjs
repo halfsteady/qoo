@@ -595,7 +595,17 @@ async function run(page, phone) {
   await page.fill('#outgoing', '');
   assert(await page.isDisabled('#send'));
   await page.fill('#outgoing', 'one\n二');
+  for (const top of [0, 80]) {
+    await page.evaluate(top => setView({ height: 300, top }), top);
+    assert(await page.evaluate(top => {
+      const dialog = document.querySelector('#transfer').getBoundingClientRect();
+      const field = document.querySelector('#outgoing').getBoundingClientRect();
+      return dialog.top >= top && dialog.bottom <= top + 300 &&
+        field.top >= dialog.top && field.bottom <= dialog.bottom;
+    }, top), 'Manual transfer stays in sight above a panning keyboard');
+  }
   await page.tap('#send');
+  await page.evaluate(() => setView({}));
   await visible('text=Sending…');
   await page.fill('#outgoing', '');
   await reply({ to: 'clip', ok: true });
