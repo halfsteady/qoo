@@ -39,6 +39,8 @@ async function phoneMouse(page, main, input, click, seen) {
   const button = page.locator('#follow');
   const canvas = page.locator('#display canvas');
   const rect = await canvas.boundingBox();
+  assert.equal(rect.height, main ? 750 : 360);
+  assert(rect.y + rect.height <= (await page.locator('#controls').boundingBox()).y);
   const scale = rect.width / 800;
   const point = (x, y) => [rect.x + x * scale, rect.y + y * scale];
   const offered = () => button.evaluate(el => !el.hidden);
@@ -100,12 +102,17 @@ async function phoneMouse(page, main, input, click, seen) {
   await start();
   const stop = await button.boundingBox();
   const [x, y] = point(300, 200);
-  await send('mousemove', 0, Math.round(stop.x + stop.width / 2 - x), Math.round(stop.y + stop.height / 2 - y));
+  const gap = rect.y + rect.height + 1;
+  await send('mousemove', 0, Math.round(stop.x + stop.width / 2 - x), Math.round(gap - y));
+  assert(await page.locator('#bar.pointing').isVisible());
+  for (let i = 0; i < Math.round(stop.y + stop.height / 2 - gap); i++) await send('mousemove', 0, 0, 1);
+  assert(await page.locator('#bar.pointing').isVisible());
   await send('mousedown', 1);
   await unlocked();
+  assert(!await page.locator('#bar.pointing').count());
   const toolbar = await packets();
-  assert.equal(toolbar.length, 1, 'Only the move should reach the screen under the toolbar');
-  assert.equal(toolbar[0][0], 0);
+  assert(toolbar.length > 0 && toolbar.every(([mask]) => mask === 0),
+    'Only moves should reach the screen on the way to the toolbar');
   await start();
   await button.evaluate(el => el.click());
   await unlocked();
@@ -380,7 +387,8 @@ async function run(page, main, phone = false) {
       await run(page, main);
       await page.close();
       const phone = await browser.newPage({ hasTouch: true, deviceScaleFactor: 2,
-        viewport: main ? { width: 1000, height: 750 } : { width: 640, height: 360 } });
+        // Leave 66px for controls, retaining the same exact RFB pixel scales.
+        viewport: main ? { width: 1000, height: 816 } : { width: 640, height: 426 } });
       await run(phone, main, true);
       await phone.close();
     }

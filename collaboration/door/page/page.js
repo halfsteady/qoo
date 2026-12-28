@@ -463,6 +463,7 @@ let feedbackTimer, showingTip = false;
 function feedback(message, tip = false) {
   clearTimeout(feedbackTimer);
   showingTip = tip;
+  $('feedback').classList.toggle('tip', tip);
   $('feedback').textContent = message;
   $('feedback').hidden = !message;
   if (message) feedbackTimer = setTimeout(() => feedback(''), 5000);
@@ -675,7 +676,13 @@ const keysyms = {
   Escape: 0xff1b, Tab: 0xff09, ArrowLeft: 0xff51, ArrowUp: 0xff52,
   ArrowRight: 0xff53, ArrowDown: 0xff54, Enter: 0xff0d, Backspace: 0xff08
 };
-// Prevent the buttons taking focus from the editable field on a tap.
+// Keep the bar still until click. Blurring Type on mouse-down would
+// remove its neighbouring keys and move the button out from under the tap.
+$('bar').onmousedown = event => {
+  if (navigator.maxTouchPoints && !$('keys').hidden && event.target.closest('button')) {
+    event.preventDefault();
+  }
+};
 $('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault();
 
 // Type sends committed text on every screen. The canvas and shortcuts
@@ -790,6 +797,7 @@ function fitScreen() {
   const layout = document.documentElement.clientHeight;
   const overlay = viewport && viewport.height > 0 && Math.round(viewport.height) < layout;
   const keyboard = overlay || layout < (active.beforeKeyboard || 0);
+  if (keyboard) active.openingKeyboard = false;
   const restored = !keyboard && screen.classList.contains('keyboard');
   screen.classList.toggle('keyboard', keyboard);
   screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
@@ -800,6 +808,7 @@ function fitScreen() {
 $('screen').addEventListener('focusin', event => {
   if (active && navigator.maxTouchPoints && event.target.tagName === 'TEXTAREA' && !$('screen').classList.contains('keyboard')) {
     active.beforeKeyboard = document.documentElement.clientHeight;
+    active.openingKeyboard = event.target === $('typing');
   }
 });
 $('screen').addEventListener('focusout', event => {
@@ -834,7 +843,10 @@ function watchSize(session, mount, openingSize) {
   function schedule() {
     if (active !== session) return;
     clearTimeout(timer);
-    timer = setTimeout(sendSize, 300);
+    // The keys appear on focus, just before the keyboard starts resizing
+    // the viewport. Allow time for that first resize on a slow device.
+    const opening = session.openingKeyboard && document.activeElement === $('typing');
+    timer = setTimeout(sendSize, opening ? 750 : 300);
   }
   function checkDensity() {
     if (active !== session || session.paused || scale === density()) return;
@@ -929,6 +941,7 @@ function stopFollowing(message) {
   const lock = following;
   if (!lock) return;
   following = null;
+  $('bar').classList.remove('pointing');
   clearTimeout(lock.timer);
   if (lock.events) {
     lock.events.abort();
@@ -998,25 +1011,33 @@ function relativeMouse(event) {
   if (!width || !height) return stopFollowing();
   const move = event.type === 'mousemove';
   if (move && !event.buttons && (event.movementX || event.movementY)) clearTimeout(lock.timer);
-  const x = Math.max(0, Math.min(width - 1, lock.x * width + (move ? event.movementX : 0)));
-  const y = Math.max(0, Math.min(height - 1, lock.y * height + (move ? event.movementY : 0)));
+  // On touch screens the bar lies outside the picture. Keep a local
+  // pointer over it, but never take a drag away from the remote app.
+  const bar = $('bar'), bounds = bar.getBoundingClientRect();
+  const px = (lock.over?.x ?? left + lock.x * width) + (move ? event.movementX : 0);
+  const py = (lock.over?.y ?? top + lock.y * height) + (move ? event.movementY : 0);
+  const over = r => px >= r.left && px < r.right && py >= r.top && py < r.bottom;
+  if (event.type === 'mousedown' && event.button === 0 && event.buttons === 1 && over(bounds)) {
+    const control = [...bar.querySelectorAll('button, label')].find(el => over(el.getBoundingClientRect()));
+    stopFollowing();
+    if (control && control !== follow) control.click();
+    return;
+  }
+  if (move) {
+    // Keep even one-pixel movements across the gap or letterboxing.
+    const below = py >= top + height && over($('surface').getBoundingClientRect());
+    lock.over = !event.buttons && (below || over(bounds)) ? { x: px, y: py } : null;
+    bar.classList.toggle('pointing', !!lock.over);
+    if (lock.over) {
+      bar.style.setProperty('--mouse-x', px - bounds.left + 'px');
+      bar.style.setProperty('--mouse-y', py - bounds.top + 'px');
+    }
+  } else if (lock.over) return;
+  const x = Math.max(0, Math.min(width - 1, px - left));
+  const y = Math.max(0, Math.min(height - 1, py - top));
   lock.x = x / width;
   lock.y = y / height;
   const clientX = left + x, clientY = top + y;
-
-  // Pointer Lock targets the canvas even over the toolbar.
-  if (event.type === 'mousedown' && event.button === 0 && event.buttons === 1) {
-    const over = element => {
-      const r = element.getBoundingClientRect();
-      return clientX >= r.left && clientX < r.right && clientY >= r.top && clientY < r.bottom;
-    };
-    if (over($('bar'))) {
-      const control = [...$('bar').querySelectorAll('button, label')].find(over);
-      stopFollowing();
-      if (control && control !== follow) control.click();
-      return;
-    }
-  }
   const init = { clientX, clientY, buttons: event.buttons, button: event.button,
     ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
     bubbles: true, cancelable: true };
@@ -1341,6 +1362,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
   previous = choice;
   choice.login = login;
   const session = active = { live: false, own: choice.screen === 'own', restarting, generation };
+  $('screen').classList.toggle('touch', navigator.maxTouchPoints > 0);
   show('screen');
   nameAccount(choice, checkedAccess || {});
   const replacement = choice.connected;
