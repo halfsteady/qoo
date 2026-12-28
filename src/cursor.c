@@ -945,7 +945,15 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		qoo_covered_update(server); // (a pointer at the top edge shows the panel)
 	}
 
-	if (cursor->mode == QOO_MODE_MOVE) {
+	if (cursor->mode == QOO_MODE_TITLE) {
+		double x, y;
+		qoo_cursor_glass(cursor, &x, &y);
+		if (fabs(x - cursor->press_x) >= 4 || fabs(y - cursor->press_y) >= 4) {
+			cursor->title_click_toplevel = NULL;
+			qoo_cursor_begin_interactive(cursor, cursor->grabbed, QOO_MODE_MOVE, 0);
+		}
+		return;
+	} else if (cursor->mode == QOO_MODE_MOVE) {
 		cursor_process_move(cursor);
 		return;
 	} else if (cursor->mode == QOO_MODE_RESIZE) {
@@ -1090,6 +1098,12 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	if (toplevel->fullscreen) {
 		return;
 	}
+	if (mode == QOO_MODE_TITLE) {
+		/* A click on the title must not pull a tiled window free. */
+		cursor->grabbed = toplevel;
+		cursor->mode = mode;
+		return;
+	}
 	double hold_x, hold_y, press_x, press_y; // (among the windows)
 	qoo_cursor_glass(cursor, &hold_x, &hold_y);
 	qoo_plane_point_for(cursor, toplevel, hold_x, hold_y, &hold_x, &hold_y);
@@ -1097,7 +1111,7 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		&press_y);
 	if (mode == QOO_MODE_MOVE) {
 		/* Dragging a maximized or half-screen window pulls it free. */
-		qoo_toplevel_float_for_drag(toplevel, hold_x);
+		qoo_toplevel_float_for_drag(toplevel, cursor->mode == QOO_MODE_TITLE ? press_x : hold_x);
 	} else if (toplevel->tile == QOO_TILE_MAXIMIZED) {
 		return;
 	} else if (toplevel->tile != QOO_TILE_NONE) {
@@ -1614,7 +1628,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		} else if (hit.control == QOO_CONTROL_MINIMIZE) {
 			qoo_toplevel_set_minimized(hit.toplevel, true);
 		} else {
-			qoo_cursor_begin_interactive(cursor, hit.toplevel, QOO_MODE_MOVE, 0);
+			qoo_cursor_begin_interactive(cursor, hit.toplevel, QOO_MODE_TITLE, 0);
 		}
 		return;
 	}
