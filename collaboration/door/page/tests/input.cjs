@@ -6,9 +6,9 @@ const path = require('node:path');
 const base = 'https://qoo.invalid';
 const novnc = process.env.NOVNC || '/usr/share/novnc';
 
-// RFB 3.8 with a single 800x600 display and no extensions. After the
+// RFB 3.8 with a single 800x600 display and optional continuous updates. After the
 // handshake, record every key, pointer and clipboard message on this line.
-function screen(ws, input, probes, sizes) {
+function screen(ws, input, probes, sizes, areas) {
   const main = new URL(ws.url()).searchParams.get('screen') === 'main';
   const hello = Buffer.from('RFB 003.008\n');
   const init = Buffer.from([3, 32, 2, 88, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255,
@@ -16,7 +16,10 @@ function screen(ws, input, probes, sizes) {
   const replies = [Buffer.from([1, 1]), Buffer.alloc(4), init];
   ws.onMessage(data => {
     if (typeof data === 'string') {
-      if (data.startsWith('here ')) probes.push(data.slice(5));
+      if (data.startsWith('here ')) {
+        probes.push(data.slice(5));
+        areas.push('here');
+      }
       else if (!main && data.startsWith('size ')) sizes.push(data);
       else if (main || (data !== 'away' && !data.startsWith('size '))) input.push(data);
     } else if (replies.length) {
@@ -26,9 +29,10 @@ function screen(ws, input, probes, sizes) {
       while (data.length) {
         const type = data[0];
         const length = type === 2 ? 4 + 4 * data.readUInt16BE(2) :
-          type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6, 255: 12 }[type];
+          type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6, 150: 10, 255: 12 }[type];
         assert(length && length <= data.length, 'Unexpected client message ' + type);
-        if (type >= 4) input.push([...data.subarray(0, length)]);
+        if (type === 150) areas.push([...data.subarray(0, length)]);
+        else if (type >= 4) input.push([...data.subarray(0, length)]);
         data = data.subarray(length);
       }
     }
@@ -397,7 +401,7 @@ async function hardwareKeys(page, line, input) {
 }
 
 async function run(page, main, phone = false) {
-  const input = [], probes = [], lines = [], errors = [], sizes = [];
+  const input = [], probes = [], lines = [], errors = [], sizes = [], areas = [];
   if (phone === 'wide') await page.addInitScript(() => {
     const media = window.matchMedia.bind(window);
     const mouse = new EventTarget();
@@ -440,7 +444,7 @@ async function run(page, main, phone = false) {
   await page.routeWebSocket('**/*', ws => {
     assert.equal(new URL(ws.url()).searchParams.get('screen'), main ? 'main' : 'own');
     lines.push(ws);
-    screen(ws, input, probes, sizes);
+    screen(ws, input, probes, sizes, areas);
   });
   const visible = selector => page.locator(selector).waitFor();
   const seen = hidden => page.evaluate(hidden => {
@@ -572,12 +576,18 @@ async function run(page, main, phone = false) {
   await page.waitForTimeout(60); // Flush noVNC's throttled mouse events.
   const extra = presses() - pressed;
 
+  // Offer continuous updates. The server may resize while we are away.
+  const full = [150, 1, 0, 0, 0, 0, 3, 32, 2, 88];
+  areas.length = 0;
+  const empty = [150, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+  lines.at(-1).send(Buffer.from([150]));
   // The browser knows before the WebSocket does. Do not queue any input
   // behind a stalled line, even if the tab goes away and comes back.
   const network = type => page.evaluate(type => window.dispatchEvent(new Event(type)), type);
   await page.keyboard.down('Shift');
   await send('mousePressed', 220, 140, true);
   await page.waitForTimeout(60);
+  assert.deepEqual(areas.splice(0), [full]);
   const before = input.length, asked = probes.length;
   await network('offline');
   await visible('#cover');
@@ -589,6 +599,7 @@ async function run(page, main, phone = false) {
   await attempt(true);
   assert.equal(probes.length, asked);
   assert.deepEqual(input.slice(before), []);
+  assert.deepEqual(areas.splice(0), [empty]);
   await network('online');
   await attempt(true);
   assert.equal(probes.length, asked + 1);
@@ -607,6 +618,7 @@ async function run(page, main, phone = false) {
   assert.deepEqual(input.slice(before).map(m => m.slice(0, 2)), [[4, 0], [5, 0]],
     'Only releases of input held before offline');
   assert.equal(lines.length, 1);
+  assert.deepEqual(areas.splice(0), ['here', full, empty, 'here', full]);
 
   // Transfers require a deliberate request. Leave one reply in flight.
   await page.click('#clipboard');
@@ -622,18 +634,29 @@ async function run(page, main, phone = false) {
   await page.click('#get');
   await seen(true);
   await reply({ to: 'copy', ok: true, text: 'late' });
+  // DesktopSize, 800 by 601. Keep the new size for the verified wake.
+  lines.at(-1).send(Buffer.from([0, 0, 0, 1, 0, 0, 0, 0, 3, 32, 2, 89, 255, 255, 255, 33]));
   await attempt(true);
 
   // Socket first, then access.
   let release;
   delay = new Promise(resolve => { release = resolve; });
   await wake();
+  const resized = [...full.slice(0, -1), 89];
+  // A resize during a check already wants pictures. Hiding again cancels it.
+  lines.at(-1).send(Buffer.from([0, 0, 0, 1, 0, 0, 0, 0, 3, 32, 2, 88, 255, 255, 255, 33]));
+  await attempt(true);
+  assert.deepEqual(areas.splice(0), [empty, empty, 'here', resized, full]);
+  await seen(true);
+  await wake();
   await answer();
   await attempt(true);
+  assert.deepEqual(areas.splice(0), [empty, 'here', full]);
   release();
   delay = null;
   await visible('#controls');
   await attempt(false);
+  assert.deepEqual(areas, []);
   await page.click('#clipboard');
   await page.click('#by-hand summary');
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
@@ -645,9 +668,12 @@ async function run(page, main, phone = false) {
   await wake();
   await (await access).finished();
   await attempt(true);
+  assert.deepEqual(areas.splice(0), [empty, 'here', full]);
   await answer();
   await visible('#controls');
   await attempt(false);
+
+  assert.deepEqual(areas, []);
 
   // Lose the line mid-check. A delayed answer must not unlock its successor.
   await seen(true);
@@ -659,6 +685,7 @@ async function run(page, main, phone = false) {
   await page.click('#retry');
   await page.locator('#state.live').waitFor({ state: 'attached' });
   assert.equal(lines.length, 2);
+  assert.deepEqual(areas.splice(0), [empty, 'here', full, 'here']);
   assert.notEqual(probes.at(-1), stale);
   await answer(stale);
   await attempt(true);
@@ -668,6 +695,7 @@ async function run(page, main, phone = false) {
   await page.click('#clipboard');
   await page.click('#by-hand summary');
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
+  assert.deepEqual(areas, [], 'No subscription carried over to a new server');
   assert.deepEqual(input.filter(m => typeof m === 'string'),
     ['type q', 'clip sample', 'copy', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');
   assert.equal(input.filter(m => m[0] === 4 && m[1] === 1).length, 5);
