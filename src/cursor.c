@@ -1102,11 +1102,13 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	if (toplevel->fullscreen) {
 		return;
 	}
-	if (mode == QOO_MODE_TITLE) {
+	if (mode == QOO_MODE_TITLE && toplevel->tile != QOO_TILE_NONE) {
 		/* A click on the title must not pull a tiled window free. */
 		cursor->grabbed = toplevel;
 		cursor->mode = mode;
 		return;
+	} else if (mode == QOO_MODE_TITLE) {
+		mode = QOO_MODE_MOVE; // in hand at once: the desktop may be moved under it
 	}
 	double hold_x, hold_y, press_x, press_y; // (among the windows)
 	qoo_cursor_glass(cursor, &hold_x, &hold_y);
