@@ -2,6 +2,7 @@
 import asyncio
 import os
 import sys
+import traceback
 
 MOST, KEEP, LINE = 1024 * 1024, 32 * 1024, 4096
 
@@ -31,33 +32,41 @@ class Log:
 
     def put(self, data):
         f = self.file
-        if f.tell() + len(data) > MOST:
-            f.seek(-KEEP, os.SEEK_END)
-            tail = f.read().partition(b"\n")[2]
-            f.seek(KEEP)
-            end = f.read(LINE + 1).find(b"\n")
-            f.seek(KEEP + end + 1)
-            f.write(b"(what was here is left out)\n" + tail)
-            f.truncate()
-        f.write(data)
+        try:
+            if f.seek(0, os.SEEK_END) + len(data) > MOST:
+                f.seek(-KEEP, os.SEEK_END)
+                tail = f.read().partition(b"\n")[2]
+                f.seek(KEEP)
+                end = f.read(LINE + 1).find(b"\n")
+                f.seek(KEEP + end + 1)
+                write_all(f, b"(what was here is left out)\n" + tail)
+                f.truncate()
+            write_all(f, data)
+        except OSError:
+            pass  # Logging must not stop sharing, even on a full runtime filesystem.
+
+    def report(self, error):
+        # No exception values, source text, task arguments or request data.
+        for frame in traceback.extract_tb(getattr(error, "__traceback__", None)):
+            self.write(f"{frame.filename}:{frame.lineno} {frame.name}\n")
+        self.write((type(error).__name__ if error else "asyncio error") + "\n")
 
     def flush(self):
         pass
 
 
-def unexpected(loop, context):
-    # asyncio's default report includes exception values, request data and task arguments.
-    error = context.get("exception")
-    where = getattr(error, "__traceback__", None)
-    while where and where.tb_next:
-        where = where.tb_next
-    at = f" in {where.tb_frame.f_code.co_name} at line {where.tb_lineno}" if where else ""
-    print(f"{type(error).__name__ if error else 'asyncio error'}{at}", file=sys.stderr)
+def write_all(file, data):
+    left = memoryview(data)
+    while left:
+        n = file.write(left)
+        if not n:
+            raise OSError("log write stalled")
+        left = left[n:]
 
 
 def start():
     # fd 1 was opened read/write by qoo-share. A replacement may already
     # have the same path, so never reopen it by name.
-    sys.stdout = sys.stderr = Log(open(1, "r+b", buffering=0, closefd=False))
-    asyncio.get_running_loop().set_exception_handler(unexpected)
-    sys.excepthook = lambda kind, error, tb: unexpected(None, {"exception": error})
+    sys.stdout = sys.stderr = log = Log(open(1, "r+b", buffering=0, closefd=False))
+    asyncio.get_running_loop().set_exception_handler(lambda loop, context: log.report(context.get("exception")))
+    sys.excepthook = lambda kind, error, tb: log.report(error)

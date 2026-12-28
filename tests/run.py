@@ -25874,9 +25874,20 @@ def test_sharing_by_https(s):
         wait_for(lambda: at.left() == ([], [], [], []), "the gate to end")
 
     try:
+        # A blocked hard link must leave the active log and the invitation intact.
+        kept = at.run + "/qoo-last-gate.log"
+        os.mkdir(kept)
         good, said = share(QOO_SECURE="0")
         assert good and at.told("said").strip() == "http://" + url, said
+        assert said.count("cannot keep the gate log") == 1
+        os.rmdir(kept)
         assert not any("/cert/" in line for line in at.asked.said)
+        stop()
+        # No log at all. Neither opening the gate nor choosing HTTPS depends on it.
+        os.makedirs(f"{at.run}/qoo-gate-wayland-7-{at.port}/log")
+        good, said = share("--secure")
+        assert good and at.told("said").strip() == "https://" + url, said
+        assert said.count("continuing without the gate log") == 1
         stop()
         # Tailscale has its address, but a name only the second time it is asked.
         session = subprocess.check_output(["stat", "-c", "%i.%.9Y", path], text=True).strip()
@@ -25924,11 +25935,30 @@ def test_share_logs(s):
     """A full log retains the start and recent output even at an abrupt exit.
     The helper can fill its pipe without waiting for the door to read it."""
     program = r"""
-import asyncio, os, runpy, sys
+import asyncio, io, os, runpy, sys
 import qoo_log
+
+class Short(io.BytesIO):
+    def write(self, data):
+        return super().write(data[:7])
+
+def trouble():
+    raise ValueError("Cookie: dummy-cookie\n/mac/pair?dummy-code\x1b")
 
 async def exercise():
     qoo_log.start()
+    with open("/dev/full", "wb", buffering=0) as full:
+        qoo_log.Log(full).write("no space\n")
+    short = Short()
+    log = qoo_log.Log(short)
+    log.write("first\n")
+    short.seek(qoo_log.MOST - 21)
+    short.write(b"\n")
+    log.write("\nunfinished")
+    log.write("-across-the-cut")
+    assert short.getvalue().startswith(b"first\n")
+    assert short.getvalue().endswith(b"unfinished-across-the-cut")
+    assert len(short.getvalue()) < qoo_log.MOST
     print("first line")
     for i in range(1200):
         print("é" * 1000, i)
@@ -25946,7 +25976,7 @@ async def exercise():
             pass
     print()
     try:
-        raise ValueError("Cookie: dummy-cookie\n/mac/pair?dummy-code\x1b")
+        trouble()
     except Exception as error:
         asyncio.get_running_loop().call_exception_handler(
             {"exception": error, "message": "dummy-token", "request": "dummy-invitation"})
@@ -25964,7 +25994,7 @@ asyncio.run(exercise())
         text = log.read().decode()
     assert text.startswith("first line\n") and text.endswith("last line\n")
     assert text.count("is left out") == 1 and "recent line" in text
-    assert "ValueError" in text and "dummy-" not in text
+    assert re.search(r"<string>:\d+ exercise\n<string>:\d+ trouble\nValueError", text) and "dummy-" not in text
     assert "qoo-mac: a name" in text and "lost part" not in text
     assert all(len(line.encode()) <= 4096 and (not line or line.isprintable()) for line in text.split("\n"))
 

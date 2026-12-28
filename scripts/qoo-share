@@ -305,9 +305,14 @@ fi
 # Keep the last of each even if startup fails and the gate directory goes.
 # Each run gets its own inode, including while the previous one is stopping.
 keep_log() {
-	rm -f "$GATE/$1"
-	(umask 077; set -C; : >"$GATE/$1")
-	ln -fT "$GATE/$1" "$RUNTIME/qoo-last-$2.log"
+	LOG=$GATE/$1
+	if { rm -f "$LOG" && (umask 077; set -C; : >"$LOG"); } 2>/dev/null; then
+		ln -fT "$LOG" "$RUNTIME/qoo-last-$2.log" 2>/dev/null ||
+			echo "qoo-share: cannot keep the $2 log after sharing ends" >&2
+	else
+		echo "qoo-share: continuing without the $2 log" >&2
+		LOG=/dev/null
+	fi
 }
 
 # What the container is given, and what it does. The door talks to qoo itself,
@@ -338,29 +343,31 @@ if [ -n "$DOOR" ]; then
 			# shellcheck disable=SC2086
 			QOO_SHARE_LOG=1 XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" setsid python3 -B "$SELF/qoo-door" \
 				--gate "$GATE/macs" --macs "$MAC_VIEWER" --page "$PAGE" $NAMES \
-				--while "$GATE/on" 1<>"$GATE/macs.log" 2>&1 </dev/null &
+				--while "$GATE/on" 1<>"$LOG" 2>&1 </dev/null &
 			for i in $(seq 50); do
 				if [ -S "$GATE/macs" ] || ! kill -0 $! 2>/dev/null; then break; fi
 				sleep 0.1
 			done
 			if [ ! -S "$GATE/macs" ]; then
-				echo "qoo-share: no Mac can connect: $(tail -1 "$GATE/macs.log")" >&2
+				echo "qoo-share: no Mac can connect: $(tail -1 "$LOG")" >&2
 				MACS=
 			fi
 		fi
 		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
+		# Reserve the few bytes for readiness before the log can use any space.
+		echo starting >"$GATE/status"
 		keep_log log gate
 		QOO_SHARE_LOG=1 setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
 			--door "$GATE/door" --while "$GATE/on" \
 			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
 			${SECURE:+${FULL:+--certificate "$FULL"}} ${MACS:+--macs "$GATE/macs"} \
-			1<>"$GATE/log" 2>&1 </dev/null &
+			3<>"$GATE/status" 1<>"$LOG" 2>&1 </dev/null &
 		GATE_PID=$!
 		echo "$GATE_PID" >"$GATE/pid"
 		for i in $(seq 80); do
-			[ "$(grep -c http: "$GATE/log")" = 2 ] && break
+			grep -Eq '^(http|no cert)' "$GATE/status" && break
 			kill -0 "$GATE_PID" 2>/dev/null || i=80
-			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$GATE/log")"
+			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$LOG")"
 			sleep 0.1
 		done
 		if ! docker network inspect "$PREFIX-net" >/dev/null 2>&1; then
@@ -412,12 +419,12 @@ if [ -n "$SECURE" ] && [ -n "$GATE" ]; then
 		# The first certificate can take longer. The gate keeps trying.
 		for i in $(seq 50); do
 			[ -f "$GATE/on" ] && kill -0 "$GATE_PID" 2>/dev/null || break
-			! grep -q '^qoo-gate: https:' "$GATE/log" || { HTTP=https HOST=$CALLED; break; }
-			! grep -q 'no certificate' "$GATE/log" || break
+			! grep -q '^https' "$GATE/status" || { HTTP=https HOST=$CALLED; break; }
+			! grep -q '^no cert' "$GATE/status" || break
 			sleep 0.1
 		done
 		if [ "$HTTP" != https ]; then
-			why=$(grep certificate "$GATE/log" 2>/dev/null | tail -1)
+			why=$(grep certificate "$LOG" 2>/dev/null | tail -1)
 			echo "qoo-share: https is not there yet: ${why:-still waiting for a certificate}" >&2
 		fi
 	fi
@@ -427,7 +434,7 @@ if [ -n "$GATE_PID" ]; then
 	[ "$(cat "$GATE/pid" 2>/dev/null)" = "$GATE_PID" ] || fail "sharing stopped"
 	if ! kill -0 "$GATE_PID" 2>/dev/null || [ ! -f "$GATE/on" ]; then
 		READY=
-		fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
+		fail "nobody can be let in any more: $(tail -1 "$LOG")"
 	fi
 	same_session
 fi
