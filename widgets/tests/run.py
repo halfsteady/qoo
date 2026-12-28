@@ -3364,6 +3364,7 @@ def test_locked():
         wait_for(lambda: text() == "before", text)
         q.cmd("lock")
         wait_for(lambda: q.heard(id, "drag")[-1][2:] == ["end", 20, True], lambda: q.heard(id, "drag"))
+        q.cmd("button", two, "left", "up") # (they let go while it is locked: that is no press later on)
         q.cmd("type", 1, text="open sesame")
         q.cmd("key", 1, "Return")
         wait_for(lambda: not q.cmd("locked")["locked"], "it to be open")
