@@ -609,7 +609,17 @@ async function run(page, phone) {
   await page.fill('#outgoing', '');
   assert(await page.isDisabled('#send'));
   await page.fill('#outgoing', 'one\n二');
+  for (const top of [0, 80]) {
+    await page.evaluate(top => setView({ height: 300, top }), top);
+    assert(await page.evaluate(top => {
+      const dialog = document.querySelector('#transfer').getBoundingClientRect();
+      const field = document.querySelector('#outgoing').getBoundingClientRect();
+      return dialog.top >= top && dialog.bottom <= top + 300 &&
+        field.top >= dialog.top && field.bottom <= dialog.bottom;
+    }, top), 'Manual transfer stays in sight above a panning keyboard');
+  }
   await page.tap('#send');
+  await page.evaluate(() => setView({}));
   await visible('text=Sending…');
   await page.fill('#outgoing', '');
   await reply({ to: 'clip', ok: true });
@@ -645,7 +655,8 @@ async function run(page, phone) {
   await page.tap('#typing');
   assert(await paste());
   assert.equal(await page.innerText('#feedback'), 'nothing they do counts now');
-  assert.deepEqual(frames.slice(beforeTyping).map(([, data]) => data), [
+  const edits = frames.slice(beforeTyping).map(([, data]) => data).filter(data => !data.startsWith('size '));
+  assert.deepEqual(edits, [
     'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'type é', 'copy', 'clip one\n二', 'copy', 'copy']);
   main = true;
   await click('#leave');
@@ -674,6 +685,18 @@ async function run(page, phone) {
   await page.tap('#quick');
   assert(await paste());
   assert.match(await page.innerText('#feedback'), /Use Clipboard/);
+  for (const [width, height] of [[915, 206], [1280, 390]]) {
+    await page.setViewportSize({ width, height });
+    assert(await page.evaluate(() => {
+      const rect = id => document.getElementById(id).getBoundingClientRect();
+      return rect('keys').right <= rect('bar').left && rect('bar').right <= innerWidth &&
+        rect('display').bottom < Math.min(rect('keys').top, rect('bar').top);
+    }), 'Type fits beside the keys, below the picture');
+    await page.tap('#clipboard'); // losing focus must not move the button before click
+    await visible('#transfer');
+    await page.tap('#done');
+    await page.tap('#typing');
+  }
   await tapKey('#ctrl');
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 420 });
@@ -861,42 +884,44 @@ async function keyboardViewport(page, frames) {
   const geometry = () => page.evaluate(() => {
     const box = window.view.target.getBoundingClientRect();
     const controls = document.getElementById('controls').getBoundingClientRect();
-    return [innerHeight, box.top, box.height, controls.top >= box.top, box.bottom - controls.bottom];
+    return [innerHeight, box.top, box.height, controls.top - box.bottom, controls.bottom];
   });
   const sizes = () => frames.slice(2).map(([, data]) => data);
-  assert.deepEqual(sizes(), ['size 320x660@3']);
+  // The extra keys appear first. Even a slower keyboard should give one resize.
+  await page.waitForTimeout(375);
+  assert.deepEqual(sizes(), ['size 320x594@3']);
   await page.evaluate(() => { scrolls.length = 0; });
   await view({ height: 410, top: 35 });
-  assert.deepEqual(await geometry(), [660, 35, 410, true, 8]);
+  assert.deepEqual(await geometry(), [660, 35, 287, 4, 437]);
   await view({ height: 410, top: 80 });
-  assert.deepEqual(await geometry(), [660, 80, 410, true, 8]);
+  assert.deepEqual(await geometry(), [660, 80, 287, 4, 482]);
   if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keyboard.png') });
   await page.waitForTimeout(450);
-  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3']);
+  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3']);
   await view({ height: 205, top: 100, scale: 2 });
   await page.waitForTimeout(450);
-  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3']);
+  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3']);
   assert.deepEqual(await page.evaluate(() => scrolls), []);
   await view({});
-  assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
+  assert.deepEqual(await geometry(), [660, 0, 537, 4, 652]);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
   await page.waitForTimeout(450);
   await view({ height: 330, top: 45, scale: 2 });
   await page.waitForTimeout(450);
   await view({});
-  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3', 'size 320x660@3']);
+  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3', 'size 320x537@3']);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
   assert.match(await page.getAttribute('meta[name=viewport]', 'content'), /interactive-widget=resizes-content/);
   // Both viewports shrink together. The mount should follow the layout once.
   await page.setViewportSize({ width: 320, height: 390 });
   await page.waitForTimeout(450);
-  assert.deepEqual(await geometry(), [390, 0, 390, true, 8]);
+  assert.deepEqual(await geometry(), [390, 0, 267, 4, 382]);
   assert(await page.isVisible('#screen.keyboard'));
   await page.setViewportSize({ width: 320, height: 660 });
   await page.waitForTimeout(450);
-  assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
+  assert.deepEqual(await geometry(), [660, 0, 537, 4, 652]);
   assert(await page.isHidden('#screen.keyboard'));
-  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3', 'size 320x660@3', 'size 320x390@3', 'size 320x660@3']);
+  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3', 'size 320x537@3', 'size 320x267@3', 'size 320x537@3']);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0], [0, 0]]);
 }
 
