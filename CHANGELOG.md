@@ -45,6 +45,7 @@
 - Fixed: cancelling *Forget* or *Remove* returns to the person it was about. *Space*, like *Enter*, does nothing in the first half second of *Welcome back*, when somebody may still be typing elsewhere.
 - Fixed: an app that draws a shadow around itself, such as a browser, painted it over the lower part of its title bar. What lies outside a window's own area is cut off there now. Menus and tooltips still reach past the edge.
 - Fixed: one press on the title of a maximized or half-screen window made it small. It comes free when it is dragged now, and a double click gives a maximized window its size back.
+- Fixed: after *Let qoo follow the mouse*, as with Samsung DeX, the first click could go to an older place than the one shown, for instance after a tap with a finger. It goes to where the pointer was last put. If that is not known, the first press only shows the pointer.
 - **Told when somebody shares with you.** On your own screen a card says which window or desktop it is and what you may do there. Press it to go. If that changes, the card changes too, and says so when you can no longer type or move something. Only you see it.
 - *Share this window…* in the menu of a window at home gives an admin the same choices as *Mine*: move just that one, or share the whole desktop. Before, it had switches there that did nothing. A desktop with nothing but a widget is no longer called empty.
 - The page in the browser says that devices with the same named account share one screen and pointer.
