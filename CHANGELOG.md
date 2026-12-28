@@ -22,6 +22,7 @@
 - Whoever opens an app that is open already, on another desktop, is taken there on a screen of their own, too.
 - **Mine: what you have open, and who else may use it.** A page in Apps for everybody, with a live picture of each of your windows and widgets on every desktop. Go to one, have it come to you, close it, or share it: switches say what everyone, or one of them, may do with it. *What I open* says the same for all that you open from then on. Until you say something, others may use and move what you open, and not close it. Whoever may type in a window you can also let close it. An admin's word counts before yours, and admins see there what everybody has open. It is remembered after a restart.
 - On a phone the controls sit below the picture so you can reach the bottom of an app. On a wide screen with a mouse they float over it until you type.
+- The page opens faster on a phone connection. On later visits the browser downloads only the parts that have changed.
 - While the page is hidden, or covered because the line is gone, the browser no longer downloads what moves on the screen. The picture is brought up to date as you come back.
 - In the browser, pinch over empty space on an infinite desktop to zoom at the pointer. Pinch over an app to let the app handle it.
 - Small wheel and trackpad movements add up even if the pointer drifts a little as you scroll.
