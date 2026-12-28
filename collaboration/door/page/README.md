@@ -90,6 +90,12 @@ Once movement has come in, the page remembers on this device that qoo should fol
 
 This is an experiment. We don’t know whether Samsung DeX reports movement without a button under Pointer Lock. If the browser refuses or sends no such movement in the first six seconds, the page explains what happened and leaves you with the browser arrow.
 
+## A keyboard of your own
+
+Click the picture to send keys to qoo. **Ctrl+W** can close the browser tab (on a Mac, **⌘W**). To send **Ctrl+W** to an app, choose **Type**, tap its **Ctrl** button and type just **w**. If the two keyboards have different layouts, use **Type** for accents and other text too.
+
+In [qoo shortcuts](../../../README.md#keys-and-mouse), **Mod** means **Super** by default. The demo uses **Alt** and `./dev host` suggests **Alt**. An admin can check **Settings → General → Shortcut key**. If your device keeps the key, use **Apps**, the desktop list or the window menu. Going full screen alone does not guarantee that a shortcut reaches qoo.
+
 ## Typing and clipboard
 
 The toolbar identifies a personal screen as **My view · shared windows**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
