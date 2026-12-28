@@ -31,18 +31,25 @@ The guide opens help automatically and adds “Qoo has changed since this
 access last worked” only with evidence for that particular access. The
 [local baseline](menu/BuildAccess.swift) is one
 [code hash](https://developer.apple.com/documentation/security/kseccodeinfounique)
-and one byte recording which checks passed in that build and which
-worked in an earlier build but still need attention. Confirming a share
+and a byte recording which checks passed in that build and which
+worked in an earlier build but still need attention. For a verified
+Developer ID Application signature it also stores a local fingerprint
+of the signing identifier and team reported by macOS. Confirming a share
 keeps these reminders across restarts. Each successful check clears its
 own reminder. There is no comparison on the first tracked launch or
 when the running hash is unavailable.
 
 A changed build displays a Keychain reminder before the first confirmed
-paired share. For apps it appears in the existing confirmation. For one
-window it appears before connecting. Cancelling keeps the reminder pending.
-To avoid another stored preference, the previous baseline stays in place
-until confirmation. Access successes in the meantime are kept in memory
-and can be lost on quit. SSH-only builds have no paired share and record
+paired share unless both builds have matching verified fingerprints.
+An older baseline without a fingerprint still triggers the reminder on
+a change. macOS can still ask for access in all cases. App sharing always
+requires its usual confirmation.
+
+For apps the reminder appears in the existing confirmation. For one window
+it appears before connecting. While a reminder is pending, the previous
+baseline stays in place until confirmation. Cancelling keeps the reminder
+pending. Access successes in the meantime are kept in memory and can be
+lost on quit. Updates with matching fingerprints and SSH-only builds record
 the new baseline immediately.
 
 If the saved credential cannot be read, **Try Again** uses the ordinary
