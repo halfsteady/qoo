@@ -118,6 +118,7 @@ async function phoneMouse(page, main, input, click, seen, renew) {
   assert(await page.locator('#bar.pointing').isVisible());
   for (let i = 0; i < Math.round(stop.y + stop.height / 2 - gap); i++) await send('mousemove', 0, 0, 1);
   assert(await page.locator('#bar.pointing').isVisible());
+  await send('wheel'); // even under capture, never scroll behind the bar
   await send('mousedown', 1);
   await unlocked();
   assert(!await page.locator('#bar.pointing').count());
@@ -285,6 +286,70 @@ async function wideMouse(page, click, sizes) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.followMouse')), 'yes');
 }
 
+async function wheels(page, input, seen, wake, answer, click) {
+  const canvas = page.locator('#display canvas');
+  const wheel = (deltaY, options = {}) => canvas.dispatchEvent('wheel',
+    { clientX: 180, clientY: 180, deltaY, ...options });
+  const read = async () => {
+    await page.waitForTimeout(60);
+    return input.splice(0).filter(m => m[0] === 4 || m[0] === 5)
+      .map(m => m[0] === 4 ? (m[1] ? m[7] : -m[7]) : m[1]);
+  };
+
+  await wheel(-30);
+  await wheel(1, { deltaMode: 1 });
+  await wheel(0, { deltaMode: 2, deltaX: -1 });
+  await wheel(-500, { deltaX: 500 });
+  assert.deepEqual(await read(), [16, 0, 32, 0, 64, 0, 8, 0]);
+
+  // A partial step cannot finish after a pause, with different modifiers,
+  // over another window or after a wake.
+  await wheel(48);
+  await page.waitForTimeout(400);
+  await wheel(2);
+  await wheel(48, { ctrlKey: true });
+  await wheel(48);
+  await wheel(2, { clientX: 420 });
+  await wheel(48);
+  await seen(true);
+  await wake();
+  await answer();
+  await page.waitForSelector('#controls');
+  await wheel(2);
+  assert.deepEqual(await read(), []);
+  await wheel(48);
+  assert.deepEqual(await read(), [16, 0]);
+
+  // Trackpad zoom has no physical keydown. Keep real Ctrl held across
+  // both this gesture and noVNC's separate touch pinch.
+  await wheel(-60, { ctrlKey: true });
+  assert.deepEqual(await read(), [0xe3, 8, 0, -0xe3]);
+  await canvas.focus();
+  await page.keyboard.down('Control');
+  await wheel(-60, { ctrlKey: true });
+  await canvas.evaluate(el => {
+    for (const [event, magnitudeX] of [['gesturestart', 100], ['gesturemove', 200], ['gestureend', 200]]) {
+      el.dispatchEvent(new CustomEvent(event, { detail: {
+        type: 'pinch', clientX: 180, clientY: 180, magnitudeX, magnitudeY: 0
+      } }));
+    }
+  });
+  assert.deepEqual((await read()).filter(Boolean), [0xe3, 8, 8]);
+  await page.keyboard.up('Control');
+  assert.deepEqual(await read(), [-0xe3]);
+
+  await click(210, 200);
+  await click(300, 200);
+  await page.locator('#follow').evaluate(el => el.click());
+  await page.waitForSelector('#follow[aria-pressed=true]');
+  await canvas.dispatchEvent('mousemove', { movementX: 40, movementY: 20 });
+  await read();
+  await wheel(100, { ctrlKey: true });
+  await page.waitForTimeout(60);
+  assert.deepEqual(input.filter(m => m[0] === 5), [[5, 16, 1, 84, 0, 220], [5, 0, 1, 84, 0, 220]]);
+  assert.deepEqual(await read(), [0xe3, 16, 0, -0xe3]);
+}
+
 async function hardwareKeys(page, line, input) {
   // As on wayvnc, negotiate QEMU extended keys. Observe the physical
   // scan codes even where noVNC uses different keysyms on a Mac.
@@ -448,6 +513,12 @@ async function run(page, main, phone = false) {
     await send('mousePressed', x, y, true);
     await send('mouseReleased', x, y, false);
   };
+  if (phone === 'wheel') {
+    await wheels(page, input, seen, wake, answer, click);
+    assert.deepEqual(errors, []);
+    console.log('PASS wheel, trackpad, pinch and captured scrolling');
+    return;
+  }
   if (phone) {
     const renew = async () => {
       await seen(true);
@@ -612,6 +683,9 @@ async function run(page, main, phone = false) {
       await run(phone, main, true);
       await phone.close();
     }
+    const touch = await browser.newPage({ hasTouch: true, viewport: { width: 800, height: 666 } });
+    await run(touch, false, 'wheel');
+    await touch.close();
     const mac = await browser.newPage();
     await mac.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'MacIntel' }));
     await run(mac, false, 'keyboard');

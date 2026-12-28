@@ -90,6 +90,12 @@ Once movement has come in, the page remembers on this device that qoo should fol
 
 This is an experiment. We don’t know whether Samsung DeX reports movement without a button under Pointer Lock. If the browser refuses or sends no such movement in the first six seconds, the page explains what happened and leaves you with the browser arrow.
 
+## Scrolling and zoom
+
+Scroll over an app to scroll its contents. On an infinite desktop, scroll over empty space to pan or hold **Mod** and scroll vertically to zoom at the pointer. A trackpad pinch that the browser reports as Ctrl and a wheel, like a touch pinch in the picture, sends **Ctrl** with the scroll. Whether that zooms the contents depends on the app.
+
+The viewer sends discrete steps. Small wheel movements add up at the same point while you scroll. One wheel event sends at most one step in each direction, even for a large movement. The toolbar takes no wheel input for the app behind it.
+
 ## A keyboard of your own
 
 Click the picture to send keys to qoo. **Ctrl+W** can close the browser tab (on a Mac, **⌘W**). To send **Ctrl+W** to an app, choose **Type**, tap its **Ctrl** button and type just **w**. If the two keyboards have different layouts, use **Type** for accents and other text too.

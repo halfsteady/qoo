@@ -903,7 +903,7 @@ function releaseMouse(canvas, init) {
 // Track only currently held input. Release through the same canvas before
 // switching noVNC to view-only, including a drag started by a touch gesture.
 function trackInput(session, mount) {
-  const keys = new Map();
+  const keys = session.keys = new Map();
   let drag;
   mount.addEventListener('keydown', event => {
     // On Apple devices noVNC sends a whole Caps Lock tap on either
@@ -931,6 +931,7 @@ function trackInput(session, mount) {
   // The matching keyup may go to Type, a dialog or another window.
   // Release keys alone so a change of focus never ends a drag.
   session.releaseKeys = () => {
+    session.wheel = null;
     const canvas = mount.querySelector('canvas');
     for (const key of keys.values()) canvas?.dispatchEvent(new KeyboardEvent('keyup', key));
     keys.clear();
@@ -941,6 +942,63 @@ function trackInput(session, mount) {
     if (drag) releaseMouse(mount.querySelector('canvas'), { ...drag, buttons: 0, cancelable: true });
     drag = null;
   };
+}
+
+// noVNC adds small deltas until it has 50 pixels, even if the next
+// scroll is over another window or after reconnecting. Give it whole
+// steps, with the same limit of one per axis per event.
+function wheelControls(session, mount) {
+  const { rfb, keys } = session;
+  // A touch pinch sends its own left Ctrl taps, even when that key is
+  // held down. Only the physical release should let go of a held Ctrl.
+  if (navigator.maxTouchPoints) {
+    const send = rfb.sendKey.bind(rfb);
+    let left = false;
+    rfb.sendKey = (...args) => {
+      const [, code, down] = args;
+      if (code === 'ControlLeft' && down !== undefined) {
+        if (down === left || (!down && keys.has(code))) return;
+        left = down;
+      }
+      send(...args);
+    };
+  }
+  let sending = false;
+  mount.addEventListener('wheel', event => {
+    if (sending || session !== active || session.paused || !event.target.matches('canvas')) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    const { clientX, clientY, buttons, deltaMode, ctrlKey, shiftKey, altKey, metaKey, timeStamp } = event;
+    const old = session.wheel;
+    if (!old || timeStamp - old.time > 350 || old.clientX !== clientX || old.clientY !== clientY ||
+        old.ctrlKey !== ctrlKey || old.shiftKey !== shiftKey || old.altKey !== altKey || old.metaKey !== metaKey) {
+      session.wheel = { clientX, clientY, ctrlKey, shiftKey, altKey, metaKey, x: 0, y: 0 };
+    }
+    const wheel = session.wheel;
+    wheel.time = timeStamp;
+    function step(axis, delta) {
+      // A partial step in the other direction must not eat a whole notch.
+      if (delta * wheel[axis] < 0) wheel[axis] = 0;
+      wheel[axis] += delta * (deltaMode ? 50 : 1);
+      if (Math.abs(wheel[axis]) < 50) return 0;
+      const amount = Math.sign(wheel[axis]) * 50;
+      wheel[axis] = 0;
+      return amount;
+    }
+    const deltaX = step('x', event.deltaX), deltaY = step('y', event.deltaY);
+    if (!deltaX && !deltaY) return;
+    // A trackpad pinch carries Ctrl on the wheel event alone.
+    const pinch = ctrlKey && !keys.has('ControlLeft') && !keys.has('ControlRight');
+    sending = true;
+    try {
+      if (pinch) rfb.sendKey(0xffe3, 'ControlLeft', true);
+      event.target.dispatchEvent(new WheelEvent('wheel', { clientX, clientY, buttons, deltaX, deltaY,
+        ctrlKey, shiftKey, altKey, metaKey, bubbles: true, cancelable: true }));
+    } finally {
+      sending = false;
+      if (pinch) rfb.sendKey(0xffe3, 'ControlLeft', false);
+    }
+  }, { capture: true, passive: false });
 }
 
 // A phone can identify itself as a desktop. Look for touch support as well
@@ -1030,7 +1088,7 @@ function capture(again = false) {
   const still = place && place.width === canvas.width && place.height === canvas.height ? place.pixel : null;
   const x = still ? (256 * still[0] + still[1]) / canvas.width : .5;
   const y = still ? (256 * still[2] + still[3]) / canvas.height : .5;
-  const lock = following = { canvas, x, y, session: active, still, unknown: !still, again, presses: 0 };
+  const lock = following = { canvas, x, y, width: 1, height: 1, session: active, still, unknown: !still, again, presses: 0 };
   lock.timer = setTimeout(() => refused(lock), 6000);
   try {
     // Some browsers signal failure only by event, others also reject.
@@ -1116,8 +1174,8 @@ function relativeMouse(event) {
   // The bar may lie inside or outside the picture. Keep a local
   // pointer over it, but never take a drag away from the remote app.
   const bar = $('bar'), bounds = bar.getBoundingClientRect();
-  const px = (lock.over?.x ?? left + lock.x * width) + (move ? event.movementX : 0);
-  const py = (lock.over?.y ?? top + lock.y * height) + (move ? event.movementY : 0);
+  const px = (lock.over?.x ?? left + lock.x * (width / lock.width)) + (move ? event.movementX : 0);
+  const py = (lock.over?.y ?? top + lock.y * (height / lock.height)) + (move ? event.movementY : 0);
   const over = r => px >= r.left && px < r.right && py >= r.top && py < r.bottom;
   if (!move && event.type === 'mousedown' && event.button === 0 && event.buttons === 1 && over(bounds)) {
     const control = [...bar.querySelectorAll('button, label')].find(el => over(el.getBoundingClientRect()));
@@ -1138,8 +1196,9 @@ function relativeMouse(event) {
   } else if (lock.over) return;
   const x = Math.max(0, Math.min(width - 1, px - left));
   const y = Math.max(0, Math.min(height - 1, py - top));
-  lock.x = x / width;
-  lock.y = y / height;
+  // Keep the exact CSS point for the next wheel or click. Dividing
+  // and multiplying by the same height can lose a pixel to rounding.
+  Object.assign(lock, { x, y, width, height });
   const clientX = left + x, clientY = top + y;
   const init = { clientX, clientY, buttons: lock.skip ? 0 : event.buttons, button: event.button,
     ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
@@ -1562,6 +1621,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       session.restarting = false;
       delete choice.key; // The new line gets its own key in the next here reply.
       typingControls(session);
+      wheelControls(session, mount);
       $('clipboard').hidden = false;
       if (choice.screen === 'own') {
         // A saved form value can also be a refused attempt. Only remember a
