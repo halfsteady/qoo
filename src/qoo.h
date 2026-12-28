@@ -1652,6 +1652,7 @@ struct qoo_person *qoo_person_make(struct qoo_server *server, const char *name,
 bool qoo_person_named(const struct qoo_person *who);
 bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
 bool qoo_signin_open(struct qoo_server *server);
+void qoo_signin_rights(enum qoo_level level, char *text, size_t size);
 void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow);
 void qoo_signin_closed(struct qoo_server *server, uint32_t toast);
 void qoo_signin_save(struct qoo_person *who, char *text, size_t size);

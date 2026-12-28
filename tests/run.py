@@ -25983,7 +25983,7 @@ def test_somebody_who_signs_in(s):
         new = signed(account, f"{name}@example.org".lower(), name)
         body = next(n["body"] for n in questions() if n["summary"] == f"Let {new['name']} in?")
         assert ("only said that this is their name" in body) == known, body
-        assert "click and type in every window, and move and resize them. They can open apps" in body, body
+        assert body.endswith("Can use every window and open apps with your files."), body
         assert person_of(kim)["level"] == "see"
         s.cmd("person", new["id"], "enter", "off")
     # Put away with the other button, it is no answer. Nor is one by somebody who
@@ -26024,14 +26024,23 @@ def test_somebody_who_signs_in(s):
         assert person_of(one["id"])["account"] == one["account"] and one["name"] == one["name"].strip(), one
         assert s.cmd("person", one["id"], "forget")["ok"] and s.cmd("person", two["id"], "forget")["ok"]
     # What they could do is said as it is; and another login of theirs at once.
-    for level, can, cannot in (("nothing", "no windows", "your files"), ("box", "grey boxes", "your files"),
-                               ("see", "look at every window, and do nothing else", "your files"),
-                               ("use", "click and type in every window. They can open apps", "do nothing"),
-                               ("all", "control every window. They can open apps", "do nothing")):
+    for level, rights in (("nothing", "Can see no windows."),
+                          ("box", "Can see grey boxes where the windows are."),
+                          ("see", "Can look at every window."),
+                          ("nothing+open", "Can only open apps with your files."),
+                          ("use", "Can click and type in every window and open apps with your files."),
+                          ("use+move", "Can use every window and open apps with your files."),
+                          ("all", "Can control every window and open apps with your files.")):
         s.cmd("set", "people.level", level)
         who = signed("ts:320", "lou@example.com", "Lou")
         body = questions()[0]["body"]
-        assert "By default, Lou can " in body and can in body and cannot not in body, body
+        assert body == "lou@example.com\n" + rights, body
+        s.cmd("set", "people.level", "box")  # (for the next person)
+        rows = qooers(s)
+        line = rows[f"rights-{who['id']}"]
+        assert line["value"] == rights and line["visible"], line
+        assert line["y"] + line["height"] <= rows[f"in-{who['id']}"]["y"]
+        s.cmd("sheet", 1, "close")
         assert signed("ts:320", "lou@new.example", "Lou")["login"] == "lou@new.example"
         assert len(questions()) == 1 and "lou@new.example" in questions()[0]["body"], questions()
         assert s.cmd("person", who["id"], "forget")["ok"] and not questions()
