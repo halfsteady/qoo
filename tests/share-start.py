@@ -2,6 +2,7 @@
 """Share startup with Docker held at a known step. Run in the dev container."""
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -25,12 +26,14 @@ class Sharing(unittest.TestCase):
         docker.rename(docker.with_suffix(".real"))
         docker.write_text("""#!/bin/sh
 if [ "$1" = run ] && [ -f "$FAKE/hold" ]; then
+    if [ -f "$FAKE/created" ]; then "$0.real" "$@" || exit 1; fi
     mv "$FAKE/hold" "$FAKE/waiting"
     while [ -f "$FAKE/waiting" ]; do sleep .01; done
+    if [ -f "$FAKE/created" ]; then exit 0; fi
 fi
 if [ "$1" = exec ] && [ -f "$FAKE/replace" ]; then mv "$FAKE/replace" "$QOO_SOCKET"; fi
 if [ "$1" = rm ] && [ -f "$FAKE/keep" ]; then exit 1; fi
-if [ "$1" = ps ] && [ -f "$FAKE/offline" ]; then exit 1; fi
+if [ -f "$FAKE/offline" ]; then exit 1; fi
 exec "$0.real" "$@"
 """)
         docker.chmod(0o755)
@@ -72,6 +75,18 @@ exec "$0.real" "$@"
         self.assertEqual(first.wait(10), 0)
         self.assertTrue(self.at.left()[0])
 
+    def test_killed(self):
+        self.at.says("created")
+        first = self.paused()
+        first.kill()
+        self.assertEqual(first.wait(5), -signal.SIGKILL)
+        marker = Path(self.at.run) / "qoo-share-wayland-7.starting"
+        self.assertTrue(marker.exists() and marker.with_suffix(".lock").exists())
+        good, said = self.do(*self.start)
+        self.assertTrue(good, said)
+        self.assertFalse(marker.exists())
+        self.assertEqual(len(self.at.left()[0]), 1)
+
     def test_replaced(self):
         self.at.says("replace")
         self.assertFalse(self.do(*self.start)[0])
@@ -87,9 +102,16 @@ exec "$0.real" "$@"
         for reason in ("keep", "offline"):
             with self.subTest(reason=reason):
                 self.assertTrue(self.do(*self.start)[0])
+                stamp = subprocess.check_output(["stat", "-c", "%i.%.9Y", self.socket], text=True).strip()
+                login = Path(self.at.run) / f"qoo-share-wayland-7-{stamp}.login"
+                login.touch()
                 self.at.says(reason)
                 try:
                     self.assertFalse(self.do("stop")[0])
+                    self.assertFalse(login.exists())
+                    self.assertFalse(self.at.left()[2])
+                    wait_for(lambda: not self.at.left()[3], "the gate to close")
+                    self.assertEqual(self.at.told("said").strip(), "none")
                 finally:
                     (self.fake / reason).unlink()
                 self.assertTrue(self.do("stop")[0])
