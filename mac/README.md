@@ -60,7 +60,12 @@ takes the one that was built from exactly the `mac/host` you have, checks its su
 leaves it for the bundle. It is for Apple silicon. Its signature is an ad hoc one, so a
 Mac asks before it opens the app for the first time (**System Settings → Privacy &
 Security → Open Anyway**), and wants its permissions given again after each new version.
-A Developer ID and Apple's notarization will end both.
+
+With a Developer ID both end. On the Mac whose keychain has that certificate, and what
+`xcrun notarytool store-credentials qoo` has put there, `sh mac/sign-app.sh` signs the
+app that GitHub built on main, has Apple check it, and leaves it as a draft among the
+releases on GitHub. From then on `get-app.sh` takes that one. macOS asks before the key
+is used: choose *Allow*, not *Always Allow*, and nothing is signed without you.
 
 The Mac's side of the talk is in [door.md](door.md). Here `qoo-share` starts a
 second `qoo-door` for Macs, beside `qoo-gate` and outside of the container:

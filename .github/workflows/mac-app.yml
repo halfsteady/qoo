@@ -4,7 +4,7 @@ name: Mac app
 
 on:
   push:
-    paths: ["mac/host/**", ".github/workflows/mac-app.yml"]
+    paths: ["mac/host/**", "mac/sign-app.sh", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -68,6 +68,8 @@ jobs:
             "$(shasum -a 256 Qoo-Mac-Host.zip | cut -d ' ' -f 1)" "$(lipo -archs "../Qoo Mac Host.app/Contents/MacOS/QooMacHost")" \
             "$(plutil -extract LSMinimumSystemVersion raw ../../menu/Info.plist)" "$(date -u +%Y-%m-%d)" "$SOURCE" "$SOURCE_TIME" > Qoo-Mac-Host.json
           cat Qoo-Mac-Host.json
+      - name: Try the way it is signed, with no certificate
+        run: sh ../sign-app.sh --try --from build/out
       - name: Pack the test of what a Mac lets through
         run: |
           mkdir -p build/probe

@@ -5,11 +5,14 @@ Run with ./dev mac test [NAME...]. They use the helpers of qoo's own tests.
 """
 import base64
 import functools
+import hashlib
 import http.client
 import json
 import os
+import plistlib
 import re
 import shlex
+import shutil
 import signal
 import socket
 import struct
@@ -17,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tests"))
@@ -3504,6 +3508,211 @@ def test_mac_door_two(s):
             second.close()
     finally:
         first.close()
+
+
+# What sign-app.sh and get-app.sh call, for a machine without any of it. A signature is a
+# file in the app that says by whom, and GitHub is a folder.
+TOOLS = r"""#!/usr/bin/env python3
+import json, os, plistlib, shutil, sys, zipfile
+name, a, box = os.path.basename(sys.argv[0]), sys.argv[1:], os.environ["BOX"]
+KEY = "A" * 40
+def has(what): return os.path.exists(os.path.join(box, what))
+def after(what): return a[a.index(what) + 1]
+def out(text): print(text); sys.exit()
+def signer(app): return open(os.path.join(app, "Contents/signature")).read()
+with open(os.path.join(box, "calls"), "a") as f: print(name, *a, file=f)
+if name == "uname": out("Darwin")
+if name == "security":
+    for n, kind in enumerate(open(os.path.join(box, "identities")).read().splitlines(), 1):
+        print(f'  {n}) {KEY if "ID App" in kind else "B" * 40} "{kind}: Somebody (TEAM)"')
+    out("     valid identities found")
+if name == "plutil":
+    with open(a[-1], "rb") as f:
+        d = plistlib.load(f) if a[-1].endswith(".plist") else json.load(f)
+    if a[1] not in d: sys.exit(1)
+    out(json.dumps(d[a[1]]).strip('"'))
+if name == "ditto":
+    if a[0] == "-x":
+        with zipfile.ZipFile(a[2]) as z: z.extractall(a[3])
+    else:
+        app = a[-2]; top = os.path.dirname(app)
+        with zipfile.ZipFile(a[-1], "w") as z:
+            for folder, _, files in os.walk(app):
+                for one in files:
+                    path = os.path.join(folder, one); z.write(path, os.path.relpath(path, top))
+    sys.exit()
+if name == "codesign":
+    if "--verify" in a: sys.exit(not signer(a[-1]) or any(x.startswith("-R") for x in a) and signer(a[-1]) != KEY)
+    if has("refused"): sys.exit("User interaction is not allowed.")
+    if a[-1].endswith(".app"): open(os.path.join(a[-1], "Contents/signature"), "w").write(after("--sign"))
+    sys.exit()
+if name == "xcrun" and a[0] == "notarytool":
+    if after("--keychain-profile") != "qoo": sys.exit("No Keychain password item found for profile")
+    if a[1] == "submit":
+        said = open(os.path.join(box, "apple")).read()
+        if said: print(json.dumps(dict(status=said, id="one")))
+        sys.exit(said != "Accepted")
+    out("the log" if a[1] == "log" else "{}")
+if name == "xcrun":
+    ticket = os.path.join(a[-1], "Contents/CodeResources")
+    if a[1] == "staple": open(ticket, "w").write("ticket")
+    sys.exit(not os.path.exists(ticket))
+if name == "spctl": sys.exit(0)
+if name == "gh":
+    hub = os.path.join(box, "hub")
+    if a[0] == "repo": out("some/repo")
+    if a[:2] == ["run", "list"]:
+        out(open(os.path.join(hub, "runs-" + (after("-b") if "-b" in a else "all"))).read().strip())
+    if a[:2] == ["run", "download"]:
+        shutil.copytree(os.path.join(hub, "run", a[2]), after("-D"), dirs_exist_ok=True); sys.exit()
+    at = os.path.join(hub, a[2])
+    if a[1] == "create":
+        assert "--draft" in a; os.mkdir(at)
+    if not os.path.isdir(at): sys.exit("release not found")
+    if a[1] == "view": out("false" if has("out") else "true")
+    if a[1] == "download": shutil.copytree(at, after("-D"), dirs_exist_ok=True)
+    else:
+        for one in a:
+            if one.startswith("build-mac/"): shutil.copy(one, at)
+    sys.exit()
+sys.exit(f"{name} {a}: not known here")
+"""
+
+
+def signing(s):
+    """A checkout with both scripts, those tools, and what GitHub built from it on main and on a branch."""
+    box, repo = os.path.join(s.dir, "box"), os.path.join(s.dir, "repo")
+    os.makedirs(os.path.join(box, "bin")), os.makedirs(os.path.join(repo, "mac", "host"))
+    for name in ("uname", "security", "plutil", "ditto", "codesign", "xcrun", "spctl", "gh"):
+        path = os.path.join(box, "bin", name)
+        with open(path, "w") as f:
+            f.write(TOOLS)
+        os.chmod(path, 0o755)
+    for name in ("sign-app.sh", "get-app.sh"):
+        shutil.copy(os.path.join(HERE, "..", name), os.path.join(repo, "mac"))
+    env = dict(os.environ, BOX=box, PATH=os.path.join(box, "bin") + ":" + os.environ["PATH"], TMPDIR=s.dir,
+               GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+
+    def do(*command, fails=False):
+        p = subprocess.run(command, cwd=repo, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        assert (p.returncode != 0) == fails, (command, p.returncode, p.stdout, p.stderr)
+        return p.stderr if fails else p.stdout
+
+    def put(name, text):
+        with open(os.path.join(box, name), "w") as f:
+            f.write(text)
+
+    with open(os.path.join(repo, "mac", "host", "main.swift"), "w") as f:
+        f.write("//")
+    with open(os.path.join(repo, ".gitignore"), "w") as f:
+        f.write("/build-mac\n")
+    do("git", "init", "-q", "-b", "main")
+    do("git", "add", "."), do("git", "commit", "-qm", "one")
+    commit, tree = (do("git", "rev-parse", what).strip() for what in ("HEAD", "HEAD:mac/host"))
+    for run_id in ("11", "12"):
+        folder = os.path.join(box, "hub", "run", run_id)
+        os.makedirs(folder)
+        with zipfile.ZipFile(os.path.join(folder, "Qoo-Mac-Host.zip"), "w") as z:
+            z.writestr("Qoo Mac Host.app/Contents/Info.plist", plistlib.dumps({"QooSource": tree}))
+            z.writestr("Qoo Mac Host.app/Contents/MacOS/qoo-mac-host", run_id)
+            z.writestr("Qoo Mac Host.app/Contents/signature", "-")
+        with open(os.path.join(folder, "Qoo-Mac-Host.json"), "w") as f:
+            f.write(json.dumps(dict(commit=commit, sha256=digest(folder), arch="arm64", least="15.2", built="2026-12-28",
+                                    signed=False, tree=tree, time=1)) + "\n")
+    put("hub/runs-all", f"12:{commit}\n11:{commit}\n")
+    put("hub/runs-main", f"11:{commit}\n")
+    put("identities", "Apple Development\nDeveloper ID Application\n")
+    put("apple", "Accepted")
+    return box, repo, do, put, os.path.join(box, "hub", "mac-app-" + tree[:12])
+
+
+def digest(folder):
+    with open(os.path.join(folder, "Qoo-Mac-Host.zip"), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def packed(folder):
+    """What Qoo-Mac-Host.json says there, and the app's files."""
+    with open(os.path.join(folder, "Qoo-Mac-Host.json")) as f:
+        about = json.load(f)
+    assert about["sha256"] == digest(folder), about
+    with zipfile.ZipFile(os.path.join(folder, "Qoo-Mac-Host.zip")) as z:
+        return about, {name.split("/Contents/")[1]: z.read(name).decode() for name in z.namelist()}
+
+
+def test_mac_app_signed(s):
+    """The app from main is signed, waits as a draft, and is the one to be had from then on."""
+    box, repo, do, put, draft = signing(s)
+    app = os.path.join(repo, "build-mac", "app")
+    assert "not signed" in do("sh", "mac/get-app.sh")
+    about, files = packed(app)
+    assert not about["signed"] and files["MacOS/qoo-mac-host"] == "12", "the newest, from whatever branch"
+
+    said = do("sh", "mac/sign-app.sh")
+    assert "Apple has accepted it" in said and "Somebody" not in said and "TEAM" not in said, said
+    about, files = packed(draft)
+    assert about["signed"] is True and about["least"] == "15.2" and about["time"] == 1, about
+    assert (files["MacOS/qoo-mac-host"], files["signature"], files["CodeResources"]) == ("11", "A" * 40, "ticket")
+    assert packed(os.path.join(repo, "build-mac", "signed")) == (about, files)
+    with open(os.path.join(box, "calls")) as f:
+        calls = f.read()
+    signed = [line for line in calls.splitlines() if line.startswith("codesign --force")]
+    assert len(signed) == 2 and signed[0].endswith("/MacOS/qoo-mac-host") and signed[1].endswith(".app"), signed
+    assert all("--options runtime --timestamp --sign" in line for line in signed), signed
+
+    assert "signed (mac-app-" in do("sh", "mac/get-app.sh")
+    assert packed(app) == (about, files)
+    do("sh", "mac/sign-app.sh")  # (Once more: the draft is replaced.)
+    put("out", "")
+    assert "stays as it is" in do("sh", "mac/sign-app.sh", fails=True)
+    # A signed one that is not what it says is not taken.
+    do("sh", "mac/get-app.sh")
+    was = packed(app)
+    assert was[0]["signed"] and was[1] == files
+    with open(os.path.join(draft, "Qoo-Mac-Host.zip"), "ab") as f:
+        f.write(b"more")
+    assert "sum" in do("sh", "mac/get-app.sh", fails=True)
+    assert packed(app) == was, "the one from before should have stayed"
+    assert not [name for name in os.listdir(s.dir) if name.startswith("tmp.")], "something was left behind"
+
+
+def test_mac_app_not_signed(s):
+    """Whatever goes wrong at signing leaves no signed app and no draft."""
+    box, repo, do, put, draft = signing(s)
+
+    def fails(why, *options):
+        said = do("sh", "mac/sign-app.sh", *options, fails=True)
+        assert why in said, said
+        assert not os.path.exists(draft) and not os.path.exists(os.path.join(repo, "build-mac", "signed"))
+
+    put("identities", "Apple Development\n")
+    fails("no Developer ID")
+    put("identities", "Developer ID Application\nDeveloper ID Application\n")
+    fails("qooo", "--profile", "qooo")  # (The same one in two keychains is one.)
+    put("apple", "Invalid")
+    fails("did not accept")
+    put("apple", "")
+    fails("no answer")
+    put("apple", "In Progress")
+    fails("no answer")
+    put("apple", "Accepted")
+    put("refused", "")
+    fails("not allowed")
+    os.unlink(os.path.join(box, "refused"))
+    put("hub/runs-main", "")
+    fails("not built")
+    with open(os.path.join(repo, "mac", "host", "main.swift"), "a") as f:
+        f.write("changed")
+    fails("not committed")
+
+    # A try needs neither a certificate nor Apple, and changes nothing.
+    put("identities", ""), put("apple", "")
+    one = os.path.join(box, "hub", "run", "12")
+    was = packed(one)
+    assert "nothing is signed" in do("sh", "mac/sign-app.sh", "--try", "--from", one)
+    assert packed(one) == was and not os.path.exists(draft)
+    assert not os.path.exists(os.path.join(repo, "build-mac", "signed"))
 
 
 TESTS = [honest(v) for k, v in list(globals().items()) if k.startswith("test_")]
