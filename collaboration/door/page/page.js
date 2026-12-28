@@ -4,6 +4,7 @@ const field = $('name');
 const encoder = new TextEncoder();
 let namesHere = new Set();
 let active = null;
+let offline = false; // Local gateways can work even when navigator.onLine starts false.
 let previous = null;
 let pollTimer, poll, hideTimer;
 let mode = 'checking';
@@ -338,6 +339,7 @@ function socketURL(screen) {
 
 $('ask').onclick = () => {
   if (asking || !['new', 'asked'].includes(mode) || $('ask').ariaDisabled === 'true' || Date.now() < askAfter) return;
+  networkLost(false);
   stopPolling();
   notice('');
   $('ask').ariaDisabled = 'true';
@@ -372,7 +374,7 @@ async function access(signal) {
 
 async function refresh() {
   stopPolling();
-  if ($('lobby').hidden || document.hidden || asking) return;
+  if (offline || $('lobby').hidden || document.hidden || asking) return;
   const current = poll = new AbortController();
   const deadline = setTimeout(() => current.abort(), 8000);
   try {
@@ -1189,7 +1191,7 @@ function suspend(session) {
 
 function hideScreen(session) {
   suspend(session);
-  session.away?.();
+  if (!offline) session.away?.();
 }
 
 function askHere(session) {
@@ -1232,6 +1234,10 @@ function verify(session) {
   if (changed && !check.replacement) return interrupted(session, check.data);
   if (session.own) previous.visit = check.answer.visit;
   cancelCheck(session);
+  // Finish only input held before the outage, on its original,
+  // freshly verified line. No new presses were accepted in the meantime.
+  for (const up of session.releases || []) session.socket.send(up);
+  session.releases = null;
   session.paused = false;
   fitScreen();
   session.remeasure?.();
@@ -1306,7 +1312,7 @@ function accessFailure() {
 // Even a manual resume checks the account again before opening a new socket.
 async function checkResume(reopen, after, began = performance.now()) {
   stopPolling();
-  if (!previous || document.hidden) return;
+  if (offline || !previous || document.hidden) return;
   const current = poll = new AbortController();
   const timer = setTimeout(() => current.abort(), 4500);
   $('retry').disabled = true;
@@ -1351,7 +1357,7 @@ function interrupted(session, data, reason, needsAccess = false, after) {
   $('retry').textContent = previous.who ? 'Resume as ' + previous.who : previous.screen === 'own' ? 'Resume my view' :
     previous.login === null ? 'Resume main screen' : 'Resume admin screen';
   $('retry').disabled = false;
-  $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
+  $('retry').hidden = !offline && (needsAccess || (!data && previous.screen === 'main'));
   show('lost');
   if (data && !allowed(previous, data)) resetAccess();
   else if (needsAccess && !document.hidden) checkResume(false, after);
@@ -1423,6 +1429,8 @@ $('account').addEventListener('input', function prepare() {
 
 async function openScreen(choice, restarting = false, checkedAccess, generation) {
   if (active) return;
+  if (offline && restarting) return;
+  networkLost(false);
   notice('');
   previous = choice;
   choice.login = login;
@@ -1516,6 +1524,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       }
       showScreenLabel(session);
       $('state').classList.add('live');
+      if (offline) return suspend(session);
       if (document.hidden) return hideScreen(session);
       if (replacement) return wake(session, checkedAccess);
       askHere(session);
@@ -1553,6 +1562,7 @@ function leave() {
 $('cancel').onclick = $('leave').onclick = $('back').onclick = leave;
 $('retry').onclick = () => {
   if (!previous) return;
+  networkLost(false);
   previous.resuming = true;
   checkResume(true);
 };
@@ -1604,7 +1614,42 @@ window.addEventListener('pagehide', () => {
     notice('');
   }
 });
+function networkLost(gone) {
+  offline = gone;
+  $('connection').textContent = gone ? 'Waiting for the network…' : 'Reconnecting…';
+  $('check-line').hidden = $('check-again').hidden = !gone;
+  if (gone && !$('lost').hidden) $('retry').hidden = $('retry').disabled = false;
+}
+
+// A browser can report the network gone long before the socket closes.
+// Stop accepting input immediately. During the synchronous release of a
+// held key or drag, save only RFB key-up and pointer-up, never a press.
+window.addEventListener('offline', () => {
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return;
+  networkLost(true);
+  stopPolling();
+  const session = active;
+  if (!session?.live) return;
+  if (session.paused) return suspend(session);
+  const socket = session.socket, send = socket.send;
+  session.releases = [];
+  socket.send = data => {
+    if (data instanceof Uint8Array && ((data[0] === 4 && !data[1]) ||
+        (data[0] === 255 && !data[1] && !data[2] && !data[3]) || (data[0] === 5 && !data[1]))) {
+      session.releases.push(data.slice());
+    }
+  };
+  try { suspend(session); } finally { socket.send = send; }
+});
+function tryAgain() {
+  if (!offline) return;
+  networkLost(false);
+  if (!document.hidden) visibility();
+}
+$('check-line').onclick = $('check-again').onclick = tryAgain;
+window.addEventListener('online', tryAgain);
 function visibility() {
+  if (offline) return;
   if (active?.restarting && document.hidden) return interrupted(active);
   if (active?.live) {
     if (document.hidden) hideScreen(active);

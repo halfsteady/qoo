@@ -38,6 +38,7 @@
         <div id="access-status" role="status" aria-atomic="true"></div>
         <p id="intro"></p>
         <p id="notice" role="alert" dir="auto" hidden></p>
+        <button id="check-again" hidden>Try again</button>
         <button id="ask" class="primary" hidden>Ask to come in</button>
         <div id="identity" hidden></div>
         <div id="recent"></div>
@@ -108,7 +109,8 @@
     <div id="surface">
       <div id="display"></div>
       <div id="cover" hidden>
-        <p role="status">Reconnecting…</p>
+        <p id="connection" role="status">Reconnecting…</p>
+        <button id="check-line" hidden>Try again</button>
         <button id="cancel">Leave screen</button>
       </div>
       <div id="controls">
