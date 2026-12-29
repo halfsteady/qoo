@@ -3177,9 +3177,11 @@ export default () => { %s; return <Text>a</Text>; }
         id = with_("Asks", ["127.0.0.1", "127.0.0.2", "127.0.0.3"])
         q.kept(id)
         wait_for(lambda: len(asks(q, id)) == 3, lambda: asks(q, id))
-        wait_for(lambda: question(q), "a question")
-        time.sleep(0.8) # (what was under the widget has gone, and it is where that was)
-        w = wait_for(lambda: question(q), "the question there")
+        def under():
+            """What was under the widget has gone, and it is where that was."""
+            w, its = question(q), q.window(id)
+            return w if w and w["y"] == its["y"] + its["height"] + 16 else None
+        w = wait_for(under, lambda: (question(q), q.window(id)))
         q.cmd("move", 1, w["x"] + w["width"] - 45, w["y"] + w["height"] - 26)
         # Somebody who goes on pressing says nothing with that, however long.
         end = time.monotonic() + 2.5
