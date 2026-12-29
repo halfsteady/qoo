@@ -92,7 +92,7 @@ import time
 import traceback
 import unicodedata
 import zlib
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HEAD_MOST = 16 * 1024          # of a request
@@ -833,6 +833,19 @@ class Macs:
                 await web.close("The connection was lost.", 1011)
 
 
+def viewer_imports(files, versions):
+    entry = "/novnc/core/rfb.js"
+    seen, pending = {entry}, [entry]
+    while pending:
+        name = pending.pop()
+        for relative in re.findall(rb"""\b(?:from|import)\s*['"](\.[./A-Za-z0-9_-]+\.js)['"]""", files[name]):
+            path = urljoin(name, relative.decode("ascii"))
+            if path in versions and path not in seen:
+                seen.add(path)
+                pending.append(path)
+    return sorted(seen - {entry}, key=lambda key: (-len(files[key]), key))
+
+
 def page_files(options):
     """Only the public page and viewer code. Never pack an answer about a person."""
     files, versions = {}, {}
@@ -856,7 +869,11 @@ def page_files(options):
             versions[path] = prefix + path[len("/novnc"):]
 
     files["/page.js"] = files["/page.js"].replace(b"/novnc/core/rfb.js", prefix.encode() + b"/core/rfb.js")
-    html = files["/index.html"]
+    # Only hint at relative imports we actually serve. An import we miss
+    # still loads normally. Start the larger transfers first.
+    modules = viewer_imports(files, versions)
+    hints = "".join(f'<link rel="modulepreload" href="{versions[key]}">' for key in modules)
+    html = files["/index.html"].replace(b"<!-- viewer modules -->", hints.encode())
     for path in ("/page.css", "/page.js"):
         versions[path] = "/" + hashlib.sha256(files[path]).hexdigest()[:16] + path
         html = html.replace(b"." + path.encode(), versions[path].encode())

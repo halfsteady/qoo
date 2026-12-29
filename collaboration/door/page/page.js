@@ -1705,7 +1705,14 @@ function showScreenLabel(session) {
   }
 }
 
-const viewer = () => import('/novnc/core/rfb.js');
+function viewer() {
+  const ready = import('/novnc/core/rfb.js');
+  // Until someone wants the viewer, the links in the template are inert.
+  // Moving the content empties the template, so this only happens once.
+  const files = $('viewer-files');
+  if (files) document.head.append(files.content);
+  return ready;
+}
 
 // The viewer loads many small modules. Give it a head start while the
 // visitor types, without opening a screen or sending the name.
