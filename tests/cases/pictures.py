@@ -950,6 +950,18 @@ def test_copies_of_what_comes_and_goes(s):
     under.do("opaque", "part", "oversized")
     shows("under", 90, 50, "aa2222", "a region reaching beyond it")
     shows("under", 73, 50, "336699", "outside the part but inside that region")
+    # Enlarged, its rim fades into what is behind it, never into nothing (which is dark).
+    under.do("opaque", "part")
+    for zoom in (2, 3):
+        for view in (lambda *words: look(s, 1, *words), lambda *words: alex.cmd("view", *words)):
+            view("to", ids["under"])
+            view("zoom", zoom)
+        shows("under", 90, 50, "aa2222", f"enlarged {zoom} times")
+        shows("under", 73, 50, "336699", f"beside it, enlarged {zoom} times")
+        rim = [p for step in range(-2 * zoom, 2 * zoom + 1) for p in colour("under", 79 + step / zoom, 50)]
+        assert min(sum(p[:3]) for p in rim) >= sum(bytes.fromhex("aa2222")) - 6, (zoom, rim)
+    look(s, 1, "reset")
+    alex.cmd("view", "reset")
     # At an odd offset and a fractional zoom, the corner shows through even
     # though the opaque region reaches all four sides. Also with a larger buffer.
     for viewport in (False, True):

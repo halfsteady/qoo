@@ -273,6 +273,7 @@ static struct wlr_fbox part_of(struct wlr_scene_buffer *from, struct wlr_buffer 
  * cannot pick up a transparent neighbour just outside it. */
 static bool opaque_surface(struct wlr_scene_buffer *from) {
 	if (from->WLR_PRIVATE.buffer_is_opaque || !wlr_scene_surface_try_from_buffer(from) ||
+			from->transform != WL_OUTPUT_TRANSFORM_NORMAL ||
 			from->dst_width <= 0 || from->dst_height <= 0) {
 		return false;
 	}
@@ -424,10 +425,15 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 			struct wlr_scene_buffer *copy = wlr_scene_buffer_from_node(item->node);
 			place_buffer(copy, &item->src, item->turned, x0, y0, x1, y1, alpha, clip);
 			if (item->opaque && copy->node.enabled) {
-				pixman_region32_t all;
-				pixman_region32_init_rect(&all, 0, 0, copy->dst_width, copy->dst_height);
-				wlr_scene_buffer_set_opaque_region(copy, &all);
-				pixman_region32_fini(&all);
+				/* All but its rim: enlarged, the outer half of the app's last
+				 * pixel fades into what is behind, which has to be drawn there. */
+				int rim = (int)ceil(fmax((x1 - x0) / item->src.width,
+					(y1 - y0) / item->src.height) / 2);
+				int w = copy->dst_width - 2 * rim, h = copy->dst_height - 2 * rim;
+				pixman_region32_t inner;
+				pixman_region32_init_rect(&inner, rim, rim, w > 0 ? w : 0, h > 0 ? h : 0);
+				wlr_scene_buffer_set_opaque_region(copy, &inner);
+				pixman_region32_fini(&inner);
 			}
 			continue;
 		}
