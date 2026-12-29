@@ -238,7 +238,7 @@ struct mirror_item {
 	int x, y, w, h; // from the corner of what is copied
 	struct wlr_fbox src;
 	float color[4];
-	bool turned;
+	bool turned, opaque;
 	struct wlr_buffer *buffer; // what was copied, only to be compared
 	struct wlr_buffer *fine; // what is shown for it: held on to, or NULL (the same)
 	uint32_t seq; // and as of which commit
@@ -266,6 +266,21 @@ static struct wlr_fbox part_of(struct wlr_scene_buffer *from, struct wlr_buffer 
 	double x = fine ? (double)fine->width / from->buffer->width : 1,
 		y = fine ? (double)fine->height / from->buffer->height : 1;
 	return (struct wlr_fbox){part.x * x, part.y * y, part.width * x, part.height * y};
+}
+
+/* A surface may promise that even a picture with an alpha channel is
+ * opaque. Only take that promise for the whole picture, so a scaled edge
+ * cannot pick up a transparent neighbour just outside it. */
+static bool opaque_surface(struct wlr_scene_buffer *from) {
+	if (from->WLR_PRIVATE.buffer_is_opaque || !wlr_scene_surface_try_from_buffer(from) ||
+			from->dst_width <= 0 || from->dst_height <= 0) {
+		return false;
+	}
+	struct wlr_fbox src = part_of(from, NULL);
+	pixman_box32_t all = {0, 0, from->dst_width, from->dst_height};
+	return src.x == 0 && src.y == 0 && src.width == from->buffer->width &&
+		src.height == from->buffer->height &&
+		pixman_region32_contains_rectangle(&from->opaque_region, &all) == PIXMAN_REGION_IN;
 }
 
 /* On close, descend into the surface trees just disabled by unmap.
@@ -319,6 +334,7 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 			return;
 		}
 		item.fine = fine;
+		item.opaque = opaque_surface(from);
 		wlr_scene_buffer_set_transform(copy, from->transform);
 		item.node = &copy->node;
 		item.buffer = from->buffer;
@@ -405,8 +421,14 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 		double x0 = x + item->x * sx, y0 = y + item->y * sy;
 		double x1 = x + (item->x + item->w) * sx, y1 = y + (item->y + item->h) * sy;
 		if (item->node->type == WLR_SCENE_NODE_BUFFER) {
-			place_buffer(wlr_scene_buffer_from_node(item->node), &item->src,
-				item->turned, x0, y0, x1, y1, alpha, clip);
+			struct wlr_scene_buffer *copy = wlr_scene_buffer_from_node(item->node);
+			place_buffer(copy, &item->src, item->turned, x0, y0, x1, y1, alpha, clip);
+			if (item->opaque && copy->node.enabled) {
+				pixman_region32_t all;
+				pixman_region32_init_rect(&all, 0, 0, copy->dst_width, copy->dst_height);
+				wlr_scene_buffer_set_opaque_region(copy, &all);
+				pixman_region32_fini(&all);
+			}
 			continue;
 		}
 		struct wlr_box box = {(int)round(x0), (int)round(y0), 0, 0};
@@ -474,8 +496,8 @@ static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn
 			 * would not draw what is behind it.) */
 			sum = mix(sum, (uint64_t)(uint32_t)buffer->buffer->width << 32 |
 				(uint32_t)buffer->buffer->height);
-			sum = mix(sum, (uint64_t)buffer->transform << 1 |
-				buffer->WLR_PRIVATE.buffer_is_opaque);
+			sum = mix(sum, (uint64_t)buffer->transform << 2 |
+				(uint64_t)opaque_surface(buffer) << 1 | buffer->WLR_PRIVATE.buffer_is_opaque);
 			double src[4] = {buffer->src_box.x, buffer->src_box.y,
 				buffer->src_box.width, buffer->src_box.height};
 			for (int i = 0; i < 4; i++) {

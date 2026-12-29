@@ -356,6 +356,15 @@ def test_private_sheets(s):
         s.cmd("sheet", 1, "close")
     assert results == [True, True, True, False], results
 
+    # A scaled opaque window behind the sheet cannot replace the cover.
+    app = Told(s, 1)
+    app.new("paper")
+    app.do("opaque", "paper")
+    s.cmd("desktop-infinite", out, 1, "on")
+    s.cmd("view", 1, "zoom", 0.7)
+    s.cmd("sheet", 1, "settings", "desktops")
+    assert covered()
+
 
 def test_desktop_menu_widget_visibility(s):
     """The menu follows the visibility of all the widgets it lists."""

@@ -1149,6 +1149,7 @@ def test_how_much_of_a_window(s):
     put(s, front, 700, 500)
     s.cmd("move", 1, 300, 200)
     mine = app.new("letter")
+    app.do("opaque", "letter")
     box = s.windows()[mine]
     s.cmd("move", 1, 1500, 850)
     share, agent = lend(s, "windows=all", "claude")
@@ -1203,6 +1204,11 @@ def test_how_much_of_a_window(s):
     assert "letter" not in json.dumps(agent.cmd("panel")) + json.dumps(agent.cmd("desktops"))
     assert picture(*inside) == picture(box["x"] + 200, box["y"] + 10) == picture(*bar) == grey
     assert agent.cmd("shot", "window", mine)["ok"] is False
+    # Even a see-through window is a solid box to the agent.
+    app.do("clear", "letter")
+    assert s.pixel("through", *inside)[:3] != shown and picture(*inside) == grey
+    app.do("opaque", "letter")
+    assert s.pixel("solid", *inside)[:3] == shown and picture(*inside) == grey
     # What is over it is there to be seen, and hides nothing of itself.
     s.cmd("focus", 1, front)
     put(s, front, box["x"] + 30, box["y"] + 60)

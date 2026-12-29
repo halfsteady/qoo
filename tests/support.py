@@ -1038,6 +1038,7 @@ class Told:
                                     capture_output=True, text=True, check=True).stdout.strip()
             made = [os.path.join(ROOT, "tests", "client.c")]
             for name, xml in (("shell", f"{shared}/stable/xdg-shell/xdg-shell.xml"),
+                              ("viewporter", f"{shared}/stable/viewporter/viewporter.xml"),
                               ("decoration", f"{shared}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"),
                               ("tag", f"{shared}/staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),

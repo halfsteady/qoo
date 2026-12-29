@@ -1208,6 +1208,20 @@ def test_animations(s):
     s.cmd("desktop", 1, 1)
     assert overview(s)["moving"]
     settled(s)
+    # A fully opaque app still fades when its copy is tucked away.
+    app = Told(s, 1)
+    front = app.new("front")
+    app.do("opaque", "front")
+    settled(s)
+    c = s.windows()[front]["content"]
+    point = c["x"] + 40, c["y"] + 60
+    blue = (51, 102, 153)
+    assert shot().getpixel(point) == blue
+    s.cmd("minimize", front)
+    assert overview(s)["moving"]
+    assert shot().getpixel(point) != blue
+    s.cmd("focus", 1, front)
+    assert shot().getpixel(point) == blue
     s.alive()
 
 
