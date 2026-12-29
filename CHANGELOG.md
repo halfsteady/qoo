@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Apps are sharp on a sharp screen.** While only screens of people's own show a window, its app is asked to draw as many points as the sharpest of them has, up to three for each one. Before, a phone or a laptop with a dense display got a picture for an ordinary monitor, made larger. When a monitor shows the window it is drawn for that again. Size and place stay as they are. GTK 3 apps cannot do it, and the *foot* terminal keeps its grid.
+- **The first visit opens sooner on a slow line.** The page fetches the parts of the viewer together instead of one after another, and starts with it while a name is typed, unless the browser saves data.
 - **Share and *Move to…* are near the top of a window's menu.** The desktops are on a page of their own, which says first what others will see there. On a phone held sideways all of it is in sight without scrolling.
 - **On a phone, a window taller than the picture starts at its first line** when it is brought up close, and what you tapped stays in sight when the keyboard comes up.
 - Fixed: in a browser, a quick tap close to the last one could count for the place of the last one, and so pick the wrong row of a menu.
