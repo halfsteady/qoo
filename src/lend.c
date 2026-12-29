@@ -632,6 +632,12 @@ static void terms_keep(struct qoo_server *server, const struct qoo_terms *terms)
 	qoo_setting_set(server, "agent.name", terms->name[0] ? terms->name : NULL);
 }
 
+/* The adapter checks the screen in the answer against -screen. Even a
+ * single desktop has a screen, except that a Home is never named. */
+static const char *adapter_screen(const struct qoo_terms *terms) {
+	return qoo_home_name(terms->screen) ? "" : terms->screen;
+}
+
 /*
  * Start the adapter for an install. It lists the tasks there are, and waits to
  * be told the number of one. It is run as it is, with no shell. What it prints goes to a file for the page to show,
@@ -656,8 +662,8 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 		argv[argc++] = name;
 	}
 	/* (That it is kept to a desktop, qoo sees to by itself.) */
-	if (terms->screen[0] && terms->desktop < 0) {
-		snprintf(screen, sizeof(screen), "%s", terms->screen);
+	if (adapter_screen(terms)[0]) {
+		snprintf(screen, sizeof(screen), "%s", adapter_screen(terms));
 		argv[argc++] = "-screen";
 		argv[argc++] = screen;
 	}
@@ -693,7 +699,8 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 	close(input[0]);
 	install->pid = pid;
 	install->in = input[1];
-	install->chosen = install->allowed = install->came = false;
+	install->chosen = install->allowed = install->failed = false;
+	install->loan = 0;
 	qoo_log_watch(server);
 }
 
@@ -827,12 +834,20 @@ bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *term
 	return false;
 }
 
-/* What this program was told to lend is here. Should it be gone later, then it has ended:
- * it did not fail to come. */
-void qoo_loan_came(struct qoo_server *server, pid_t pid) {
-	for (int i = 0; pid > 0 && i < server->ninstalls; i++) {
-		if (server->installs[i].pid == pid) {
-			server->installs[i].came = true;
+/* Keep the grant number even if the adapter has already exited by the time
+ * its connection closes. A new loan at this install has its own number. */
+void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant) {
+	for (int i = 0; grant->pid > 0 && i < server->ninstalls; i++) {
+		if (server->installs[i].pid == grant->pid) {
+			server->installs[i].loan = grant->id;
+		}
+	}
+}
+
+void qoo_loan_failed(struct qoo_server *server, uint32_t loan) {
+	for (int i = 0; i < server->ninstalls; i++) {
+		if (server->installs[i].loan == loan) {
+			server->installs[i].failed = true;
 		}
 	}
 }
@@ -843,23 +858,26 @@ int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most)
 	int n = 0;
 	for (int i = 0; i < server->ninstalls && n < most; i++) {
 		struct qoo_install *install = &server->installs[i];
-		char last[200];
-		install_last_line(server, install, last, sizeof(last));
 		bool running = install_running(server, install);
-		struct qoo_grant *grant;
-		bool here = false;
-		wl_list_for_each(grant, &server->grants, link) {
-			here = here || (running && grant->pid == install->pid);
-		}
-		if (!install->chosen || here || (!running && (install->came || !last[0]))) {
+		if (!install->chosen || qoo_grant_by_id(server, install->loan) ||
+				(!running && install->loan && !install->failed)) {
 			continue; // (once it is here it is listed as everybody is)
+		}
+		char last[200] = "";
+		if (!install->loan) {
+			install_last_line(server, install, last, sizeof(last));
+			if (!running && !last[0]) {
+				continue;
+			}
 		}
 		struct qoo_loan *loan = &loans[n++];
 		memset(loan, 0, sizeof(*loan));
 		loan->install = install->id;
 		loan->pid = running ? install->pid : 0;
 		snprintf(loan->what, sizeof(loan->what), "%s  ·  %s", install->task, install->name);
-		qoo_text_copy(loan->says, sizeof(loan->says), install->came ? "ending" :
+		qoo_text_copy(loan->says, sizeof(loan->says),
+			install->failed ? "Couldn’t connect to the task. Try again." :
+			install->loan ? "ending" :
 			last[0] ? last : "asking the server");
 	}
 	return n;
@@ -1241,8 +1259,7 @@ bool sheet_run_lend(struct qoo_sheet *sheet, int action,
 			snprintf(terms->screen, sizeof(terms->screen), "%s", usual.screen);
 		}
 		remember_screen(sheet);
-		if (strcmp(was.desktop < 0 ? was.screen : "",
-				terms->desktop < 0 ? terms->screen : "")) {
+		if (strcmp(adapter_screen(&was), adapter_screen(terms))) {
 			lend_afresh(server, sheet);
 		}
 		break;
@@ -1347,7 +1364,6 @@ bool sheet_run_lend(struct qoo_sheet *sheet, int action,
 				snprintf(text, sizeof(text), "%d\n", numbers[t]);
 				install_say(install, text);
 				install->chosen = install->allowed = true;
-				install->came = false;
 				install->allowed_at = qoo_now_msec();
 				install->terms = *terms;
 				snprintf(install->task, sizeof(install->task), "%.95s", tasks[t]);

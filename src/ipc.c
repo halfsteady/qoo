@@ -543,6 +543,14 @@ static void clip_record(struct qoo_server *server, struct qoo_grant *grant, bool
 	qoo_panel_update(server);
 }
 
+static pid_t ipc_pid(struct qoo_server *server) {
+	struct ucred from = {0};
+	socklen_t size = sizeof(from);
+	struct ipc_client *client = server->ipc_current;
+	return client && getsockopt(client->fd, SOL_SOCKET, SO_PEERCRED, &from, &size) == 0 ?
+		from.pid : 0;
+}
+
 static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	char *rest = line;
 	char *cmd = qoo_next_word(&rest);
@@ -664,12 +672,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			 * secret once it is allowed. (ask-view: to look only.) The
 			 * question lasts no longer than the connection that asked. */
 			unescape(rest);
-			struct ucred from = {0};
-			socklen_t size = sizeof(from);
-			struct ipc_client *asker = server->ipc_current;
-			if (asker) {
-				getsockopt(asker->fd, SOL_SOCKET, SO_PEERCRED, &from, &size);
-			}
+			pid_t pid = ipc_pid(server);
 			/* (It may be the one that somebody has just told to, on the page that
 			 * says all that the question would. Then that is what it is lent, and
 			 * the question has been answered; unless it asks for something else.) */
@@ -677,11 +680,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				.desktop = -1}, told;
 			snprintf(asks.screen, sizeof(asks.screen), "%s",
 				screen ? screen->wlr_output->name : "");
-			bool answered = qoo_lend_terms(server, from.pid, &told) &&
+			bool answered = qoo_lend_terms(server, pid, &told) &&
 				view == told.view && (!said || level == told.level) &&
 				(!apart_said || apart == told.apart) &&
 				(!screen || !strcmp(told.screen, asks.screen));
-			if (!qoo_grant_ask(server, rest, answered ? &told : &asks, from.pid,
+			if (!qoo_grant_ask(server, rest, answered ? &told : &asks, pid,
 					answered)) {
 				reply_error(out, server->locked ? "the screen is locked" :
 					qoo_grant_ask_unheard(server) ?
@@ -736,8 +739,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "shares")) {
 		fputs("{\"ok\":true,\"shares\":[", out);
 		struct qoo_grant *grant;
+		/* The adapter checks on its loan once the service is connected.
+		 * Somebody else listing shares tells us nothing about that. */
+		pid_t pid = ipc_pid(server);
 		bool first = true;
 		wl_list_for_each(grant, &server->grants, link) {
+			if (pid > 0 && pid == grant->pid) {
+				grant->used = true;
+			}
 			if (!first) fputc(',', out);
 			first = false;
 			qoo_grant_write(server, out, grant, false);
@@ -752,6 +761,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		if (!strcmp(cmd, "unshare")) {
+			if (!grant->used && grant->pid > 0 && grant->pid == ipc_pid(server)) {
+				qoo_loan_failed(server, grant->id);
+			}
 			qoo_grant_revoke(server, grant);
 		} else if (!strcmp(cmd, "share-screen")) {
 			/* share-screen ID NAME|any: keep it to one screen, or let it go. */
@@ -2241,6 +2253,11 @@ static void ipc_client_close(struct ipc_client *client) {
 		}
 	}
 	if (grant && client->bound) {
+		/* A bound adapter may also leave just by closing. A loan ended
+		 * by somebody here is already gone when that happens. */
+		if (!grant->used) {
+			qoo_loan_failed(client->server, grant->id);
+		}
 		qoo_grant_revoke(client->server, grant); // it asked for that: "bind"
 	}
 	qoo_audience_left(client->server, client);
@@ -2528,6 +2545,9 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				about = "focus";
 				why = "this cursor's keys no longer go where they did; look again";
 			}
+		}
+		if (!why && cursor && strcmp(line, "bind")) {
+			grant->used = true;
 		}
 		client->asked = !why && cursor && !grant->paused && !server->locked;
 		client->asked_revision = server->token_rev;

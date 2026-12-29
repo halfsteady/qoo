@@ -2538,7 +2538,9 @@ def test_homes_lend_page(s):
     assert "on Alex’s own desktop only" in said and "HOME-" not in json.dumps(sheet(s, sam.cursor)), said
     row_in_view(s, "lend-go", sam.cursor)
     click_row(s, "lend-go", sam.cursor)
-    wait_for(lambda: os.path.exists(os.path.join(s.dir, "chosen")), "the task to be chosen")
+    chosen = os.path.join(s.dir, "chosen")
+    wait_for(lambda: read(chosen), "the task to be chosen")
+    assert "-screen" not in read(chosen) and "HOME-" not in read(chosen)
     s.alive()
 
 
