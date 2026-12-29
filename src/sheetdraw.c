@@ -1,0 +1,1029 @@
+/* Measuring and drawing sheets. Input uses the same boxes. */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sheet.h"
+
+#define MENU_WIDE 352 // (one that says who may do what)
+#define PROMPT_WIDTH 360
+#define SETTINGS_W 880
+#define SETTINGS_H 640
+#define SIDEBAR_W 164
+#define PAD 8
+#define TITLE_H 34
+#define ITEM_TALL 40 // on a narrow screen, which is likely to be touched
+#define FIELD_H 38
+#define LABEL_H 18 // the name of a field, or what is said of somebody, above it
+#define SNAP_H 44
+#define SNAP_CELL_W 30
+#define SNAP_CELL_H 22
+#define TAIL_W 76
+#define CHOICE_H 46 // what there is to choose from, beside what it is about
+#define CHOICE_TALL 60 // or under it
+#define CHOICE_CELL_H 24
+#define CHOICE_ROOM 316 // for what there is to choose from, where it is beside
+#define NARROW 620 // settings that are less wide than this have it all in one column
+#define LABEL_ROOM 230 // what something is called needs that much, beside what there is to choose
+#define CARD_W 540   // what was open before a restart
+#define CARD_TITLE 70
+#define CARD_NARROW 440
+#define CARD_ROW 32
+#define CARD_FOOT 50
+#define BUTTON_GAP 8
+#define FONT "Sans 11"
+#define FONT_SMALL "Sans 10"
+#define FONT_HEAD "Sans Bold 11"
+#define FONT_TITLE "Sans Bold 13"
+
+static const float text_color[4] = {0.93f, 0.94f, 0.96f, 1.0f};
+static const float dim_color[4] = {0.60f, 0.63f, 0.69f, 1.0f};
+static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
+static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
+
+static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
+	"Desktops", "Windows", "Qooers", "About"};
+const char *sheet_notice_label(struct qoo_sheet *sheet, struct sheet_row *row) {
+	const char *text = qoo_notice_read(sheet->launcher->cursor, row->notice, NULL);
+	return text ? text : "";
+}
+
+/* Reserve the right end of the heading for the time. The body
+ * has the whole width, including on a phone. */
+static int notice_draw(cairo_t *cr, struct qoo_sheet *sheet, struct sheet_row *row,
+		double x, double y) {
+	const char *text = sheet_notice_label(sheet, row);
+	/* Remember the heading to repaint a renamed desktop in the open list. */
+	qoo_text_copy(row->label, sizeof(row->label), text);
+	const char *body = strchr(text, '\n');
+	char head[416];
+	if (body) {
+		snprintf(head, sizeof(head), "%.*s", (int)(body - text), text);
+		text = head;
+	}
+	int w = sheet->cw - 24, tw;
+	qoo_text_size(FONT_SMALL, row->value, 0, &tw, NULL);
+	if (tw > w / 2) tw = w / 2;
+	if (cr && tw) {
+		qoo_text_draw(cr, FONT_SMALL, row->value, x + w - tw, y + 1, tw, dim_color);
+	}
+	int h = qoo_text_block(cr, FONT, text, x, y, w - tw - 6, 2416,
+		row->disabled ? dim_color : text_color);
+	if (body) {
+		h += 4;
+		h += qoo_text_block(cr, FONT_SMALL, body + 1, x, y + h, w, 2416, dim_color);
+	}
+	return h;
+}
+
+static const char *page_label(struct qoo_cursor *cursor, int page) {
+	return page == PAGE_QOOERS && !qoo_cursor_admin(cursor) ? "Who is here" : page_names[page];
+}
+
+/* ---- drawing ------------------------------------------------------------- */
+
+/* Where the name of a page is: down the side or, where there is no room for
+ * that, in rows across the top. False: it is not there for them. */
+bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
+	struct qoo_cursor *cursor = sheet->launcher->cursor;
+	int n = 0;
+	for (int p = 0; p < page; p++) {
+		n += sheet_page_for(cursor, p);
+	}
+	int w = sheet->cw / 3;
+	int h = sheet->page_h;
+	*box = sheet->narrow ? (struct wlr_box){sheet->cx + n % 3 * w, 46 + n / 3 * h,
+		w, h} : (struct wlr_box){10, 50 + n * h, SIDEBAR_W - 14, h};
+	return sheet_page_for(cursor, page);
+}
+
+/* Is what there is to choose from beside what it is about, and not under it? */
+static bool beside(const struct qoo_sheet *sheet) {
+	return sheet->kind == SHEET_SETTINGS && !sheet->stacked;
+}
+
+/* Where each of the things to choose from begins: they are as wide as they need
+ * to be, and share what is left. */
+static void lay_choices(const struct qoo_sheet *sheet, struct sheet_row *row) {
+	int width[CHOICES], all = 0, shortest = ITEM_TALL;
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		qoo_text_size(sheet->touch ? FONT_SMALL : "Sans 9", row->choice[cell], 0, &width[cell], NULL);
+		all += width[cell];
+		if (width[cell] < shortest) shortest = width[cell];
+	}
+	int room = beside(sheet) ? CHOICE_ROOM : sheet->cw - 24;
+	/* Equal space round each label wherever that leaves a full touch
+	 * target. A long screen name must still leave room to press "Any". */
+	if (sheet->touch && all && all + row->nchoices * (ITEM_TALL - shortest) > room) {
+		int spare = room - row->nchoices * ITEM_TALL;
+		for (int cell = 0, before = 0; cell < row->nchoices; cell++) {
+			before += width[cell];
+			row->edge[cell + 1] = ITEM_TALL * (cell + 1) + spare * before / all;
+		}
+		return;
+	}
+	for (int cell = 0, before = 0; cell < row->nchoices; cell++) {
+		before += width[cell];
+		row->edge[cell + 1] = before + (room - all) * (cell + 1) / row->nchoices;
+	}
+}
+
+/* How large a desktop is drawn on the card, before what was open on it. */
+static void card_picture(const struct qoo_sheet *sheet, int *width, int *height) {
+	bool narrow = sheet->cw < CARD_NARROW;
+	*width = narrow ? 104 : 152;
+	*height = narrow ? 66 : 92;
+}
+
+/* The buttons of a card: at the right, or as wide as it is where there is little room. */
+static void lay_buttons(const struct qoo_sheet *sheet, struct sheet_row *row) {
+	int width[CHOICES], all = 0, room = sheet->cw - 16 + BUTTON_GAP;
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		qoo_text_size("Sans Bold 10", row->choice[cell], 0, &width[cell], NULL);
+		width[cell] += BUTTON_GAP + (sheet->cw < CARD_NARROW ? 16 : 32);
+		all += width[cell];
+	}
+	int spare = sheet->cw < CARD_NARROW || all > room ? room - all : 0;
+	row->edge[0] = spare ? 0 : room - all;
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		row->edge[cell + 1] = row->edge[cell] + width[cell] + spare / row->nchoices;
+	}
+}
+
+/* The buttons of a card stay at the foot of it, whatever is scrolled behind them. */
+int sheet_foot_height(const struct qoo_sheet *sheet) {
+	return sheet->nrows && sheet->rows[sheet->nrows - 1].foot ? CARD_FOOT : 0;
+}
+
+const char *sheet_choice_note(const struct qoo_sheet *sheet, const struct sheet_row *row) {
+	return sheet->touch && row->action == ACT_Q_MORE && row->hint[0] ? row->hint : row->value;
+}
+
+/* Below the name there is room for its explanation, even when pointing
+ * at a choice changes it. The buttons must not move under the pointer. */
+static int touch_choice_height(struct qoo_sheet *sheet, struct sheet_row *row) {
+	if (!row->tail[0] && row->levels == LEVELS_OWN) return 48;
+	int room = sheet->cw - 28 - (row->swatch ? 20 : 0) - (row->tail[0] ? TAIL_W - 4 : 0);
+	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, room - (row->agent ? 48 : 0), 2, NULL);
+	const char *says = sheet_choice_note(sheet, row);
+	int note = says[0] ? qoo_text_block(NULL, "Sans 9", says, 0, 0, room, 2, NULL) : 0;
+	if (row->not && row->never[0]) {
+		int why = qoo_text_block(NULL, "Sans 9", row->never, 0, 0, room, 2, NULL);
+		if (why > note) note = why;
+	}
+	int head = 10 + row->label_h + note;
+	if (head < 48 && (!row->nchoices || row->tail[0])) head = 48;
+	return head + (row->nchoices || row->levels == LEVELS_OWN ? 48 : 0);
+}
+
+static int item_sides(const struct sheet_row *row) {
+	return 24 + (row->swatch ? 20 : 0) + (row->app[0] ? 30 : 0) +
+		(row->mark ? 24 : 0) + (row->tail[0] ? TAIL_W + 4 : 0) + (row->check >= 0 ? 44 : 0);
+}
+
+static int item_width(const struct sheet_row *row) {
+	int name, value = 0;
+	qoo_text_size(FONT, row->label, 0, &name, NULL);
+	if (row->value[0]) qoo_text_size(FONT_SMALL, row->value, 0, &value, NULL);
+	int both = name + (value ? 12 + value : 0);
+	/* The detail at the right gets at most half the room plus 40. */
+	return item_sides(row) + (both > 2 * (value - 40) ? both : 2 * (value - 40));
+}
+
+/* Leave single-line items alone when both the name and its value fit. */
+static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
+	int one = sheet->touch ? ITEM_TALL : ITEM_H;
+	if ((!sheet->touch && sheet->menu != MENU_HOMES) || item_width(row) <= sheet->cw) return one;
+	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, sheet->cw - item_sides(row), 2, NULL);
+	int h = 12 + row->label_h + (row->value[0] ? 18 : 0);
+	return h < one ? one : h;
+}
+
+static int field_height(const struct qoo_sheet *sheet) {
+	return sheet->touch ? 48 : FIELD_H;
+}
+
+void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct wlr_box area;
+	qoo_cursor_glass_area(cursor, sheet->ax, sheet->ay, &area);
+	if (area.width <= 0) {
+		area.width = 1280;
+		area.height = 720;
+	}
+	int w, h = 0;
+	sheet->touch = qoo_phone_area(&area);
+	if (sheet->kind == SHEET_SETTINGS) {
+		w = area.width - 16 < SETTINGS_W ? area.width - 16 : SETTINGS_W;
+		h = area.height - 16 < SETTINGS_H ? area.height - 16 : SETTINGS_H;
+		sheet->narrow = w < NARROW;
+		int pages = 0;
+		for (int p = 0; p < PAGE_COUNT; p++) {
+			pages += sheet_page_for(cursor, p);
+		}
+		sheet->page_h = sheet->touch ? ITEM_TALL : ITEM_H;
+		if (sheet->touch && !sheet->narrow && pages * ITEM_TALL > h - 54) {
+			sheet->page_h = (h - 54) / pages;
+		}
+		sheet->cx = sheet->narrow ? 6 : SIDEBAR_W + 14;
+		sheet->cy = sheet->narrow ? 54 + (pages + 2) / 3 * sheet->page_h : 50;
+		sheet->cw = w - sheet->cx - 14;
+		sheet->stacked = sheet->touch || sheet->cw < CHOICE_ROOM + LABEL_ROOM;
+		sheet->ch = h - sheet->cy - 12;
+	} else {
+		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : MENU_WIDTH;
+		for (int i = 0; i < sheet->nrows; i++) {
+			if (sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ||
+					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
+		}
+		if (sheet->menu == MENU_HOMES) {
+			if (sheet->find[0] && launcher->width > w) w = launcher->width;
+			for (int i = 0; i < sheet->nrows && w < 420; i++) {
+				if (sheet->rows[i].action != ACT_DESK_GO) continue;
+				int need = item_width(&sheet->rows[i]) + 2 * PAD;
+				if (need > w) w = need > 420 ? 420 : need;
+			}
+		}
+		w = sheet->menu == MENU_BACK ? CARD_W : w;
+		w = w > area.width - 16 ? area.width - 16 : w;
+		sheet->cx = PAD;
+		sheet->cy = PAD + (sheet->menu == MENU_BACK ? CARD_TITLE :
+			sheet->title[0] ? TITLE_H : 0);
+		sheet->cw = w - 2 * PAD;
+	}
+	int y = 0;
+	for (int i = 0; i < sheet->nrows; i++) {
+		struct sheet_row *row = &sheet->rows[i];
+		row->y = y;
+		row->label_h = 0;
+		if (row->notice) {
+			if (row->press != NOTICE_GONE || !row->h) {
+				row->h = notice_draw(NULL, sheet, row, 0, 0) + 18;
+				if (row->h < ITEM_TALL) row->h = ITEM_TALL;
+			}
+			y += row->h;
+			continue;
+		}
+		if (row->action == ACT_LEND_GO) {
+			row->h = 48;
+			y += row->h;
+			continue;
+		}
+		if (sheet->menu == MENU_BACK && sheet->kind == SHEET_MENU && row->kind != ROW_TEXT) {
+			bool last = i + 2 >= sheet->nrows || sheet->rows[i + 1].kind == ROW_TEXT;
+			int picture, from = i;
+			card_picture(sheet, &picture, &row->h);
+			while (from > 0 && sheet->rows[from].kind != ROW_HEADER) {
+				from--;
+			}
+			/* (A desktop is as high as its picture, however little was on it.) */
+			int left = sheet->rows[from].y + row->h + 6 - y;
+			row->h = row->foot ? CARD_FOOT : row->kind == ROW_HEADER ? 26 :
+				row->kind == ROW_ITEM ? area.width < NARROW ? ITEM_TALL : CARD_ROW :
+				(left > 4 ? left : 4) + (last ? 5 : 17);
+			if (row->foot) {
+				lay_buttons(sheet, row);
+			}
+			y += row->h;
+			continue;
+		}
+		switch (row->kind) {
+		case ROW_HEADER:
+			row->h = i == 0 ? 28 : 40;
+			break;
+		case ROW_TEXT:
+			row->h = qoo_text_block(NULL, FONT_SMALL, row->label, 0, 0,
+				sheet->cw - 24, 12, NULL) + 10;
+			break;
+		case ROW_SEP:
+			row->h = 9;
+			break;
+		case ROW_FIELD:
+			row->h = field_height(sheet) + (sheet->stacked && row->label[0] ? LABEL_H : 0);
+			break;
+		case ROW_SNAP:
+			row->h = sheet->touch ? 48 : SNAP_H;
+			break;
+		case ROW_CHOICE:
+			if (row->levels == LEVELS_OWN) {
+				/* Use the available width even in More, which is always a menu.
+				 * Leave the choice words in place for the next resize. */
+				bool small = sheet->touch;
+				if ((small && row->cell > 0) || (!small && !row->nchoices)) {
+					row->cell = -1;
+				}
+				row->nchoices = small ? 0 : row->ncans;
+			}
+			row->h = sheet->touch ? touch_choice_height(sheet, row) :
+				beside(sheet) || row->nchoices == 0 ? CHOICE_H :
+				CHOICE_TALL + (row->tail[0] && row->levels != LEVELS ? LABEL_H : 0);
+			lay_choices(sheet, row);
+			break;
+		default:
+			if (row->action == ACT_PERMISSION) {
+				int height_needed = qoo_text_block(NULL, FONT_SMALL, row->value, 0, 0,
+					sheet->cw - 68, 12, NULL) + 32;
+				row->h = height_needed < 52 ? 52 : height_needed;
+			} else {
+				row->h = item_height(sheet, row);
+			}
+			break;
+		}
+		y += row->h;
+	}
+	sheet->content_h = y;
+	if (sheet->kind != SHEET_SETTINGS) {
+		int room = area.height - 16 - sheet->cy - PAD;
+		/* The size of the patch covered in another cursor's picture
+		 * must say nothing about how many messages there are. */
+		if (sheet->menu == MENU_NOTICES) {
+			if (room > 360) room = 360;
+			launcher->reserved_height = sheet->cy + room + PAD;
+		}
+		sheet->ch = y < room ? y : room;
+		h = sheet->cy + sheet->ch + PAD;
+	}
+	int max_scroll = sheet->content_h - sheet->ch;
+	if (sheet->scroll > max_scroll) sheet->scroll = max_scroll;
+	if (sheet->scroll < 0) sheet->scroll = 0;
+	if (sheet_foot_height(sheet)) {
+		sheet->rows[sheet->nrows - 1].y = sheet->scroll + sheet->ch - CARD_FOOT;
+	}
+	*width = w;
+	*height = h;
+}
+
+/* Where a field's box is within its row, at the bottom of it. */
+static void field_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
+		int *x, int *w) {
+	int label_w = row->label[0] && beside(sheet) ? 190 : 0;
+	*x = 10 + label_w;
+	*w = sheet->cw - *x - 10 - (row->tail[0] ? TAIL_W + 8 : 0);
+}
+
+struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet, int cell) {
+	int width = sheet->touch ? (sheet->cw - (SNAP_CELLS - 1) * 5) / SNAP_CELLS : SNAP_CELL_W;
+	int total = SNAP_CELLS * width + (SNAP_CELLS - 1) * 5;
+	return (struct wlr_box){(sheet->cw - total) / 2 + cell * (width + 5),
+		sheet->touch ? 4 : (SNAP_H - SNAP_CELL_H) / 2, width, sheet->touch ? ITEM_TALL : SNAP_CELL_H};
+}
+
+/* Where one of the things to choose from is within its row: at the right, or in
+ * a menu, which is narrow, across it and under the name. */
+void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
+		int cell, struct wlr_box *box) {
+	if (row->foot) {
+		*box = (struct wlr_box){8 + row->edge[cell], 6,
+			row->edge[cell + 1] - row->edge[cell] - BUTTON_GAP, CARD_FOOT - 12};
+		return;
+	}
+	bool wide = beside(sheet);
+	int left = wide ? sheet->cw - 12 - CHOICE_ROOM - (row->tail[0] ? TAIL_W + 4 : 0) : 12;
+	int h = sheet->touch ? ITEM_TALL : CHOICE_CELL_H;
+	*box = (struct wlr_box){left + row->edge[cell], wide ? (row->h - h) / 2 :
+		row->h - h - (sheet->touch ? 4 : 7), row->edge[cell + 1] - row->edge[cell], h};
+}
+
+/* And the small button at the end of it. */
+void sheet_tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
+		struct wlr_box *box) {
+	int h = row->kind == ROW_CHOICE ? 26 : FIELD_H - 12;
+	int y = row->kind == ROW_FIELD ? row->h - FIELD_H + 6 : beside(sheet) ||
+		row->nchoices == 0 ? (row->h - h) / 2 : 5;
+	if (sheet->touch) {
+		h = ITEM_TALL;
+		y = row->kind == ROW_FIELD ? row->h - h - 4 :
+			row->kind == ROW_CHOICE ? 4 : (row->h - h) / 2;
+	}
+	int w = TAIL_W;
+	if (row->levels == LEVELS && !sheet->touch) {
+		h = 21;
+		y = beside(sheet) ? (row->h - h) / 2 : 5;
+		w = TAIL_W - 24;
+	}
+	*box = (struct wlr_box){sheet->cw - 8 - w - (row->levels == LEVELS && !beside(sheet) ? 4 : 0), y, w, h};
+}
+
+/* "agent", small, after a name. */
+static double draw_tag(cairo_t *cr, double x, double middle, const float *color) {
+	int tw, th;
+	qoo_text_size("Sans 8", "agent", 0, &tw, &th);
+	qoo_rounded_rect(cr, x, middle - th / 2.0 - 1, tw + 10, th + 2, (th + 2) / 2.0);
+	cairo_set_source_rgba(cr, color[0], color[1], color[2], 0.26);
+	cairo_fill(cr);
+	qoo_text_draw(cr, "Sans 8", "agent", x + 5, middle - th / 2.0, tw + 2, text_color);
+	return tw + 10;
+}
+
+static void draw_tail(cairo_t *cr, const struct sheet_row *row, double x, double y,
+		int w, int h, bool at) {
+	int tw, th;
+	bool more = row->tail_action == ACT_Q_MORE && h == ITEM_TALL;
+	int inset = more ? 4 : 0;
+	qoo_rounded_rect(cr, x, y + inset, w, h - 2 * inset, 6);
+	cairo_set_source_rgba(cr, 1, 1, 1, at ? 0.20 : more ? 0.05 : 0.08);
+	cairo_fill(cr);
+	const char *font = h < 24 ? "Sans 9" : FONT_SMALL;
+	qoo_text_size(font, row->tail, 0, &tw, &th);
+	qoo_text_draw(cr, font, row->tail, x + (w - tw) / 2.0, y + (h - th) / 2.0,
+		w, row->plain_tail ? text_color : danger_color);
+}
+
+static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
+		double x, double y) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct sheet_row *row = &sheet->rows[index];
+	const float *owner = launcher->cursor->color;
+	bool selected = index == sheet->selected;
+	/* (What is said of it is under the name, or in a menu beside it.) */
+	bool wide = sheet->touch || beside(sheet) || row->nchoices == 0 ||
+		(row->tail[0] && row->levels != LEVELS);
+	struct wlr_box first, tail;
+	sheet_choice_box(sheet, row, 0, &first);
+	sheet_tail_box(sheet, row, &tail);
+	double lx = x + 12;
+	int right = row->nchoices && beside(sheet) ? first.x : row->tail[0] ? tail.x :
+		sheet->cw - 12;
+	int room = right - 12 - 4, tw, th;
+	const char *says = sheet_choice_note(sheet, row);
+	if (selected && row->cell >= 0 && row->cell < row->nchoices) {
+		says = row->not & (1u << row->cell) ? row->never[0] ? row->never : says :
+			row->levels ? qoo_cans[row->cans[row->cell]].says : says;
+	}
+	if (selected) {
+		qoo_rounded_rect(cr, x + 2, y + 1, sheet->cw - 4, row->h - 2, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.10);
+		cairo_fill(cr);
+	}
+	/* The name, and what goes with it: under it, or in a menu beside it. */
+	qoo_text_size(FONT, "Ag", 0, &tw, &th);
+	double top = wide && !says[0] && (beside(sheet) || !row->nchoices) ?
+		y + (row->h - th) / 2.0 : y + 5;
+	if (row->levels == LEVELS_OWN && !row->nchoices) {
+		bool at = selected && row->cell < 0;
+		double bottom = y + row->h;
+		qoo_rounded_rect(cr, x + 8, bottom - 46, sheet->cw - 16, 44, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], at ? 0.36 : 0.16);
+		cairo_fill(cr);
+		qoo_text_draw(cr, FONT, row->hint, x + 16, bottom - 24 - th / 2.0,
+			sheet->cw - 32, text_color);
+		if (!row->tail[0]) {
+			return;
+		}
+		top = y + 5;
+	}
+	if (row->swatch) {
+		cairo_arc(cr, lx + 6, top + th / 2.0, 5.5, 0, 2 * M_PI);
+		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
+		cairo_fill(cr);
+		lx += 20;
+		room -= 20;
+	}
+	int tag = row->agent ? 48 : 0;
+	int value_w = 0;
+	if (!wide && says[0]) {
+		int name_w;
+		qoo_text_size(FONT, row->label, 0, &name_w, NULL);
+		name_w += tag;
+		qoo_text_size("Sans 9", says, room - 10 - (name_w < room / 2 ? name_w : room / 2),
+			&value_w, NULL);
+	}
+	double end;
+	if (row->label_h > th) {
+		qoo_text_block(cr, FONT, row->label, lx, top, room - tag, 2, text_color);
+		end = lx + room - tag;
+	} else {
+		end = lx + qoo_text_draw(cr, FONT, row->label, lx, top,
+			room - tag - value_w - (value_w ? 10 : 0), text_color);
+	}
+	if (row->agent) {
+		draw_tag(cr, end + 8, top + th / 2.0 + 1, row->color);
+	}
+	if (says[0] && sheet->touch) {
+		qoo_text_block(cr, "Sans 9", says, lx, top + row->label_h + 1, room, 2, dim_color);
+	} else if (says[0] && wide) {
+		qoo_text_draw(cr, "Sans 9", says, lx, top + th + 1, room, dim_color);
+	} else if (says[0]) {
+		qoo_text_draw(cr, "Sans 9", says, x + right - (row->tail[0] ? 8 : 0) - value_w, top + 2,
+			value_w + 2, dim_color);
+	}
+	if (row->nchoices > 0) {
+		qoo_rounded_rect(cr, x + first.x, y + first.y, row->edge[row->nchoices],
+			first.height, 6);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.28);
+		cairo_fill(cr);
+	}
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		struct wlr_box box;
+		sheet_choice_box(sheet, row, cell, &box);
+		bool on = row->levels ? row->on & (1u << cell) : cell == row->pick;
+		bool never = row->not & (1u << cell), at = selected && cell == row->cell && !never;
+		if (on || at) {
+			qoo_rounded_rect(cr, x + box.x + 1.5, y + box.y + 1.5, box.width - 3,
+				box.height - 3, 5);
+			if (on && never) {
+				/* Fixed on: a neutral ground keeps the word readable
+				 * regardless of the cursor colour. */
+				cairo_set_source_rgb(cr, 0.23, 0.25, 0.30);
+				cairo_fill(cr);
+			} else if (on && !row->implied) {
+				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], at ? 0.80 : 0.62);
+				cairo_fill(cr);
+			} else {
+				cairo_set_source_rgba(cr, 1, 1, 1, at ? 0.16 : 0.06);
+				cairo_fill_preserve(cr);
+				/* (It follows from something else, and nobody said so here.) */
+				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], on ? 0.75 : 0);
+				cairo_set_line_width(cr, 1);
+				cairo_stroke(cr);
+			}
+		}
+		const char *font = sheet->touch ? FONT_SMALL : "Sans 9";
+		qoo_text_size(font, row->choice[cell], box.width - 4, &tw, &th);
+		qoo_text_draw(cr, font, row->choice[cell], x + box.x + (box.width - tw) / 2.0,
+			y + box.y + (box.height - th) / 2.0, box.width - 4, on ? text_color :
+			never ? dim_color : (const float[]){0.79f, 0.81f, 0.86f, 1});
+	}
+	if (row->tail[0]) {
+		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height,
+			selected && row->cell == row->nchoices);
+	}
+}
+
+static void back_dot(cairo_t *cr, const struct qoo_back *b, double x, double y) {
+	cairo_new_path(cr);
+	cairo_arc(cr, x, y, 4, 0, 2 * M_PI);
+	cairo_set_source_rgb(cr, b->color[0], b->color[1], b->color[2]);
+	cairo_fill(cr);
+}
+
+/* Each launch gets a row, even if it opened several windows. */
+static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
+		double x, double y) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct sheet_row *row = &sheet->rows[index];
+	const float *owner = launcher->cursor->color;
+	bool selected = index == sheet->selected;
+	int pw, ph, tw, th;
+	card_picture(sheet, &pw, &ph);
+	double lx = x + 8 + pw + 14, right = x + sheet->cw - 14;
+	if (row->foot) {
+		cairo_set_source_rgb(cr, 0.12, 0.13, 0.16); // (over what is scrolled behind it)
+		cairo_rectangle(cr, x, y - 1, sheet->cw, row->h + 1);
+		cairo_fill(cr);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+		cairo_rectangle(cr, x + 8, y - 1, sheet->cw - 16, 1);
+		cairo_fill(cr);
+		bool settling = qoo_sheet_settles(launcher->cursor);
+		for (int cell = 0; cell < row->nchoices; cell++) {
+			struct wlr_box box;
+			sheet_choice_box(sheet, row, cell, &box);
+			bool never = settling || (row->not & (1u << cell));
+			bool main = cell == row->nchoices - 1, at = selected && cell == row->cell && !never;
+			qoo_rounded_rect(cr, x + box.x, y + box.y, box.width, box.height, 9);
+			if (main && !never) {
+				cairo_set_source_rgb(cr, at ? 0.36 : 0.27, at ? 0.57 : 0.49, at ? 0.99 : 0.93);
+			} else {
+				cairo_set_source_rgba(cr, 1, 1, 1, (at ? 0.20 : 0.09) - (cell ? 0 : 0.03));
+			}
+			cairo_fill(cr);
+			const char *font = cell ? "Sans Bold 10" : "Sans 10";
+			qoo_text_size(font, row->choice[cell], 0, &tw, &th);
+			tw = tw < box.width - 6 ? tw : box.width - 6;
+			qoo_text_draw(cr, font, row->choice[cell], x + box.x + (box.width - tw) / 2.0,
+				y + box.y + (box.height - th) / 2.0, box.width - 6, never ? faint_color : cell || at ? text_color : dim_color);
+		}
+		return;
+	}
+	if (row->kind == ROW_SEP) {
+		if (index == sheet->nrows - 2) {
+			return; // (the buttons have a line of their own)
+		}
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+		cairo_rectangle(cr, x + 8, y + row->h - 9, sheet->cw - 16, 1);
+		cairo_fill(cr);
+		return;
+	}
+	const struct qoo_back *b = &sheet->back[row->back - 1];
+	if (row->kind == ROW_HEADER) {
+		char where[128];
+		snprintf(where, sizeof(where), "On %s", b->desktop);
+		int room = (int)(right - lx);
+		if (row->one_owner) {
+			qoo_text_size("Sans 9", b->whose, 0, &tw, &th);
+			room -= tw + 22 < room / 2 ? tw + 22 : room / 2;
+		}
+		double end = lx + qoo_text_name(cr, FONT_HEAD, where, lx, y + 2, room, text_color);
+		if (row->one_owner && right - end > 22) {
+			back_dot(cr, b, end + 12, y + 12);
+			end += 22;
+			end += qoo_text_name(cr, "Sans 9", b->whose, end, y + 4,
+				(int)(right - end), dim_color);
+		}
+		if (b->plane && right - end > 60 && !strcasestr(row->label, "infini")) {
+			qoo_text_draw(cr, "Sans 9", "infinite", end + 9, y + 4, (int)(right - end) - 9,
+				faint_color);
+		}
+		return;
+	}
+	if (selected && !row->disabled) {
+		qoo_rounded_rect(cr, lx - 8, y + 1, right - lx + 16, row->h - 2, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.22);
+		cairo_fill(cr);
+	}
+	cairo_push_group(cr);
+	qoo_icon_draw(cr, b->icon, b->name, lx, y + (row->h - 20) / 2.0, 20);
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, row->disabled ? 0.4 : 1);
+	/* (At the one that is pointed at it says what a click does.) */
+	bool show_owner = !row->one_owner && !row->disabled && !selected;
+	const char *says = row->value;
+	if (selected && !row->disabled) {
+		says = b->minimized ? "Open minimized" : "Open just this";
+	} else if (row->one_owner && !row->disabled) {
+		says = b->minimized ? "minimized" : "";
+	}
+	/* On a phone give even a single window's name the full first line.
+	 * Keep the owner and optional window count together below it. */
+	bool split = row->h >= ITEM_TALL && (says[0] || b->windows > 1);
+	double name_end = right, mid = y + row->h / 2.0, detail = mid + (split ? 9 : 0);
+	int room = (int)(right - lx) / 2 + 10;
+	lx += 29;
+	if (split) room = (int)(right - lx) - (show_owner ? 13 : 0);
+	char count[32];
+	int count_w = 0, count_h = 0;
+	if (b->windows > 1) {
+		snprintf(count, sizeof(count), "%d windows", b->windows);
+		qoo_text_size("Sans 9", count, 0, &count_w, &count_h);
+		/* Leave a gap and, beside a name, room for the coloured dot. */
+		int spare = (int)(right - lx) - count_w - (show_owner ? 22 : 9);
+		if (split && spare < room) room = spare < 16 ? 16 : spare;
+	}
+	if (says[0]) {
+		qoo_text_size("Sans 9", says, room, &tw, &th);
+		double at = split ? lx + (show_owner ? 13 : 0) : right - tw;
+		if (show_owner) back_dot(cr, b, at - 9, detail);
+		qoo_text_name(cr, "Sans 9", says, at, detail - th / 2.0, room,
+			selected && !row->disabled ? text_color : row->disabled ? faint_color : dim_color);
+		if (!split) right = at - (show_owner ? 22 : 9);
+	}
+	if (count_w && right > lx) {
+		qoo_text_draw(cr, "Sans 9", count, right - count_w, detail - count_h / 2.0,
+			(int)(right - lx), row->disabled ? faint_color : dim_color);
+		right -= count_w + 10;
+	}
+	qoo_text_size(FONT, "Ag", 0, NULL, &th);
+	qoo_text_name(cr, FONT, b->name, lx, mid - th / 2.0 - (split ? 8 : 0),
+		(int)((split ? name_end : right) - lx) - 4, row->disabled ? faint_color : text_color);
+}
+
+/* Each desktop, as it was, beside what was open on it. */
+static void draw_back_pictures(cairo_t *cr, struct qoo_sheet *sheet) {
+	for (int i = 0; i < sheet->nrows; i++) {
+		struct sheet_row *row = &sheet->rows[i];
+		if (row->kind != ROW_HEADER) {
+			continue;
+		}
+		int from = row->back - 1, to = from, lit = -1, pw, ph;
+		while (i + 1 + to - from < sheet->nrows && sheet->rows[i + 1 + to - from].kind == ROW_ITEM) {
+			lit = i + 1 + to - from == sheet->selected ? to : lit;
+			to++;
+		}
+		card_picture(sheet, &pw, &ph);
+		qoo_back_picture(cr, sheet->back, from, to, lit, sheet->cx + 8,
+			sheet->cy + row->y - sheet->scroll + 3, pw, ph);
+	}
+}
+
+static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
+		double x, double y) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct sheet_row *row = &sheet->rows[index];
+	const float *owner = launcher->cursor->color;
+	int w = sheet->cw, tw, th;
+	bool selected = index == sheet->selected;
+	bool hover = index == sheet->hover && !selected;
+
+	if (row->back || row->foot || (sheet->back && row->kind == ROW_SEP)) {
+		draw_back(cr, launcher, index, x, y);
+		return;
+	}
+	if (row->kind == ROW_HEADER) {
+		qoo_text_size(FONT_HEAD, row->label, 0, &tw, &th);
+		qoo_text_draw(cr, FONT_HEAD, row->label, x + 12, y + row->h - th - 6,
+			w - 24, text_color);
+		return;
+	}
+	if (row->kind == ROW_TEXT) {
+		qoo_text_block(cr, FONT_SMALL, row->label, x + 12, y + 4, w - 24, 12,
+			dim_color);
+		return;
+	}
+	if (row->kind == ROW_CHOICE) {
+		draw_choice(cr, launcher, index, x, y);
+		return;
+	}
+	if (row->kind == ROW_SEP) {
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+		cairo_rectangle(cr, x + 8, y + 4, w - 16, 1);
+		cairo_fill(cr);
+		return;
+	}
+	if (row->kind == ROW_SNAP) {
+		for (int cell = 0; cell < SNAP_CELLS; cell++) {
+			struct wlr_box b = sheet_snap_cell_box(sheet, cell);
+			bool on = selected && cell == row->b;
+			qoo_rounded_rect(cr, x + b.x, y + b.y, b.width, b.height, 4);
+			cairo_set_source_rgba(cr, 1, 1, 1, on ? 0.20 : 0.09);
+			cairo_fill(cr);
+			struct wlr_box whole = {(int)(x + b.x) + 2, (int)(y + b.y) + 2,
+				b.width - 4, b.height - 4}, part;
+			qoo_tile_box(&whole, snap_cells[cell], &part);
+			qoo_rounded_rect(cr, part.x, part.y, part.width, part.height, 2.5);
+			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2],
+				on || cell == row->b ? 1.0 : 0.55);
+			cairo_fill(cr);
+		}
+		return;
+	}
+
+	if (row->button) {
+		qoo_rounded_rect(cr, x + 2, y + 2, w - 4, row->h - 4, 7);
+		if (row->disabled) {
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.05);
+		} else {
+			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2],
+				selected ? 0.50 : 0.24);
+		}
+		cairo_fill(cr);
+	} else if ((selected || hover) && row->kind == ROW_ITEM) {
+		qoo_rounded_rect(cr, x + 2, y + 2, w - 4, row->h - 4, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2],
+			selected ? 0.28 : 0.13);
+		cairo_fill(cr);
+	}
+	if (row->notice) {
+		notice_draw(cr, sheet, row, x + 12, y + 9);
+		return;
+	}
+	/* A fixed switch still has to be read. Its track and thumb stay dim. */
+	const float *color = row->disabled ? (row->check >= 0 ? dim_color : faint_color) : row->danger ? danger_color :
+		text_color;
+	qoo_text_size(FONT, "Ag", 0, &tw, &th);
+	double ty = y + (row->h - th) / 2.0;
+	double lx = x + 12;
+	if (row->swatch) {
+		cairo_arc(cr, lx + 6, y + row->h / 2.0, 6, 0, 2 * M_PI);
+		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
+		cairo_fill(cr);
+		lx += 20;
+	}
+	if (row->app[0]) {
+		cairo_push_group(cr);
+		qoo_icon_draw(cr, qoo_icon_for_app_id(launcher->cursor->server, row->app),
+			row->label, lx, y + (row->h - 20) / 2.0, 20);
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, row->disabled ? 0.45 : 1);
+		lx += 30;
+	}
+	if (row->mark) {
+		cairo_new_path(cr);
+		cairo_arc(cr, lx + 7, y + row->h / 2.0, 6, 0, 2 * M_PI);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.45);
+		cairo_set_line_width(cr, 1.3);
+		cairo_stroke(cr);
+		if (row->mark == 2) {
+			cairo_arc(cr, lx + 7, y + row->h / 2.0, 3.4, 0, 2 * M_PI);
+			cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+			cairo_fill(cr);
+		}
+		lx += 24;
+	}
+	double right = x + w - 12;
+	if (row->tail[0]) {
+		struct wlr_box tail;
+		sheet_tail_box(sheet, row, &tail);
+		bool remove = selected && row->kind == ROW_FIELD && row->cell == 0;
+		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height, remove);
+		if (remove) {
+			qoo_rounded_rect(cr, x + tail.x + 1, y + tail.y + 1, tail.width - 2, tail.height - 2, 6);
+			cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+			cairo_set_line_width(cr, 2);
+			cairo_stroke(cr);
+			selected = false; // no caret while the button has the keys
+		}
+		right = x + tail.x - 8;
+	}
+	if (row->kind == ROW_FIELD) {
+		int fx, fw;
+		field_box(sheet, row, &fx, &fw);
+		if (row->label[0] && beside(sheet)) {
+			qoo_text_draw(cr, FONT, row->label, lx, ty, fx - (int)(lx - x) - 8,
+				text_color);
+		} else if (row->label[0] && sheet->kind == SHEET_SETTINGS) {
+			qoo_text_draw(cr, "Sans 9", row->label, lx, y + 3, w - 24, dim_color);
+		}
+		int fh = field_height(sheet);
+		y += row->h - fh; // (the box itself)
+		ty = y + (fh - th) / 2.0;
+		qoo_rounded_rect(cr, x + fx, y + 4, fw, fh - 8, 6);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
+		cairo_fill(cr);
+		qoo_rounded_rect(cr, x + fx + 0.5, y + 4.5, fw - 1, fh - 9, 6);
+		if (selected) {
+			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 1.0);
+		} else {
+			cairo_set_source_rgba(cr, 1, 1, 1, hover ? 0.22 : 0.10);
+		}
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+		double tx = x + fx + 10;
+		if (row->value[0]) {
+			/* A long value shows its end, where the typing is. */
+			qoo_text_size(FONT, row->value, 0, &tw, &th);
+			int room = fw - 24;
+			cairo_save(cr);
+			cairo_rectangle(cr, tx, y, room, fh);
+			cairo_clip(cr);
+			double shift = tw > room ? tw - room : 0;
+			qoo_text_draw(cr, FONT, row->value, tx - shift, ty, 0, text_color);
+			cairo_restore(cr);
+			tx += tw - shift;
+		} else if (row->hint[0]) {
+			qoo_text_draw(cr, FONT, row->hint, tx + (selected ? 6 : 0), ty,
+				fw - 30, faint_color);
+		}
+		if (selected) {
+			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 1.0);
+			cairo_rectangle(cr, tx + 1, ty + 1, 2, th - 2); // caret
+			cairo_fill(cr);
+		}
+		return;
+	}
+	if (row->check >= 0) {
+		double sw = 34, sh = 18, sx = right - sw, sy = y + (row->h - sh) / 2.0;
+		qoo_rounded_rect(cr, sx, sy, sw, sh, sh / 2);
+		if (row->check) {
+			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2],
+				row->disabled ? 0.4 : 1.0);
+		} else {
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
+		}
+		cairo_fill(cr);
+		cairo_arc(cr, row->check ? sx + sw - sh / 2 : sx + sh / 2, sy + sh / 2,
+			sh / 2 - 2.5, 0, 2 * M_PI);
+		cairo_set_source_rgba(cr, 1, 1, 1, row->disabled ? 0.5 : 0.95);
+		cairo_fill(cr);
+		right = sx - 10;
+	}
+	if (row->action == ACT_PERMISSION) {
+		qoo_text_draw(cr, FONT, row->label, lx, y + 5, (int)(right - lx), color);
+		qoo_text_block(cr, FONT_SMALL, row->value, lx, y + 25, (int)(right - lx), 12, dim_color);
+		return;
+	}
+	/* Window titles and desktop names may only differ at the end. */
+	bool name = row->action == ACT_LIST_WINDOW ||
+		(row->action == ACT_DESK_GO && (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES));
+	if (row->label_h) {
+		if (name) {
+			qoo_text_name_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		} else {
+			qoo_text_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		}
+		if (row->value[0]) {
+			qoo_text_draw(cr, FONT_SMALL, row->value, lx, y + 7 + row->label_h,
+				(int)(right - lx), row->disabled ? faint_color : dim_color);
+		}
+		return;
+	}
+	if (row->value[0]) {
+		int room = (int)(right - lx) / 2 + 40;
+		qoo_text_size(FONT_SMALL, row->value, room, &tw, NULL);
+		qoo_text_draw(cr, FONT_SMALL, row->value, right - tw, ty + 1, room,
+			row->disabled ? faint_color : dim_color);
+		right -= tw + 12;
+	}
+	if (name) {
+		qoo_text_name(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	} else {
+		qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	}
+}
+
+void qoo_sheet_render(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct qoo_cursor *cursor = launcher->cursor;
+	int w, h;
+	sheet_layout(launcher, &w, &h);
+	if (!sheet->placed || w != launcher->width || h != launcher->height) {
+		int x = sheet->ax, y = sheet->ay;
+		if (sheet->kind != SHEET_MENU) {
+			struct wlr_box area;
+			double at_x, at_y;
+			qoo_cursor_glass(cursor, &at_x, &at_y);
+			qoo_cursor_glass_area(cursor, at_x, at_y, &area);
+			if (!sheet->placed) {
+				sheet->ax = area.x + (area.width - w) / 2;
+				sheet->ay = area.y + (sheet->kind == SHEET_PROMPT ?
+					area.height / 4 : (area.height - h) / 2);
+			}
+			x = sheet->ax;
+			y = sheet->ay;
+		}
+		qoo_popup_place(launcher, x, y, w, h);
+		sheet->placed = true;
+	}
+
+	struct wlr_buffer *buffer;
+	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), w, h, &buffer);
+	if (!cr) {
+		return;
+	}
+	const float *owner = cursor->color;
+	qoo_popup_frame(cr, w, h, owner);
+
+	int tw, th;
+	if (sheet->kind == SHEET_SETTINGS) {
+		qoo_text_size(FONT_TITLE, "Ag", 0, &tw, &th);
+		qoo_text_draw(cr, FONT_TITLE, sheet->title, 20, (46 - th) / 2.0 + 2,
+			SIDEBAR_W - 20, text_color);
+		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
+			"Lend to an agent" : page_label(cursor, sheet->page), sheet->narrow ? 100 :
+			sheet->cx + 12, (46 - th) / 2.0 + 2, w - 220, text_color);
+		/* On a phone there may be no Escape key. */
+		const char *close = sheet->touch ? "Close" : "Esc closes";
+		qoo_text_size(FONT_SMALL, close, 0, &tw, &th);
+		if (sheet->touch) {
+			qoo_rounded_rect(cr, w - tw - 36, 4, tw + 26, 40, 6);
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+			cairo_fill(cr);
+		}
+		qoo_text_draw(cr, FONT_SMALL, close, w - tw - (sheet->touch ? 23 : 20),
+			(46 - th) / 2.0 + (sheet->touch ? 1 : 2), 0, sheet->touch ? text_color : faint_color);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+		if (sheet->narrow) {
+			cairo_rectangle(cr, 12, sheet->cy - 5, w - 24, 1);
+		} else {
+			cairo_rectangle(cr, SIDEBAR_W + 4, 12, 1, h - 24);
+		}
+		cairo_fill(cr);
+		for (int p = 0; p < PAGE_COUNT; p++) {
+			struct wlr_box box;
+			if (!sheet_page_box(sheet, p, &box)) {
+				continue;
+			}
+			if (p == sheet->page) {
+				qoo_rounded_rect(cr, box.x, box.y + 2, box.width, box.height - 4, 7);
+				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.28);
+				cairo_fill(cr);
+			}
+			const char *label = page_label(cursor, p);
+			qoo_text_size(FONT, label, 0, &tw, &th);
+			qoo_text_draw(cr, FONT, label, box.x + 12,
+				box.y + (box.height - th) / 2.0, box.width - 16,
+				p == sheet->page ? text_color : dim_color);
+		}
+	} else if (sheet->back) {
+		qoo_text_draw(cr, "Sans Bold 15", sheet->title, PAD + 8, PAD + 8,
+			w - 2 * PAD - 16, text_color);
+		qoo_text_draw(cr, FONT_SMALL, sheet->returned ?
+			"qoo restarted. This is what was open:" : "This was open before qoo restarted:",
+			PAD + 8, PAD + 38, w - 2 * PAD - 16, dim_color);
+	} else if (sheet->title[0]) {
+		qoo_text_size(FONT_HEAD, "Ag", 0, &tw, &th);
+		qoo_text_name(cr, FONT_HEAD, sheet->title, PAD + 12,
+			PAD + (TITLE_H - th) / 2.0 - 1, w - 2 * PAD - 24, dim_color);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+		cairo_rectangle(cr, PAD + 8, PAD + TITLE_H - 3, w - 2 * PAD - 16, 1);
+		cairo_fill(cr);
+	}
+
+	cairo_save(cr);
+	cairo_rectangle(cr, sheet->cx, sheet->cy, sheet->cw, sheet->ch);
+	cairo_clip(cr);
+	if (sheet->back) {
+		draw_back_pictures(cr, sheet);
+	}
+	for (int i = 0; i < sheet->nrows; i++) {
+		struct sheet_row *row = &sheet->rows[i];
+		int y = sheet->cy + row->y - sheet->scroll;
+		if (y + row->h <= sheet->cy || y >= sheet->cy + sheet->ch) {
+			continue;
+		}
+		draw_row(cr, launcher, i, sheet->cx, y);
+	}
+	cairo_restore(cr);
+	if (sheet->content_h > sheet->ch) {
+		double track = sheet->ch - sheet_foot_height(sheet) - 8;
+		double bar = track * sheet->ch / sheet->content_h;
+		double at = (track - bar) * sheet->scroll / (sheet->content_h - sheet->ch);
+		qoo_rounded_rect(cr, w - 9, sheet->cy + 4 + at, 4, bar, 2);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.22);
+		cairo_fill(cr);
+	}
+	qoo_canvas_end(cr);
+	qoo_scene_set_buffer(launcher->node, buffer);
+	wlr_buffer_drop(buffer);
+	qoo_popup_changed(launcher);
+}
