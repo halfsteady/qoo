@@ -1872,16 +1872,18 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *every = add_item(sheet, "all-infinite",
 		"Every desktop is infinite", ACT_DESK_ALL_INFINITE);
 	every->check = qoo_plane_everywhere(server);
+	bool own = sheet->launcher->cursor->own;
 	char how[480];
-	snprintf(how, sizeof(how), "An infinite desktop has no edges. Drag its empty "
-		"part, or scroll there, to move about; %s and the wheel go closer and "
-		"further away, and %s+0 shows all of it. The map in the corner says where "
-		"everything is. Below, or in a desktop's right-click menu in the bar, it "
-		"is for that one alone.", mod_name(server), mod_name(server));
+	snprintf(how, sizeof(how), "An infinite desktop has no edges. Drag or scroll on empty "
+		"space to move around. Use %s and the wheel to zoom, and %s+0 to fit everything. "
+		"%s Use the switches below to set this for one desktop at a time.",
+		mod_name(server), mod_name(server), own ? "The map is on the main screen." :
+		"The map in the corner shows where everything is.");
 	add_text(sheet, how);
 	const char *map = setting_or_env(server, "minimap", "QOO_MINIMAP");
 	bool always = !strcmp(map, "on"), never = !strcmp(map, "off");
-	every = add_item(sheet, "minimap", "The map in the corner", ACT_SET_TO);
+	every = add_item(sheet, "minimap", own ? "Map on the main screen" :
+		"The map in the corner", ACT_SET_TO);
 	snprintf(every->ref, sizeof(every->ref), "minimap");
 	snprintf(every->hint, sizeof(every->hint), "%s", always ? "off" : never ? "auto" : "on");
 	snprintf(every->value, sizeof(every->value), "%s", always ? "Always" :
@@ -1933,13 +1935,20 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row->b = output->ndesktops - 1;
 		row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
 	}
-	char keys[480];
+	if (own && qoo_compact_bar(sheet->launcher->cursor, sheet->launcher->area.width)) {
+		add_text(sheet, "Tap the current desktop in the bar to choose another. "
+			"Search in Apps to find a window.");
+		return;
+	}
+	char keys[480], preview[220];
+	const char *mod = mod_name(server);
+	snprintf(preview, sizeof(preview), "%s+Ctrl+Up shows them all at once. On a touchpad, "
+		"swipe with three fingers: sideways to switch, up to see them all.", mod);
 	snprintf(keys, sizeof(keys), "Every screen has its own row of desktops. "
 		"Right-click one in the bar for the same things. %s+Ctrl+Left and Right "
 		"switch, %s+Ctrl+1…9 go straight to one, and a window you are dragging "
-		"comes along. %s+Ctrl+Up shows them all at once. On a touchpad, swipe "
-		"with three fingers: sideways to switch, up to see them all.",
-		mod_name(server), mod_name(server), mod_name(server));
+		"comes along. %s", mod, mod, own ?
+		"Hover over a desktop in the bar for a preview. Search in Apps to find a window." : preview);
 	add_text(sheet, keys);
 }
 

@@ -2577,6 +2577,22 @@ def test_settings_paging(s):
     assert now["selected"] >= 0 and now["rows"][now["selected"]]["id"] == "fullscreen"
 
 
+def test_desktop_directions(s):
+    """In My view, point to previews and Apps. The overview and map belong at Main."""
+    alex = Own(s, "Alex", "390x844")
+    s.cmd("person", alex.who, "admin", "on")
+    kim = Own(s, "Kim", "1366x768")
+    s.cmd("person", kim.who, "admin", "on")
+    for cursor in (1, alex.cursor, kim.cursor):
+        s.cmd("sheet", cursor, "settings", "desktops")
+        text = " ".join(row["label"] for row in sheet(s, cursor)["rows"])
+        assert "Alt+0" in text
+        assert ("Alt+Ctrl+Up" in text) == (cursor == 1)
+        assert ("Map on the main screen" in text and "Apps" in text) == (cursor != 1)
+        assert ("preview" in text) == (cursor == kim.cursor)
+        assert ("Tap the current desktop" in text) == (cursor == alex.cursor)
+
+
 def test_settings_page(s):
     """Settings: a page drawn by qoo, for the cursor that opened it. What is
     chosen takes effect at once and is kept for next time."""
@@ -31810,7 +31826,7 @@ TESTS = [
     test_full_screen_desktop,
     test_desktop_menu,
     test_snap_and_pin,
-    test_settings_paging, test_settings_page,
+    test_settings_paging, test_desktop_directions, test_settings_page,
     test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
