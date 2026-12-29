@@ -1627,7 +1627,10 @@ int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most)
 			qoo_desktop_words(out, desk, cursor, b->desktop, sizeof(b->desktop), true);
 		}
 		struct qoo_person *who = whose(server, o);
-		if (who) memcpy(b->color, who->color, sizeof(b->color));
+		if (who) {
+			b->owner = who->id;
+			memcpy(b->color, who->color, sizeof(b->color));
+		}
 		bool number = !who || (who->seat && who->name[strspn(who->name, "0123456789")] == '\0');
 		snprintf(b->whose, sizeof(b->whose), "%s", b->mine ? "You" :
 			number ? "Main screen" : who->name);

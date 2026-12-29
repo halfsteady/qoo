@@ -219,6 +219,7 @@ struct qoo_back {
 	bool mine, done, minimized;
 	uint64_t home;    // recheck access while the card is open
 	bool blank;       // no more is shown than that something is there
+	uint32_t owner;   // names need not be unique
 	char whose[48];
 	float color[3];   // that person's
 	char desktop[96];
