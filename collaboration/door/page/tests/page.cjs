@@ -318,7 +318,20 @@ async function run(page, phone) {
   assert(await page.evaluate(() => document.querySelector('#people').scrollWidth <= document.querySelector('#people').clientWidth));
   assert.equal(await page.locator('.place').last().textContent(), '');
   assert.equal(await page.locator('.place').last().locator('svg').count(), 0);
+  // The manual name can start loading the viewer, without sending the name or joining.
+  const loads = [];
+  page.on('request', request => {
+    if (request.url().includes('/novnc/')) loads.push(request.url());
+  });
+  await page.evaluate(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }));
+  await page.fill('#name', 'Draft');
+  await page.evaluate(() => { navigator.connection.saveData = false; });
+  await page.fill('#name', '   ');
+  assert.deepEqual(loads, []);
+  const loading = page.waitForRequest('**/novnc/core/rfb.js', { timeout: 2000 });
   await page.fill('#name', '  Zoe\u0308   Park ');
+  await loading;
+  assert.deepEqual(loads, [base + '/novnc/core/rfb.js']);
   await visible('#name-warning');
   assert.equal(sockets.length, 0);
   const roster = people;

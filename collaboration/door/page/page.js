@@ -1708,12 +1708,14 @@ function showScreenLabel(session) {
 const viewer = () => import('/novnc/core/rfb.js');
 
 // The viewer loads many small modules. Give it a head start while the
-// owner types, without opening a screen or sending the name.
-$('account').addEventListener('input', function prepare() {
+// visitor types, without opening a screen or sending the name.
+function prepareViewer() {
   if (!this.value.trim() || navigator.connection?.saveData) return;
-  this.removeEventListener('input', prepare);
+  this.removeEventListener('input', prepareViewer);
   viewer().catch(() => {}); // openScreen handles errors when the viewer is needed.
-});
+}
+field.addEventListener('input', prepareViewer);
+$('account').addEventListener('input', prepareViewer);
 
 async function openScreen(choice, restarting = false, checkedAccess, generation) {
   if (active) return;
