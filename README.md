@@ -1288,7 +1288,10 @@ for tests, screen capture and synthetic input. For more background, see
   lack third-party bars and drag-and-drop between desktops.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **Software rendering** is the default for `./dev hw`. It uses Pixman
-  unless you set `WLR_RENDERER`.
+  unless you set `WLR_RENDERER`. With `gles2` on an Intel card, opening the
+  overview took less than half the processor time. But people watching a
+  changing window on screens of their own got 32 pictures a second instead
+  of 57, and the limit on memory for pictures does not count there.
 - **Hardware coverage.** qoo has run on a real monitor from a console login.
   The automated tests drive cursors through the control socket and VNC,
   with virtual screens. They do not exercise physical mice, keyboards or
