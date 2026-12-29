@@ -686,20 +686,26 @@ void qoo_desktop_go(struct qoo_output *output, int desktop,
 	qoo_desktop_drop_strays(output->server);
 }
 
+/* (`along`: they have just taken it there themselves. What is a search result on a monitor
+ * must be for everybody who looks at that; this need only be for them.) */
+static bool may_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window, bool along) {
+	return along ? qoo_sees(cursor, window) : qoo_may_find(cursor, window);
+}
+
 /* A permitted search result gives a roaming cursor a specific destination
  * on another screen. Go straight there without visiting its front desktop. */
-void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
-	if (!qoo_may_find(cursor, window)) {
+static void visit(struct qoo_cursor *cursor, struct qoo_toplevel *window, bool along) {
+	if (!may_visit(cursor, window, along)) {
 		return;
 	}
 	struct qoo_output *out = window->output;
 	if (cursor->visits && !out->home) { // (it is they who go, and not the one inside)
 		cursor = qoo_visit_driver(cursor);
-		if (cursor) qoo_desktop_visit(cursor, window);
+		if (cursor) visit(cursor, window, along);
 		return;
 	} else if (out->home && qoo_visit_may(cursor)) {
 		cursor = qoo_visit_begin(cursor, out, window->desktop);
-		if (cursor) qoo_desktop_visit(cursor, window);
+		if (cursor) visit(cursor, window, along);
 		return;
 	}
 	if (qoo_cursor_roams(cursor)) {
@@ -716,7 +722,7 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 				out->box.y + out->box.height / 2.0, qoo_now_msec());
 		}
 	}
-	if (!qoo_may_find(cursor, window)) {
+	if (!may_visit(cursor, window, along)) {
 		return;
 	}
 	if (qoo_may_use(cursor, window)) {
@@ -728,6 +734,14 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 		qoo_plane_reveal(cursor, window);
 	}
 	qoo_widget_visited(window, cursor);
+}
+
+void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	visit(cursor, window, false);
+}
+
+void qoo_desktop_along(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	visit(cursor, window, true);
 }
 
 /* Put a window on another desktop of its screen, without following it. */
@@ -764,6 +778,12 @@ void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 
 /* Or onto that one of its desktops, whichever it is showing. */
 void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *output, int desktop) {
+	qoo_toplevel_send_out(toplevel, output, desktop, qoo_window_box_first(toplevel));
+}
+
+/* `box`: out of its owner's Home, to be a grey box to others at first. */
+void qoo_toplevel_send_out(struct qoo_toplevel *toplevel, struct qoo_output *output, int desktop,
+		bool box) {
 	if (toplevel->output == output) {
 		qoo_toplevel_send_to_desktop(toplevel, desktop);
 		return;
@@ -772,6 +792,9 @@ void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *outp
 	struct qoo_output *old = toplevel->output;
 	if (desktop < 0 || desktop >= output->ndesktops || wlr_box_empty(&output->box)) {
 		return;
+	}
+	if (!output->home) {
+		qoo_window_left_home(toplevel, box); // (before there is anybody to see it)
 	}
 	struct wlr_box frame;
 	qoo_toplevel_frame_box(toplevel, &frame);
@@ -807,6 +830,7 @@ void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *outp
 		qoo_toplevel_raise(toplevel);
 	}
 	if ((old && old->home) || output->home) qoo_reopen_access_changed(toplevel);
+	if (output->home) qoo_window_back_home(toplevel);
 	qoo_desktop_drop_strays(server);
 	update_pointers(server);
 	qoo_panel_update(server);

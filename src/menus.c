@@ -769,7 +769,11 @@ static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
 		snprintf(id, sizeof(id), "out-%d", d + 1);
 		if (!said) {
 			sheet_add_header(sheet, "Move to a shared desktop");
-			sheet_add_text(sheet, "People there may see or use this window as soon as you move it.");
+			enum qoo_level as = qoo_window_goes_as(window);
+			sheet_add_text(sheet, qoo_has(as, QOO_SEE) ?
+				"People there may see or use this window as soon as you move it." :
+				qoo_has(as, QOO_BOX) ? "People there see a grey box until you share this window." :
+				"People there can’t see this window until you share it.");
 			said = true;
 		}
 		struct sheet_row *row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_PLACE);

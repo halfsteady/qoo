@@ -201,6 +201,7 @@ void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *window, cha
 void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor *own,
 	char *label, size_t size);
 void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window);
+void qoo_desktop_along(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *reader);
 struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
 void qoo_launcher_load_apps(struct qoo_launcher *launcher);
@@ -236,6 +237,7 @@ void qoo_back_picture(cairo_t *cr, const struct qoo_back *items, int from, int t
 #define TOAST_WIDTH 360
 #define QOO_RECENT 20
 enum qoo_notice_action { NOTICE_NONE, NOTICE_GONE, NOTICE_CLICK, NOTICE_VISIT };
+void qoo_share_window_usual(struct qoo_person *by, struct qoo_toplevel *window);
 bool qoo_share_window(struct qoo_person *by, struct qoo_toplevel *window, uint32_t who,
 	enum qoo_level level, bool reset);
 const char *qoo_share_desktop(struct qoo_cursor *by, struct qoo_output *output, int desktop,

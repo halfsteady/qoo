@@ -560,6 +560,7 @@ def test_homes_limit_arriving(s):
         alex, kim = Own(q, "Alex"), Own(q, "Kim")
         w = home.launch(q, "notebook", alex.cursor)
         level(q, kim.cursor, "window", w, "nothing")
+        q.cmd("person", alex.who, "sends", "open")
         q.cmd("send", w, "screen", f"home:{alex.who}")
     with home.session("again") as q:
         home.offer(q, 0)
@@ -1041,6 +1042,7 @@ def test_homes_carry(s):
     alex = Own(s, "Alex", home=True)
     kim = Own(s, "Kim", home=True)
     w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    s.cmd("person", alex.who, "sends", "open")  # (what others do with it there is told below)
     place = lambda n=w: (s.windows()[n].get("home"), s.windows()[n]["desktop"])
 
     def menu(one, n=w):
@@ -1094,6 +1096,174 @@ def test_homes_carry(s):
     click_row(s, "out-3", alex.cursor)
     assert place(v) == (None, 3) and place() == (alex.who, 1)
     s.alive()
+
+
+def test_homes_a_grey_box_first(s):
+    """What somebody moves out of their Home is a grey box to others until they share it, by
+    the menu, by the keys and from Mine. Home again it is as it was; and it can be set."""
+    alex = Own(s, "Alex", home=True)
+    kim, robin = Own(s, "Kim", home=True), Own(s, "Robin", home=True)
+    app = Told(s, alex.cursor)
+    w = app.new("diary")
+    for one in (kim, robin):
+        one.cmd("desktop", 2)
+        one.cmd("move", 5, 700)
+    blue = (51, 102, 153)
+    seen = lambda one: blue in {p[1] for p in one.picture().getcolors(1 << 24)}
+    names = lambda one: [n.get("title") for n in one.see()["windows"]]
+    said = lambda: s.windows()[w].get("shared")
+    told = lambda: [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["kind"] == "text"]
+    box = {"everyone": "box", "people": {}}
+
+    # By its menu, which says so.
+    s.cmd("sheet", alex.cursor, "window", w)
+    assert "People there see a grey box until you share this window." in told(), told()
+    click_row(s, "out-2", alex.cursor)
+    assert said() == box and s.windows()[w]["desktop"] == 2
+    for one in (kim, robin):
+        assert not seen(one) and names(one) == [None], names(one)
+        assert "diary" not in json.dumps(one.cmd("panel")) and "diary" not in json.dumps(one.cmd("desktops"))
+    alex.cmd("desktop", 2)
+    assert seen(alex) and names(alex) == ["diary"]
+
+    # Home again it is as before, and out with the keys it is a box again.
+    alex.cmd("click", *alex.spot("diary"))
+    keys = lambda name: s.cmd("key", alex.cursor, "alt+ctrl+shift+" + name)
+    keys("0")
+    assert s.windows()[w]["home"] == alex.who and said() is None
+    keys("2")
+    assert where(s, alex) == (None, 2) and said() == box and not seen(kim)
+
+    # One person may see it: that is said now, and stays when it goes home and out again.
+    s.cmd("sheet", alex.cursor, "mine")
+    assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "Everyone sees a grey box"
+    click_row(s, "share", alex.cursor)
+    page = mine_rows(s, alex.cursor)
+    assert "stop" not in page and page["share-back"]["label"] == "Share with everyone", page
+    click_row(s, f"let-{kim.who}", alex.cursor)
+    click_row(s, "pick-see", alex.cursor)
+    wait_for(lambda: seen(kim), "Kim to see it")
+    assert not seen(robin) and names(robin) == [None]
+    s.cmd("sheet", alex.cursor, "close")
+    keys("0")
+    keys("2")
+    assert seen(kim) and not seen(robin)
+
+    # With everybody, in one press.
+    level(s, kim.cursor, "shared", w, "default")
+    level(s, "everyone", "shared", w, "default")
+    keys("0")
+    keys("2")
+    assert said() == box
+    s.cmd("sheet", alex.cursor, "mine")
+    click_row(s, "share", alex.cursor)
+    click_row(s, "share-back", alex.cursor)
+    assert said() is None and seen(kim) and seen(robin)
+    assert "stop" in mine_rows(s, alex.cursor)
+
+    # Whoever wants it otherwise says so once.
+    click_row(s, "tab-gives", alex.cursor)
+    assert mine_rows(s, alex.cursor)["sends-box"]["on"] is True
+    click_row(s, "sends-box", alex.cursor)
+    assert mine_rows(s, alex.cursor)["sends-box"]["on"] is False
+    s.cmd("sheet", alex.cursor, "close")
+    keys("0")
+    assert not seen(kim)
+    s.cmd("sheet", alex.cursor, "window", w)
+    assert "People there may see or use this window as soon as you move it." in told(), told()
+    s.cmd("sheet", alex.cursor, "close")
+    keys("2")
+    assert said() is None and seen(kim) and seen(robin)
+    s.alive()
+
+
+def test_homes_grey_box_and_dialogs(s):
+    """A dialog is shared with the window it belongs to, so neither of them shows anything by
+    going out first, or by staying out when the other is home again."""
+    alex, kim = Own(s, "Alex", home=True), Own(s, "Kim", home=True)
+    app = Told(s, alex.cursor)
+    w = app.new("diary")
+    d = app.new("asks", "diary")
+    kim.cmd("desktop", 1)
+    out = lambda n: s.cmd("send", n, "screen", screen_name(s))
+    home = lambda n: s.cmd("send", n, "screen", f"home:{alex.who}")
+    seen = lambda: sorted(str(n.get("title")) for n in kim.see()["windows"])
+    assert seen() == []
+    s.cmd("sheet", alex.cursor, "window", d)
+    assert any("a grey box until" in r["label"] for r in sheet(s, alex.cursor)["rows"])
+    s.cmd("sheet", alex.cursor, "close")
+    out(d)
+    assert seen() == ["None"]
+    out(w)
+    assert seen() == ["None", "None"]
+    home(w)
+    assert seen() == ["None"], "its dialog is still there"
+    app.do("child", "asks", "-")
+    assert seen() == ["None"], "nor does that show it when it is let go"
+    app.do("child", "asks", "diary")
+    home(d)
+    assert seen() == [] and not any(x.get("shared") for x in s.windows().values())
+
+    # What is shared stays shared, and what belongs to it comes along so.
+    out(w)
+    level(s, "everyone", "shared", w, "default")
+    out(d)
+    assert seen() == ["asks", "diary"]
+    s.alive()
+
+
+def test_homes_grey_box_reopened(s):
+    """What was shared with everybody before a restart is so after it, though it starts at
+    Home; and what was a grey box is still one."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        alex = Own(q, "Alex", home=True)
+        w = home.launch(q, "notebook", alex.cursor)
+        assert q.windows()[w]["home"] == alex.who
+        q.cmd("send", w, "screen", "HEADLESS-1")
+        assert q.windows()[w]["shared"]["everyone"] == "box"
+        level(q, "everyone", "shared", w, "default")
+        alex.cmd("desktop", "home")
+    with home.session("again", crash=True) as q:
+        kim, alex = Own(q, "Kim"), Own(q, "Alex", home=True)
+        home.offer(q, 1, alex.cursor)
+        home.back(q, alex.cursor)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["output"] == "HEADLESS-1" and not w.get("shared") and kim.spot("NOTEBOOK_MARKER")
+        q.cmd("send", w["id"], "screen", f"home:{alex.who}")
+        q.cmd("send", w["id"], "screen", "HEADLESS-1")
+        assert q.windows()[w["id"]]["shared"]["everyone"] == "box"
+    with home.session("more") as q:
+        kim, alex = Own(q, "Kim"), Own(q, "Alex", home=True)
+        home.offer(q, 1, alex.cursor)
+        home.back(q, alex.cursor)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["output"] == "HEADLESS-1" and w["shared"]["everyone"] == "box", w
+        assert [n.get("title") for n in kim.see()["windows"]] == [None]
+        q.cmd("sheet", alex.cursor, "mine")
+        click_row(q, "share", alex.cursor)
+        click_row(q, "share-back", alex.cursor)
+        assert kim.spot("NOTEBOOK_MARKER")
+
+
+def test_homes_grey_box_is_kept(s):
+    """Who wants no grey box first is known in another run, also by another name; and nobody
+    who keeps what they open to themselves shows more by it."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex", home=True), Own(q, "Kim", home=True)
+        sends = lambda who: next(p for p in q.cmd("people")["people"] if p["id"] == who)["sends"]
+        assert sends(alex.who) == sends(kim.who) == "box"
+        q.cmd("person", alex.who, "sends", "open")
+        q.cmd("person", kim.who, "gives", "everyone", "nothing")
+        w = q.spawn_window(kim.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+        q.cmd("send", w, "screen", "HEADLESS-1")
+        alex.cmd("desktop", q.windows()[w]["desktop"])
+        assert q.windows()[w]["shared"]["everyone"] == "nothing" and not alex.see()["windows"]
+        q.cmd("cursor-name", alex.cursor, text="Alexis")
+    with home.session("again") as q:
+        them = {p["name"]: p["sends"] for p in q.cmd("people")["people"]}
+        assert them["Alexis"] == "open" and them["Kim"] == "box", them
 
 
 def test_homes_shared_with_somebody(s):

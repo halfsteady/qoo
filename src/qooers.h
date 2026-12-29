@@ -40,7 +40,7 @@ enum does { DO_NOTHING, DO_TAB, DO_CLOSE, DO_BACK, DO_PERSON, DO_LET_IN, DO_KEEP
 	DO_DROP, DO_COPY, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD, DO_NAME, DO_MAKE,
 	DO_FIND, DO_CLEAR_FIND, DO_ASK_LET,
 	DO_CARD, DO_KIND, DO_WIN_GO, DO_WIN_BRING, DO_WIN_SHARE, DO_HOME_WHO, DO_WIN_MENU, DO_WIN_CLOSE, DO_LET,
-	DO_STOP, DO_GIVE_NOW, DO_GIVE_CONFIRM, DO_SHARE_BACK }; // (from the cards on: mine.c)
+	DO_STOP, DO_GIVE_NOW, DO_GIVE_CONFIRM, DO_SHARE_BACK, DO_SENDS }; // (from the cards on: mine.c)
 
 enum aside { ASIDE_NONE, ASIDE_INVITE, ASIDE_MAKE }; // instead of somebody's page
 
@@ -128,6 +128,8 @@ void qoo_page_desktop(struct piece *p, struct qoo_output *output, int desktop);
 void qoo_page_desktop_name(struct qoo_qooers *app, struct qoo_output *output, int desktop,
 	char *name, size_t size);
 int qoo_page_places(struct qoo_server *server, struct place *all, int most);
+int qoo_page_option(struct qoo_qooers *app, enum does does, const char *id, const char *label,
+	const char *note, uint32_t who, bool on, int x, int y, int w);
 struct piece *qoo_page_switch(struct qoo_qooers *app, enum pane pane, enum does does, const char *id,
 	enum qoo_can can, enum qoo_level level, const char *no, int x, int y, int w, int h);
 int qoo_page_chip_height(struct qoo_qooers *app);

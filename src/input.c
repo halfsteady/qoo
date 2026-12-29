@@ -447,7 +447,7 @@ static void own_desktop(struct qoo_cursor *cursor, xkb_keysym_t sym, bool take) 
 			return; // (it is meant to come along: going without it would only surprise)
 		}
 		qoo_toplevel_send_to(window, to, target);
-		qoo_desktop_visit(cursor, window);
+		qoo_desktop_along(cursor, window);
 	} else {
 		qoo_desktop_go(to, target, cursor, window != NULL);
 	}

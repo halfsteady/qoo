@@ -1056,7 +1056,8 @@ static bool place_window(struct qoo_toplevel *w, struct qoo_person *who,
 		b.x = fit(b.x, out->usable.x, out->usable.width, &b.width);
 		b.y = fit(b.y, out->usable.y, out->usable.height, &b.height);
 	}
-	qoo_toplevel_send_to_output(w, out);
+	/* (Not a grey box for having started at Home: it is shared as it was.) */
+	qoo_toplevel_send_out(w, out, qoo_output_front(out), false);
 	qoo_toplevel_send_to_desktop(w, desk);
 	qoo_toplevel_set_sticky(w, p->flags & STICKY);
 	qoo_toplevel_set_frame_box(w, &b);

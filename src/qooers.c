@@ -450,7 +450,7 @@ static int add_switches(struct qoo_qooers *app, enum does does, const char *id, 
 	return y + (n + across - 1) / across * (h + GAP) - GAP;
 }
 
-static int add_switch(struct qoo_qooers *app, enum does does, const char *id, const char *label,
+int qoo_page_option(struct qoo_qooers *app, enum does does, const char *id, const char *label,
 		const char *note, uint32_t who, bool on, int x, int y, int w) {
 	int h = 12 + qoo_page_high(FONT) + qoo_text_block(NULL, FONT_SMALL, note, 0, 0, w - SWITCH_ROOM, 3, NULL) + 12;
 	struct piece *p = qoo_page_add(app, PANE_PAGE, LOOK_SWITCH, does, id, label, x, y, w, h);
@@ -663,7 +663,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 			y = add_switches(app, DO_LEVEL, "level", who->id, usually(who), x, y, w) + GAP;
 		}
 		if (!who->agent && !who->outside && who->entry == QOO_ENTRY_IN) {
-			y = add_switch(app, DO_ADMIN, "admin", "Admin", "Can do everything and change "
+			y = qoo_page_option(app, DO_ADMIN, "admin", "Admin", "Can do everything and change "
 				"other people’s permissions. Only the owner can open the admin screen.", who->id, who->admin,
 				x, y, w) + GAP;
 		}

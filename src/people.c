@@ -540,6 +540,7 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	} else {
 		qoo_access_write(out, &who->gives);
 	}
+	fprintf(out, ",\"sends\":\"%s\"", who->sends_open ? "open" : "box");
 	fputs(",\"kept\":", out);
 	for (int i = 0; i < who->nkeeps; i++) {
 		fputs(i ? "," : "{", out);
@@ -612,6 +613,7 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 	"person ID|everyone window WINDOW LEVEL | " \
 	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
 	"person ID|everyone shared WINDOW LEVEL | person ID gives ID|everyone LEVEL | person ID gives now | " \
+	"person ID sends box|open | " \
 	"person ID admin on|off | person ID opens on|off | person ID enter on|off | person ID forget  (LEVEL: see, move, type, close, " \
 	"open, with a + between; or nothing, box, all, default, or use, which is see+type+open)"
 
@@ -702,6 +704,12 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		} else if (!qoo_person_give(who, to ? to->id : 0, (enum qoo_level)level)) {
 			return QOO_WINDOW_FULL;
 		}
+	} else if (who && !strcmp(what, "sends")) { // (from their Home to a desktop for all)
+		char *how = qoo_next_word(&rest);
+		if (strcmp(how, "box") && strcmp(how, "open")) {
+			return USAGE;
+		}
+		qoo_person_sends(who, !strcmp(how, "open"));
 	} else if (who && !strcmp(what, "level")) {
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (level <= QOO_UNSAID) {

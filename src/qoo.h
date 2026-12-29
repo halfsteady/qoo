@@ -213,6 +213,7 @@ static inline bool qoo_has(enum qoo_level level, enum qoo_level what) {
 struct qoo_access {
 	enum qoo_level everyone;
 	bool limited; // remembered restrictions can only lower what is allowed now
+	bool boxed;   // of a window from its owner's Home: a grey box to others until they say more
 	struct {
 		uint32_t who;
 		enum qoo_level level, inherited; // what applies here and to dialogs
@@ -272,6 +273,7 @@ struct qoo_person {
 	struct qoo_keep keep[QOO_MAX_KEEPS]; // where they are kept to, and nowhere
 	int nkeeps;                          // else (0: they are not being kept)
 	struct qoo_access gives; // what others may do with what they open, to begin with
+	bool sends_open;         // and what goes from their Home to a shared desktop keeps that there
 	struct qoo_had *had; // what they may do, before something was said (access.c)
 	struct qoo_history *history; // recent notifications, only while known here
 	char was_on[32];     // the screen whose desktop their own screen was at
@@ -1311,6 +1313,8 @@ void qoo_toplevel_send_to_desktop(struct qoo_toplevel *toplevel, int desktop);
 void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	struct qoo_output *output);
 void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *output, int desktop);
+void qoo_toplevel_send_out(struct qoo_toplevel *toplevel, struct qoo_output *output, int desktop,
+	bool box);
 void qoo_toplevel_send_direction(struct qoo_toplevel *toplevel,
 	enum wlr_direction direction);
 /* A window is being dragged: it belongs to the screen it is dragged onto. */
@@ -1622,6 +1626,12 @@ bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32
 bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel, enum qoo_level level);
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
+bool qoo_window_can_box(struct qoo_toplevel *toplevel);
+bool qoo_window_box_first(struct qoo_toplevel *toplevel);
+enum qoo_level qoo_window_goes_as(struct qoo_toplevel *toplevel);
+void qoo_window_left_home(struct qoo_toplevel *toplevel, bool box);
+void qoo_window_back_home(struct qoo_toplevel *toplevel);
+void qoo_person_sends(struct qoo_person *owner, bool open);
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);
 int qoo_sharing_exceptions(struct qoo_person *owner);
 int qoo_person_give_now(struct qoo_person *owner);

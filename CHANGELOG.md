@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A window you move out of your Home is a grey box to others at first.** They see that something is there, without its title, until you share it: on its *Share* page with everyone, or with one person at a time. Back at Home it is as it was, and what you had already shared stays shared. *Show a grey box first* on *What I open*, in *Mine*, turns it off.
 - **Less work for each picture on a screen of your own.** What lies behind a window that says it is solid is not drawn any more. With such a window filling a phone and changing all the time, a picture is ready about 40% sooner; on a laptop about 30%.
 - Fixed: a window shown larger than its app draws it had a thin dark line at its edge.
 - **Connect a Mac says one thing at a time.** The first visit has the download and two steps. After pairing come the three steps to the first window, each with where it happens. Later your Macs come first, with how to update the one that needs it. On a phone it gives the address to open on the Mac. A Mac that asks is never out of sight, however far you have scrolled.

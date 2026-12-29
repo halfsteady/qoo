@@ -1331,6 +1331,13 @@ bool qoo_share_window(struct qoo_person *by, struct qoo_toplevel *window, uint32
 	return done;
 }
 
+/* As with all that they open: whoever had less of it until now hears of it. */
+void qoo_share_window_usual(struct qoo_person *by, struct qoo_toplevel *window) {
+	sharing(by, window, NULL, 0, true);
+	qoo_window_share_like(window, &by->gives);
+	sharing(by, window, NULL, 0, false);
+}
+
 const char *qoo_share_desktop(struct qoo_cursor *by, struct qoo_output *output, int desktop,
 		struct qoo_person *who, enum qoo_level level) {
 	sharing(by->who, NULL, output, desktop, true);

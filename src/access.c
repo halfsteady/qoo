@@ -145,6 +145,7 @@ static bool say(struct qoo_access *access, uint32_t who, enum qoo_level level,
 }
 
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level) {
+	access->boxed = false; // (now it is what somebody has said)
 	return say(access, who, level, level, false);
 }
 
@@ -1008,6 +1009,7 @@ bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel,
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like) {
 	struct qoo_access as = *like; // (it may be of the one that is changed)
 	qoo_access_say(&as, toplevel->opened_by, QOO_UNSAID);
+	as.boxed = like->boxed;
 	if (!toplevel->mapped) {
 		toplevel->shared = as;
 		return;
@@ -1094,6 +1096,72 @@ static void tell_titles(struct qoo_person *owner) {
 	}
 }
 
+/* ---- out of their own desktop ---------------------------------------------- */
+
+/* Can it leave its owner's Home as a grey box? Not what they have said something else of, or
+ * an admin has: that goes on counting where it comes to. (Nor a dialog whose window went
+ * before it, and is shared by now.) */
+bool qoo_window_can_box(struct qoo_toplevel *toplevel) {
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
+	struct qoo_person *owner = toplevel->output && toplevel->output->home ?
+		qoo_home_owner(toplevel->output) : NULL;
+	return owner && owner->id == whole->opened_by && whole->output == toplevel->output &&
+		same(&whole->shared, &owner->gives) &&
+		(!whole->access.everyone || whole->access.limited);
+}
+
+/* And does it, if nothing is said of this one? */
+bool qoo_window_box_first(struct qoo_toplevel *toplevel) {
+	return qoo_window_can_box(toplevel) && !qoo_home_owner(toplevel->output)->sends_open;
+}
+
+/* What others would have of it on a desktop for all, by what its owner says. */
+enum qoo_level qoo_window_goes_as(struct qoo_toplevel *toplevel) {
+	const struct qoo_toplevel *whole = qoo_window_whole(toplevel);
+	enum qoo_level level = whole->access.everyone && !whole->access.limited ?
+		whole->access.everyone : whole->shared.everyone;
+	level = level ? level : QOO_ALL;
+	return qoo_window_box_first(toplevel) ? level & QOO_BOX : level;
+}
+
+/* It is about to go to a desktop for all. There others see that something is there, until
+ * its owner says more. Whoever has less than that of all they open has no more of this one. */
+void qoo_window_left_home(struct qoo_toplevel *toplevel, bool box) {
+	if (!box || !qoo_window_can_box(toplevel)) return;
+	const struct qoo_access *gives = &qoo_home_owner(toplevel->output)->gives;
+	struct qoo_access as = {.everyone = gives->everyone ? gives->everyone & QOO_BOX : QOO_BOX};
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (gives->of[i].who && !(gives->of[i].level & ~QOO_BOX)) {
+			qoo_access_say(&as, gives->of[i].who, gives->of[i].level);
+		}
+	}
+	as.boxed = true;
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
+	qoo_window_share_like(whole, &as);
+	if (whole != toplevel) qoo_window_share_like(toplevel, &as); // (should it be let go by that)
+}
+
+/* It is at Home again, and nothing was said of it on the way: it is as it was. (Not while a
+ * dialog of it is still elsewhere, or it is the dialog and the window is.) */
+void qoo_window_back_home(struct qoo_toplevel *toplevel) {
+	struct qoo_person *owner = qoo_home_owner(toplevel->output);
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel), *each;
+	if (!owner || owner->id != whole->opened_by || !whole->shared.boxed) return;
+	wl_list_for_each(each, &toplevel->server->toplevels, link) {
+		if (qoo_window_whole(each) == whole && each->output != toplevel->output) return;
+	}
+	wl_list_for_each(each, &toplevel->server->toplevels, link) {
+		if (each->shared.boxed && qoo_window_whole(each) == whole) {
+			qoo_window_share_like(each, &owner->gives);
+		}
+	}
+}
+
+void qoo_person_sends(struct qoo_person *owner, bool open) {
+	owner->sends_open = open;
+	qoo_gives_save(owner->server);
+}
+
 /* It is theirs from now on (0: nobody's), and was that one's before. What they let others do
  * with all that they open is so for this one; or what was said of it, if it is theirs still. */
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was) {
@@ -1173,7 +1241,9 @@ void qoo_access_forget(struct qoo_server *server, uint32_t who) {
 			qoo_access_say(&toplevel->access, who, QOO_UNSAID);
 			qoo_toplevel_refresh_focus(toplevel);
 		}
+			bool boxed = toplevel->shared.boxed; // (nobody has said anything of it by that)
 		qoo_access_say(&toplevel->shared, who, QOO_UNSAID);
+		toplevel->shared.boxed = boxed;
 	}
 	struct qoo_person *other;
 	wl_list_for_each(other, &server->people, link) {
@@ -1412,6 +1482,29 @@ void qoo_shared_kept(struct qoo_server *server, struct qoo_access *shared, char 
 
 /* What each of those who are known lets others do with what they open:
  * "n:Alex=*=see,c:2=nothing|c:1=*=nothing". (There is no "=" in a name.) */
+static void sends_save(struct qoo_server *server) {
+	char *text = NULL;
+	size_t size;
+	FILE *out = open_memstream(&text, &size);
+	if (!out) {
+		return;
+	}
+	bool any = false;
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if ((who->seat || who->stays) && who->sends_open) {
+			fputs(any ? "|" : "", out);
+			qoo_person_key(out, who);
+			any = true;
+		}
+	}
+	const char *saved = qoo_setting_get(server, "sends_open");
+	if (fclose(out) == 0 && text && strcmp(saved ? saved : "", text)) {
+		qoo_setting_set(server, "sends_open", any ? text : NULL);
+	}
+	free(text);
+}
+
 void qoo_gives_save(struct qoo_server *server) {
 	char *text = NULL;
 	size_t size;
@@ -1435,13 +1528,21 @@ void qoo_gives_save(struct qoo_server *server) {
 		qoo_setting_set(server, "gives", any ? text : NULL);
 	}
 	free(text);
+	sends_save(server);
 }
 
 /* (What cannot be read of somebody's gives nothing of theirs to anybody: it was a limit of
  * some kind, and they can say again what it is.) */
 void qoo_gives_load(struct qoo_server *server) {
-	const char *saved = qoo_setting_get(server, "gives");
+	const char *saved = qoo_setting_get(server, "sends_open");
 	char *copy = saved ? strdup(saved) : NULL, *rest = copy, *of;
+	while ((of = strsep(&rest, "|"))) {
+		struct qoo_person *who = qoo_person_of_key(server, of);
+		if (who) who->sends_open = true;
+	}
+	free(copy);
+	saved = qoo_setting_get(server, "gives");
+	copy = rest = saved ? strdup(saved) : NULL;
 	while ((of = strsep(&rest, "|"))) {
 		char *words = strchr(of, '='), *said;
 		if (words) {

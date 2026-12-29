@@ -721,6 +721,7 @@ sets defaults for new windows. To change existing windows as well, choose
     qooctl person 3 shared 5 use+move              # default: as everyone
     qooctl person 2 gives everyone nothing         # what others may do with all that 2 opens
     qooctl person 2 gives now                      # and with what is open
+    qooctl person 2 sends open                     # out of their Home without a grey box first (box: with one)
     qooctl sheet 2 mine ; qooctl sheet 2 mine 5    # the page; the switches for window 5
 
 A hidden window is left out of counts. A hidden desktop is called “another desktop”.
@@ -740,8 +741,9 @@ or choose *Share this desktop*. Invited people can visit from *Notifications*
 or the two houses at the end of the row.
 
 To share one window from a private Home, choose *Share this window… → Move
-just this window…* and pick a destination. People there may see it immediately.
-*Share the whole desktop…* includes widgets. In the window menu, use *Move to
+just this window…* and pick a destination. Others there see a grey box, without
+its title, until you say more: *Share with everyone* or one person at a time, on
+the same *Share…* page. *Share the whole desktop…* includes widgets. In the window menu, use *Move to
 your own desktop* to take a window home or pick a destination under *Move to a
 shared desktop* to take it back. The shortcuts are `Mod+Ctrl+Shift+0` and
 `Mod+Ctrl+Shift+1`…`9`.
@@ -760,6 +762,10 @@ shared desktop* to take it back. The shortcuts are `Mod+Ctrl+Shift+0` and
 - What you call your home, only you see. To others it is by your name.
 - It is as large as your screen, and changes with it. On a phone it stays as you left it on a
   larger one, and what a smaller screen had to move goes back afterwards.
+- What you move out of your Home is a grey box to other people and agents at first; admins
+  see it. Back at Home it is as it was. A window you had already said something about keeps
+  that. If you would rather have others see it at once, turn off *Show a grey box first* on
+  *What I open*, in *Mine*. Windows you open on a shared desktop are not affected.
 - A window at home is for those who may come there. *Share…* on it can keep it from them, and
   not let others see it: for that, move it to a desktop for all.
 - An app that goes full screen there has its desktop beside *Home*, not in anybody else's bar.

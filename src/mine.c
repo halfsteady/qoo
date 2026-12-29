@@ -569,6 +569,14 @@ static bool only_theirs(const struct qoo_qooers *app, struct qoo_toplevel *windo
 	return level_for(app, window, NULL) <= QOO_NOTHING;
 }
 
+/* Is it a grey box to others, as what comes from the Home of whoever reads this, who shares
+ * more of what they open than that? */
+static bool boxed(const struct qoo_qooers *app, struct qoo_toplevel *window) {
+	struct qoo_person *me = by_of(app)->who;
+	return window->shared.everyone == QOO_BOX && window->opened_by == me->id &&
+		(!me->gives.everyone || qoo_has(me->gives.everyone, QOO_SEE));
+}
+
 /* A word at the foot of the page, and the one thing there is to press there. */
 static void add_last(struct qoo_qooers *app, const char *words, enum does does, const char *id,
 		const char *label, uint32_t window) {
@@ -657,6 +665,11 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	y = add_others(app, window, x, y, w);
 	qoo_page_text(app, PANE_PAGE, "Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
+	if (!fixed && !home && boxed(app, window)) {
+		add_last(app, "Others see a grey box.", DO_SHARE_BACK, "share-back",
+			qoo_access_none(&owner->gives) ? "Share with everyone" : "Share as usual", window->id);
+		return;
+	}
 	bool only = only_theirs(app, window);
 	add_last(app, fixed ? "Only an admin can change these settings." :
 		!only ? "Changes apply immediately." : !owner || owner->admin ? "Admins only." :
@@ -671,6 +684,12 @@ static void build_gives(struct qoo_qooers *app) {
 	y = qoo_page_head(app, PANE_PAGE, "What others can do in new windows", x, y, w);
 	y = add_everyone(app, NULL, x, y, w) + 10;
 	y = add_others(app, NULL, x, y, w);
+	if (qoo_home_of(by_of(app)->who)) {
+		y = qoo_page_head(app, PANE_PAGE, "Windows you move out of Home", x, y, w);
+		y = qoo_page_option(app, DO_SENDS, "sends-box", "Show a grey box first",
+			"Others see no more on a shared desktop until you share the window.", 0,
+			!by_of(app)->who->sends_open, x, y, w) + 14;
+	}
 	qoo_page_text(app, PANE_PAGE, "Desktop permissions still apply. Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	int n = 0;
@@ -922,14 +941,21 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 			qoo_toplevel_close(window, by);
 		}
 		break;
+	case DO_SENDS:
+		qoo_person_sends(by->who, !by->who->sends_open);
+		break;
 	case DO_LET:
 		qoo_mine_say(app, p, false, (enum qoo_can)p->n);
 		break;
 	case DO_STOP:
 	case DO_SHARE_BACK:
 		if (may_share(app, window) && !settled(app, window, NULL)) {
-			/* (Those who may come to a desktop of somebody's own have it by that.) */
 			struct qoo_output *at = window->output;
+			if (p->does == DO_SHARE_BACK && !(at && at->home) && boxed(app, window)) {
+				qoo_share_window_usual(by->who, window);
+				break;
+			}
+			/* (Those who may come to a desktop of somebody's own have it by that.) */
 			enum qoo_level level = p->does == DO_STOP ? QOO_NOTHING : at && at->home &&
 				at->desktop_access[0].everyone <= QOO_NOTHING ? QOO_UNSAID : usual(server);
 			if (!qoo_share_window(by->who, window, 0, level, true)) {
