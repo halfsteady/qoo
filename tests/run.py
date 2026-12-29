@@ -25979,6 +25979,57 @@ def test_sign_in_while_locked(s):
 test_sign_in_while_locked.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
+def test_lock_feedback_at_one_view(s):
+    """Only a single viewer sees that they have typed or that their attempt failed."""
+    alex, kim = Own(s, "Alex", "390x780"), Own(s, "Kim", "800x480")
+    viewers = {who: watched(s, who) for who in (alex, kim)}
+    s.cmd("lock")
+
+    def pixels(who):
+        viewer = viewers[who]
+        viewer.follow(quiet=0.24)
+        return bytes(viewer.seen)
+
+    first, other = pixels(alex), pixels(kim)
+    s.type(alex.cursor, "a")
+    typed = pixels(alex)
+    assert typed != first
+    s.type(alex.cursor, "bc")
+    assert pixels(alex) == typed and pixels(kim) == other
+    alex.cmd("key", "Return")
+    failed = pixels(alex)
+    assert failed not in (first, typed) and pixels(kim) == other
+    alex.cmd("key", "Escape")
+    assert pixels(alex) == first
+
+    # Mixed edits and a submission elsewhere cannot identify a single viewer.
+    s.type(alex.cursor, "a")
+    s.type(kim.cursor, "b")
+    assert pixels(alex) == first and pixels(kim) == other
+    kim.cmd("key", "Return")
+    assert pixels(alex) == first and pixels(kim) == other
+    s.type(alex.cursor, "x")
+    s.cmd("key", 1, "Return")
+    assert pixels(alex) == first and pixels(kim) == other
+
+    # A second device joining the same picture does not inherit the first's hint.
+    s.type(alex.cursor, "x")
+    assert pixels(alex) == typed
+    again = watched(s, alex)
+    assert bytes(again.seen) == pixels(alex) == first
+    alex.cmd("key", "Return")
+    assert pixels(alex) == first
+    s.type(kim.cursor, "x")
+    assert pixels(kim) != other
+    kim.cmd("key", "BackSpace")
+    assert pixels(kim) == other
+    s.type(kim.cursor, "pw\n")
+    assert not s.cmd("locked")["locked"]
+
+
+test_lock_feedback_at_one_view.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_type_unlocks_on_an_own_screen(s):
     """What somebody types by the page is the password while the screen is locked, as it is
     from their keyboard, wherever they are: also on a desktop that is closed to them. What
@@ -31851,7 +31902,7 @@ TESTS = [
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
-    test_sign_in_while_locked, test_type_unlocks_on_an_own_screen,
+    test_sign_in_while_locked, test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,

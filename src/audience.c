@@ -632,6 +632,7 @@ static void view_fit(struct qoo_audience *audience) {
 
 static void watcher_destroy(struct wl_listener *listener, void *data) {
 	struct watcher *watcher = wl_container_of(listener, watcher, destroy);
+	qoo_lock_forget_view(watcher->audience);
 	wl_list_remove(&watcher->destroy.link);
 	wl_list_remove(&watcher->link);
 	free(watcher);
@@ -699,6 +700,16 @@ static int door_open(int fd, uint32_t mask, void *data) {
 			close(client_fd);
 		}
 		return 0;
+	}
+	/* A new or returning viewer must start with a neutral lock picture,
+	 * even if the last frame was made for somebody typing. */
+	if (server->locked && audience->own) {
+		qoo_lock_forget_view(audience);
+		if (!qoo_audience_present(audience)) {
+			close(client_fd);
+			free(watcher);
+			return 0;
+		}
 	}
 	server->audience_coming = true; // (it is not one more app: no seat for it)
 	watcher->client = wl_client_create(server->display, client_fd);

@@ -149,6 +149,11 @@ struct wlr_box qoo_audience_spot_of(struct qoo_audience *audience, const struct 
 void qoo_audience_frame(struct qoo_audience *audience, struct qoo_toplevel *toplevel,
 	struct wlr_box *frame);
 
+/* lock.c */
+enum qoo_lock_hint { QOO_LOCK_QUIET, QOO_LOCK_TYPED, QOO_LOCK_REJECTED };
+enum qoo_lock_hint qoo_lock_hint(struct qoo_audience *audience);
+void qoo_lock_forget_view(struct qoo_audience *audience);
+
 /* notify.c */
 void qoo_banners_layout(struct qoo_audience *audience);
 uint32_t qoo_banner_at(struct qoo_audience *audience, double x, double y);
