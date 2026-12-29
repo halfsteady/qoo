@@ -480,6 +480,7 @@ async function run(page, phone) {
   assert.match(await page.innerText('#list-status'), /Nobody/);
   assert.equal(await page.inputValue('#name'), name);
   await displayDensity(page.context().browser(), base, serve);
+  await highRes(page.context().browser(), base, serve);
   people = null;
   await visit();
   assert.match(await page.innerText('#list-status'), /unavailable/);
@@ -521,7 +522,7 @@ async function run(page, phone) {
   await click('#join button');
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
-  assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
+  assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '2');
   assert.equal(await page.innerText('#state'), 'My view');
   await visible('#feedback');
   assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Back.*Apps → Mine/);
@@ -924,6 +925,60 @@ async function displayDensity(browser, base, serve) {
   await page.close();
 }
 
+// A phone sends two pixels per point unless its owner wants them all. The
+// choice stays on this device. A mouse alone has no such switch.
+async function highRes(browser, base, serve) {
+  const page = await browser.newPage({ hasTouch: true, isMobile: true, deviceScaleFactor: 2.625, viewport: { width: 390, height: 750 } });
+  page.setDefaultTimeout(4000);
+  const frames = [], urls = [], errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.route('**/*', serve);
+  await page.routeWebSocket('**/*', ws => {
+    urls.push(new URL(ws.url()));
+    ws.onMessage(data => {
+      if (!data.startsWith('here ')) frames.push(data);
+      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one' }));
+    });
+    ws.send(Buffer.from('ready'));
+  });
+  const toggle = page.getByRole('switch', { name: 'High-res picture' });
+  const enter = async () => {
+    await page.fill('#name', 'Alex');
+    await page.tap('#join button');
+    await page.locator('#state.live').waitFor();
+    return urls.at(-1).searchParams.get('scale');
+  };
+  const leave = async () => {
+    if (await page.isVisible('#handle')) await page.tap('#handle');
+    await page.tap('#leave');
+    await toggle.waitFor();
+  };
+  await page.goto(base);
+  await toggle.waitFor();
+  assert(!await toggle.isChecked());
+  const box = await page.locator('#detail').boundingBox();
+  assert(box.height >= 44 && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+  if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-high-res.png'), fullPage: true });
+  assert.equal(await enter(), '2');
+  await page.setViewportSize({ width: 420, height: 750 });
+  await page.waitForTimeout(450);
+  assert.match(frames.at(-1), /^size 420x\d+@2$/);
+  await leave();
+  await page.tap('#detail');
+  assert(await toggle.isChecked());
+  assert.equal(await enter(), '2.625');
+  await page.setViewportSize({ width: 390, height: 750 });
+  await page.waitForTimeout(450);
+  assert.match(frames.at(-1), /^size 390x\d+@2\.625$/);
+  await page.reload();
+  await toggle.waitFor();
+  assert(await toggle.isChecked(), 'This device keeps the choice');
+  await page.tap('#detail');
+  assert.equal(await enter(), '2');
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function keyboardViewport(page, frames) {
   const view = options => page.evaluate(options => window.setView(options), options);
   const geometry = () => page.evaluate(() => {
@@ -934,7 +989,7 @@ async function keyboardViewport(page, frames) {
   const sizes = () => frames.slice(2).map(([, data]) => data);
   // The extra keys appear first. Even a slower keyboard should give one resize.
   await page.waitForTimeout(375);
-  assert.deepEqual(sizes(), ['size 320x594@3']);
+  assert.deepEqual(sizes(), ['size 320x594@2']);
   await page.evaluate(() => { scrolls.length = 0; });
   await view({ height: 410, top: 35 });
   assert.deepEqual(await geometry(), [660, 35, 287, 4, 437]);
@@ -942,10 +997,10 @@ async function keyboardViewport(page, frames) {
   assert.deepEqual(await geometry(), [660, 80, 287, 4, 482]);
   if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keyboard.png') });
   await page.waitForTimeout(450);
-  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3']);
+  assert.deepEqual(sizes(), ['size 320x594@2', 'size 320x287@2']);
   await view({ height: 205, top: 100, scale: 2 });
   await page.waitForTimeout(450);
-  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3']);
+  assert.deepEqual(sizes(), ['size 320x594@2', 'size 320x287@2']);
   assert.deepEqual(await page.evaluate(() => scrolls), []);
   await view({});
   assert.deepEqual(await geometry(), [660, 0, 537, 4, 652]);
@@ -954,7 +1009,7 @@ async function keyboardViewport(page, frames) {
   await view({ height: 330, top: 45, scale: 2 });
   await page.waitForTimeout(450);
   await view({});
-  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3', 'size 320x537@3']);
+  assert.deepEqual(sizes(), ['size 320x594@2', 'size 320x287@2', 'size 320x537@2']);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
   assert.match(await page.getAttribute('meta[name=viewport]', 'content'), /interactive-widget=resizes-content/);
   // Both viewports shrink together. The mount should follow the layout once.
@@ -966,7 +1021,7 @@ async function keyboardViewport(page, frames) {
   await page.waitForTimeout(450);
   assert.deepEqual(await geometry(), [660, 0, 537, 4, 652]);
   assert(await page.isHidden('#screen.keyboard'));
-  assert.deepEqual(sizes(), ['size 320x594@3', 'size 320x287@3', 'size 320x537@3', 'size 320x267@3', 'size 320x537@3']);
+  assert.deepEqual(sizes(), ['size 320x594@2', 'size 320x287@2', 'size 320x537@2', 'size 320x267@2', 'size 320x537@2']);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0], [0, 0]]);
 }
 

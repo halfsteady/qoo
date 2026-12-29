@@ -537,6 +537,9 @@ A phone has two or three points where its browser counts one. The page says so
 (`scale=3` as it comes in, `size 390x750@3` later), and the picture is made as sharp as
 that, as long as it stays below six million points (`qoo-door --points`) and there
 is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
+On a phone with three, two are used at first: text is clear, and typing and scrolling
+stay quick. *High-res picture*, below the button that opens your view, uses all
+three on that device.
 
 When a window is visible only in personal views, qoo asks the app to
 draw more detail for the sharpest view, up to three pixels per point.

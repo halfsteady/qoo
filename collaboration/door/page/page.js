@@ -255,6 +255,7 @@ function entry(next, title, intro, main = false, accounts = null) {
   }
   $('main').hidden = !main;
   $('admin-note').hidden = !main || manual;
+  $('detail').hidden = !admitted || !finer();
   showAccounts(accounts);
   const adminFirst = main && !manual && lastScreen === 'main';
   if ($('main').classList.contains('primary') !== adminFirst) {
@@ -976,8 +977,20 @@ function density() {
   return /^\d{1,2}(\.\d{1,20})?$/.test(ratio) && Number(ratio) > 0 ? ratio : '1';
 }
 
+// A phone with three pixels per point gets a picture with two. Text drawn
+// for that is clear, and there is less than half as much to send while it moves.
+// Its owner can ask for all three. A laptop has as many pixels however far
+// its page is zoomed in, so nothing is held back there.
+const highRes = $('high-res');
+highRes.checked = read('highRes') === 'yes';
+highRes.onchange = () => save('highRes', highRes.checked ? 'yes' : 'no');
+function finer() {
+  return navigator.maxTouchPoints > 0 && Number(density()) > 2.5; // (which the door rounds to three)
+}
+
 function screenSize(mount) {
-  const width = mount.clientWidth, height = mount.clientHeight, scale = density();
+  const width = mount.clientWidth, height = mount.clientHeight;
+  const scale = finer() && !highRes.checked ? '2' : density();
   return { width, height, scale, wire: width + 'x' + height + '@' + scale };
 }
 

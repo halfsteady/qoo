@@ -59,6 +59,10 @@
         </form>
         <button id="main" hidden></button>
         <p id="admin-note" hidden>The main screen. What you do there is done as admin.</p>
+        <label id="detail" hidden>
+          <input type="checkbox" role="switch" id="high-res" aria-describedby="detail-note">
+          <span>High-res picture <small id="detail-note">Finest text in your view. Slower while things move.</small></span>
+        </label>
         <details id="accounts" hidden>
           <summary>Named accounts <span id="accounts-count" hidden></span></summary>
           <p id="accounts-note">Devices using the same account share one screen and pointer. Manage permissions in Qooers.</p>
