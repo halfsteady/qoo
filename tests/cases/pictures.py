@@ -951,16 +951,33 @@ def test_copies_of_what_comes_and_goes(s):
     shows("under", 90, 50, "aa2222", "a region reaching beyond it")
     shows("under", 73, 50, "336699", "outside the part but inside that region")
     # Enlarged, its rim fades into what is behind it, never into nothing (which is dark).
+    def rim(zoom):
+        return [p[:3] for step in range(-4, 5) for p in colour("under", 79 + step / zoom, 50)]
+
     under.do("opaque", "part")
-    for zoom in (2, 3):
+    for zoom in (1.5, 2):
         for view in (lambda *words: look(s, 1, *words), lambda *words: alex.cmd("view", *words)):
             view("to", ids["under"])
             view("zoom", zoom)
         shows("under", 90, 50, "aa2222", f"enlarged {zoom} times")
         shows("under", 73, 50, "336699", f"beside it, enlarged {zoom} times")
-        rim = [p for step in range(-2 * zoom, 2 * zoom + 1) for p in colour("under", 79 + step / zoom, 50)]
-        assert min(sum(p[:3]) for p in rim) >= sum(bytes.fromhex("aa2222")) - 6, (zoom, rim)
+        edge = rim(zoom)
+        assert min(map(sum, edge)) >= sum(bytes.fromhex("aa2222")) - 6, (zoom, edge)
+    # XRGB covers what is behind it, right up to its last pixel.
+    under.do("plain", "part")
+    colours = {(51, 102, 153), (170, 34, 34)}
+    assert set(rim(2)) == colours
+    # Also at 100% on a phone with three pixels per point.
     look(s, 1, "reset")
+    s.cmd("audience", alex.id, "size", "600x360@3")
+    alex.cmd("view", "to", ids["under"])
+    alex.cmd("view", "zoom", 1)
+    x, y = alex.spot("under", 79 + 3, 50 + 24)
+    phone = alex.picture()
+    assert phone.size == (1800, 1080)
+    edge = [phone.getpixel((3 * x + dx, 3 * y)) for dx in range(-15, 16)]
+    assert set(edge) == colours, edge
+    s.cmd("audience", alex.id, "size", "1000x700")
     alex.cmd("view", "reset")
     # At an odd offset and a fractional zoom, the corner shows through even
     # though the opaque region reaches all four sides. Also with a larger buffer.
