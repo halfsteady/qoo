@@ -743,8 +743,8 @@ or the two houses at the end of the row.
 
 To share one window from a private Home, choose *Share this window… → Move
 just this window…* and pick a destination. Others there see a grey box, without
-its title, until you say more: *Share with everyone* or one person at a time, on
-the same *Share…* page. *Share the whole desktop…* includes widgets. In the window
+its title, until you say more: press *Share…* there, then *Share with everyone* or
+choose one person at a time. *Share the whole desktop…* includes widgets. In the window
 menu, choose *Move to…* then *Home* or the name of a shared desktop. The shortcuts
 are `Mod+Ctrl+Shift+0` and `Mod+Ctrl+Shift+1`…`9`.
 After a move from Home in the window menu, a card on your own screen offers
@@ -766,7 +766,8 @@ After a move from Home in the window menu, a card on your own screen offers
   larger one, and what a smaller screen had to move goes back afterwards.
 - What you move out of your Home is a grey box to other people and agents at first; admins
   see it. Back at Home it is as it was. If you had already said what everyone may do with
-  that window, or one person, that counts there from the start. If you would rather have others see it at once, turn off *Show a grey box first* on
+  that window, or one person, that counts there from the start. *Share with everyone* is for
+  that time: if it goes Home and out again, it is a grey box first. If you would rather have others see it at once, turn off *Show a grey box first* on
   *What I open*, in *Mine*. Windows you open on a shared desktop are not affected.
 - A window at home is for those who may come there. *Share…* on it can keep it from them, and
   not let others see it: for that, move it to a desktop for all.

@@ -2200,10 +2200,9 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 		qoo_cursor_forget_toplevel(cursor, toplevel);
 	}
 	toplevel->cseat->copy_grant = 0;
-	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
 	wl_list_remove(&toplevel->link);
 	wl_list_init(&toplevel->link);
-	if (whole != toplevel) qoo_window_back_home(whole); // (it was all that was still elsewhere)
+	if (toplevel->boxed) qoo_windows_back_home(server);
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}

@@ -145,7 +145,6 @@ static bool say(struct qoo_access *access, uint32_t who, enum qoo_level level,
 }
 
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level) {
-	access->boxed = false; // (now it is what somebody has said)
 	return say(access, who, level, level, false);
 }
 
@@ -931,6 +930,7 @@ bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_leve
 	bool done = qoo_access_say(&toplevel->shared, who, level);
 	if (done) {
 		if (!who) toplevel->share_said = not_as_opened(toplevel);
+		toplevel->boxed = false;
 		qoo_reopen_access_changed(toplevel);
 	}
 	qoo_access_after(toplevel->server);
@@ -993,8 +993,9 @@ static bool admin_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint
 	if (!done) {
 		toplevel->shared = shared;
 		toplevel->access = access;
-	} else if (!who) {
-		toplevel->share_said = not_as_opened(toplevel);
+	} else {
+		if (!who) toplevel->share_said = not_as_opened(toplevel);
+		toplevel->boxed = false;
 	}
 	return done;
 }
@@ -1034,13 +1035,14 @@ bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel,
 	return done;
 }
 
-static void share_as(struct qoo_toplevel *toplevel, const struct qoo_access *like, bool said) {
+static void share_as(struct qoo_toplevel *toplevel, const struct qoo_access *like, bool said,
+		bool boxed) {
 	struct qoo_access as = *like; // (it may be of the one that is changed)
 	qoo_access_say(&as, toplevel->opened_by, QOO_UNSAID);
-	as.boxed = like->boxed;
 	if (toplevel->mapped) qoo_access_before(toplevel->server);
 	toplevel->shared = as;
 	toplevel->share_said = said && not_as_opened(toplevel);
+	toplevel->boxed = boxed;
 	if (!toplevel->mapped) return;
 	qoo_reopen_access_changed(toplevel);
 	qoo_access_after(toplevel->server);
@@ -1049,13 +1051,13 @@ static void share_as(struct qoo_toplevel *toplevel, const struct qoo_access *lik
 
 /* As it is said there, all of it. */
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like) {
-	share_as(toplevel, like, true);
+	share_as(toplevel, like, true, false);
 }
 
 /* The same, but they have not said it of this window. */
-void qoo_window_share_unsaid(struct qoo_toplevel *toplevel, const struct qoo_access *like) {
-	if (like->boxed) toplevel->before_box = gives_of(toplevel); // (as in another run it is not known)
-	share_as(toplevel, like, false);
+void qoo_window_share_unsaid(struct qoo_toplevel *toplevel, const struct qoo_access *like, bool boxed) {
+	if (boxed) toplevel->before_box = gives_of(toplevel); // (what it was in another run is not known)
+	share_as(toplevel, like, false, boxed);
 }
 
 /* On a desktop of somebody's own only those have it who may come there. What was said of the
@@ -1152,8 +1154,9 @@ enum qoo_level qoo_window_goes_as(struct qoo_toplevel *toplevel) {
 }
 
 static void box(struct qoo_toplevel *toplevel, const struct qoo_access *as) {
-	struct qoo_access was = toplevel->shared;
-	qoo_window_share_unsaid(toplevel, as);
+	/* (It can be one already, at home, for a dialog that went before it.) */
+	struct qoo_access was = toplevel->boxed ? toplevel->before_box : toplevel->shared;
+	qoo_window_share_unsaid(toplevel, as, true);
 	toplevel->before_box = was;
 }
 
@@ -1172,7 +1175,6 @@ void qoo_window_left_home(struct qoo_toplevel *toplevel, bool first) {
 			qoo_access_say(&as, who, level);
 		}
 	}
-	as.boxed = true;
 	box(whole, &as);
 	if (whole != toplevel) box(toplevel, &as); // (should it be let go by that)
 }
@@ -1183,15 +1185,43 @@ void qoo_window_back_home(struct qoo_toplevel *toplevel) {
 	struct qoo_toplevel *whole = qoo_window_whole(toplevel), *each;
 	struct qoo_person *owner = toplevel->output && toplevel->output->home ?
 		qoo_home_owner(toplevel->output) : NULL;
-	if (!owner || owner->id != whole->opened_by || !whole->shared.boxed) return;
+	if (!owner || owner->id != whole->opened_by || !whole->boxed) return;
 	wl_list_for_each(each, &toplevel->server->toplevels, link) {
 		if (qoo_window_whole(each) == whole && each->output != toplevel->output) return;
 	}
 	wl_list_for_each(each, &toplevel->server->toplevels, link) {
-		if (each->shared.boxed && qoo_window_whole(each) == whole) {
-			qoo_window_share_unsaid(each, &each->before_box);
+		if (each->boxed && qoo_window_whole(each) == whole) {
+			qoo_window_share_unsaid(each, &each->before_box, false);
 		}
 	}
+}
+
+/* A dialog has been closed: that may have been all of a window that was still elsewhere. (Not
+ * when an app only lets go of one. It could take it back, and that would show it.) */
+void qoo_windows_back_home(struct qoo_server *server) {
+	struct qoo_toplevel *each;
+	wl_list_for_each(each, &server->toplevels, link) {
+		if (each->boxed && each->output && each->output->home) qoo_window_back_home(each);
+	}
+}
+
+/* Is something else said of single people than what others have of it on a desktop for all? */
+bool qoo_window_mixed(struct qoo_toplevel *toplevel) {
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
+	struct qoo_access gives = gives_of(whole);
+	bool first = qoo_window_box_first(toplevel);
+	enum qoo_level all = qoo_window_goes_as(toplevel);
+	struct qoo_person *who;
+	wl_list_for_each(who, &toplevel->server->people, link) {
+		if (who->admin || who->id == whole->opened_by) continue;
+		enum qoo_level said = qoo_access_said(&whole->access, who->id);
+		if (!said) {
+			said = qoo_access_said(&whole->shared, who->id);
+			if (first && (said & ~QOO_BOX) && said == qoo_access_said(&gives, who->id)) said = QOO_UNSAID;
+		}
+		if (said && said != all) return true;
+	}
+	return false;
 }
 
 void qoo_person_sends(struct qoo_person *owner, bool open) {
@@ -1206,7 +1236,7 @@ void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was)
 	if (by != was) {
 		struct qoo_person *who = by ? qoo_person_by_id(toplevel->server, by) : NULL;
 		toplevel->shared = who ? who->gives : (struct qoo_access){0};
-		toplevel->share_said = false;
+		toplevel->share_said = toplevel->boxed = false;
 	}
 }
 
@@ -1251,7 +1281,7 @@ int qoo_person_give_now(struct qoo_person *owner) {
 	wl_list_for_each(toplevel, &owner->server->toplevels, link) {
 		if (toplevel->mapped && qoo_window_sharer(owner, toplevel)) {
 			toplevel->shared = owner->gives;
-			toplevel->share_said = false;
+			toplevel->share_said = toplevel->boxed = false;
 			if (toplevel->reopen_id[0]) remember = toplevel;
 			n++;
 		}
@@ -1289,9 +1319,7 @@ void qoo_access_forget(struct qoo_server *server, uint32_t who) {
 			qoo_access_say(&toplevel->access, who, QOO_UNSAID);
 			qoo_toplevel_refresh_focus(toplevel);
 		}
-			bool boxed = toplevel->shared.boxed; // (nobody has said anything of it by that)
-		qoo_access_say(&toplevel->shared, who, QOO_UNSAID);
-		toplevel->shared.boxed = boxed;
+			qoo_access_say(&toplevel->shared, who, QOO_UNSAID);
 		qoo_access_say(&toplevel->before_box, who, QOO_UNSAID);
 	}
 	struct qoo_person *other;
@@ -1529,9 +1557,11 @@ static void shared_kept(struct qoo_server *server, struct qoo_access *shared, ch
 	}
 }
 
-void qoo_window_shared_kept(struct qoo_toplevel *toplevel, char *words) {
-	shared_kept(toplevel->server, &toplevel->shared, words);
-	toplevel->share_said = not_as_opened(toplevel);
+void qoo_window_shared_kept(struct qoo_toplevel *toplevel, char *words, bool boxed, bool unsaid) {
+	struct qoo_access as;
+	shared_kept(toplevel->server, &as, words);
+	if (boxed || unsaid) qoo_window_share_unsaid(toplevel, &as, boxed);
+	else qoo_window_share_like(toplevel, &as);
 }
 
 /* Who shows what leaves their Home at once: their names, with a "|" between. */

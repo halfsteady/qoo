@@ -569,11 +569,16 @@ static bool only_theirs(const struct qoo_qooers *app, struct qoo_toplevel *windo
 }
 
 /* Is it a grey box to others, as what comes from the Home of whoever reads this, who shares
- * more of what they open than that? */
+ * more of what they open than that? (With everybody; or, of what is so for now, with
+ * somebody.) */
 static bool boxed(const struct qoo_qooers *app, struct qoo_toplevel *window) {
 	struct qoo_person *me = by_of(app)->who;
-	return window->shared.everyone == QOO_BOX && window->opened_by == me->id &&
-		(!me->gives.everyone || qoo_has(me->gives.everyone, QOO_SEE));
+	bool more = !me->gives.everyone || qoo_has(me->gives.everyone, QOO_SEE);
+	for (int i = 0; window->boxed && !more && i < QOO_MAX_ACCESS; i++) {
+		more = me->gives.of[i].who && qoo_has(me->gives.of[i].level, QOO_SEE);
+	}
+	return more && window->opened_by == me->id &&
+		(window->boxed || window->shared.everyone == QOO_BOX);
 }
 
 /* A word at the foot of the page, and the one thing there is to press there. */
@@ -665,7 +670,8 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	qoo_page_text(app, PANE_PAGE, "Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	if (!fixed && !home && boxed(app, window)) {
-		add_last(app, "Others see a grey box.", DO_SHARE_BACK, "share-back",
+		add_last(app, window->shared.everyone == QOO_BOX ? "Others see a grey box." :
+			"Others can’t see it.", DO_SHARE_BACK, "share-back",
 			qoo_access_none(&owner->gives) ? "Share with everyone" : "Share as usual", window->id);
 		return;
 	}

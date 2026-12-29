@@ -1110,10 +1110,21 @@ def test_home_bring_back():
         click_row(q.s, "bring", alex.cursor)
         wait_for(lambda: q.files(id) == ["about.json"], lambda: q.files(id))
         assert h.kept(id)["desktop"] == "2" and h.titles(alex) == ["Hears"], q.window(id)
+        # Others see a grey box until it is shared, also in another run; at home it is as it was.
+        assert q.window(id)["shared"]["everyone"] == "box" and h.kept(id)["boxed"] == "1", h.kept(id)
+        h.kim.cmd("desktop", 2)
+        assert h.titles(h.kim) == [None], h.titles(h.kim)
+        q.again()
+        h.come()
+        alex = h.alex
+        w = wait_for(lambda: q.window(id), "the widget in another run")["id"]
+        h.kim.cmd("desktop", 2)
+        wait_for(lambda: h.titles(h.kim) == [None], lambda: h.titles(h.kim))
         alex.cmd("desktop", "home", alex.who)
         alex.cmd("widgets", "bring", w)
         h.at_home(id, alex)
-        assert "home" in h.kept(id), q.about(id)
+        assert "home" in h.kept(id) and "boxed" not in h.kept(id), q.about(id)
+        assert not q.window(id).get("shared"), q.window(id)
         q.again()
         h.come()
         w = h.at_home(id, h.alex)

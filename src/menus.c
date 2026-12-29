@@ -762,11 +762,16 @@ bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window)
 /* What others will have of it on a desktop for all, before it goes there; or have, once it
  * has gone. */
 const char *qoo_window_exposure(struct qoo_toplevel *window, bool gone) {
+	static const char *const words[4][2] = {
+#define BOTH(words) {words, words " Some people have settings of their own."}
+		BOTH("People there can’t see this window until you share it."),
+		BOTH("People there see a grey box until you share this window."),
+		BOTH("People there may see or use this window as soon as you move it."),
+		BOTH("People there may see or use this window now."),
+#undef BOTH
+	};
 	enum qoo_level as = qoo_window_goes_as(window);
-	return qoo_has(as, QOO_SEE) ? gone ? "People there may see or use this window now." :
-		"People there may see or use this window as soon as you move it." :
-		qoo_has(as, QOO_BOX) ? "People there see a grey box until you share this window." :
-		"People there can’t see this window until you share it.";
+	return words[qoo_has(as, QOO_SEE) ? 2 + gone : qoo_has(as, QOO_BOX)][qoo_window_mixed(window)];
 }
 
 static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,

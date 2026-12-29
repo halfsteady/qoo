@@ -1342,6 +1342,17 @@ def test_homes_grey_box_and_older_windows(s):
     back(w)
     assert shared(w)["people"] == {str(kim.who): "see"} and shared(w)["everyone"] in (None, "default"), shared(w)
 
+    # The menu and the card say that there is more to it than what most people have.
+    def told(n):
+        s.cmd("sheet", alex.cursor, "window", n)
+        click_row(s, "move", alex.cursor)
+        words = [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["kind"] == "text"]
+        s.cmd("sheet", alex.cursor, "close")
+        return words
+    box = "People there see a grey box until you share this window."
+    assert told(w) == [box + " Some people have settings of their own."], told(w)
+    assert told(app.new("plain")) == [box], told(w)
+
     # Whom they share all with is no word about this one, but what they keep from somebody is.
     level(s, kim.cursor, "shared", w, "default")
     s.cmd("person", alex.who, "gives", kim.who, "all")
@@ -1349,6 +1360,21 @@ def test_homes_grey_box_and_older_windows(s):
     v = app.new("newer")
     out(v)
     assert seen(kim) == ["None"] and seen(robin) == [], (seen(kim), seen(robin))
+
+    # Who shares with one person only has that back in one press as well.
+    s.cmd("person", alex.who, "gives", robin.who, "default")
+    for usual, words in (("nothing", "Others can’t see it."), ("box", "Others see a grey box.")):
+        gives(usual)
+        x = app.new("kims-" + usual)
+        out(x)
+        assert shared(x) == {"everyone": usual, "people": {}}, shared(x)
+        s.cmd("sheet", alex.cursor, "mine", x)
+        page = sheet(s, alex.cursor)["rows"]
+        assert words in [r["label"] or r["value"] for r in page], page
+        assert next(r for r in page if r["id"] == "share-back")["label"] == "Share as usual"
+        click_row(s, "share-back", alex.cursor)
+        assert shared(x) == {"everyone": usual, "people": {str(kim.who): "all"}}, shared(x)
+        s.cmd("sheet", alex.cursor, "close")
     s.alive()
 
 
