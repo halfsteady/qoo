@@ -2514,6 +2514,34 @@ def test_settings_paging(s):
         row = now["rows"][now["selected"]]
         assert row["visible"], (key, row)
 
+    # A wheel can also leave a switch or a Remove button out of sight.
+    # Enter must not activate one, even with the pointer in the margin.
+    def scroll_away():
+        box = sheet(s, c)
+        alex.cmd("scroll-at", box["x"] + box["width"] - 8, box["y"] + box["height"] // 2, 24)
+
+    alex.cmd("sheet", "settings", "desktops")
+    alex.cmd("move", *middle(sheet_row(s, "all-infinite", c)))
+    assert sheet(s, c)["selected"] >= 0
+    scroll_away()
+    assert not sheet_row(s, "all-infinite", c)["visible"]
+    alex.cmd("key", "Return")
+    assert infinite(s) is None
+
+    alex.cmd("sheet", "settings", "desktops")
+    desk = "desk-HEADLESS-1-1"
+    click_row(s, desk, c)
+    s.type(c, "Work")
+    alex.cmd("key", "Right")
+    assert sheet_row(s, desk, c)["tail"]["at"]
+    scroll_away()
+    assert not sheet_row(s, desk, c)["visible"] and not sheet_row(s, desk, c)["tail"]["at"]
+    alex.cmd("key", "Right")
+    assert sheet_row(s, desk, c)["visible"] and sheet_row(s, desk, c)["tail"]["at"]
+    scroll_away()
+    alex.cmd("key", "Return")
+    assert desktop_names(s) == ["Work", "", "", ""]
+
     # Only help text fits at the bottom of this page. When the switch
     # comes back into view it should have the keyboard again.
     s.cmd("audience", alex.id, "size", "390x480")
