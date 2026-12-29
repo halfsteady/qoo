@@ -1320,7 +1320,13 @@ containers, see [tests/parts.py](tests/parts.py).
     src/shot.c       pictures of a screen for the control socket
     src/panel.c      the panel
     src/launcher.c   per-cursor launchers
-    src/sheet.c      right-click menus and the Settings page
+    src/sheet.c      opening sheets, building rows, handling input and reporting to the control socket
+    src/sheet.h      rows and other definitions shared by the sheet files
+    src/menus.c      right-click menus, lists from the bar and the Reopen apps card
+    src/settings.c   Settings pages and what their controls change
+    src/lend.c       Lend to an agent, Controlplaine installs and adapters
+    src/sheetdraw.c  measuring and drawing sheets, including where a click lands
+    src/sheetact.c   checks and actions when someone chooses a row
     src/qooers.c     the Qooers app: who is here, and what each of them may do
     src/mine.c       Mine: what somebody has open, and who else may use it
     src/notify.c     notifications (the org.freedesktop.Notifications service)
