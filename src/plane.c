@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <wlr/render/pixman.h>
 
 #include "shell.h"
 
@@ -1044,8 +1045,29 @@ static void watched_unmap(struct wl_listener *listener, void *data) {
 	watched_changed(watched);
 }
 
+/* Bilinear sampling can reach past the last pixel of an enlarged window.
+ * Extend the edge of an XRGB picture there: it covers what is behind it,
+ * so sampling nothing leaves a black rim. All views share this texture. */
+static void pad_edge(struct wlr_surface *surface) {
+	struct wlr_shm_attributes shm;
+	if (!wlr_buffer_get_shm(surface->current.buffer, &shm)) {
+		return;
+	}
+	struct wlr_texture *texture = wlr_surface_get_texture(surface);
+	if (!texture || !wlr_texture_is_pixman(texture)) {
+		return;
+	}
+	pixman_image_t *image = wlr_pixman_texture_get_image(texture);
+	if (image && pixman_image_get_format(image) == PIXMAN_x8r8g8b8) {
+		pixman_image_set_repeat(image, PIXMAN_REPEAT_PAD);
+	}
+}
+
 static void watched_commit(struct wl_listener *listener, void *data) {
 	struct watched *watched = wl_container_of(listener, watched, commit);
+	if (watched->surface->current.buffer) {
+		pad_edge(watched->surface);
+	}
 	uint32_t seq = watched->surface->current.seq;
 	watched->drawn[seq % DRAWN].seq = seq;
 	pixman_region32_copy(&watched->drawn[seq % DRAWN].where, &watched->surface->buffer_damage);
