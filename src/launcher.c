@@ -125,7 +125,9 @@ static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
 		return (struct wlr_box){0};
 	}
 	int width = launcher->shortcuts ? 70 : 92;
-	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + 7, width, 32};
+	int inset = qoo_phone_area(&launcher->area) ? 4 : 7;
+	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + inset, width,
+		LAUNCHER_SEARCH - 2 * inset};
 }
 
 /* It was drawn anew. Does a click in it still do what it did? If not, that is noted
