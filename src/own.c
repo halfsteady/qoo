@@ -1208,17 +1208,24 @@ bool qoo_own_home_hint(struct qoo_audience *audience) {
 /* Why there is nothing to see. A new home's hint lives only in the
  * owner's picture, below their menus and out of the pointer's way. */
 static void notice(struct qoo_audience *audience) {
-	enum { QUIET, LOCKED, WAITING, NEW_HOME, SHARED_HOME };
+	enum { QUIET, LOCKED, WAITING, NEW_HOME, SHARED_HOME, TYPED, REJECTED };
 	static const char *const says[] = {"",
 		"Locked. An admin can unlock it. If you know the password of the computer that "
 		"this runs on (not of yours), type it and press Enter.",
 		"No desktop is open to you now. Ask an admin to open one: it will be here then, "
 		"by itself.",
 		"Only you and admins see what is here. Open something with Apps.",
-		"This desktop is shared. Start with Apps."};
+		"This desktop is shared. Start with Apps.",
+		"Typing the password. Press Enter when you are done.",
+		"That is not the password of the computer that this runs on. Try again."};
 	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
 	struct qoo_output *out = audience->output;
 	int now = audience->server->locked ? LOCKED : qoo_own_waits(audience) ? WAITING : QUIET;
+	if (now == LOCKED) {
+		enum qoo_lock_hint feedback = qoo_lock_hint(audience);
+		if (feedback == QOO_LOCK_TYPED) now = TYPED;
+		if (feedback == QOO_LOCK_REJECTED) now = REJECTED;
+	}
 	bool hint = now == QUIET && qoo_own_home_hint(audience);
 	if (hint) now = shared(out) ? SHARED_HOME : NEW_HOME;
 	if (now && now != audience->noticed) {

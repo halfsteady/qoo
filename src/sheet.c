@@ -102,7 +102,7 @@ enum action {
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
-	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN,
+	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -163,6 +163,7 @@ struct qoo_sheet {
 	struct sheet_row rows[SHEET_MAX_ROWS];
 	int nrows;
 	int selected, hover;
+	bool earlier; // About also shows previous releases
 	bool moving; // only destinations, from the Share page in Mine
 	bool switching; // while a permission switch is changing
 	int scroll, content_h;
@@ -186,6 +187,8 @@ struct qoo_sheet {
 	int here;       // which row of a list is the one they are at
 	uint64_t drawn; // stands for what the rows said when last made
 	uint64_t through; // Clear stops here
+	bool answered;
+	uint32_t answer_focus; // a program may open a window after a notification click
 	struct wl_event_source *timer;
 	/* What it is about. */
 	char output[40];
@@ -1872,16 +1875,18 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *every = add_item(sheet, "all-infinite",
 		"Every desktop is infinite", ACT_DESK_ALL_INFINITE);
 	every->check = qoo_plane_everywhere(server);
+	bool own = sheet->launcher->cursor->own;
 	char how[480];
-	snprintf(how, sizeof(how), "An infinite desktop has no edges. Drag its empty "
-		"part, or scroll there, to move about; %s and the wheel go closer and "
-		"further away, and %s+0 shows all of it. The map in the corner says where "
-		"everything is. Below, or in a desktop's right-click menu in the bar, it "
-		"is for that one alone.", mod_name(server), mod_name(server));
+	snprintf(how, sizeof(how), "An infinite desktop has no edges. Drag or scroll on empty "
+		"space to move around. Use %s and the wheel to zoom, and %s+0 to fit everything. "
+		"%s Use the switches below to set this for one desktop at a time.",
+		mod_name(server), mod_name(server), own ? "The map is on the main screen." :
+		"The map in the corner shows where everything is.");
 	add_text(sheet, how);
 	const char *map = setting_or_env(server, "minimap", "QOO_MINIMAP");
 	bool always = !strcmp(map, "on"), never = !strcmp(map, "off");
-	every = add_item(sheet, "minimap", "The map in the corner", ACT_SET_TO);
+	every = add_item(sheet, "minimap", own ? "Map on the main screen" :
+		"The map in the corner", ACT_SET_TO);
 	snprintf(every->ref, sizeof(every->ref), "minimap");
 	snprintf(every->hint, sizeof(every->hint), "%s", always ? "off" : never ? "auto" : "on");
 	snprintf(every->value, sizeof(every->value), "%s", always ? "Always" :
@@ -1933,13 +1938,20 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row->b = output->ndesktops - 1;
 		row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
 	}
-	char keys[480];
+	if (own && qoo_compact_bar(sheet->launcher->cursor, sheet->launcher->area.width)) {
+		add_text(sheet, "Tap the current desktop in the bar to choose another. "
+			"Search in Apps to find a window.");
+		return;
+	}
+	char keys[480], preview[220];
+	const char *mod = mod_name(server);
+	snprintf(preview, sizeof(preview), "%s+Ctrl+Up shows them all at once. On a touchpad, "
+		"swipe with three fingers: sideways to switch, up to see them all.", mod);
 	snprintf(keys, sizeof(keys), "Every screen has its own row of desktops. "
 		"Right-click one in the bar for the same things. %s+Ctrl+Left and Right "
 		"switch, %s+Ctrl+1…9 go straight to one, and a window you are dragging "
-		"comes along. %s+Ctrl+Up shows them all at once. On a touchpad, swipe "
-		"with three fingers: sideways to switch, up to see them all.",
-		mod_name(server), mod_name(server), mod_name(server));
+		"comes along. %s", mod, mod, own ?
+		"Hover over a desktop in the bar for a preview. Search in Apps to find a window." : preview);
 	add_text(sheet, keys);
 }
 
@@ -3212,6 +3224,10 @@ static void build_about(struct qoo_sheet *sheet) {
 		p = end ? end + 1 : p + strlen(p);
 		if (!strncmp(line, "## ", 3)) {
 			about_more(sheet, listed - ABOUT_NEWS);
+			if (listed && !sheet->earlier) {
+				add_item(sheet, "earlier", "Earlier releases…", ACT_EARLIER);
+				return;
+			}
 			listed = 0;
 			add_header(sheet, line + 3);
 		} else if (!strncmp(line, "- ", 2)) {
@@ -4446,6 +4462,27 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	if (action == ACT_NOTICE || action == ACT_CLEAR_NOTICES) {
 		uint64_t through = sheet->through;
 		bool valid = !row.disabled && qoo_sheet_shows(sheet, cursor);
+		if (valid && action == ACT_NOTICE && row.press == NOTICE_CLICK) {
+			/* Dispatch can disable this row or close the list. Keep the same
+			 * snapshot for the next action. Never advance to Clear. */
+			int at = sheet->selected;
+			sheet->answered = true;
+			sheet->answer_focus = cursor->focus_gen;
+			qoo_notice_press(cursor, row.notice, row.press);
+			if (cursor->launcher != launcher) return false;
+			for (int step = 1; step <= sheet->nrows; step++) {
+				int i = (at + step) % sheet->nrows;
+				struct sheet_row *next = &sheet->rows[i];
+				if (next->notice && next->notice != row.notice && !next->disabled) {
+					sheet->selected = i;
+					sheet_show(launcher, i);
+					qoo_sheet_render(launcher);
+					return true;
+				}
+			}
+			qoo_launcher_close(cursor);
+			return false;
+		}
 		qoo_launcher_close(cursor);
 		if (valid && action == ACT_NOTICE) {
 			qoo_notice_press(cursor, row.notice, row.press);
@@ -5100,6 +5137,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 				"%.47s", row.value);
 		}
 		break;
+	case ACT_EARLIER:
+		sheet->earlier = true;
+		break;
 	case ACT_INSTALL_ADD:
 		install_add_begin(server, server->install_draft_name,
 			server->install_draft_url, NULL);
@@ -5207,6 +5247,7 @@ static void sheet_step(struct qoo_launcher *launcher, int by) {
 static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->permissions = 0;
+	sheet->earlier = false;
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
 	if (sheet->install) {
 		lend_leave(launcher->cursor->server, sheet);
@@ -5692,6 +5733,10 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 static void notices_follow(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *by = launcher->cursor;
+	if (sheet->answered && by->focus && by->focus_gen != sheet->answer_focus) {
+		qoo_launcher_close(by);
+		return;
+	}
 	bool changed = false;
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];

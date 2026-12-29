@@ -19,7 +19,7 @@
 #endif
 
 #include "qoo.h"
-#include "shell.h"
+#include "audience.h"
 
 #define LOCK_MAX_PASSWORD 255
 
@@ -45,6 +45,7 @@ struct qoo_lock {
 	struct wl_list views;
 	char password[LOCK_MAX_PASSWORD + 1];
 	int len;
+	uint32_t typed_at; // the one own view for this attempt, or 0 if ambiguous
 	const char *message;
 	bool failed;
 	bool checking;
@@ -285,6 +286,7 @@ bool qoo_lock(struct qoo_server *server) {
 	}
 	qoo_arrange_changed(server, NULL);
 	lock->len = 0;
+	lock->typed_at = 0;
 	lock->message = NULL;
 	lock->failed = false;
 	lock->caps = cursor_caps(server);
@@ -374,6 +376,7 @@ static void lock_check_stop(struct qoo_lock *lock, const char *why) {
 	kill(lock->check_pid, SIGKILL); // (its end of the pipe is open: it lives)
 	close(lock->check_fd);
 	lock->check_fd = -1;
+	lock->typed_at = 0;
 	lock_result(lock, false);
 	lock->message = why;
 	lock_render(lock);
@@ -442,6 +445,26 @@ static void lock_submit(struct qoo_lock *lock) {
 #endif
 }
 
+/* There is one input field for all keyboards. Only show feedback where
+ * a single viewer has made the entire attempt, including the submission. */
+static uint32_t private_view(struct qoo_cursor *cursor) {
+	struct qoo_audience *a = cursor->own ? qoo_audience_by_id(cursor->server, cursor->guest) : NULL;
+	return a && a->cursor == cursor && !a->visiting && wl_list_length(&a->watchers) == 1 ?
+		a->id : 0;
+}
+
+void qoo_lock_forget_view(struct qoo_audience *a) {
+	struct qoo_lock *lock = a->server->lock;
+	if (lock && lock->typed_at == a->id) lock->typed_at = 0;
+}
+
+enum qoo_lock_hint qoo_lock_hint(struct qoo_audience *a) {
+	struct qoo_lock *lock = a->server->lock;
+	if (!lock || !a->server->locked || lock->typed_at != a->id) return QOO_LOCK_QUIET;
+	if (lock->failed && lock->message) return QOO_LOCK_REJECTED;
+	return lock->len ? QOO_LOCK_TYPED : QOO_LOCK_QUIET;
+}
+
 /* A key pressed on any keyboard while the screen is locked. */
 void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		struct wlr_keyboard_key_event *event) {
@@ -467,6 +490,7 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	}
 	bool ctrl = wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_CTRL;
 	if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+		if (lock->len && lock->typed_at != private_view(cursor)) lock->typed_at = 0;
 		lock_submit(lock);
 		return;
 	}
@@ -474,6 +498,7 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		explicit_bzero(lock->password, sizeof(lock->password));
 		lock->len = 0;
 	} else if (sym == XKB_KEY_BackSpace) {
+		if (lock->typed_at != private_view(cursor)) lock->typed_at = 0;
 		while (lock->len > 0) {
 			unsigned char byte = (unsigned char)lock->password[--lock->len];
 			lock->password[lock->len] = '\0';
@@ -491,6 +516,9 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 			}
 			return;
 		}
+		uint32_t here = private_view(cursor);
+		if (!lock->len) lock->typed_at = here;
+		else if (lock->typed_at != here) lock->typed_at = 0;
 		memcpy(lock->password + lock->len, text, n);
 		lock->len += n;
 		lock->password[lock->len] = '\0';

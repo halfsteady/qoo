@@ -474,6 +474,25 @@ def test_close_returns_focus(s):
     s.alive()
 
 
+def test_new_windows_at_an_edge(s):
+    """At the bottom right the usual cascade would put every window in the same place."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    right, bottom = area["x"] + area["width"], area["y"] + area["height"]
+    s.cmd("move", 1, right - 1, bottom - 1)
+    app = Told(s, 1)
+    ids = [app.new(f"SSD-{i}") for i in range(7)]
+    windows = s.windows()
+    s.screenshot("stack")
+    places = {(windows[i]["x"], windows[i]["y"]) for i in ids}
+    assert len(places) == len(ids), places
+    for i in ids:
+        w = windows[i]
+        assert area["x"] <= w["x"] <= right - w["width"], w
+        assert area["y"] <= w["y"] <= bottom - w["height"], w
+    assert s.cursors()[1]["focus"] == ids[-1]
+    s.alive()
+
+
 def test_move_window_with_two_cursors(s):
     """Two cursors drag two different windows at the same time."""
     two = s.new_cursor()
@@ -2558,6 +2577,22 @@ def test_settings_paging(s):
     assert now["selected"] >= 0 and now["rows"][now["selected"]]["id"] == "fullscreen"
 
 
+def test_desktop_directions(s):
+    """In My view, point to previews and Apps. The overview and map belong at Main."""
+    alex = Own(s, "Alex", "390x844")
+    s.cmd("person", alex.who, "admin", "on")
+    kim = Own(s, "Kim", "1366x768")
+    s.cmd("person", kim.who, "admin", "on")
+    for cursor in (1, alex.cursor, kim.cursor):
+        s.cmd("sheet", cursor, "settings", "desktops")
+        text = " ".join(row["label"] for row in sheet(s, cursor)["rows"])
+        assert "Alt+0" in text
+        assert ("Alt+Ctrl+Up" in text) == (cursor == 1)
+        assert ("Map on the main screen" in text and "Apps" in text) == (cursor != 1)
+        assert ("preview" in text) == (cursor == kim.cursor)
+        assert ("Tap the current desktop" in text) == (cursor == alex.cursor)
+
+
 def test_settings_page(s):
     """Settings: a page drawn by qoo, for the cursor that opened it. What is
     chosen takes effect at once and is kept for next time."""
@@ -2865,7 +2900,12 @@ echo eof > {said}.end
     # About: the version, and what changed in each.
     page("about")
     headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
-    assert headers[0].startswith("qoo ") and any(h.startswith("0.1.0") for h in headers), headers
+    assert headers[0].startswith("qoo ") and not any(h.startswith("0.1.0") for h in headers), headers
+    assert any(row["label"].startswith("•") for row in sheet(s)["rows"])
+    click_row(s, "earlier")
+    assert "earlier" not in ids()
+    headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
+    assert any(h.startswith("0.1.0") for h in headers), headers
     said = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "text"]
     assert not any("*" in line or "`" in line or line.startswith("  -") for line in said), said
     with open(os.path.join(ROOT, "CHANGELOG.md")) as f:
@@ -3385,6 +3425,40 @@ def test_recent_notifications(s):
 
 
 test_recent_notifications.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_two_notice_actions(s):
+    """One visit to the clock, also when a new message arrives in between."""
+    def send(name):
+        path = os.path.join(s.dir, name)
+        s.cmd("spawn", 1, text=f"sh -c 'notify-send -t 0 -A default=Open {name} > {path}'")
+        wait_for(lambda: any(n["summary"] == name for n in s.notifications()), name)
+        return path
+
+    first, second = send("Notes"), send("Calendar")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    where = middle(sheet_row(s, "notice-2"))
+    click_row(s, "notice-1")
+    expect_file(second, "default\n")
+    assert not sheet_row(s, "notice-1")["enabled"]
+    assert middle(sheet_row(s, "notice-2")) == where
+    send("Later")
+    page = sheet(s)
+    assert page["rows"][page["selected"]]["id"] == "notice-2"
+    s.cmd("key", 1, "Return")
+    expect_file(first, "default\n")
+    assert not sheet(s)
+
+    last = send("Meeting")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    click_row(s, "notice-1")
+    expect_file(last, "default\n")
+    assert sheet(s)
+    s.spawn_window(1, "foot")
+    wait_for(lambda: not sheet(s), "new focus to dismiss the list")
+
+
+test_two_notice_actions.dbus = True
 
 
 def test_recent_from_apps(s):
@@ -10625,6 +10699,115 @@ def test_who_locks_and_who_quits(s):
 test_who_locks_and_who_quits.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
+def shortcut_keys(menu):
+    assert menu["kind"] == "shortcuts" and not menu["windows"] and not menu["results"]
+    assert menu["run_row"] == -1 and not menu["runs"]
+    return {r["action"]: r["keys"] for r in menu["shortcuts"]}
+
+
+def find_shortcuts(s, cursor, query, by=None):
+    found = find_rows(s, cursor, query, by)
+    assert found["query"] == query and found["results"][0] == "Shortcuts", found
+    assert (by or s).cmd("key", cursor, "Return")["ok"]
+    return (by or s).cmd("launcher", cursor)["launcher"]
+
+
+def test_shortcuts_in_apps(s):
+    """A reference only. The keys it gives bring the focused window along."""
+    s.cmd("move", 1, 650, 320)
+    w = s.spawn_window(1, "foot")["id"]
+    # Even the complete word stays editable, including in a longer search.
+    found = find_rows(s, 1, "shortcuts")
+    assert found["query"] == "shortcuts" and found["results"][0] == "Shortcuts", found
+    s.type(1, " for work")
+    assert sheet(s)["query"] == "shortcuts for work"
+    s.cmd("key", 1, "ctrl+u")
+    s.cmd("click", 1, found["x"] + found["width"] - 45, found["y"] + 26)
+    assert shortcut_keys(sheet(s))
+    s.cmd("key", 1, "BackSpace")
+    assert sheet(s)["tiles"]
+    menu = find_shortcuts(s, 1, "short")
+    keys = shortcut_keys(menu)
+    assert keys["Show all desktops"] == "Alt+W" and "Go home" not in keys
+    assert keys["Maximize or restore"] == "Alt+F" and "Move the view" not in keys
+    assert keys["Lock screen"] == "Alt+L" and keys["Quit qoo"] == "Alt+Shift+E"
+    s.screenshot("shortcuts")
+    s.cmd("key", 1, "End")
+    assert sheet(s)["selected"] == len(keys) - 1
+    s.type(1, "shift BRING")
+    bring = "Bring this window with me"
+    assert shortcut_keys(sheet(s)) == {bring: "Alt+Ctrl+Shift+1…9"}
+    s.cmd("click", 1, menu["x"] + 40, menu["first_row_y"] + 14)
+    s.cmd("key", 1, "Return")
+    assert shortcut_keys(sheet(s)) and s.windows()[w]["desktop"] == 1
+    s.cmd("key", 1, "ctrl+u")
+    s.type(1, "echo hello\n")
+    assert shortcut_keys(sheet(s)) == {}
+    s.cmd("key", 1, "Escape")
+    # Exercise the chords the list actually supplied against the keyboard handler.
+    # The IPC key name "W" would add Shift to the chord.
+    def press(action):
+        s.cmd("key", 1, keys[action].lower())
+
+    press("Show all desktops")
+    assert overview(s)["open"]
+    s.cmd("key", 1, "Escape")
+    for action, field, value in (("Maximize or restore", "tile", "maximized"),
+                                 ("Toggle always on top", "on_top", True),
+                                 ("Toggle full screen", "fullscreen", True)):
+        before = s.windows()[w][field]
+        press(action)
+        assert s.windows()[w][field] == value, action
+        press(action)
+        assert s.windows()[w][field] == before, action
+    s.cmd("key", 1, keys[bring].replace("1…9", "2"))
+    assert s.windows()[w]["desktop"] == s.cursors()[1]["desktop"] == 2
+
+    s.cmd("desktop-infinite", screen_name(s), 2, "on")
+    keys = shortcut_keys(find_shortcuts(s, 1, "keys"))
+    assert keys["Move the view"] == "Alt+Shift+Arrow" and "Maximize or restore" not in keys
+    share, agent = lend(s, "helper")
+    keys = shortcut_keys(find_shortcuts(s, share["cursor"], "shortcuts", agent))
+    assert not {"Open Settings", "Quit qoo", "Lock screen", "Take a screenshot"} & keys.keys()
+
+
+test_shortcuts_in_apps.env = {"QOO_LOCK_PASSWORD": "test"}
+
+
+def test_shortcuts_on_my_screen(s):
+    """Shortcuts on a phone follow the configured modifier and this person's access."""
+    apps = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(apps, exist_ok=True)
+    with open(os.path.join(apps, "keyboard.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Keyboard Settings\nExec=true\n")
+    alex = Own(s, "Alex", "320x600")
+    no_admin(s, alex.cursor)
+    w = s.spawn_window(1, "foot")["id"]
+    level(s, alex.cursor, "window", w, "type")
+    alex.cmd("focus", w)
+    menu = alex.cmd("launcher", "open")["launcher"]
+    alex.cmd("click", menu["x"] + menu["width"] - 45, menu["y"] + 26)
+    assert sheet(s, alex.cursor)["tiles"]  # no Shortcuts button at this width
+    keys = shortcut_keys(find_shortcuts(s, alex.cursor, "keyboard"))
+    assert keys["Go home"] == "Super+Ctrl+0"
+    assert not {"Show all desktops", "Quit qoo", "Lock screen", "Take a screenshot",
+                "Bring this window with me", "Close window", "Minimize window"} & keys.keys()
+    alex.cmd("key", "End")
+    s.cmd("audience", alex.id, "size", "320x240")
+    menu = sheet(s, alex.cursor)
+    assert menu["selected"] == len(keys) - 1 and menu["y"] + menu["height"] <= 240
+    alex.cmd("key", "Escape")
+    # Even without Open apps, one can still read the reference.
+    level(s, alex.cursor, "opens", "off")
+    assert "Open a terminal" not in shortcut_keys(find_shortcuts(s, alex.cursor, "keys"))
+    alex.cmd("key", "Escape")
+    alex.cmd("key", keys["Go home"])
+    assert alex.now()["home"] == alex.who and s.cursors()[1]["desktop"] == 1
+
+
+test_shortcuts_on_my_screen.env = {"QOO_MOD": "super", "QOO_LOCK_PASSWORD": "test"}
+
+
 def test_launcher_runs_commands(s):
     """What is typed can always be run as a command, says so when it cannot,
     and quitting asks first."""
@@ -13274,6 +13457,45 @@ def test_infinite_desktop_zoom(s):
     s.alive()
 
 
+def test_fit_all_in_the_bar(s):
+    """The percentage explains the current shortcut where it fits. Both the
+    shortcut and the button still act on the right view."""
+    s.cmd("move", 1, 500, 400)
+    w = Told(s, 1).new("Notes")
+    s.cmd("desktop-infinite", screen_name(s), 1, "on")
+    alex = Own(s, "Alex", "1280x800")
+
+    def zoom(*cursor):
+        return next(i for i in s.cmd("panel", *cursor)["items"] if i["kind"] == "zoom")
+
+    def tip(cursor):
+        return next(t["text"] for t in s.cmd("tips")["cursors"] if t["id"] == cursor)
+
+    main = zoom()
+    assert main["width"] > 100 and zoom(alex.cursor)["width"] == main["width"]
+    s.screenshot("fit-all")
+    # Hover and click at the end of the hint, well past the percentage.
+    s.cmd("move", 1, main["x"] + main["width"] - 6, main["height"] // 2)
+    assert "Fit all" in tip(1) and "Alt+0" in tip(1), tip(1)
+    s.cmd("set", "mod", "super")
+    wait_for(lambda: zoom()["width"] > main["width"], "the bar to show the new key")
+    assert "Super+0" in tip(1), tip(1)
+    before = zoom()
+    look(s, 1, "zoom", 1.25)
+    assert zoom() == before and "Back to 100%" in tip(1), tip(1)
+    s.cmd("button", 1, "left")
+    assert look(s)["zoom"] == 1
+    alex.cmd("click", *alex.item("zoom"))
+    assert sheet_row(s, "zoom-all", alex.cursor)
+    alex.cmd("key", "Escape")
+    s.cmd("audience", alex.id, "size", "320x640")
+    alex.cmd("focus", w)
+    alex.cmd("move", *alex.item("zoom"))
+    assert zoom(alex.cursor)["width"] == 50 and "Super+0" in tip(alex.cursor)
+    assert ("windows", 0) in items(s, alex.cursor)
+    s.alive()
+
+
 def test_infinite_desktop_menus(s):
     """An app's own menu opens at the pointer, at any zoom, and what is picked
     in it is what it was over."""
@@ -14259,10 +14481,8 @@ test_monitor_sleep_is_a_choice.config = "fullscreen = window\n"
 test_monitor_sleep_is_a_choice.env = {"QOO_TEST_SLEEP_MS": "400"}
 
 
-def test_a_picture_the_monitor_refuses(s):
-    """A monitor that is busy for a moment still gets the last thing that changed."""
-    import tempfile
-    made = tempfile.mkdtemp(prefix="qoo-refuse-")
+def refusing_monitor(made):
+    """With the busy file present, refuse a frame and record each try."""
     busy, told = os.path.join(made, "busy"), os.path.join(made, "told")
     with open(os.path.join(made, "refuse.c"), "w") as f:
         f.write(r"""#define _GNU_SOURCE
@@ -14287,9 +14507,15 @@ bool wlr_scene_output_commit(void *output, const void *options) {
     def lines():
         with open(told) as f:
             return f.read().split()
-    q = Session(s.name + "-busy", env={
+    return busy, lines, {
         "LD_PRELOAD": library, "BUSY": busy, "TOLD": told,
-        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"})
+        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
+
+
+def test_a_picture_the_monitor_refuses(s):
+    """A monitor that is busy for a moment still gets the last thing that changed."""
+    busy, lines, env = refusing_monitor(s.dir)
+    q = Session(s.name + "-busy", env=env)
     try:
         window = q.spawn_window(1, "foot -w 300x200")["id"]
         time.sleep(0.5)
@@ -15898,6 +16124,51 @@ def launch_for_window(s, agent, cid):
     return reply["launch"], wait_for(lambda: read(to).strip(), "the token")
 
 
+def test_late_activation_of_a_maximized_window(s):
+    """An app already running maximizes before it says who asked for its new window."""
+    first = "HEADLESS-1"
+    second = s.cmd("output-add", "1280x720")["name"]
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    s.cmd("move", 1, 400, 300)
+
+    def claim(name, output, desktop, zoom=1):
+        app = Told(s, 1)
+        app.new("existing-" + name)
+        _, token = launch_for_window(s, agent, cid)
+        title = "MAX-" + name
+        window = app.new(title)
+        area = s.outputs()[first]["usable"]
+        wait_for(lambda: (w := s.windows()[window])["tile"] == "maximized" and
+                 all(w[k] == area[k] for k in area), "the window to fill the original screen")
+        assert s.cursors()[1]["focus"] == window
+        app.do("activate", title, token)
+        wait_for(lambda: s.cursors()[cid]["focus"] == window, "the opener to have the keys")
+        area = s.outputs()[output]["usable"]
+
+        def claimed():
+            return next(w for w in agent.cmd("windows")["windows"] if w["id"] == window)
+        w = wait_for(lambda: (w := claimed())["width"] == area["width"] * zoom and
+                     w["height"] == area["height"] * zoom and w, "one screenful where it opened")
+        assert (w["output"], w["desktop"], w["tile"]) == (output, desktop, "maximized"), w
+        assert w["focused_by"] == [cid] and w["visible"] and w["in_view"], w
+        assert area["x"] <= w["x"] <= area["x"] + area["width"] - w["width"], w
+        assert area["y"] <= w["y"] <= area["y"] + area["height"] - w["height"], w
+
+    assert agent.cmd("move", cid, 800, 450)["ok"]
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    claim("desktop", first, 2)
+    assert agent.cmd("desktop", cid, 1)["ok"]
+    assert agent.cmd("move", cid, 2400, 400)["ok"]
+    claim("monitor", second, 1)
+    s.cmd("desktop-infinite", second, 1, "on")
+    s.cmd("move", 1, 2200, 400)
+    look(s, 1, "zoom", 0.5)
+    s.cmd("move", 1, 400, 300)
+    claim("infinite", second, 1, 0.5)
+    s.alive()
+
+
 def test_two_wait_for_one_launch(s):
     """Each line waits its turn. One result goes to just one of two connections."""
     s.cmd("move", 1, 300, 300)
@@ -16943,6 +17214,53 @@ def test_mine_fixed_sharing_on_a_phone(s):
     level(s, kim.cursor, "window", window, "default")
     wait_for(lambda: rows()[row]["enabled"], "the row to be available")
     assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
+
+
+def test_minimized_window_in_the_bar(s):
+    """A minimized window keeps its button, with a visible mark and a hint
+    only for someone who can restore it."""
+    s.cmd("move", 1, 600, 400)
+    w = Told(s, 1).new("Notes")
+    x, y = panel_item(s, "window", w)
+    box = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
+
+    def marked():
+        image = shot_image(s.cmd("shot", "screen", screen_name(s)))
+        right = box["x"] + box["width"]
+        return all(min(image.getpixel((right - i, y + 4))) > 190 for i in range(10, 17))
+
+    def tip(cursor):
+        return next(t for t in s.cmd("tips")["cursors"] if t["id"] == cursor)
+
+    assert not marked()
+    s.cmd("minimize", w)
+    wait_for(marked, "the low dash on the button")
+    # The mark stays bright, but both the icon and title remain dim.
+    image = shot_image(s.cmd("shot", "screen", screen_name(s))).convert("RGB")
+    for left, right in ((6, 24), (30, 82)):
+        part = image.crop((box["x"] + left, y - 9, box["x"] + right, y + 9))
+        assert max(high for low, high in part.getextrema()) < 190
+    assert panel_item(s, "window", w) == (x, y)
+    s.cmd("move", 1, x, y)
+    wait_for(lambda: tip(1)["showing"], "the note on the button")
+    assert "Restore" in tip(1)["text"] and "Notes" in tip(1)["text"]
+    s.screenshot("restore")
+    s.cmd("button", 1, "left")
+    assert not s.windows()[w]["minimized"] and s.cursors()[1]["focus"] == w
+    wait_for(lambda: not marked() and "Restore" not in tip(1)["text"], "the mark and hint to go")
+
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("person", alex.who, "window", w, "see")
+    s.cmd("minimize", w)
+    alex.cmd("move", *alex.item("window", w))
+    assert "Minimized" in tip(alex.cursor)["text"] and "Restore" not in tip(alex.cursor)["text"]
+    s.cmd("person", alex.who, "window", w, "see+move")
+    wait_for(lambda: "Restore" in tip(alex.cursor)["text"], "permission to bring it back")
+    s.cmd("person", alex.who, "window", w, "nothing")
+    wait_for(lambda: ("window", w) not in items(s, alex.cursor), "the private button to go")
+    assert "Notes" not in tip(alex.cursor)["text"] and "Restore" not in tip(alex.cursor)["text"]
+    s.alive()
 
 
 def test_panel_app_letters(s):
@@ -25979,6 +26297,85 @@ def test_sign_in_while_locked(s):
 test_sign_in_while_locked.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
+def test_a_busy_view_while_locked(s):
+    """A second viewer waits for a neutral picture on the same connection."""
+    busy, lines, env = refusing_monitor(s.dir)
+    env["QOO_LOCK_PASSWORD"] = "pw"
+    with contextlib.closing(Session(s.name + "-busy", env=env)) as q:
+        alex = Own(q, "Alex", "390x780")
+        first = watched(q, alex)
+        q.cmd("lock")
+        first.follow()
+        neutral = bytes(first.seen)
+        q.type(alex.cursor, "p")
+        first.follow()
+        assert first.seen != neutral
+        open(busy, "w").close()
+        start = len(lines())
+        release = threading.Timer(0.6, os.unlink, args=(busy,))
+        release.start()
+        try:
+            second = watched(q, alex)
+        finally:
+            release.join()
+        assert "refused" in lines()[start:]
+        first.follow()
+        assert first.seen == second.seen == neutral
+        q.type(alex.cursor, "w\n")
+        assert not q.cmd("locked")["locked"]
+
+
+def test_lock_feedback_at_one_view(s):
+    """Only a single viewer sees that they have typed or that their attempt failed."""
+    alex, kim = Own(s, "Alex", "390x780"), Own(s, "Kim", "800x480")
+    viewers = {who: watched(s, who) for who in (alex, kim)}
+    s.cmd("lock")
+
+    def pixels(who):
+        viewer = viewers[who]
+        viewer.follow(quiet=0.24)
+        return bytes(viewer.seen)
+
+    first, other = pixels(alex), pixels(kim)
+    s.type(alex.cursor, "a")
+    typed = pixels(alex)
+    assert typed != first
+    s.type(alex.cursor, "bc")
+    assert pixels(alex) == typed and pixels(kim) == other
+    alex.cmd("key", "Return")
+    failed = pixels(alex)
+    assert failed not in (first, typed) and pixels(kim) == other
+    alex.cmd("key", "Escape")
+    assert pixels(alex) == first
+
+    # Mixed edits and a submission elsewhere cannot identify a single viewer.
+    s.type(alex.cursor, "a")
+    s.type(kim.cursor, "b")
+    assert pixels(alex) == first and pixels(kim) == other
+    kim.cmd("key", "Return")
+    assert pixels(alex) == first and pixels(kim) == other
+    s.type(alex.cursor, "x")
+    s.cmd("key", 1, "Return")
+    assert pixels(alex) == first and pixels(kim) == other
+
+    # A second device joining the same picture does not inherit the first's hint.
+    s.type(alex.cursor, "x")
+    assert pixels(alex) == typed
+    again = watched(s, alex)
+    assert bytes(again.seen) == pixels(alex) == first
+    alex.cmd("key", "Return")
+    assert pixels(alex) == first
+    s.type(kim.cursor, "x")
+    assert pixels(kim) != other
+    kim.cmd("key", "BackSpace")
+    assert pixels(kim) == other
+    s.type(kim.cursor, "pw\n")
+    assert not s.cmd("locked")["locked"]
+
+
+test_lock_feedback_at_one_view.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_type_unlocks_on_an_own_screen(s):
     """What somebody types by the page is the password while the screen is locked, as it is
     from their keyboard, wherever they are: also on a desktop that is closed to them. What
@@ -31539,6 +31936,7 @@ TESTS = [
     test_click_does_not_steal_focus,
     test_two_cursors_one_window,
     test_close_returns_focus,
+    test_new_windows_at_an_edge,
     test_move_window_with_two_cursors,
     test_vnc_viewers_get_their_own_cursor,
     test_one_vnc_server_many_viewers,
@@ -31575,7 +31973,7 @@ TESTS = [
     test_full_screen_desktop,
     test_desktop_menu,
     test_snap_and_pin,
-    test_settings_paging, test_settings_page,
+    test_settings_paging, test_desktop_directions, test_settings_page,
     test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
@@ -31584,7 +31982,7 @@ TESTS = [
     test_layer_shell_clients,
     test_notifications,
     test_recent_notifications,
-    test_recent_from_apps,
+    test_two_notice_actions, test_recent_from_apps,
     test_recent_window_access,
     test_recent_desktop_access,
     test_banner_follows_the_apps_windows, test_banner_action_needs_permission_to_use_the_app,
@@ -31681,7 +32079,7 @@ TESTS = [
     test_apps_cannot_stop_the_desktop,
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
-    test_launcher_runs_commands,
+    test_launcher_runs_commands, test_shortcuts_in_apps, test_shortcuts_on_my_screen,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
@@ -31700,7 +32098,7 @@ TESTS = [
     test_desktop_preview, test_the_size_of_a_desktop_preview,
     test_infinite_desktop,
     test_infinite_desktop_zoom, test_ctrl_wheel_on_an_infinite_desktop,
-    test_infinite_desktop_menus,
+    test_fit_all_in_the_bar, test_infinite_desktop_menus,
     test_infinite_desktop_has_bounds,
     test_infinite_desktop_map,
     test_infinite_desktop_and_back,
@@ -31745,7 +32143,7 @@ TESTS = [
     test_closing_window_keeps_its_clip,
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
-    test_a_launch_is_good_for_a_window_it_opened,
+    test_a_launch_is_good_for_a_window_it_opened, test_late_activation_of_a_maximized_window,
     test_two_wait_for_one_launch, test_asking_late_about_a_launch,
     test_what_came_of_what_an_agent_started, test_what_came_of_what_an_agent_picked, test_what_is_different_afterwards,
     test_an_apps_name_takes_no_window_from_a_person,
@@ -31757,7 +32155,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_panel_app_letters,
+    test_minimized_window_in_the_bar, test_panel_app_letters,
     test_panel_after_an_app_arrives,
     test_mine_after_an_app_arrives,
     test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
@@ -31851,7 +32249,8 @@ TESTS = [
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
-    test_sign_in_while_locked, test_type_unlocks_on_an_own_screen,
+    test_sign_in_while_locked, test_a_busy_view_while_locked,
+    test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
