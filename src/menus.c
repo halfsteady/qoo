@@ -5,6 +5,7 @@
 #include "sheet.h"
 
 #define WINDOWS_MOST 8 // single windows, in the menu of somebody
+
 /* ---- what the rows say --------------------------------------------------- */
 
 bool sheet_is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {

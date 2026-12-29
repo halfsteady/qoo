@@ -43,6 +43,7 @@ static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
 	"Desktops", "Windows", "Qooers", "About"};
+
 const char *sheet_notice_label(struct qoo_sheet *sheet, struct sheet_row *row) {
 	const char *text = qoo_notice_read(sheet->launcher->cursor, row->notice, NULL);
 	return text ? text : "";

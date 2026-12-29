@@ -11,6 +11,7 @@
 #include "sheet.h"
 
 #define LEND_MS 60000 // how long a yes given on the page waits for the question
+
 /* ---- agents: lending this desktop to tasks on Controlplaine installs ------ */
 
 /*
