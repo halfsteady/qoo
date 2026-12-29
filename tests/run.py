@@ -35,6 +35,10 @@ import types
 import urllib.parse
 import urllib.request
 
+# A test run as a script and helpers importing run must see the same OUT.
+if __name__ == "__main__":
+    sys.modules["run"] = sys.modules[__name__]
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "tests", "out")
 
@@ -214,6 +218,7 @@ class Session:
         self.env = {k: v for k, v in self.env.items() if v is not None}
         if self.env.get("XDG_DATA_DIRS") == "SYSTEM":
             self.env["XDG_DATA_DIRS"] = os.path.join(self.dir, "system") + ":/usr/share"
+        from run import OUT
         open(os.path.join(OUT, f"{name}.log"), "w").close()
         self.log = open(os.path.join(OUT, f"{name}.log"), "a")  # (all of them write at its end)
         if dbus:
@@ -249,6 +254,7 @@ class Session:
 
     def vnc_server(self, port, *extra):
         """Start a wayvnc instance on a port and return a viewer connected to it."""
+        from run import OUT
         log = open(os.path.join(OUT, f"{self.name}-wayvnc-{port}.log"), "w")
         proc = subprocess.Popen(
             ["wayvnc", "-S", os.path.join(self.runtime, f"wayvnc-{port}"), *extra,
@@ -312,6 +318,7 @@ class Session:
         return self.cmd("notifications")["notifications"]
 
     def screenshot(self, label):
+        from run import OUT
         path = os.path.join(OUT, f"{self.name}-{label}.png")
         subprocess.run(["grim", "-c", path], env=self.env, check=True, timeout=20)
         return path
@@ -24142,6 +24149,7 @@ def test_only_what_is_new_is_sent(s, dense=1):
     together from all of it is what there is to see."""
     from PIL import Image, ImageChops
     import random
+    from run import OUT
     chance = random.Random(int(os.environ.get("QOO_TEST_SEED", 4)))
     alex = Own(s, "Alex", f"1000x700@{dense}")
     # What is behind an app that can be seen through all at once is there.
@@ -27655,6 +27663,7 @@ def test_serving_a_session(s):
 
 def test_a_log_with_little_room(s):
     """However little it may be, what is kept has room: it is not cut again and again."""
+    from run import OUT
     path = os.path.join(OUT, f"{s.name}.log")
     s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 90000; echo; echo that is one")
     wait_for(lambda: "that is one" in read(path), "it to be said")
@@ -27673,6 +27682,7 @@ test_a_log_with_little_room.env = {"QOO_LOG_MOST": "1000", "QOO_LOG_MS": "100"}
 def test_a_log_that_grows(s):
     """What the programs say goes into qoo's log, which is in memory. If that gets to be
     too much, there is its beginning and its end; and whoever writes there goes on."""
+    from run import OUT
     path = os.path.join(OUT, f"{s.name}.log")
     said = lambda: read(path)
     s.cmd("spawn", 1, text="n=0; while sleep 0.05; do n=$((n+1)); echo tick $n.; done")
