@@ -28118,10 +28118,10 @@ def test_qooers_table_explains_the_order(s):
         def rule():
             rows = sheet(s, c)["rows"]
             assert not any("follow from the first column" in r["value"] for r in rows)
-            return next(r for r in rows if "before both" in r["value"])
+            return next(r for r in rows if "Window settings come first" in r["value"])
 
         text = rule()
-        assert text["value"] == "A desktop's setting counts before the general one, a window's before both."
+        assert text["value"] == "Window settings come first, then desktop settings, then general ones."
         assert text["visible"] and text["height"] <= (22 if c == 1 else 40), text
         assert text["y"] + text["height"] <= sheet_row(s, "column-0", c)["y"]
         for _ in range(8):
