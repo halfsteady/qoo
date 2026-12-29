@@ -232,6 +232,7 @@ static void settings_unsaved(struct qoo_server *server, const char *path) {
 }
 
 void qoo_settings_save(struct qoo_server *server) {
+	server->settings_unsaved = true;
 	char path[512], tmp[540], dir[512];
 	qoo_settings_path(path, sizeof(path));
 	if (!path[0]) {
@@ -263,6 +264,8 @@ void qoo_settings_save(struct qoo_server *server) {
 	bool written = !ferror(file);
 	if (fclose(file) != 0 || !written || rename(tmp, path) != 0) {
 		settings_unsaved(server, path);
+	} else {
+		server->settings_unsaved = false;
 	}
 }
 
@@ -440,6 +443,14 @@ static void settings_load(struct qoo_server *server) {
 	while (getline(&line, &size, file) >= 0) {
 		char *text = trim(line);
 		char *equals = strchr(text, '=');
+		/* Keep a broken or duplicate choice Off through the next save, too. */
+		if (!strncmp(text, "macs", 4) && !isalnum((unsigned char)text[4]) &&
+				(!text[4] || !strchr("_.-", text[4]))) {
+			char *rest = trim(text + 4);
+			bool on = *rest == '=' && !strcmp(trim(rest + 1), "on") && !qoo_setting_get(server, "macs");
+			qoo_setting_put(server, "macs", on ? "on" : "off");
+			continue;
+		}
 		if (!*text || *text == '#' || !equals) {
 			continue;
 		}
