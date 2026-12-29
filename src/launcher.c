@@ -118,6 +118,13 @@ static uint64_t mix(uint64_t sum, const void *of, size_t size) {
 	return sum;
 }
 
+/* In the search field, alongside the hint. */
+static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
+	if (!launcher->shortcuts && launcher->query[0]) return (struct wlr_box){0};
+	int width = launcher->shortcuts ? 70 : 92;
+	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + 7, width, 32};
+}
+
 /* It was drawn anew. Does a click in it still do what it did? If not, that is noted
  * for whoever goes by a picture of it. (Which row is lit makes no difference.) */
 void qoo_popup_changed(struct qoo_launcher *launcher) {
@@ -127,6 +134,8 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	} else if (launcher->qooers) {
 		does = qoo_qooers_does(launcher->qooers);
 	} else {
+		struct wlr_box button = shortcuts_button(launcher);
+		does = mix(does, &button.width, sizeof(button.width));
 		does = mix(does, launcher->tiles, (size_t)launcher->ntiles * sizeof(launcher->tiles[0]));
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
@@ -276,10 +285,38 @@ static void reopen_label(int count, char *label, size_t size) {
 	snprintf(label, size, "Open again what was open (%d)…", count);
 }
 
+/* Each word can match the action or its keys. Filter again if a window
+ * closes or permissions change while the reference is open. */
+static bool shortcuts_follow(struct qoo_launcher *launcher) {
+	struct qoo_shortcut all[QOO_SHORTCUTS];
+	int count = qoo_shortcuts(launcher->cursor, all), n = 0;
+	bool changed = false;
+	for (int i = 0; i < count; i++) {
+		char query[sizeof(launcher->query)], *save;
+		strcpy(query, launcher->query);
+		char *word = strtok_r(query, " ", &save);
+		while (word && (strcasestr(all[i].action, word) || strcasestr(all[i].keys, word))) {
+			word = strtok_r(NULL, " ", &save);
+		}
+		if (word) continue;
+		struct qoo_shortcut *row = &launcher->keys[n];
+		if (row->action != all[i].action || strcmp(row->keys, all[i].keys)) changed = true;
+		*row = all[i];
+		launcher->results[n++] = i;
+	}
+	if (n != launcher->nresults || changed) {
+		launcher->nresults = n;
+		launcher->selected = launcher->scroll = 0;
+		return true;
+	}
+	return false;
+}
+
 /* The windows in the list as they are now: called something else, or on another desktop.
  * Each stays in its row, so that nothing else gets under a click or an Enter that is on
  * its way; and one that has gone leaves it empty. Has anything changed? */
 static bool found_follow(struct qoo_launcher *launcher) {
+	if (launcher->shortcuts) return shortcuts_follow(launcher);
 	/* Somebody may already have opened the apps from another cursor. The
 	 * offer is only ever there with an empty search, when no windows are listed. */
 	if (launcher->nresults && launcher->results[0] == LAUNCHER_REOPEN) {
@@ -409,6 +446,23 @@ void qoo_popup_frame(cairo_t *cr, int w, int h, const float *owner) {
 	cairo_restore(cr);
 }
 
+/* On a phone put the keys below the action instead of truncating either. */
+static void shortcut_draw(cairo_t *cr, const struct qoo_shortcut *row, int width, double y) {
+	if (width < 450) {
+		qoo_text_draw(cr, "Sans 10", row->action, 20, y + 3, width - 40, text_color);
+		qoo_text_draw(cr, "Sans Bold 9", row->keys, 20, y + 23, width - 40, dim_color);
+		return;
+	}
+	int tw, th;
+	qoo_text_size("Sans Bold 10", row->keys, 0, &tw, &th);
+	qoo_rounded_rect(cr, width - 36 - tw, y + 9, tw + 16, 26, 6);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+	cairo_fill(cr);
+	qoo_text_draw(cr, "Sans Bold 10", row->keys, width - 28 - tw,
+		y + (LAUNCHER_ROW - th) / 2.0, 0, text_color);
+	qoo_text_draw(cr, "Sans 11", row->action, 20, y + 12, width - 68 - tw, text_color);
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
@@ -438,9 +492,20 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	qoo_text_size("Sans 13", "Ag", 0, &tw, &th);
 	double ty = LAUNCHER_PAD + (LAUNCHER_SEARCH - th) / 2.0;
 	double tx = 18;
+	struct wlr_box button = shortcuts_button(launcher);
+	int room = w - 40 - button.width;
+	if (button.width) {
+		const char *label = launcher->shortcuts ? "‹ Apps" : "Shortcuts";
+		int bw, bh;
+		qoo_text_size("Sans Bold 10", label, 0, &bw, &bh);
+		qoo_rounded_rect(cr, button.x, button.y, button.width, button.height, 8);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+		cairo_fill(cr);
+		qoo_text_draw(cr, "Sans Bold 10", label, button.x + (button.width - bw) / 2.0,
+			button.y + (button.height - bh) / 2.0, 0, text_color);
+	}
 	if (launcher->query[0]) {
 		/* (Longer than there is room for: the end of it, being typed, shows.) */
-		int room = w - 40;
 		qoo_text_size("Sans 13", launcher->query, 0, &tw, NULL);
 		int shift = tw > room ? tw - room : 0;
 		cairo_save(cr);
@@ -450,12 +515,13 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		cairo_restore(cr);
 		tx += tw - shift;
 	} else {
-		const char *hint = launcher->find_only ? "Search open windows" :
+		const char *hint = launcher->shortcuts ? "Search shortcuts" :
+			launcher->find_only ? "Search open windows" :
 			"Search windows and apps, or type a command";
 		int wide = 0;
 		qoo_text_size("Sans 13", hint, 0, &wide, NULL);
-		qoo_text_draw(cr, "Sans 13", wide <= w - 40 ? hint : "Search windows and apps", tx + 6,
-			ty, w - 40, dim_color);
+		qoo_text_draw(cr, "Sans 13", wide <= room || launcher->shortcuts ||
+			launcher->find_only ? hint : "Search windows and apps", tx + 6, ty, room, dim_color);
 	}
 	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 		cursor->color[2], 1.0);
@@ -470,7 +536,9 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	/* Results. */
 	double y = LAUNCHER_PAD + LAUNCHER_SEARCH + tiles_height(launcher);
 	double icon_size = 28, ix = 18, name_x = ix + icon_size + 12;
-	if (launcher->find_only && !launcher->nresults) {
+	if (launcher->shortcuts && !launcher->nresults) {
+		qoo_text_draw(cr, "Sans 10", "No matching shortcuts", 20, y + 12, w - 40, dim_color);
+	} else if (launcher->find_only && !launcher->nresults) {
 		qoo_text_draw(cr, "Sans 10", launcher->query[0] ? "No open window has that in its name" :
 			!qoo_cursor_here(cursor) ? "This desktop is closed to you. Pick another one in the bar." :
 			"Type what a window or its app is called", 20, y + 12, w - 40, dim_color);
@@ -487,6 +555,10 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 				cursor->color[2], 0.28);
 			cairo_fill(cr);
+		}
+		if (launcher->shortcuts) {
+			shortcut_draw(cr, &launcher->keys[index], w, ry);
+			continue;
 		}
 		if (launcher->results[index] == LAUNCHER_REOPEN) {
 			char line[64];
@@ -618,6 +690,16 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 	launcher->first_window = -1;
 	launcher->selected = launcher->scroll = launcher->ntiles = 0;
 	launcher->tile = -1;
+	if (!launcher->shortcuts && !strcasecmp(launcher->query, "shortcuts")) {
+		launcher->shortcuts = true;
+		launcher->query[0] = '\0';
+	}
+	if (launcher->shortcuts) {
+		launcher->nfound = launcher->reopen = 0;
+		launcher->runnable = false;
+		shortcuts_follow(launcher);
+		return;
+	}
 	bool typed = launcher->query[strspn(launcher->query, " ")] != 0;
 	found_search(launcher);
 	int score = 0, n = launcher->nfound;
@@ -712,6 +794,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 
 /* Do what is picked. False if it closed as a result. */
 static bool launcher_activate(struct qoo_launcher *launcher) {
+	if (launcher->shortcuts) return true; // a reference, never a command
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	bool tile = launcher->tile >= 0;
@@ -832,6 +915,7 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			launcher->ntiles;
 		break;
 	case XKB_KEY_BackSpace:
+		if (!len) launcher->shortcuts = false;
 		while (len > 0 && ((unsigned char)launcher->query[len - 1] & 0xc0) == 0x80) {
 			len--; // step back over a multi-byte character
 		}
@@ -1064,7 +1148,7 @@ void qoo_launcher_refit(struct qoo_cursor *cursor) {
 		return;
 	}
 	launcher_fit(launcher);
-	if (launcher->ntiles ? launcher->rows <= 2 * TILE_ROWS : !launcher->query[0]) {
+	if (!launcher->shortcuts && (launcher->ntiles ? launcher->rows <= 2 * TILE_ROWS : !launcher->query[0])) {
 		/* (There is room for qoo's own apps now, or no longer. What was selected still is.) */
 		int was = launcher->tile >= 0 ? launcher->tiles[launcher->tile] :
 			launcher->nresults ? launcher->results[launcher->selected] : 0;
@@ -1199,6 +1283,14 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 		qoo_qooers_click(launcher, lx, ly);
 		return;
 	}
+	struct wlr_box button = shortcuts_button(launcher);
+	if (wlr_box_contains_point(&button, lx - launcher->x, ly - launcher->y)) {
+		launcher->shortcuts = !launcher->shortcuts;
+		launcher->query[0] = '\0';
+		launcher_refilter(launcher);
+		launcher_render(launcher);
+		return;
+	}
 	int index = launcher_row_at(launcher, ly), tile = launcher_tile_at(launcher, lx, ly);
 	if (tile >= 0) {
 		launcher->tile = tile;
@@ -1296,11 +1388,22 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 			f->gone ? "true" : "false");
 	}
 	fputc(']', out);
+	if (launcher->shortcuts) {
+		fputs(",\"kind\":\"shortcuts\",\"shortcuts\":[", out);
+		for (int i = 0; i < launcher->nresults; i++) {
+			fputs(i ? ",{\"action\":" : "{\"action\":", out);
+			qoo_json_string(out, launcher->keys[i].action);
+			fputs(",\"keys\":", out);
+			qoo_json_string(out, launcher->keys[i].keys);
+			fputc('}', out);
+		}
+		fputc(']', out);
+	}
 	int run = -1;
 	bool first = true;
 	int apps = 0;
 	fputs(",\"results\":[", out);
-	for (int i = 0; i < launcher->nresults; i++) {
+	for (int i = 0; !launcher->shortcuts && i < launcher->nresults; i++) {
 		if (launcher->results[i] == LAUNCHER_WINDOW) {
 			continue;
 		}

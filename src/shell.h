@@ -143,6 +143,13 @@ struct qoo_found { // a window that is open, among what was searched for
 	const char *icon; // of that app, in the launcher's list
 };
 
+#define QOO_SHORTCUTS 32
+struct qoo_shortcut {
+	const char *action;
+	char keys[48];
+};
+int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out);
+
 struct qoo_sheet;
 struct qoo_qooers;
 struct qoo_launcher {
@@ -158,6 +165,8 @@ struct qoo_launcher {
 	bool drag_list; // opened by resting a drag on the bar
 
 	char query[128];
+	bool shortcuts; // read-only list, with its own search
+	struct qoo_shortcut keys[QOO_SHORTCUTS];
 	struct qoo_app_list *apps;
 	struct qoo_found found[LAUNCHER_WINDOWS];
 	int nfound, first_window;

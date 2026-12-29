@@ -368,7 +368,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 
 /* ---- compositor key bindings ------------------------------------------- */
 
-static void cycle_focus(struct qoo_cursor *cursor) {
+static struct qoo_toplevel *cycle_target(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_toplevel *toplevel, *fallback = NULL;
 	struct qoo_output *output = qoo_cursor_output(cursor);
@@ -381,16 +381,13 @@ static void cycle_focus(struct qoo_cursor *cursor) {
 			continue;
 		}
 		if (qoo_toplevel_focus_count(toplevel) == 0) {
-			qoo_cursor_set_focus(cursor, toplevel);
-			return;
+			return toplevel;
 		}
 		if (!fallback) {
 			fallback = toplevel;
 		}
 	}
-	if (fallback) {
-		qoo_cursor_set_focus(cursor, fallback);
-	}
+	return fallback;
 }
 
 static struct qoo_cursor *cursor_for_slot(struct qoo_server *server, uint32_t n) {
@@ -457,6 +454,80 @@ static void own_desktop(struct qoo_cursor *cursor, xkb_keysym_t sym, bool take) 
 
 void qoo_own_adjacent(struct qoo_cursor *cursor, int by) {
 	own_desktop(cursor, by < 0 ? XKB_KEY_Left : XKB_KEY_Right, false);
+}
+
+/* The reference in Apps. Ask about this cursor's desktop, permissions and
+ * focused window just as handle_binding does, even when the list stays up. */
+int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_output *at, *desks = qoo_cursor_desks(cursor);
+	int on = qoo_cursor_desktop(cursor, &at);
+	struct qoo_output *home = cursor->own ? qoo_home_of(cursor->who) : NULL;
+	bool live = qoo_cursor_live(cursor), admin = qoo_cursor_admin(cursor);
+	bool lent = qoo_grant_for_cursor(server, cursor->id) != NULL;
+	bool overview = live && !qoo_cursor_roams(cursor) && at && !at->visit;
+	bool plane = live && qoo_plane_movable(cursor);
+	bool keyboard = !cursor->own && cursor->last_keyboard && !cursor->last_keyboard->synthetic;
+	struct qoo_toplevel *w = in_hand(cursor, QOO_MOVE);
+	bool window = live && w && !w->widget;
+	bool tile = window && !w->fullscreen && !qoo_toplevel_on_plane(w);
+	bool take = w && w->output == at && !w->fullscreen && !w->sticky && !w->widget;
+	bool visit = desks && home && home != at && qoo_desktop_open_to(home, 0, cursor);
+	bool other = false, bring = false;
+	for (int i = 0; desks && i < desks->ndesktops && i < 9; i++) {
+		if ((desks != at || i != on) && qoo_desktop_open_to(desks, i, cursor)) {
+			other = true;
+			if (take && !desks->desktop_owner[i] && qoo_window_carry(cursor, w, desks)) bring = true;
+		}
+	}
+	bool screen = false;
+	if (window && !plane && w->output && !w->output->home && !(lent && qoo_cursor_restricted(cursor))) {
+		struct qoo_output *next;
+		wl_list_for_each(next, &server->outputs, link) {
+			if (next != w->output && qoo_output_enabled(next) && !wlr_box_empty(&next->box)) screen = true;
+		}
+	}
+	const struct {
+		bool show;
+		const char *action, *keys;
+	} rows[] = {
+		{live, "Search windows and apps", "Space"},
+		{live && qoo_may_open(cursor), "Open a terminal", "Enter"},
+		{live && cycle_target(cursor), "Switch windows", "Tab"},
+		{overview, "Show all desktops", "W"},
+		{other, "Go to a numbered desktop", "Ctrl+1…9"},
+		{other || visit, "Switch desktops", "Ctrl+Left / Right"},
+		{bring, "Bring this window with me", "Ctrl+Shift+1…9"},
+		{visit, "Go home", "Ctrl+0"},
+		{visit && take && qoo_window_carry(cursor, w, home), "Bring this window home", "Ctrl+Shift+0"},
+		{plane, "Move the view", "Shift+Arrow"},
+		{plane, "Zoom in or out", "Plus / Minus"},
+		{plane, "Fit everything or return to 100%", "0"},
+		{screen, "Move window to another screen", "Shift+Arrow"},
+		{window, "Toggle full screen", "Shift+F"},
+		{tile, "Maximize or restore", "F"},
+		{tile, "Snap to half the screen", "Left / Right"},
+		{tile, "From a half, snap to a quarter", "Up / Down"},
+		{window, "Minimize window", "M"},
+		{window, "Toggle always on top", "P"},
+		{window && w->sticky, "Stop showing on every desktop", "Shift+P"},
+		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q"},
+		{live && keyboard, "Move keyboard to cursor", "1…9"},
+		{live && keyboard && cursor->last_pointer, "Move mouse to cursor", "Shift+1…9"},
+		{live && !qoo_lent(cursor), "Open Settings", ","},
+		{live && !lent, "Take a screenshot", "Shift+S"},
+		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L"},
+		{live && !lent && admin, "Quit qoo", "Shift+E"},
+	};
+	_Static_assert(sizeof(rows) / sizeof(rows[0]) <= QOO_SHORTCUTS, "shortcut list too small");
+	int n = 0;
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		if (!rows[i].show) continue;
+		out[n].action = rows[i].action;
+		snprintf(out[n++].keys, sizeof(out[0].keys), "%s+%s",
+			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super", rows[i].keys);
+	}
+	return n;
 }
 
 static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
@@ -681,7 +752,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 		return true;
 	case XKB_KEY_Tab:
-		cycle_focus(cursor);
+		window = cycle_target(cursor);
+		if (window) qoo_cursor_set_focus(cursor, window);
 		return true;
 	case XKB_KEY_l:
 		if (!lent || (cursor->own && qoo_cursor_admin(cursor))) {

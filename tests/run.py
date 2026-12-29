@@ -10644,6 +10644,89 @@ def test_who_locks_and_who_quits(s):
 test_who_locks_and_who_quits.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
+def shortcut_keys(menu):
+    assert menu["kind"] == "shortcuts" and not menu["windows"] and not menu["results"]
+    assert menu["run_row"] == -1 and not menu["runs"]
+    return {r["action"]: r["keys"] for r in menu["shortcuts"]}
+
+
+def test_shortcuts_in_apps(s):
+    """A reference only. The keys it gives bring the focused window along."""
+    s.cmd("move", 1, 650, 320)
+    w = s.spawn_window(1, "foot")["id"]
+    menu = find_rows(s, 1, "shortcuts")
+    keys = shortcut_keys(menu)
+    assert keys["Show all desktops"] == "Alt+W" and "Go home" not in keys
+    assert keys["Maximize or restore"] == "Alt+F" and "Move the view" not in keys
+    assert keys["Lock screen"] == "Alt+L" and keys["Quit qoo"] == "Alt+Shift+E"
+    s.screenshot("shortcuts")
+    s.cmd("key", 1, "End")
+    assert sheet(s)["selected"] == len(keys) - 1
+    s.type(1, "shift BRING")
+    bring = "Bring this window with me"
+    assert shortcut_keys(sheet(s)) == {bring: "Alt+Ctrl+Shift+1…9"}
+    s.cmd("click", 1, menu["x"] + 40, menu["first_row_y"] + 14)
+    s.cmd("key", 1, "Return")
+    assert shortcut_keys(sheet(s)) and s.windows()[w]["desktop"] == 1
+    s.cmd("key", 1, "ctrl+u")
+    s.type(1, "echo hello\n")
+    assert shortcut_keys(sheet(s)) == {}
+    s.cmd("key", 1, "Escape")
+    # Exercise the chords the list actually supplied against the keyboard handler.
+    # The IPC key name "W" would add Shift to the chord.
+    def press(action):
+        s.cmd("key", 1, keys[action].lower())
+
+    press("Show all desktops")
+    assert overview(s)["open"]
+    s.cmd("key", 1, "Escape")
+    for action, field, value in (("Maximize or restore", "tile", "maximized"),
+                                 ("Toggle always on top", "on_top", True),
+                                 ("Toggle full screen", "fullscreen", True)):
+        before = s.windows()[w][field]
+        press(action)
+        assert s.windows()[w][field] == value, action
+        press(action)
+        assert s.windows()[w][field] == before, action
+    s.cmd("key", 1, keys[bring].replace("1…9", "2"))
+    assert s.windows()[w]["desktop"] == s.cursors()[1]["desktop"] == 2
+
+    s.cmd("desktop-infinite", screen_name(s), 2, "on")
+    keys = shortcut_keys(find_rows(s, 1, "shortcuts"))
+    assert keys["Move the view"] == "Alt+Shift+Arrow" and "Maximize or restore" not in keys
+    share, agent = lend(s, "helper")
+    keys = shortcut_keys(find_rows(s, share["cursor"], "shortcuts", agent))
+    assert not {"Open Settings", "Quit qoo", "Lock screen", "Take a screenshot"} & keys.keys()
+
+
+test_shortcuts_in_apps.env = {"QOO_LOCK_PASSWORD": "test"}
+
+
+def test_shortcuts_on_my_screen(s):
+    """Shortcuts on a phone follow the configured modifier and this person's access."""
+    alex = Own(s, "Alex", "320x600")
+    no_admin(s, alex.cursor)
+    w = s.spawn_window(1, "foot")["id"]
+    level(s, alex.cursor, "window", w, "type")
+    alex.cmd("focus", w)
+    menu = alex.cmd("launcher", "open")["launcher"]
+    alex.cmd("click", menu["x"] + menu["width"] - 45, menu["y"] + 26)
+    keys = shortcut_keys(sheet(s, alex.cursor))
+    assert keys["Go home"] == "Super+Ctrl+0"
+    assert not {"Show all desktops", "Quit qoo", "Lock screen", "Take a screenshot",
+                "Bring this window with me", "Close window", "Minimize window"} & keys.keys()
+    alex.cmd("key", "End")
+    s.cmd("audience", alex.id, "size", "320x240")
+    menu = sheet(s, alex.cursor)
+    assert menu["selected"] == len(keys) - 1 and menu["y"] + menu["height"] <= 240
+    alex.cmd("key", "Escape")
+    alex.cmd("key", keys["Go home"])
+    assert alex.now()["home"] == alex.who and s.cursors()[1]["desktop"] == 1
+
+
+test_shortcuts_on_my_screen.env = {"QOO_MOD": "super", "QOO_LOCK_PASSWORD": "test"}
+
+
 def test_launcher_runs_commands(s):
     """What is typed can always be run as a command, says so when it cannot,
     and quitting asks first."""
@@ -31752,7 +31835,7 @@ TESTS = [
     test_apps_cannot_stop_the_desktop,
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
-    test_launcher_runs_commands,
+    test_launcher_runs_commands, test_shortcuts_in_apps, test_shortcuts_on_my_screen,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
