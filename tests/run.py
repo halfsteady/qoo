@@ -16098,6 +16098,51 @@ def launch_for_window(s, agent, cid):
     return reply["launch"], wait_for(lambda: read(to).strip(), "the token")
 
 
+def test_late_activation_of_a_maximized_window(s):
+    """An app already running maximizes before it says who asked for its new window."""
+    first = "HEADLESS-1"
+    second = s.cmd("output-add", "1280x720")["name"]
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    s.cmd("move", 1, 400, 300)
+
+    def claim(name, output, desktop, zoom=1):
+        app = Told(s, 1)
+        app.new("existing-" + name)
+        _, token = launch_for_window(s, agent, cid)
+        title = "MAX-" + name
+        window = app.new(title)
+        area = s.outputs()[first]["usable"]
+        wait_for(lambda: (w := s.windows()[window])["tile"] == "maximized" and
+                 all(w[k] == area[k] for k in area), "the window to fill the original screen")
+        assert s.cursors()[1]["focus"] == window
+        app.do("activate", title, token)
+        wait_for(lambda: s.cursors()[cid]["focus"] == window, "the opener to have the keys")
+        area = s.outputs()[output]["usable"]
+
+        def claimed():
+            return next(w for w in agent.cmd("windows")["windows"] if w["id"] == window)
+        w = wait_for(lambda: (w := claimed())["width"] == area["width"] * zoom and
+                     w["height"] == area["height"] * zoom and w, "one screenful where it opened")
+        assert (w["output"], w["desktop"], w["tile"]) == (output, desktop, "maximized"), w
+        assert w["focused_by"] == [cid] and w["visible"] and w["in_view"], w
+        assert area["x"] <= w["x"] <= area["x"] + area["width"] - w["width"], w
+        assert area["y"] <= w["y"] <= area["y"] + area["height"] - w["height"], w
+
+    assert agent.cmd("move", cid, 800, 450)["ok"]
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    claim("desktop", first, 2)
+    assert agent.cmd("desktop", cid, 1)["ok"]
+    assert agent.cmd("move", cid, 2400, 400)["ok"]
+    claim("monitor", second, 1)
+    s.cmd("desktop-infinite", second, 1, "on")
+    s.cmd("move", 1, 2200, 400)
+    look(s, 1, "zoom", 0.5)
+    s.cmd("move", 1, 400, 300)
+    claim("infinite", second, 1, 0.5)
+    s.alive()
+
+
 def test_two_wait_for_one_launch(s):
     """Each line waits its turn. One result goes to just one of two connections."""
     s.cmd("move", 1, 300, 300)
@@ -32067,7 +32112,7 @@ TESTS = [
     test_closing_window_keeps_its_clip,
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
-    test_a_launch_is_good_for_a_window_it_opened,
+    test_a_launch_is_good_for_a_window_it_opened, test_late_activation_of_a_maximized_window,
     test_two_wait_for_one_launch, test_asking_late_about_a_launch,
     test_what_came_of_what_an_agent_started, test_what_came_of_what_an_agent_picked, test_what_is_different_afterwards,
     test_an_apps_name_takes_no_window_from_a_person,

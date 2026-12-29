@@ -2037,7 +2037,8 @@ static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 	if (toplevel->output == at && toplevel->desktop != on) {
 		qoo_toplevel_send_to_desktop(toplevel, on);
 	}
-	if (toplevel->tile != QOO_TILE_NONE) {
+	bool tiled = toplevel->tile != QOO_TILE_NONE;
+	if (tiled && (!opening || !qoo_toplevel_on_plane(toplevel))) {
 		return;
 	}
 	struct wlr_box frame, area;
@@ -2051,12 +2052,26 @@ static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 			qoo_own_spot(cursor, &x, &y);
 		}
 	}
-	qoo_toplevel_frame_box(toplevel, &frame);
+	/* A tile claimed onto an infinite desktop needs a screenful of its own
+	 * where the opener points, even if they see several screens at once. */
+	if (tiled) {
+		frame = toplevel->output->usable;
+	} else {
+		qoo_toplevel_frame_box(toplevel, &frame);
+	}
 	frame.x = (int)x - frame.width / 2;
 	frame.y = (int)y - frame.height / 2;
 	put_inside(&frame, &area);
-	if (opening) cascade(toplevel, cursor, &frame, &area);
-	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
+	if (tiled) {
+		toplevel->tile_x = frame.x;
+		toplevel->tile_y = frame.y;
+		struct wlr_box box;
+		qoo_tile_box(&frame, toplevel->tile, &box);
+		qoo_toplevel_set_frame_box(toplevel, &box);
+	} else {
+		if (opening) cascade(toplevel, cursor, &frame, &area);
+		wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
+	}
 	qoo_toplevel_update_visibility(toplevel);
 	qoo_toplevel_refresh_focus(toplevel);
 }

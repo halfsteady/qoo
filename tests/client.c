@@ -9,7 +9,8 @@
  *
  *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...]
  *                                  open a window (for the launch with TOKEN)
- *                                  SSD- asks for a frame, FULL for full screen
+ *                                  SSD- asks for a frame, FULL for full screen,
+ *                                  MAX- to maximize as soon as it maps
  *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
@@ -66,6 +67,7 @@ struct surface {
 	bool carried; // from the next press on
 	uint32_t icon; // colour of the next drag icon, or zero
 	int attach_x, attach_y;
+	bool maximize; // after the first buffer
 	bool hiding;  // what it is asked until that is through is about nothing any more
 	struct wl_surface *wl;
 	struct xdg_surface *xdg;
@@ -313,11 +315,16 @@ static void part_drop(struct surface *part) {
 }
 
 static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
-	if (((struct surface *)data)->hiding) {
+	struct surface *surface = data;
+	if (surface->hiding) {
 		return;
 	}
 	xdg_surface_ack_configure(xdg, serial);
-	draw(data);
+	draw(surface);
+	if (surface->maximize) {
+		surface->maximize = false;
+		xdg_toplevel_set_maximized(surface->toplevel);
+	}
 }
 static const struct xdg_surface_listener xdg_listener = {xdg_configure};
 
@@ -357,6 +364,7 @@ static void window_new(const char *name, const char *parent, const char *token,
 	if (decorations && !strncmp(name, "SSD-", 4)) {
 		zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, surface->toplevel);
 	}
+	surface->maximize = !strncmp(name, "MAX-", 4);
 	if (!strncmp(name, "FULL", 4)) {
 		xdg_toplevel_set_fullscreen(surface->toplevel, NULL);
 	}
