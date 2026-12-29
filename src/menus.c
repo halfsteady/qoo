@@ -856,7 +856,7 @@ static void add_window_actions(struct qoo_sheet *sheet, struct qoo_server *serve
 	if (by && by->own && (qoo_own_near(by) == toplevel->id ||
 			qoo_own_near_can(by, toplevel))) {
 		bool back = qoo_own_near(by) == toplevel->id;
-		sheet_add_item(sheet, "near", back ? "Back to the view before" : "Fit to my screen",
+		sheet_add_item(sheet, "near", back ? "Restore previous view" : "Fit to my screen",
 			ACT_WIN_NEAR)->b = back; // (what it does is what it says)
 		sheet_add_sep(sheet);
 	}

@@ -528,7 +528,7 @@ you see it in front. A tall window starts at the top. Press near the top
 or bottom to see more. Opening or closing the keyboard keeps the place
 you tapped in sight. Switch windows to fit the next one. *Back* restores
 your view even after rotating the phone. On a wider screen use *Fit to my
-screen* and *Back to the view before* in the window menu.
+screen* and *Restore previous view* in the window menu.
 
 A phone has two or three points where its browser counts one. The page says so
 (`scale=3` as it comes in, `size 390x750@3` later), and the picture is made as sharp as
