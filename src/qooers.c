@@ -417,6 +417,13 @@ struct piece *qoo_page_switch(struct qoo_qooers *app, enum pane pane, enum does 
 	return p;
 }
 
+/* What a switch is for. (To let a person open apps is more than it looks. For an agent it
+ * says so where it is lent a cursor: there it can be shut in.) */
+static const char *says(enum qoo_can can, bool agent) {
+	return can == QOO_CAN_OPEN && !agent ?
+		"They run as you, with your files" : qoo_cans[can].says;
+}
+
 /* All of them, side by side where there is room. */
 static int add_switches(struct qoo_qooers *app, enum does does, const char *id, uint32_t of,
 		enum qoo_level level, int x, int y, int w) {
@@ -424,18 +431,21 @@ static int add_switches(struct qoo_qooers *app, enum does does, const char *id, 
 	enum qoo_can which[QOO_CANS];
 	int n = qoo_cans_of(false, which), across = w >= 690 ? 3 : w >= 400 ? 2 : 1;
 	int each = (w - (across - 1) * GAP) / across, note = 0;
+	bool agent = does == DO_NEW_AGENTS || (who && who->agent);
 	const char *no[QOO_CANS];
 	for (int i = 0; i < n; i++) {
 		no[i] = does == DO_NEW_AGENTS ? qoo_agent_never(level, which[i]) :
 			qoo_can_never(who, which[i], false);
-		int h = qoo_text_block(NULL, FONT_SMALL, no[i] ? no[i] : qoo_cans[which[i]].says, 0, 0,
+		int h = qoo_text_block(NULL, FONT_SMALL, no[i] ? no[i] : says(which[i], agent), 0, 0,
 			each - SWITCH_ROOM, 3, NULL);
 		note = h > note ? h : note;
 	}
 	int h = 11 + qoo_page_high(FONT) + note + 11;
 	for (int i = 0; i < n; i++) {
-		qoo_page_switch(app, PANE_PAGE, does, id, which[i], level, no[i],
-			x + i % across * (w + GAP) / across, y + i / across * (h + GAP), each, h)->who = of;
+		struct piece *p = qoo_page_switch(app, PANE_PAGE, does, id, which[i], level, no[i],
+			x + i % across * (w + GAP) / across, y + i / across * (h + GAP), each, h);
+		qoo_text_copy(p->note, sizeof(p->note), no[i] ? no[i] : says(which[i], agent));
+		p->who = of;
 	}
 	return y + (n + across - 1) / across * (h + GAP) - GAP;
 }

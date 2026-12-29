@@ -623,6 +623,11 @@ In a window that they may move and not click in, any place of it does what its t
 be closed by whoever may click in it. *Open apps* is said of somebody in general or of a
 desktop, not of a single window.
 
+**What somebody opens runs as you.** It has your files and the network, like an app that
+you open. These switches are about qoo's windows. They are no wall around somebody who may
+open a terminal. So leave *Open apps* on only for people whom you would let sit down at your
+computer. For anybody else turn it off, and open for them what they are to work in.
+
 By default people and agents can see, use and move windows on shared desktops,
 open apps and close their own windows. To change that, choose where the rule applies.
 
