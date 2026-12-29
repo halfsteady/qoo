@@ -13376,6 +13376,45 @@ def test_infinite_desktop_zoom(s):
     s.alive()
 
 
+def test_fit_all_in_the_bar(s):
+    """The percentage explains the current shortcut where it fits. Both the
+    shortcut and the button still act on the right view."""
+    s.cmd("move", 1, 500, 400)
+    w = Told(s, 1).new("Notes")
+    s.cmd("desktop-infinite", screen_name(s), 1, "on")
+    alex = Own(s, "Alex", "1280x800")
+
+    def zoom(*cursor):
+        return next(i for i in s.cmd("panel", *cursor)["items"] if i["kind"] == "zoom")
+
+    def tip(cursor):
+        return next(t["text"] for t in s.cmd("tips")["cursors"] if t["id"] == cursor)
+
+    main = zoom()
+    assert main["width"] > 100 and zoom(alex.cursor)["width"] == main["width"]
+    s.screenshot("fit-all")
+    # Hover and click at the end of the hint, well past the percentage.
+    s.cmd("move", 1, main["x"] + main["width"] - 6, main["height"] // 2)
+    assert "Fit all" in tip(1) and "Alt+0" in tip(1), tip(1)
+    s.cmd("set", "mod", "super")
+    wait_for(lambda: zoom()["width"] > main["width"], "the bar to show the new key")
+    assert "Super+0" in tip(1), tip(1)
+    before = zoom()
+    look(s, 1, "zoom", 1.25)
+    assert zoom() == before and "Back to 100%" in tip(1), tip(1)
+    s.cmd("button", 1, "left")
+    assert look(s)["zoom"] == 1
+    alex.cmd("click", *alex.item("zoom"))
+    assert sheet_row(s, "zoom-all", alex.cursor)
+    alex.cmd("key", "Escape")
+    s.cmd("audience", alex.id, "size", "320x640")
+    alex.cmd("focus", w)
+    alex.cmd("move", *alex.item("zoom"))
+    assert zoom(alex.cursor)["width"] == 50 and "Super+0" in tip(alex.cursor)
+    assert ("windows", 0) in items(s, alex.cursor)
+    s.alive()
+
+
 def test_infinite_desktop_menus(s):
     """An app's own menu opens at the pointer, at any zoom, and what is picked
     in it is what it was over."""
@@ -31854,7 +31893,7 @@ TESTS = [
     test_desktop_preview, test_the_size_of_a_desktop_preview,
     test_infinite_desktop,
     test_infinite_desktop_zoom, test_ctrl_wheel_on_an_infinite_desktop,
-    test_infinite_desktop_menus,
+    test_fit_all_in_the_bar, test_infinite_desktop_menus,
     test_infinite_desktop_has_bounds,
     test_infinite_desktop_map,
     test_infinite_desktop_and_back,

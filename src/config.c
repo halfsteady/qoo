@@ -373,6 +373,7 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		const char *mod = getenv("QOO_MOD");
 		server->mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT :
 			WLR_MODIFIER_LOGO;
+		qoo_panel_update(server);
 	} else if (!strcmp(key, "terminal")) {
 		const char *terminal = getenv("QOO_TERMINAL");
 		server->terminal_cmd = terminal && terminal[0] ? terminal : "foot";

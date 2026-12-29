@@ -499,6 +499,44 @@ static void windows_narrow(cairo_t *cr, struct qoo_panel *panel,
 	list_button(cr, panel, in, count, right - width, width, ty);
 }
 
+static const char *zoom_key(struct qoo_server *server) {
+	return server->mod == WLR_MODIFIER_ALT ? "Alt+0" : "Super+0";
+}
+
+/* The percentage keeps its place. Where there is room, say what the key does
+ * beside it. Reserve the same width either way so zooming never moves a window button. */
+static int draw_zoom(cairo_t *cr, struct qoo_panel *panel, struct panel_item *item,
+		int spare, double ty) {
+	double how = panel->own ? qoo_own_zoom(panel->own) :
+		panel->output->planes[panel->output->desktop].zoom;
+	const char *key = zoom_key(panel->server);
+	int x = item->box.x - panel->box.x, by = (panel->box.height - PANEL_BUTTON_H) / 2;
+	int extra = 0, kw = 0, tw;
+	if (spare > 0) {
+		int fit, reset;
+		qoo_text_size(PANEL_FONT, "Fit all", 0, &fit, NULL);
+		qoo_text_size(PANEL_FONT, "Reset", 0, &reset, NULL);
+		qoo_text_size(PANEL_FONT, key, 0, &kw, NULL);
+		int need = (fit > reset ? fit : reset) + 10 + kw + 10;
+		if (spare >= need) extra = need;
+	}
+	item->box.width += extra;
+	qoo_rounded_rect(cr, x, by, item->box.width, PANEL_BUTTON_H, 7);
+	cairo_set_source_rgba(cr, 1, 1, 1, panel_hot(panel, PANEL_ZOOM, 0) ? 0.12 : 0.05);
+	cairo_fill(cr);
+	char zoom[16];
+	snprintf(zoom, sizeof(zoom), "%.0f%%", how * 100);
+	qoo_text_size(PANEL_FONT, zoom, 0, &tw, NULL);
+	qoo_text_draw(cr, PANEL_FONT, zoom, x + (PANEL_ZOOM_W - 2 - tw) / 2.0, ty - 1, 0,
+		how == 1 ? color_dim : color_text);
+	if (extra) {
+		qoo_text_draw(cr, PANEL_FONT, how == 1 ? "Fit all" : "Reset",
+			x + PANEL_ZOOM_W - 2, ty - 1, 0, color_text);
+		qoo_text_draw(cr, PANEL_FONT, key, x + item->box.width - kw - 10, ty - 1, 0, color_dim);
+	}
+	return extra;
+}
+
 /* Is there an admin at the monitors, for whom there are desktops of others? */
 static bool homes_for_admins(struct qoo_server *server) {
 	struct qoo_cursor *cursor;
@@ -586,6 +624,7 @@ static void panel_render(struct qoo_panel *panel) {
 	uint32_t near = panel->own ? qoo_own_near(panel->own) : 0;
 	const char *fit = near ? "Back" : narrow && in && panel->own &&
 		qoo_own_near_can(panel->own, in) ? "Fit" : NULL;
+	struct panel_item *zoom = NULL;
 	bool plane = !panel->view && qoo_plane_on(panel->output, panel_desktop(panel));
 	bool all_at_once = !panel->own && !narrow; // (the button of the overview)
 	int after = (plane ? PANEL_ZOOM_W : 0) + (all_at_once ? 24 + 8 : narrow ? 4 : 8);
@@ -676,20 +715,10 @@ static void panel_render(struct qoo_panel *panel) {
 		panel_add_item(panel, PANEL_OVERVIEW, 0, x, 0, 24, h);
 		x += 24 + 8;
 zoom:
-		/* On an infinite one: how big things are. */
+		/* Reserve the percentage first. The clock, people and windows get their room
+		 * before we decide whether to include the shortcut. */
 		if (plane) {
-			char zoom[16];
-			double how = panel->own ? qoo_own_zoom(panel->own) :
-				output->planes[output->desktop].zoom;
-			snprintf(zoom, sizeof(zoom), "%.0f%%", how * 100);
-			qoo_text_size(PANEL_FONT, zoom, 0, &tw, NULL);
-			hot = panel_hot(panel, PANEL_ZOOM, 0);
-			qoo_rounded_rect(cr, x - 4, by, PANEL_ZOOM_W - 2, PANEL_BUTTON_H, 7);
-			cairo_set_source_rgba(cr, 1, 1, 1, hot ? 0.12 : 0.05);
-			cairo_fill(cr);
-			qoo_text_draw(cr, PANEL_FONT, zoom, x - 4 + (PANEL_ZOOM_W - 2 - tw) / 2.0, ty - 1, 0,
-				how == 1 ? color_dim : color_text);
-			panel_add_item(panel, PANEL_ZOOM, 0, x - 4, 0, PANEL_ZOOM_W - 2, h);
+			zoom = panel_add_item(panel, PANEL_ZOOM, 0, x - 4, 0, PANEL_ZOOM_W - 2, h);
 			x += PANEL_ZOOM_W;
 		}
 	}
@@ -730,6 +759,7 @@ zoom:
 
 	struct qoo_cursor *cursor;
 	if (narrow) {
+		if (zoom) draw_zoom(cr, panel, zoom, 0, ty);
 		windows_narrow(cr, panel, in, n, x, right, ty);
 		goto done;
 	}
@@ -841,6 +871,10 @@ zoom:
 	right -= 6;
 
 	/* Windows fill what is left in the middle. */
+	if (zoom) {
+		int keep = n * (30 + PANEL_TITLE_LEAST + 8 + PANEL_GAP);
+		x += draw_zoom(cr, panel, zoom, right - x - keep, ty);
+	}
 	int avail = right - x;
 	if (n > 0) {
 		int gap = PANEL_GAP, shown = n;
@@ -1351,12 +1385,14 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
 			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
 	} else if (cursor->hover_kind == PANEL_ZOOM && cursor->own) {
-		SAY("Zoom in or out, go to 100%% or show all\nOnly your view changes");
-	} else if (cursor->hover_kind == PANEL_ZOOM) {
+		SAY("Click for zoom options or to show all\n%s to %s\nOnly your view changes",
+			zoom_key(server), qoo_own_zoom(cursor) == 1 ? "fit all" : "go back to 100%");
+	} else if (cursor->hover_kind == PANEL_ZOOM && output) {
 		const char *mod = server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
-		SAY("How big things are on this desktop\nClick to see all of it, or to go "
-			"back to 100%%\n%s and the wheel, or %s with + and -, go closer and "
-			"further away\nDrag the empty desktop to move about", mod, mod);
+		SAY("%s · Click or press %s\n%s and the wheel, or %s with + and -, go closer and "
+			"further away\nDrag the empty desktop to move about",
+			output->planes[output->desktop].zoom == 1 ? "Fit all" : "Back to 100%",
+			zoom_key(server), mod, mod);
 	} else if (cursor->hover_kind == PANEL_CURSOR) {
 		struct qoo_cursor *about = qoo_cursor_by_id(server, cursor->hover_id);
 		if (!about) {
