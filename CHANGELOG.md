@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Less work for each picture on a screen of your own.** What lies behind a window that says it is solid is not drawn any more. With such a window filling a phone and changing all the time, a picture is ready about 40% sooner; on a laptop about 30%.
+- Fixed: a window shown larger than its app draws it had a thin dark line at its edge.
 - **Connect a Mac says one thing at a time.** The first visit has the download and two steps. After pairing come the three steps to the first window, each with where it happens. Later your Macs come first, with how to update the one that needs it. On a phone it gives the address to open on the Mac. A Mac that asks is never out of sight, however far you have scrolled.
 - *Connect a Mac* has a switch in *Settings*, *Qooers*, for admins. It counts from the next time sharing starts, and the pairings stay.
 - *Qooers* says under *Open apps* that what a person opens runs as you, with your files. The README says what follows from that.
