@@ -3101,13 +3101,17 @@ static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 				!strcmp(tasks[t], to->task) ? "last time" : "");
 		}
 		if (ntasks == 0) {
-			snprintf(line, sizeof(line), running && !last[0] ?
-				"Asking it for its tasks…" : running ? "It says: %s" :
-				last[0] ? "It is not connected. It last said: %s" :
-				"It is not connected.", last);
-			row = row_add(sheet, ROW_TEXT, "lend-note", line);
+			if (running) {
+				snprintf(line, sizeof(line), "Loading tasks…");
+			} else {
+				snprintf(line, sizeof(line), "%s didn't answer. Try again.", to->name);
+			}
+			row_add(sheet, ROW_TEXT, "lend-note", line);
+			if (last[0] && strcmp(last, "The server did not answer.")) {
+				add_text(sheet, last);
+			}
 			if (!running) {
-				row = add_item(sheet, "lend-again", "Ask it again", ACT_INSTALL_LEND);
+				row = add_item(sheet, "lend-again", "Try again", ACT_INSTALL_LEND);
 				row->a = to->id;
 				row->button = true;
 				row->disabled = !found;
