@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Connect a Mac says one thing at a time.** The first visit has the download and two steps. After pairing come the three steps to the first window, each with where it happens. Later your Macs come first, with how to update the one that needs it. On a phone it gives the address to open on the Mac. A Mac that asks is never out of sight, however far you have scrolled.
+- *Connect a Mac* has a switch in *Settings*, *Qooers*, for admins. It counts from the next time sharing starts, and the pairings stay.
 - **Shortcuts in Apps.** Type *short* or *keys* there, or press *Shortcuts*, for the keys that work where you are, with a search of their own.
 - Whoever types the password of a locked qoo on a screen of their own sees that it arrives, and is told if it was not right. Nobody else sees either.
 - A new window no longer opens exactly over another one. A maximized app that comes up late on an infinite desktop has the right size there.
