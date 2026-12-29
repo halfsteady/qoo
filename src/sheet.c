@@ -187,6 +187,8 @@ struct qoo_sheet {
 	int here;       // which row of a list is the one they are at
 	uint64_t drawn; // stands for what the rows said when last made
 	uint64_t through; // Clear stops here
+	bool answered;
+	uint32_t answer_focus; // a program may open a window after a notification click
 	struct wl_event_source *timer;
 	/* What it is about. */
 	char output[40];
@@ -4460,6 +4462,27 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	if (action == ACT_NOTICE || action == ACT_CLEAR_NOTICES) {
 		uint64_t through = sheet->through;
 		bool valid = !row.disabled && qoo_sheet_shows(sheet, cursor);
+		if (valid && action == ACT_NOTICE && row.press == NOTICE_CLICK) {
+			/* Dispatch can disable this row or close the list. Keep the same
+			 * snapshot for the next action. Never advance to Clear. */
+			int at = sheet->selected;
+			sheet->answered = true;
+			sheet->answer_focus = cursor->focus_gen;
+			qoo_notice_press(cursor, row.notice, row.press);
+			if (cursor->launcher != launcher) return false;
+			for (int step = 1; step <= sheet->nrows; step++) {
+				int i = (at + step) % sheet->nrows;
+				struct sheet_row *next = &sheet->rows[i];
+				if (next->notice && next->notice != row.notice && !next->disabled) {
+					sheet->selected = i;
+					sheet_show(launcher, i);
+					qoo_sheet_render(launcher);
+					return true;
+				}
+			}
+			qoo_launcher_close(cursor);
+			return false;
+		}
 		qoo_launcher_close(cursor);
 		if (valid && action == ACT_NOTICE) {
 			qoo_notice_press(cursor, row.notice, row.press);
@@ -5710,6 +5733,10 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 static void notices_follow(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *by = launcher->cursor;
+	if (sheet->answered && by->focus && by->focus_gen != sheet->answer_focus) {
+		qoo_launcher_close(by);
+		return;
+	}
 	bool changed = false;
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];

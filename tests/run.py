@@ -3427,6 +3427,40 @@ def test_recent_notifications(s):
 test_recent_notifications.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
+def test_two_notice_actions(s):
+    """One visit to the clock, also when a new message arrives in between."""
+    def send(name):
+        path = os.path.join(s.dir, name)
+        s.cmd("spawn", 1, text=f"sh -c 'notify-send -t 0 -A default=Open {name} > {path}'")
+        wait_for(lambda: any(n["summary"] == name for n in s.notifications()), name)
+        return path
+
+    first, second = send("Notes"), send("Calendar")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    where = middle(sheet_row(s, "notice-2"))
+    click_row(s, "notice-1")
+    expect_file(second, "default\n")
+    assert not sheet_row(s, "notice-1")["enabled"]
+    assert middle(sheet_row(s, "notice-2")) == where
+    send("Later")
+    page = sheet(s)
+    assert page["rows"][page["selected"]]["id"] == "notice-2"
+    s.cmd("key", 1, "Return")
+    expect_file(first, "default\n")
+    assert not sheet(s)
+
+    last = send("Meeting")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    click_row(s, "notice-1")
+    expect_file(last, "default\n")
+    assert sheet(s)
+    s.spawn_window(1, "foot")
+    wait_for(lambda: not sheet(s), "new focus to dismiss the list")
+
+
+test_two_notice_actions.dbus = True
+
+
 def test_recent_from_apps(s):
     """Replacing a message retires its old action. A later grant adds no earlier text."""
     alex = Own(s, "Alex", "320x600")
@@ -31840,7 +31874,7 @@ TESTS = [
     test_layer_shell_clients,
     test_notifications,
     test_recent_notifications,
-    test_recent_from_apps,
+    test_two_notice_actions, test_recent_from_apps,
     test_recent_window_access,
     test_recent_desktop_access,
     test_banner_follows_the_apps_windows, test_banner_action_needs_permission_to_use_the_app,
