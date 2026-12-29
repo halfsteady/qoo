@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-page="MAC_PAGE_VERSION">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -34,15 +34,16 @@
           <div class="owner"><svg aria-hidden="true"><use href="#shield"/></svg>Owner only</div>
         </header>
         <h1 id="title">Connect a Mac</h1>
-        <p>Run your apps on the Mac and open their windows in qoo.</p>
         <noscript>Enable JavaScript to manage your Macs.</noscript>
+        <p id="plain" hidden>Macs need HTTPS. Share qoo with <strong>--secure</strong> and open its HTTPS address.</p>
         <p id="notice" role="alert" hidden></p>
-        <p id="plain" hidden>Your Mac needs an HTTPS address. This page uses HTTP. Share qoo with <strong>--secure</strong>, then open the HTTPS address here.</p>
-        <div id="pending" aria-live="polite"></div>
+        <a id="refresh" href="/mac" hidden>Reload the updated page</a>
+        <p id="checking" role="status">Checking…</p>
+        <div id="pending" aria-live="polite" aria-atomic="true"></div>
         <template id="request">
-          <section aria-labelledby="request-title">
+          <section aria-labelledby="request-title" tabindex="-1" id="review">
             <h2 id="request-title"><bdi></bdi> wants to connect</h2>
-            <p>Approve only if you started this request and the same code appears on your Mac.</p>
+            <p>Approve only if you started this and the site, Mac name and code match.</p>
             <strong id="code"></strong>
             <div class="actions">
               <button id="deny">Deny</button>
@@ -51,29 +52,21 @@
           </section>
         </template>
         <p id="paired" role="status"></p>
-        <details id="setup" open>
-          <summary hidden>Set up another Mac</summary>
-          <div class="build" id="get" hidden>
-            <a class="primary" href="/mac/app" download>Download for Mac</a>
-            <p id="about"></p>
-            <p>Open the file, then drag <strong>Qoo Mac Host</strong> into <strong>Applications</strong>.</p>
-            <p id="unsigned">The first time, macOS says it could not check the app. Press <strong>Done</strong>, then go to <strong>System Settings → Privacy &amp; Security</strong>, scroll down and press <strong>Open Anyway</strong>.</p>
-            <p id="replace" hidden>To update a Mac, quit <strong>Qoo Mac Host</strong> there, then replace it in <strong>Applications</strong>. It stays paired. macOS may ask for its access again.</p>
-          </div>
-          <div class="build" id="make">
-            <p>The Mac download is unavailable here. To build <strong>Qoo Mac Host</strong>, run this command in the qoo folder on your Mac. You’ll find the app in <strong>Applications</strong> in your home folder.</p>
-            <code>make -C mac/host install</code>
-          </div>
+        <section id="guide" aria-labelledby="window-title" hidden>
+          <h2 id="window-title" tabindex="-1">Show a window</h2>
+          <p>View only. Others on that desktop may see it.</p>
           <ol>
-            <li><div>Open <strong>Qoo Mac Host</strong> on your Mac. Paste this address under <strong>Connect to qoo</strong>.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
-            <li><div>Press <strong>Review Site</strong>. Check the address and Mac name, then press <strong>Get Pairing Code</strong>. Approve in the browser only if the site, name and six digits match.</div></li>
-            <li><div>On your Mac, choose what to share.
-              <p><strong>One window</strong> is for viewing only. Press <strong>Choose…</strong>.</p>
-              <p>For <strong>My apps</strong>, use <strong>Add Apps…</strong> and switch on the apps you want. Check Screen Recording under <strong>Access on this Mac</strong>, then press <strong>Start</strong> and confirm. See <strong>Typing and clicking</strong> for input options.</p></div></li>
-            <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want. If you chose <strong>One window</strong>, pick it on the Mac now. Other people on that desktop may see what you share.</div></li>
+            <li><div><strong>On the Mac</strong>, open a document. In Qoo Mac Host, press <strong>Choose…</strong> beside <strong>One window</strong>. Look for <strong>Waiting</strong>.</div></li>
+            <li><div><strong>In qoo</strong>, open <strong>Apps → Mac windows</strong> on your desktop. Choose <bdi id="which"></bdi>.</div></li>
+            <li><div><strong>On the Mac</strong>, choose the document in the picker.</div></li>
           </ol>
-        </details>
-        <a class="back" href="/">← Back to qoo</a>
+          <details>
+            <summary>My apps</summary>
+            <p>Share current and future windows. In <strong>My apps</strong>, choose <strong>Add Apps… → Add → Allow These Apps</strong>.</p>
+            <p>Under <strong>Access on this Mac</strong>, check <strong>Screen &amp; System Audio Recording</strong>. <strong>Recheck</strong>, then <strong>Start → Allow</strong>. Optional typing and clicking works only in background TextEdit.</p>
+          </details>
+          <a class="back" href="/">Open qoo →</a>
+        </section>
       </section>
       <section class="presence" aria-labelledby="your-macs">
         <svg class="sky" aria-hidden="true" viewBox="0 0 420 196" preserveAspectRatio="xMidYMax slice">
@@ -100,20 +93,65 @@
         </svg>
         <div class="roster">
           <h2 id="your-macs">Your Macs <span id="count" hidden></span></h2>
-          <p id="list-status" role="status">Checking connections…</p>
-          <p id="match" hidden>In <strong>Apps → Mac windows</strong>, look for the six characters shown here and under <strong>Mac ID</strong> in Qoo Mac Host.</p>
+          <p id="list-status" role="status"></p>
           <ul id="macs" aria-label="Paired Macs"></ul>
           <template id="mac">
             <li>
-              <svg aria-hidden="true"><use href="#monitor"/></svg>
-              <div class="who"><bdi></bdi> <span class="badge"></span><span class="status"></span></div>
-              <button>Remove</button>
+              <div class="device">
+                <svg aria-hidden="true"><use href="#monitor"/></svg>
+                <div class="who"><bdi></bdi> <span class="badge"></span><span class="status"></span></div>
+                <button class="unpair">Unpair</button>
+              </div>
+              <button class="show" aria-controls="guide">Show a window</button>
+              <details class="replace" hidden>
+                <summary>How to update</summary>
+                <p>On the Mac, quit Qoo Mac Host. <a href="/mac/app" download>Download</a> and replace it in Applications. It stays paired. Check access again if asked.</p>
+              </details>
             </li>
           </template>
-          <p class="help">Your Mac can keep your choice through a short break. After you stop sharing, lock the Mac or remove it here, choose again on the Mac.</p>
+          <p id="keep" hidden><strong>Stop Sharing</strong> on the Mac keeps the pairing.</p>
         </div>
       </section>
+      <div class="tools">
+        <details id="setup" hidden>
+          <summary>Set up another Mac</summary>
+          <div id="handoff">
+            <p>Open this link on your Mac to set up Qoo Mac Host.</p>
+            <div class="copy"><code id="link"></code><button id="copy-link">Copy link</button></div>
+            <span role="status"></span>
+          </div>
+          <details id="make" hidden>
+            <summary>No download · Build on the Mac</summary>
+            <p>In the qoo folder, run</p>
+            <code>make -C mac/host install</code>
+            <p>Find Qoo Mac Host in your home folder’s Applications.</p>
+          </details>
+          <p id="unknown" hidden>Download details unavailable.</p>
+          <details id="install">
+            <summary>Steps on the Mac</summary>
+            <div id="get" hidden>
+              <a class="primary" href="/mac/app" download>Download for Mac</a>
+              <p id="about"></p>
+              <p>Open the file. Drag <strong>Qoo Mac Host</strong> into <strong>Applications</strong>.</p>
+              <details id="unsigned" hidden>
+                <summary>macOS can’t check the app?</summary>
+                <p>Press <strong>Done</strong>. In <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Open Anyway</strong>.</p>
+              </details>
+            </div>
+            <ol>
+              <li><div>In <strong>Qoo Mac Host</strong>, paste this under <strong>Connect to qoo</strong>.
+                <div class="copy"><code id="address"></code><button id="copy">Copy</button></div>
+                <span role="status"></span>
+              </div></li>
+              <li><div>Press <strong>Review Site</strong>. Check the address and Mac name, then press <strong>Get Pairing Code</strong>. Approve within two minutes on the page that opens on your Mac.</div></li>
+            </ol>
+          </details>
+        </details>
+        <a class="back" href="/">← Back to qoo</a>
+      </div>
+      <div id="later" aria-live="polite" aria-atomic="true"></div>
     </div>
+    <a id="jump" href="#review" hidden>Review request ↓</a>
   </main>
 </body>
 </html>
