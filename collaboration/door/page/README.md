@@ -6,6 +6,8 @@ The page refreshes `GET /api/here` every five seconds while the chooser is visib
 
 The chooser explains that apps run on the host and others can see changes to shared windows. A new Home has its own hint. Elsewhere the page shows a window tip on personal screens narrower than 640 CSS pixels, a shortcut to Mine on wider screens and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Three local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
 
+When you type a name or a new account, the page starts loading the viewer code unless the browser asks to save data. This sends no name, saves no draft and opens no screen.
+
 Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer.
 
 ## With Tailscale sign-in

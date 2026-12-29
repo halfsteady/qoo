@@ -43,6 +43,14 @@ def test_door_page_files(s):
     novnc = os.path.join(s.dir, "novnc")
     os.makedirs(os.path.join(novnc, "core"))
     rfb = shutil.copy("/usr/share/novnc/core/rfb.js", os.path.join(novnc, "core"))
+    os.makedirs(os.path.join(novnc, "vendor", "lib"))
+    # rfb imports display. Follow it into vendor, handle cycles and skip unused files.
+    for name, body in (("core/display.js", "import '../vendor/lib/codec.js';"),
+                       ("vendor/lib/codec.js", 'import view from "../../core/display.js";'),
+                       ("vendor/lib/unused.js", "export default 42;")):
+        with open(os.path.join(novnc, name), "w") as f:
+            f.write(body)
+
     options = ("--page", page, "--novnc", novnc)
     door, port = the_door(s, *options)
 
@@ -58,6 +66,9 @@ def test_door_page_files(s):
         js = re.search(r'src="(/[0-9a-f]{16}/page\.js)"', html)[1]
         css = re.search(r'href="(/[0-9a-f]{16}/page\.css)"', html)[1]
         module = re.search(r"/novnc/[0-9a-f]{16}/core/rfb\.js", get(js)[0].decode())[0]
+        prefix = module.removesuffix("core/rfb.js")
+        hints = re.findall(r'<link rel="modulepreload" href="([^"]+)">', html)
+        assert sorted(hints) == [prefix + "core/display.js", prefix + "vendor/lib/codec.js"], hints
         told = json.loads(get("/api/here")[0])
         assert told["page"] == js and "reader" not in told
         return {"/page.js": js, "/page.css": css, "/novnc/core/rfb.js": module}
