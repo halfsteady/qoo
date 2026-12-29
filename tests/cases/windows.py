@@ -1,0 +1,1491 @@
+"""Window placement, controls, activation and dialogs."""
+import contextlib
+import json
+import os
+import select
+import tempfile
+import time
+
+from support import (
+    qooctl, wait_for, read, expect_file, inside, panel_item, sheet, sheet_row, person, pick, click_row,
+    right_click, desktop_names, frame_of, panel_windows, arrange_and_carry, drawing_and_palette,
+    desktops, near, shot_image, Reopening, put, settled, look, lend, screen_name, Told, titled, usable,
+    refused, level, Own, tap, in_picture,
+)
+
+
+def test_new_windows_at_an_edge(s):
+    """At the bottom right the usual cascade would put every window in the same place."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    right, bottom = area["x"] + area["width"], area["y"] + area["height"]
+    s.cmd("move", 1, right - 1, bottom - 1)
+    app = Told(s, 1)
+    ids = [app.new(f"SSD-{i}") for i in range(7)]
+    windows = s.windows()
+    s.screenshot("stack")
+    places = {(windows[i]["x"], windows[i]["y"]) for i in ids}
+    assert len(places) == len(ids), places
+    for i in ids:
+        w = windows[i]
+        assert area["x"] <= w["x"] <= right - w["width"], w
+        assert area["y"] <= w["y"] <= bottom - w["height"], w
+    assert s.cursors()[1]["focus"] == ids[-1]
+    s.alive()
+
+
+def test_move_window_with_two_cursors(s):
+    """Two cursors drag two different windows at the same time."""
+    two = s.new_cursor()
+    s.cmd("move", 1, 400, 300)
+    win_a = s.terminal(1, os.path.join(s.dir, "a.txt"))
+    s.cmd("move", two, 1100, 500)
+    win_b = s.terminal(two, os.path.join(s.dir, "b.txt"))
+    time.sleep(0.3)
+
+    def titlebar(w):
+        return w["x"] + w["width"] // 2, w["y"] + 12
+
+    ax, ay = titlebar(win_a)
+    bx, by = titlebar(win_b)
+    s.cmd("move", 1, ax, ay)
+    s.cmd("move", two, bx, by)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("button", two, "left", "down")
+    for step in range(1, 6):
+        s.cmd("move", 1, ax - step * 20, ay + step * 10)
+        s.cmd("move", two, bx + step * 15, by - step * 12)
+    s.cmd("button", 1, "left", "up")
+    s.cmd("button", two, "left", "up")
+    after = s.windows()
+    assert after[win_a["id"]]["x"] == win_a["x"] - 100, (win_a, after[win_a["id"]])
+    assert after[win_a["id"]]["y"] == win_a["y"] + 50
+    assert after[win_b["id"]]["x"] == win_b["x"] + 75
+    assert after[win_b["id"]]["y"] == win_b["y"] - 60
+    s.screenshot("moved")
+    s.alive()
+
+
+def test_gtk_app(s):
+    """A GTK app (client-side decorations, menus) works alongside a terminal
+    driven by another cursor."""
+    a = os.path.join(s.dir, "a.txt")
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 350)
+    editor = s.spawn_window(1, "dbus-run-session -- mousepad")
+    s.cmd("move", two, 1200, 600)
+    term = s.terminal(two, a)
+    time.sleep(1.0)
+    assert s.cursors()[1]["focus"] == editor["id"]
+    s.type(1, "typed into a GTK editor by cursor 1")
+    s.type(two, "meanwhile\n")
+    expect_file(a, "meanwhile\n")
+    time.sleep(0.5)
+    s.screenshot("editor")
+
+    # Open the editor's menu with cursor 1 while cursor 2 keeps typing.
+    content = s.windows()[editor["id"]]["content"]
+    s.cmd("move", 1, content["x"] + 25, content["y"] + 55)
+    s.cmd("button", 1, "left")
+    time.sleep(0.5)
+    s.type(two, "still mine\n")
+    expect_file(a, "meanwhile\nstill mine\n")
+    s.screenshot("menu")
+    s.cmd("key", 1, "Escape")
+    assert s.cursors()[two]["focus"] == term["id"]
+    assert s.cursors()[1]["focus"] == editor["id"]
+
+    # A drag by the title bar the app draws itself moves the window, by as
+    # far as the pointer went: the app asks for the move only once it sees
+    # the pointer travel with the button held, so the drag takes a moment.
+    time.sleep(0.3)
+    box = s.windows()[editor["id"]]
+    grip = (box["content"]["x"] + box["content"]["width"] // 2, box["content"]["y"] + 14)
+    began = time.time()
+    reply = s.cmd("drag", 1, grip[0], grip[1], grip[0] + 260, grip[1] + 120)
+    assert reply["ok"] and (reply["x"], reply["y"]) == (grip[0] + 260, grip[1] + 120), reply
+    assert time.time() - began > 0.15
+    moved = s.windows()[editor["id"]]  # (it has moved by the time the drag answers)
+    assert (moved["x"], moved["y"]) == (box["x"] + 260, box["y"] + 120), (box, moved)
+    assert (moved["width"], moved["height"]) == (box["width"], box["height"])
+    assert s.cursors()[1]["shape"] != "grabbing"  # the button is up again
+    s.cmd("move", 1, grip[0] + 300, grip[1] + 300)
+    time.sleep(0.2)
+    assert s.windows()[editor["id"]]["x"] == box["x"] + 260
+    # The other cursor carried on through it.
+    s.type(two, "and still\n")
+    expect_file(a, "meanwhile\nstill mine\nand still\n")
+    s.alive()
+
+
+def test_window_controls(s):
+    """Title bar buttons, half-screen tiling and minimize."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1150, 600)
+    win_b = s.terminal(two, b)["id"]
+    top = s.cmd("panel")["height"]
+    time.sleep(0.3)
+
+    def button(window, index):  # 0 = close, 1 = maximize, 2 = minimize
+        w = s.windows()[window]
+        return w["x"] + w["width"] - 3 - 15 - 30 * index, w["y"] + 3 + 13
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    floating = box(win_a)
+    s.cmd("move", 1, *button(win_a, 1))
+    s.cmd("button", 1, "left")
+    wait_for(lambda: box(win_a) == (0, top, 1600, 900 - top), "window A to fill the screen")
+    assert s.windows()[win_a]["tile"] == "maximized"
+    s.cmd("move", 1, *button(win_a, 1))
+    s.cmd("button", 1, "left")
+    wait_for(lambda: box(win_a) == floating, "window A to restore")
+
+    # Mod+Left / Mod+Right put a window on one half; pressing again restores.
+    s.cmd("key", 1, "alt+Left")
+    wait_for(lambda: box(win_a) == (0, top, 800, 900 - top), "window A on the left half")
+    s.cmd("key", two, "alt+Right")
+    wait_for(lambda: box(win_b) == (800, top, 800, 900 - top), "window B on the right half")
+    s.type(1, "left\n")
+    s.type(two, "right\n")
+    expect_file(a, "left\n")
+    expect_file(b, "right\n")
+    time.sleep(0.3)
+    s.screenshot("halves")
+    s.cmd("key", two, "alt+Right")
+    wait_for(lambda: s.windows()[win_b]["tile"] == "none", "window B to float again")
+
+    # Dragging a tiled window by its title bar pulls it free at its old size.
+    s.cmd("move", 1, 400, top + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 600, top + 200)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A back to its floating size")
+    assert s.windows()[win_a]["tile"] == "none"
+    w = s.windows()[win_a]
+    assert w["x"] < 600 < w["x"] + w["width"] and w["y"] == top + 200 - 14, w
+
+    # A window cannot be dragged up underneath the panel; letting go of it
+    # at the top of the screen maximizes it.
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, w["x"] + 60, 2)
+    assert s.windows()[win_a]["y"] == top
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a) == (0, top, 1600, 900 - top), "window A to maximize at the top")
+    s.cmd("move", 1, 800, top + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 700, 400)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A to float again")
+
+    # Dropping a window against a screen edge tiles it there.
+    w = s.windows()[win_a]
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 700, 500)
+    s.cmd("move", 1, 1599, 500)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a) == (800, top, 800, 900 - top), "window A to snap right")
+    s.cmd("move", 1, 1200, top + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 900, 400)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A to float after the snap")
+
+    # Double-clicking the title bar maximizes.
+    w = s.windows()[win_a]
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left")
+    s.cmd("button", 1, "left")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "maximized" and
+             box(win_a)[2] == 1600, "double-click to maximize")
+    s.cmd("key", 1, "alt+Down")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "none", "Mod+Down to restore")
+
+    # Minimize hides A; cursor 2's work in B is untouched, and its focus is
+    # not handed to anyone.
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A to settle")
+    s.cmd("move", 1, *button(win_a, 2))
+    s.cmd("button", 1, "left")
+    assert s.windows()[win_a]["minimized"]
+    assert s.cursors()[1]["focus"] is None
+    assert s.cursors()[two]["focus"] == win_b
+    s.type(two, "still right\n")
+    expect_file(b, "right\nstill right\n")
+    s.cmd("focus", 1, win_a)  # focusing a minimized window restores it
+    assert not s.windows()[win_a]["minimized"]
+    s.type(1, "restored\n")
+    expect_file(a, "left\nrestored\n")
+
+    # Close button.
+    s.cmd("move", 1, *button(win_a, 0))
+    s.cmd("button", 1, "left")
+    wait_for(lambda: win_a not in s.windows(), "window A to close")
+    assert s.cursors()[two]["focus"] == win_b
+    s.alive()
+
+    # A window that asks for more room than the screen has gets the screen.
+    s.cmd("move", 1, 800, 450)
+    big = s.spawn_window(1, "foot --window-size-pixels=2400x1400")["id"]
+    def fits():  # (a terminal rounds its size down to whole characters)
+        x, y, w, h = box(big)
+        return x >= 0 and y >= top and x + w <= 1600 and y + h <= 900 and \
+            w > 1500 and h > 800
+    wait_for(fits, "the big window cut to fit")
+    assert s.windows()[big]["tile"] == "none"
+
+
+def test_full_screen(s):
+    """A window can take the whole screen: no frame around it and no panel
+    above it, until another window comes to the front."""
+    a, b, c = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt", "c.txt"))
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 600)
+    win_b = s.terminal(two, b)["id"]
+    top = s.cmd("panel")["height"]
+    time.sleep(0.3)
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def panel_shown():
+        return bool(s.cmd("panel")["items"])
+
+    floating = box(win_a)
+    panel_colour = s.pixel("fs-before", 800, 4)
+    assert panel_shown() and not s.windows()[win_a]["fullscreen"]
+
+    # Mod+Shift+F, for the window that cursor is in.
+    s.cmd("key", 1, "alt+shift+f")
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A to take the whole screen")
+    w = s.windows()[win_a]
+    assert w["fullscreen"] and w["content"] == {"x": 0, "y": 0, "width": 1600, "height": 900}, w
+    assert not panel_shown()
+    wait_for(lambda: s.pixel("fs-on", 800, 4) != panel_colour, "the panel to be gone")
+    window_colour = s.pixel("fs-on", 800, 4)
+    assert not s.windows()[win_b]["fullscreen"]
+
+    # Everybody still types where they were, the other window being behind.
+    s.type(1, "whole screen\n")
+    s.type(two, "behind\n")
+    expect_file(a, "whole screen\n")
+    expect_file(b, "behind\n")
+
+    # Where the panel was is the window now: a click there goes to it, and
+    # the window cannot be dragged, resized or tiled out of the screen.
+    s.cmd("move", two, 20, 10)
+    s.cmd("button", two, "left")
+    assert s.cursors()[two]["focus"] == win_a and not s.cursors()[two]["launcher"]
+    s.cmd("tile", win_a, "left")
+    s.cmd("move", 1, 800, 1)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 600, 300)
+    s.cmd("button", 1, "left", "up")
+    assert box(win_a) == (0, 0, 1600, 900) and s.windows()[win_a]["tile"] == "none"
+
+    # Another window coming to the front brings the panel back. The first
+    # one is still as big as the screen, behind it.
+    s.cmd("focus", two, win_b)
+    wait_for(panel_shown, "the panel to come back")
+    wait_for(lambda: s.pixel("fs-behind", 800, 4) != window_colour, "the panel drawn again")
+    assert box(win_a) == (0, 0, 1600, 900) and s.windows()[win_a]["fullscreen"]
+    s.cmd("focus", 1, win_a)
+    wait_for(lambda: not panel_shown(), "the panel to step aside again")
+
+    # Out again: the same place and size as before.
+    assert s.cmd("fullscreen", win_a, "off")["fullscreen"] is False
+    wait_for(lambda: box(win_a) == floating, "window A back where it was")
+    assert panel_shown()
+    wait_for(lambda: s.pixel("fs-off", 800, 4) == panel_colour, "the panel as it was")
+
+    # A tiled window goes back into its tile.
+    s.cmd("tile", win_a, "left")
+    wait_for(lambda: box(win_a) == (0, top, 800, 900 - top), "window A on the left half")
+    assert s.cmd("fullscreen", win_a)["fullscreen"] is True
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A full screen from a tile")
+    s.cmd("fullscreen", win_a)
+    wait_for(lambda: box(win_a) == (0, top, 800, 900 - top), "window A back on the left half")
+    assert s.windows()[win_a]["tile"] == "left"
+
+    # Putting it away, or switching desktops, brings the panel back too.
+    s.cmd("fullscreen", win_a, "on")
+    wait_for(lambda: not panel_shown(), "the panel to step aside")
+    s.cmd("minimize", win_a)
+    wait_for(panel_shown, "the panel back with the window minimized")
+    s.cmd("focus", 1, win_a)
+    wait_for(lambda: not panel_shown(), "the panel gone with the window back")
+    s.cmd("desktop", 1, 2)
+    assert panel_shown()
+    s.cmd("desktop", 1, 1)
+    assert not panel_shown()
+
+    # On another screen it fills that one, and only that screen's panel goes.
+    name = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("send", win_a, "screen", name)
+    wait_for(lambda: box(win_a) == (1600, 0, 1280, 720), "window A to fill the other screen")
+    shown = {i["output"] for i in s.cmd("panel")["items"]}
+    assert shown == {"HEADLESS-1"}, shown
+    s.cmd("output-remove", name)
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A to fill the screen that is left")
+
+    # Closing it gives the panel back.
+    s.cmd("close", win_a)
+    wait_for(lambda: win_a not in s.windows(), "window A to close")
+    assert panel_shown()
+
+    # An app can ask for it itself, from the start.
+    win_c = s.spawn_window(1, f"foot --fullscreen -e sh -c 'cat > {c}'")["id"]
+    wait_for(lambda: box(win_c) == (0, 0, 1600, 900), "a window that opens full screen")
+    assert s.windows()[win_c]["fullscreen"] and not panel_shown()
+    s.type(1, "asked\n")
+    expect_file(c, "asked\n")
+    time.sleep(0.3)
+    s.screenshot("full-screen")
+    s.alive()
+
+
+test_full_screen.config = "fullscreen = window\n"
+
+
+def test_snap_and_pin(s):
+    """Windows snap to quarters as well as halves, and can be pinned: on top
+    of the others, or to every desktop. All of it is in the menu a right
+    click on a title bar gives."""
+    a, b = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt"))
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 600)
+    win_b = s.terminal(two, b)["id"]
+    top = s.cmd("panel")["height"]
+    half_h = (900 - top) // 2
+    time.sleep(0.3)
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def title(window):
+        w = s.windows()[window]
+        return w["x"] + 80, (w["y"] + w["content"]["y"]) // 2
+
+    quarters = {
+        "top-left": (0, top, 800, half_h),
+        "top-right": (800, top, 800, half_h),
+        "bottom-left": (0, top + half_h, 800, 900 - top - half_h),
+        "bottom-right": (800, top + half_h, 800, 900 - top - half_h),
+    }
+    floating = box(win_a)
+
+    # The keys: a half, then Up and Down for its quarters, and across.
+    steps = [("alt+Left", "left"), ("alt+Up", "top-left"), ("alt+Right", "top-right"),
+             ("alt+Down", "right"), ("alt+Down", "bottom-right"), ("alt+Left", "bottom-left"),
+             ("alt+Up", "left")]
+    for key, tile in steps:
+        s.cmd("key", 1, key)
+        wait_for(lambda: s.windows()[win_a]["tile"] == tile, f"{key} to give {tile}")
+        if tile in quarters:
+            wait_for(lambda: box(win_a) == quarters[tile], f"window A in the {tile} quarter")
+    s.cmd("key", 1, "alt+Left")
+    wait_for(lambda: box(win_a) == floating, "window A floating again, where it was")
+
+    # Dragged into a corner it takes that quarter; out again it is as it was.
+    x, y = title(win_a)
+    s.cmd("move", 1, x, y)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 1599, 899)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a) == quarters["bottom-right"], "a window dropped in a corner")
+    assert s.windows()[win_a]["tile"] == "bottom-right"
+    s.cmd("tile", win_a, "none")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "none", "window A floating")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A its own size again")
+    x, y, w, h = box(win_a)  # (not where it was let go, half off the screen)
+    assert x + w <= 1600 and y + h <= 900, box(win_a)
+
+    # The menu: every snap is one click.
+    right_click(s, 1, *title(win_a))
+    menu = sheet(s)
+    assert menu["kind"] == "menu" and \
+        {"maximize", "fullscreen", "snap", "on-top", "minimize", "close"} <= \
+        {r["id"] for r in menu["rows"]} and "every-desktop" not in {r["id"] for r in menu["rows"]}, menu
+    s.screenshot("window-menu")
+    cells = {c["tile"]: c for c in sheet_row(s, "snap")["cells"]}
+    assert set(cells) == set(quarters) | {"left", "right", "maximized"}
+    cell = cells["top-right"]
+    s.cmd("move", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+    s.cmd("button", 1, "left")
+    wait_for(lambda: box(win_a) == quarters["top-right"], "the menu to snap window A")
+    assert not s.cursors()[1]["launcher"]
+    s.cmd("tile", win_a, "none")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A its own size again")
+
+    # On top: it stays above a window somebody else brings forward.
+    s.cmd("focus", 1, win_a)
+    s.cmd("key", 1, "alt+p")
+    assert s.windows()[win_a]["on_top"] is True
+    s.cmd("focus", two, win_b)
+    assert list(s.windows()) == [win_a, win_b]
+    s.type(two, "under\n")
+    expect_file(b, "under\n")  # (focus is not the same thing as being in front)
+    right_click(s, two, *title(win_b))
+    assert sheet_row(s, "on-top", two)["on"] is False
+    s.cmd("key", two, "Escape")
+    right_click(s, 1, *title(win_a))
+    assert sheet_row(s, "on-top")["on"] is True
+    click_row(s, "on-top")
+    assert s.windows()[win_a]["on_top"] is False
+    s.cmd("focus", two, win_b)
+    s.cmd("click", two, *title(win_b))
+    assert list(s.windows()) == [win_b, win_a]
+    assert s.cmd("pin", win_a, "top", "on")["on_top"] is True
+    assert list(s.windows()) == [win_a, win_b]
+    s.cmd("pin", win_a, "top", "off")
+
+    # On every desktop, which a program can ask for: it is there whichever one
+    # its screen shows, and its menu, or the keys, take that back.
+    s.cmd("focus", 1, win_a)
+    s.cmd("pin", win_a, "desktops", "on")
+    assert s.windows()[win_a]["every_desktop"] is True
+    s.cmd("desktop", two, 3)
+    current, windows = desktops(s)["HEADLESS-1"]
+    assert current == 3 and windows[2] == [win_a] and windows[0] == [win_b], windows
+    assert s.windows()[win_a]["visible"] and not s.windows()[win_b]["visible"]
+    s.type(1, "everywhere\n")
+    expect_file(a, "everywhere\n")
+    s.cmd("key", 1, "alt+shift+p")
+    s.cmd("desktop", two, 1)
+    assert desktops(s)["HEADLESS-1"][1][2] == [win_a]  # it stayed where it was let go
+
+    # The window's button in the panel has the same menu.
+    right_click(s, two, *panel_item(s, "window", win_b))
+    assert sheet(s, two)["title"] and sheet_row(s, "send-2", two)["enabled"]
+    click_row(s, "send-2", two)
+    assert desktops(s)["HEADLESS-1"][1][1] == [win_b]
+    s.screenshot("snap-and-pin")
+    s.alive()
+
+
+def test_arrange_then_full_screen(s):
+    """Take a window away and back, then watch a film on each kind of desktop."""
+    out = screen_name(s)
+    for desktop, name in enumerate(("Writing", "Sketches", "Mail"), 1):
+        s.cmd("desktop-name", out, desktop, text=name)
+    names = desktop_names(s)
+    for desktop in (1, 2):
+        s.cmd("desktop", 1, desktop)
+        settled(s)
+        if desktop == 2:
+            s.cmd("desktop-infinite", out, 2, "on")
+        win = s.spawn_window(1, "foot -T Film -w 480x320 -e cat")["id"]
+        if desktop == 1:
+            arrange_and_carry(s, win)
+        else:
+            look(s, 1, "zoom", 0.5)
+            look(s, 1, "pan", 80, -40)
+        view, frame = look(s), frame_of(s.windows()[win])
+        s.cmd("key", 1, "alt+shift+f")
+        wait_for(lambda: frame_of(s.windows()[win]) == (0, 0, 1600, 900), "the whole screen")
+        assert s.cursors()[1]["focus"] == win and not s.cmd("panel")["items"]
+        made = desktop_names(s)
+        assert made[desktop] and made[:desktop] + made[desktop + 1:] == names, made
+        s.cmd("key", 1, "alt+shift+f")
+        wait_for(lambda: frame_of(s.windows()[win]) == frame, "the film back in place")
+        assert look(s) == view and s.cursors()[1]["focus"] == win and panel_windows(s) == [win]
+        assert desktop_names(s) == names and desktops(s)[out][0] == desktop
+        s.cmd("key", 1, "alt+q")
+        wait_for(lambda: not s.windows(), "the film to close")
+        assert desktop_names(s) == names and not s.cursors()[1]["focus"] and not panel_windows(s)
+
+
+def windows_in_turn(s, phone=None):
+    """Both bars keep opening order while Tab takes the bottom window to the top."""
+    cursor = phone.cursor if phone else 1
+    places = {}
+
+    def check(focus, away=None):
+        windows = s.windows()
+        assert s.cursors()[cursor]["focus"] == focus, (focus, windows)
+        assert {k: frame_of(w) for k, w in windows.items()} == places
+        assert [k for k, w in windows.items() if w["minimized"]] == ([] if away is None else [away])
+        if phone:
+            tap(phone, "windows")
+            rows = sheet(s, cursor)["rows"]
+            assert [r["id"] for r in rows] == [f"window-{w}" for w in reversed(places)], rows
+            assert [r["id"] for r in rows if r["value"] == "minimized"] == (
+                [f"window-{away}"] if away else [])
+            phone.cmd("key", "Escape")
+            assert not sheet(s, cursor) and s.cursors()[cursor]["focus"] == focus
+        else:
+            assert panel_windows(s) == list(places)
+
+    def new(title, away=None):
+        w = s.spawn_window(cursor, f"foot -T {title} -w 320x200 -e cat")
+        places[w["id"]] = frame_of(w)
+        check(w["id"], away)
+        return w["id"]
+
+    a, b, c, d, e = [new(title) for title in "ABCDE"]
+    for target in (a, b, c, d, e):
+        s.cmd("key", cursor, "alt+Tab")
+        check(target)
+    s.cmd("close", c)
+    wait_for(lambda: c not in s.windows(), "C to close")
+    del places[c]
+    check(e)
+    s.cmd("key", cursor, "alt+m")
+    check(d, e)
+    f = new("F", e)
+    if phone:
+        for width, height in ((844, 390), (390, 844)):
+            s.cmd("audience", phone.id, "size", f"{width}x{height}")
+            check(f, e)
+            x, y, w, h = in_picture(phone, "F")
+            assert x < width and x + w > 0 and 34 <= y < height, (x, y, w, h)
+    for target in (a, b, d, f):
+        s.cmd("key", cursor, "alt+Tab")
+        check(target, e)
+    if phone:
+        tap(phone, "windows")
+        click_row(s, f"window-{e}", cursor)
+    else:
+        s.cmd("click", cursor, *panel_item(s, "window", e))
+    check(e)
+
+
+def test_windows_in_turn(s):
+    windows_in_turn(s)
+
+
+def test_windows_in_turn_on_a_phone(s):
+    windows_in_turn(s, Own(s, "Pip", "390x844", home=True))
+
+
+def test_fit_then_go_back(s):
+    """Fit a drawing, add a palette, go elsewhere and come back to both."""
+    home = Reopening(s)
+    with home.session("drawing") as q:
+        drawing_and_palette(q, home)
+
+
+def test_full_screen_desktop(s):
+    """As on a Mac: a full-screen window gets a desktop to itself, next to
+    the one it was on, and that desktop goes when it leaves full screen. The
+    panel comes back while a pointer is pushed against the top edge."""
+    out = "HEADLESS-1"
+    a, b, c = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt", "c.txt"))
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 600)
+    win_b = s.terminal(two, b)["id"]
+    time.sleep(0.3)
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def panel_shown():
+        return bool(s.cmd("panel")["items"])
+
+    def screen():
+        return next(d for d in s.cmd("desktops")["screens"] if d["output"] == out)
+
+    floating = box(win_a)
+    s.cmd("key", 1, "alt+shift+f")
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A to take the whole screen")
+    d = screen()
+    assert d["current"] == 2 and d["windows"] == [[win_b], [win_a], [], [], []], d
+    assert d["made_for"] == [0, win_a, 0, 0, 0] and d["names"][1], d
+    assert not panel_shown()
+    # The other person was taken along with the screen; their window is where it was.
+    s.type(1, "alone\n")
+    expect_file(a, "alone\n")
+
+    # The top edge: the panel is back for as long as a pointer stays on it.
+    s.cmd("move", two, 700, 0)
+    wait_for(panel_shown, "the panel at the top edge")
+    labels = [i for i in s.cmd("panel")["items"] if i["kind"] == "desktop"]
+    assert len(labels) == 5 and labels[1]["width"] > labels[0]["width"], labels
+    s.cmd("move", two, 700, 14)
+    assert panel_shown()
+    x, y = panel_item(s, "desktop", 1)
+    s.cmd("move", two, x, y)
+    s.cmd("button", two, "left")
+    assert screen()["current"] == 1 and panel_shown()
+    s.type(two, "back home\n")
+    expect_file(b, "back home\n")
+    s.cmd("desktop", two, 2)
+    s.cmd("move", two, 700, 300)
+    wait_for(lambda: not panel_shown(), "the panel to step aside again")
+
+    # Its desktop cannot be taken away from under it, only left.
+    assert s.q.cmd("desktop-remove", out, 2)["ok"] is False
+    right_click(s, two, 700, 0)
+    s.cmd("sheet", two, "desktop", out, 2)
+    assert sheet_row(s, "remove", two)["label"] == "Leave full screen"
+    click_row(s, "remove", two)
+    wait_for(lambda: box(win_a) == floating, "window A back where it was")
+    d = screen()
+    assert d["current"] == 1 and sorted(d["windows"][0]) == [win_a, win_b] and \
+        d["made_for"] == [0, 0, 0, 0], d
+    assert panel_shown()
+
+    # From desktop 3, it comes back to desktop 3.
+    s.cmd("send", win_a, "desktop", 3)
+    s.cmd("desktop", 1, 3)
+    s.cmd("focus", 1, win_a)
+    s.cmd("fullscreen", win_a, "on")
+    wait_for(lambda: screen()["made_for"] == [0, 0, 0, win_a, 0], "a desktop after the third")
+    assert screen()["current"] == 4
+    s.cmd("fullscreen", win_a, "off")
+    wait_for(lambda: len(screen()["names"]) == 4, "that desktop to go")
+    d = screen()
+    assert d["current"] == 3 and d["windows"][2] == [win_a], d
+
+    # Closing the app takes its desktop with it.
+    s.cmd("fullscreen", win_a, "on")
+    wait_for(lambda: len(screen()["names"]) == 5, "a desktop for window A")
+    s.cmd("close", win_a)
+    wait_for(lambda: win_a not in s.windows(), "window A to close")
+    wait_for(lambda: len(screen()["names"]) == 5 - 1, "its desktop to go with it")
+    assert screen()["current"] == 3 and panel_shown()
+
+    # An app that opens full screen gets one from the start.
+    s.cmd("desktop", 1, 1)
+    win_c = s.spawn_window(1, f"foot --fullscreen -e sh -c 'cat > {c}'")["id"]
+    wait_for(lambda: box(win_c) == (0, 0, 1600, 900), "a window that opens full screen")
+    wait_for(lambda: screen()["made_for"] == [0, win_c, 0, 0, 0], "its own desktop")
+    assert screen()["current"] == 2 and screen()["windows"][0] == [win_b]
+    s.type(1, "asked\n")
+    expect_file(c, "asked\n")
+
+    # Only ordinary desktops are remembered.
+    assert "desktops." + out not in s.cmd("settings")["settings"] or \
+        s.cmd("settings")["settings"]["desktops." + out] == "|||"
+
+    # Switched off in Settings, it covers the desktop it is on instead.
+    s.cmd("fullscreen", win_c, "off")
+    wait_for(lambda: len(screen()["names"]) == 4, "four desktops again")
+    s.cmd("set", "fullscreen", "window")
+    s.cmd("fullscreen", win_c, "on")
+    wait_for(lambda: box(win_c) == (0, 0, 1600, 900), "window C full screen in place")
+    assert len(screen()["names"]) == 4 and screen()["current"] == 1
+    time.sleep(0.3)
+    s.screenshot("full-screen-desktop")
+    s.alive()
+
+
+def test_resize_keeps_the_other_sides(s):
+    """Pulled by its top left corner, a window's bottom right one stays put,
+    also when the app will not get as small as it is asked to."""
+    win = s.spawn_window(1, "foot")
+    time.sleep(0.4)
+    win = s.windows()[win["id"]]
+    right, bottom = win["x"] + win["width"], win["y"] + win["height"]
+    s.cmd("move", 1, win["x"] + 1, win["y"] + 1)
+    s.cmd("button", 1, "left", "down")
+    for step in range(12):
+        s.cmd("move", 1, win["x"] + 1 + step * 9, win["y"] + 1 + step * 7)
+        now = s.windows()[win["id"]]
+        assert (now["x"] + now["width"], now["y"] + now["height"]) == (right, bottom), (step, now)
+        time.sleep(0.02)
+    s.cmd("move", 1, right + 200, bottom + 200)
+    time.sleep(0.3)
+    s.cmd("button", 1, "left", "up")
+    time.sleep(0.3)
+    now = s.windows()[win["id"]]
+    assert (now["x"] + now["width"], now["y"] + now["height"]) == (right, bottom), now
+    assert now["width"] < win["width"] and now["height"] < win["height"]
+    s.alive()
+
+
+def test_in_front_over_the_edge(s):
+    """Two windows of two screens, one of them over the edge of its own: which of them is
+    in front there is seen on the other one."""
+    from PIL import ImageChops
+    a, b = "HEADLESS-1", s.cmd("output-add", "1280x720")["name"]
+    s.cmd("move", 1, 1900, 300)
+    right = s.spawn_window(1, "foot -w 400x200 -T right sleep 1000")["id"]
+    s.cmd("move", 1, 400, 300)
+    left = s.spawn_window(1, "foot -w 400x200 -T left sleep 1000")["id"]
+    alone = s.spawn_window(1, "foot -w 400x200 -T alone sleep 1000")["id"]
+    put(s, alone, 100, 550)
+    put(s, right, 1610, 150)
+    put(s, left, 1400, 200)
+    w = s.windows()
+    assert w[left]["output"] == a and w[left]["x"] + w[left]["width"] > 1640 and w[right]["output"] == b, w
+    s.cmd("move", 1, 700, 800)
+    look = lambda: s.cmd("shot", "screen", b)
+    body = lambda shot: shot_image(shot).crop((0, 40, 1280, 720))
+    of = lambda shot: shot["frame"].split("-")[3]  # (what is where; and not its bar)
+    for front in (right, left, right):
+        before = look()
+        s.cmd("focus", 1, front)
+        time.sleep(0.4)
+        after = look()
+        assert ImageChops.difference(body(before), body(after)).getbbox(), front
+        assert of(before) != of(after), (before["frame"], after["frame"])
+    for other in (right, alone):  # (it is already; and what is beside them makes no difference)
+        s.cmd("focus", 1, other)
+        assert of(look()) == of(after), other
+
+
+def test_window_geometry_keeps_the_title_clear(s):
+    """Neither the window nor a part of it can paint over its title. A menu can."""
+    from PIL import Image
+    s.cmd("move", 1, 600, 350)
+    app = Told(s, 1)
+    window = app.new("SSD-browser")
+    s.cmd("move", 1, 1500, 850)
+
+    def title_strip(label):
+        c = s.windows()[window]["content"]
+        x, y = c["x"], c["y"]
+        with Image.open(s.screenshot(label)) as image:
+            return image.crop((x, y - 9, x + c["width"], y)).convert("RGB")
+
+    app.do("geometry", "SSD-browser", 16, 0, 284, 200)
+    frame = s.windows()[window]
+    assert frame["content"]["y"] - frame["y"] > 9, frame
+    before = title_strip("before")
+    # The blue surface and the white page both start nine pixels above the window.
+    app.do("geometry", "SSD-browser", 16, 9, 284, 191)
+    app.do("part", "page", "SSD-browser", 80, 0, 220, 30, "ffffff")
+    c = s.windows()[window]["content"]
+    assert (c["width"], c["height"]) == (284, 191), c
+    x, y = c["x"], c["y"]
+    wait_for(lambda: s.pixel("page", x + 150, y) == (255, 255, 255), "the page below the title")
+    assert title_strip("title") == before, "the app painted over the title"
+
+    # A held button must keep reporting surface coordinates, just like the press.
+    app.listen()
+    s.cmd("drag", 1, x + 40, y + 40, x + 68, y + 74)
+    wait_for(lambda: len(app.heard("at")) == 2, "the press and release")
+    assert app.heard("at") == ["at SSD-browser 56 49", "at SSD-browser 84 83"]
+
+    # The menu straddles the top left corner. Use the part outside the frame.
+    s.click_window(1, window)
+    app.do("menu", "menu", "SSD-browser")
+    wait_for(lambda: s.pixel("menu", x - 20, y - 12) == (51, 102, 153), "the menu outside the window")
+    app.listen()
+    s.cmd("click", 1, x - 20, y - 12)
+    assert wait_for(lambda: app.heard("button"), "the press")[0] == "button menu down"
+    s.alive()
+
+
+def test_closing_window_keeps_its_clip(s):
+    """A subsurface outside the geometry stays hidden while the rest fades out."""
+    from PIL import Image
+    # A busy machine can miss the entire 130 ms animation. Count only
+    # a frame where the green page is still visible.
+    for attempt in range(3):
+        app = Told(s, 1)
+        window = app.new("SSD-closing")
+        app.do("geometry", "SSD-closing", 16, 20, 268, 180)
+        app.do("part", "margin", "SSD-closing", 80, 0, 100, 18, "ff00ff")
+        app.do("part", "page", "SSD-closing", 80, 60, 100, 60, "00ff00")
+        s.cmd("move", 1, 1500, 850)
+        settled(s)
+        x, y = inside(s, window, 114, 0)
+        # Told.do waits after the command. Catch the first frames of the fade.
+        with open(app.fifo, "w") as fifo:
+            fifo.write("hide SSD-closing\n")
+        wait_for(lambda: window not in s.windows(), "the unmap", interval=0.002)
+        with Image.open(s.screenshot(f"closing-{attempt}")) as image:
+            image = image.convert("RGB")
+            r, g, b = image.getpixel((x, y + 70))
+            if g <= max(r, b) + 30:
+                continue
+            r, g, b = image.getpixel((x, y - 10))
+            assert min(r, b) < g + 30, (r, g, b)
+            return
+    raise AssertionError("missed the closing window in all three captures")
+
+
+test_closing_window_keeps_its_clip.env = {"QOO_ANIMATIONS": "on"}
+test_closing_window_keeps_its_clip.settings = ""
+
+
+def test_a_launch_is_good_for_a_window_it_opened(s):
+    """An app that is told of an agent's launch may open a window for it, which
+    the agent may use for as long as a person lets it. It gets nobody's else."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 3)
+    token = lambda: Told(s, cid, agent=agent).token()  # (each is a launch)
+    tokens = [token(), token(), token()]
+    app = Told(s, 1)
+    own = app.token()
+
+    # The first window of a person's program, and one that a person's launch
+    # asked for: neither was opened for the agent.
+    for title, *more in (("first",), ("asked-for", "-", own)):
+        window = app.new(title, *more)
+        app.do("activate", title, tokens.pop())
+        time.sleep(0.2)
+        w = s.windows()[window]
+        assert w["desktop"] == 1 and w["visible"] and usable(agent) == set(), w
+        assert s.cursors()[1]["focus"] == window and "open_to" not in w
+
+    # One that it opens for the agent.
+    window = app.new("for-it", "-", tokens.pop())
+    time.sleep(0.2)
+    w = s.windows()[window]
+    assert usable(agent) == {window} and w["open_to"] == [cid] and "started_by" not in w, w
+    reply = s.cmd("window-open", window, cid, "off")
+    assert reply["usable_by"] == [] and usable(agent) == set()
+
+    # One that was there before the launch is none that it opened; one that
+    # came after may be.
+    later = token()
+    earlier = app.new("earlier")
+    app.do("activate", "earlier", token())
+    time.sleep(0.2)
+    assert usable(agent) == set() and s.windows()[earlier]["desktop"] == 1
+    window = app.new("later")
+    app.do("activate", "later", later)
+    wait_for(lambda: usable(agent) == {window}, "it to be opened")
+    assert s.windows()[window]["desktop"] == 3 and s.windows()[window]["open_to"] == [cid]
+    s.alive()
+
+
+def launch_for_window(s, agent, cid):
+    """An app may already be running. Pass it what the new launch received."""
+    with tempfile.NamedTemporaryFile(dir=s.dir, delete=False) as f:
+        to = f.name
+    reply = agent.cmd("spawn", cid, text=f"sh -c 'echo $XDG_ACTIVATION_TOKEN > {to}'")
+    return reply["launch"], wait_for(lambda: read(to).strip(), "the token")
+
+
+def test_late_activation_of_a_maximized_window(s):
+    """An app already running maximizes before it says who asked for its new window."""
+    first = "HEADLESS-1"
+    second = s.cmd("output-add", "1280x720")["name"]
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    s.cmd("move", 1, 400, 300)
+
+    def claim(name, output, desktop, zoom=1):
+        app = Told(s, 1)
+        app.new("existing-" + name)
+        _, token = launch_for_window(s, agent, cid)
+        title = "MAX-" + name
+        window = app.new(title)
+        area = s.outputs()[first]["usable"]
+        wait_for(lambda: (w := s.windows()[window])["tile"] == "maximized" and
+                 all(w[k] == area[k] for k in area), "the window to fill the original screen")
+        assert s.cursors()[1]["focus"] == window
+        app.do("activate", title, token)
+        wait_for(lambda: s.cursors()[cid]["focus"] == window, "the opener to have the keys")
+        area = s.outputs()[output]["usable"]
+
+        def claimed():
+            return next(w for w in agent.cmd("windows")["windows"] if w["id"] == window)
+        w = wait_for(lambda: (w := claimed())["width"] == area["width"] * zoom and
+                     w["height"] == area["height"] * zoom and w, "one screenful where it opened")
+        assert (w["output"], w["desktop"], w["tile"]) == (output, desktop, "maximized"), w
+        assert w["focused_by"] == [cid] and w["visible"] and w["in_view"], w
+        assert area["x"] <= w["x"] <= area["x"] + area["width"] - w["width"], w
+        assert area["y"] <= w["y"] <= area["y"] + area["height"] - w["height"], w
+
+    assert agent.cmd("move", cid, 800, 450)["ok"]
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    claim("desktop", first, 2)
+    assert agent.cmd("desktop", cid, 1)["ok"]
+    assert agent.cmd("move", cid, 2400, 400)["ok"]
+    claim("monitor", second, 1)
+    s.cmd("desktop-infinite", second, 1, "on")
+    s.cmd("move", 1, 2200, 400)
+    look(s, 1, "zoom", 0.5)
+    s.cmd("move", 1, 400, 300)
+    claim("infinite", second, 1, 0.5)
+    s.alive()
+
+
+def test_two_wait_for_one_launch(s):
+    """Each line waits its turn. One result goes to just one of two connections."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "one")
+    cid = share["cursor"]
+    app = Told(s, 1)
+    app.new("first")
+    with contextlib.ExitStack() as stack:
+        lines = [qooctl.Qoo(s.env["QOO_SOCKET"]) for _ in range(2)]
+        for line in lines:
+            stack.callback(line.sock.close)
+            stack.callback(line.file.close)
+            line.sock.settimeout(5)
+            assert line.raw("as " + share["token"])["ok"]
+        for opens in (True, False):
+            name, token = launch_for_window(s, agent, cid)
+            for line in lines:
+                line.sock.sendall(f"launched {cid} {name}\nme\n".encode())
+            assert agent.cmd("me")["cursor"]["id"] == cid
+            assert not select.select([line.sock for line in lines], [], [], 0.1)[0]
+            expected = {"ok": True, "launch": name, "state": "unconfirmed"}
+            if opens:
+                expected.update(state="matched", window=app.new("second", "-", token))
+            replies = [json.loads(line.file.readline()) for line in lines]
+            assert replies.count(expected) == 1, replies
+            replies.remove(expected)
+            stale = replies[0]
+            assert refused(stale, "stale_ref") and stale["about"] == "launch" and not stale["dispatched"], stale
+            for line in lines:
+                assert json.loads(line.file.readline())["cursor"]["id"] == cid
+
+
+test_two_wait_for_one_launch.env = {"QOO_LAUNCHED_MS": "2000"}
+
+
+def test_asking_late_about_a_launch(s):
+    """The wait is measured from the start, even when nobody asked at the time."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "one")
+    cid = share["cursor"]
+    app = Told(s, 1)
+    app.new("first")
+    early, token = launch_for_window(s, agent, cid)
+    window = app.new("early", "-", token)
+    late, token = launch_for_window(s, agent, cid)
+    empty = agent.cmd("spawn", cid, text="true")
+    time.sleep(empty["wait_ms"] / 1000 + 0.2)
+    app.new("late", "-", token)
+    start = time.monotonic()
+    assert agent.cmd("launched", cid, early) == {"ok": True, "launch": early, "state": "matched", "window": window}
+    for name in (empty["launch"], late):
+        assert agent.cmd("launched", cid, name) == {"ok": True, "launch": name, "state": "unconfirmed"}
+    assert time.monotonic() - start < 1
+
+
+test_asking_late_about_a_launch.env = {"QOO_LAUNCHED_MS": "2000"}
+
+
+def test_an_apps_name_takes_no_window_from_a_person(s):
+    """The next window of an app that is running goes to who has just started
+    the app again: not to an agent that only says its name, nor while a person
+    is doing something there."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1, app_id="org.example.Editor")
+    first = app.new("first")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 3)
+
+    def next_window(command, title, person):
+        app.do("next", "first", "key", title)
+        agent.cmd("spawn", cid, text=command)
+        s.cmd("focus", 1, first)
+        if person:
+            s.cmd("key", 1, "n")
+        else:
+            app.do("new", title)
+        window = titled(s, title)["id"]
+        time.sleep(0.2)
+        return window, s.windows()[window]
+
+    window, w = next_window("true editor", "nobodys", False)
+    assert usable(agent) == set() and w["desktop"] == 1, w
+    for i, command in enumerate(("true editor", ": editor", "sh -c 'exit 0' editor", "editor", "env A=b editor")):
+        window, w = next_window(command, f"mine{i}", True)
+        assert w["desktop"] == 1 and s.cursors()[1]["focus"] == window and "open_to" not in w, (command, w)
+        assert usable(agent) == set(), command
+    # With nobody there it is the likely one, and can be taken back.
+    time.sleep(2.2)
+    window, w = next_window("env A=b editor", "its", False)
+    assert usable(agent) == {window} and w["open_to"] == [cid], w
+    s.cmd("window-open", window, cid, "off")
+    assert usable(agent) == set()
+    s.alive()
+
+
+def test_a_new_window_is_for_who_asked_for_it(s):
+    """Of two in one app, the one who has just clicked gets the window that
+    comes of it, whoever typed last."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    shared = app.new("shared")
+    s.cmd("move", 1, 1000, 500)
+    mine = app.new("mine")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("window-open", shared, cid, "on")
+    agent.cmd("focus", cid, shared)
+    agent.cmd("type", cid, text="x")
+    app.do("next", "mine", "click", "opened")
+    s.click_window(1, mine)
+    agent.cmd("type", cid, text="x")
+    opened = titled(s, "opened")["id"]
+    time.sleep(0.2)
+    assert s.cursors()[1]["focus"] == opened and usable(agent) == {shared}, s.windows()[opened]
+
+    # And the agent, by a click of its own (with the person typing there).
+    time.sleep(2.1)
+    s.cmd("focus", 1, mine)
+    s.type(1, "x")
+    app.do("next", "shared", "click", "for-it")
+    c = s.windows()[shared]["content"]
+    assert agent.cmd("click", cid, c["x"] + 20, c["y"] + 20)["ok"]
+    window = titled(s, "for-it")["id"]
+    time.sleep(0.2)
+    assert usable(agent) == {shared, window} and s.windows()[window]["open_to"] == [cid]
+    assert s.cursors()[1]["focus"] == mine
+    s.alive()
+
+
+def test_a_full_screen_window_goes_with_its_desktop(s):
+    """A window on a desktop that is open to an agent fills the screen: the
+    agent may use it for as long as that desktop is open to it."""
+    out = screen_name(s)
+    app = Told(s, 1)
+    mine = app.new("mine")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("desktop-use", out, 1, cid, "on")
+    s.cmd("fullscreen", mine, "on")
+    assert s.windows()[mine]["desktop"] == 2 and usable(agent) == {mine}
+    assert s.cmd("desktops")["screens"][0]["open_to"][:3] == [[cid], [cid], []]
+    # (It is not to be opened by itself: the window is.)
+    assert not s.q.raw(f"desktop-use {out} 2 all on")["ok"]
+    agent.cmd("focus", cid, mine)
+    s.cmd("desktop-use", out, 1, cid, "off")
+    assert usable(agent) == set() and s.cursors()[cid]["focus"] is None
+    assert agent.raw(f"focus {cid} {mine}")["code"] == "denied"
+    app.listen()
+    assert agent.raw(f"type {cid} abc")["code"] == "denied"
+
+    # The menu of that desktop has the window's own rows.
+    s.cmd("sheet", 1, "desktop", out, 2)
+    row = f"who-{person(s, cid)}"
+    assert sheet_row(s, row)["pick"] == "see"
+    pick(s, row, "use")
+    wait_for(lambda: usable(agent) == {mine}, "it to be open")
+    assert s.windows()[mine]["open_to"] == [cid]
+    time.sleep(0.2)
+    assert not app.heard("key")
+    s.alive()
+
+
+def test_bring_what_fills_a_side(s):
+    """A window that fills half of the screen does so where it is brought, too; not on an
+    infinite desktop, which has no sides."""
+    alex = Own(s, "Alex")
+    out = screen_name(s)
+    w = s.spawn_window(alex.cursor, "foot -T half -w 420x300 -e cat")["id"]
+    put(s, w, 300, 200)
+    s.cmd("tile", w, "left")
+    now = lambda: s.windows()[w]
+    wait_for(lambda: now()["tile"] == "left" and (now()["x"], now()["width"]) == (0, 800), "it to be on the left")
+    time.sleep(0.3)
+    left = {k: now()[k] for k in ("x", "y", "width", "height")}
+
+    def bring():
+        s.cmd("sheet", alex.cursor, "mine")
+        click_row(s, "bring", alex.cursor)
+    s.cmd("send", w, "desktop", 2)
+    bring()
+    wait_for(lambda: now()["desktop"] == 1, "it to come")
+    time.sleep(0.2)
+    assert now()["tile"] == "left" and {k: now()[k] for k in left} == left, now()
+    s.cmd("send", w, "desktop", 2)
+    s.cmd("desktop-infinite", out, 1, "on")
+    bring()
+    wait_for(lambda: now()["desktop"] == 1 and now()["tile"] == "none", "it to be a window there")
+    assert s.cursors()[alex.cursor]["focus"] == w
+    s.alive()
+
+
+def test_a_launch_among_many(s):
+    """A program that takes its time is still known for what it was started by, however many
+    others have been started since."""
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    app, to = Told(s, 1), os.path.join(s.dir, "handed")
+    launch = agent.cmd("spawn", cid, text=f"sh -c 'echo $XDG_ACTIVATION_TOKEN > {to}'")["launch"]
+    token = wait_for(lambda: os.path.exists(to) and read(to).strip(), "the token")
+    for _ in range(150):  # (qoo remembers 64)
+        s.cmd("spawn", 1, text="true")
+    window = app.new("late", "-", token)
+    told = agent.cmd("launched", cid, launch)
+    assert told["state"] == "matched" and told["window"] == window, told
+    s.alive()
+
+
+def test_a_thin_frame_is_beside_what_is_in_it(s):
+    """In a window that is shown small, the frame is a line all the same, all the way
+    round; and the first letter of every line is not behind it."""
+    s.cmd("move", 1, 800, 450)
+    s.spawn_window(1, "foot -T text -o cursor.blink=no -o colors.background=000000 -o colors.foreground=ffffff -W 80x24 "
+                      "sh -c 'stty -echo; for i in $(seq 23); do echo █; done; sleep 100'")
+    s.cmd("move", 1, 1500, 880)
+    alex = Own(s, "Alex", "390x750@3")
+    alex.cmd("move", 195, 700)
+    for zoom in (None, 0.31, 0.29, 0.24, 0.23, 0.21, 0.19, 0.17):
+        if zoom:
+            s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+            alex.cmd("view", "zoom", zoom)
+            alex.cmd("view", "to", next(iter(s.windows())))
+        time.sleep(0.3)
+        seen = alex.see()
+        w = seen["windows"][0]
+        picture = alex.picture().convert("RGB")
+        l, t, r, b = (3 * v for v in (w["x"], w["y"], w["x"] + w["width"], w["y"] + w["height"]))
+        at = lambda x, y: picture.getpixel((round(x), round(y)))
+        x, y = (l + r) / 2, t + (b - t) * 0.45
+        # Along the middle: the frame, which is one point of theirs, and beside it
+        # all of the first column.
+        row = [at(l - 6 + n, y) for n in range(40)]
+        first = next(n for n, p in enumerate(row) if max(p) - min(p) > 60)
+        frame = row[first + 1]
+        same = lambda p: all(abs(a - b) < 50 for a, b in zip(p, frame))
+        assert [same(p) for p in row[first:first + 4]] == [True] * 3 + [False], (zoom, row)
+        wide = sum(min(p) for p in row[first + 3:]) / 255
+        cell = s.windows()[w["id"]]["width"] / 80 * seen["zoom"] * 3
+        assert abs(wide - cell) < 1.6, (zoom, wide, cell, row)
+        # All the way round, with its corners.
+        across = [l - 6 + first + 1, next(r + 6 - n for n in range(15) if same(at(r + 6 - n, y))) - 1]
+        down = [next(t - 6 + n for n in range(15) if same(at(x, t - 6 + n))) + 1,
+                next(b + 6 - n for n in range(15) if same(at(x, b + 6 - n))) - 1]
+        for x in across:
+            for y in down:
+                assert same(at(x, y)), (zoom, across, down, x, y, at(x, y), frame)
+    s.alive()
+
+
+def test_a_thin_frame_at_the_edge(s):
+    """A window that is as big as the screen, shown small: all of it is there, up to
+    the first and the last column and line of the picture."""
+    s.cmd("output", "HEADLESS-1", "mode", "2560x1600")
+    s.cmd("move", 1, 1200, 800)
+    a = s.spawn_window(1, "foot -T full -o cursor.blink=no -o colors.background=20a040 -o colors-dark.background=20a040 "
+                          "sh -c 'printf \"\\033[?25l\"; sleep 1000'")["id"]
+    s.cmd("tile", a, "maximized")
+    wait_for(lambda: s.windows()[a]["width"] == 2560, "it to be as big as the screen")
+    s.cmd("move", 1, 2559, 1599)
+    for size in ("320x240", "800x240"):  # (as wide as the picture; and as high)
+        alex = Own(s, "Alex", size)
+        alex.cmd("move", 5, 5)
+        time.sleep(0.5)
+        picture, zoom = alex.picture(), alex.see()["zoom"]
+        assert zoom < 1 / 6, zoom  # (the frame is thinner than half a point then)
+        x, y, w, h = in_picture(alex, "full")
+        x, y, r, b = max(x, 0), max(y, 34), min(x + w, picture.width) - 1, min(y + h, picture.height) - 1
+        assert (x, r) == (0, 319) if size == "320x240" else (y, b) == (34, 239), (x, y, r, b)
+        green = lambda x, y: near(picture.getpixel((x, y)), (0x20, 0xa0, 0x40), 20)
+        for px, py in ((x, (y + b) // 2), (r, (y + b) // 2), ((x + r) // 2, b)):
+            at_edge = px in (0, picture.width - 1) or py == picture.height - 1
+            assert green(px, py) or not at_edge, (size, zoom, px, py, picture.getpixel((px, py)))
+        s.cmd("audience", alex.id, "end")
+    s.alive()
+
+
+def test_a_dialog_stays_in_front(s):
+    """What an app asks is before the window it asks it for, also when that is
+    clicked, and when something else was in front of both."""
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    app.new("letter")
+    app.do("spot", "letter", 0, 0, 300, 200, "cc2222")
+    app.new("asks", "letter")
+    app.do("spot", "asks", 0, 0, 300, 200, "2222cc")
+    app.new("sure", "asks")
+    ids = {w["title"]: n for n, w in s.windows().items()}
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]]
+    front = lambda: [t for t in order() if t in ("letter", "asks", "sure")]
+    first = front()
+    assert set(first) == {"letter", "asks", "sure"}
+    ends = first if first[0] == "sure" else first[::-1]
+    assert ends == ["sure", "asks", "letter"], first
+    b = s.spawn_window(1, "foot -T over -w 600x500 sh -c 'sleep 1000'")["id"]
+    s.cmd("focus", 1, ids["letter"])
+    assert s.cursors()[1]["focus"] == ids["letter"] and front() == first, front()
+    where = order().index("over")
+    assert where == (3 if first[0] == "sure" else 0), order()
+    x, y, w, h = (s.windows()[ids["asks"]][k] for k in ("x", "y", "width", "height"))
+    l = s.windows()[ids["letter"]]
+    s.cmd("close", ids["sure"])
+    app.do("hide", "sure")
+    assert l["x"] < x + 40 < l["x"] + l["width"] and l["y"] < y + 40 < l["y"] + l["height"], (l, x, y)
+    s.cmd("move", 1, 40, 880)
+    s.cmd("click", 1, l["x"] + 8, l["y"] + 8)
+    s.cmd("move", 1, 40, 880)
+    assert s.cursors()[1]["focus"] == ids["letter"]
+    assert near(s.pixel("dialog", x + 40, y + 40), (0x22, 0x22, 0xcc), 6), s.pixel("dialog", x + 40, y + 40)
+    # One that stays on top is above both; and it is not above that.
+    s.cmd("pin", b, "top")
+    s.cmd("focus", 1, ids["letter"])
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]][::1 if first[0] == "sure" else -1]
+    assert order() == ["over", "asks", "letter"], order()
+    # In front already, there is nothing new: what a program has seen is still so.
+    frame = lambda: s.cmd("shot", "cursor", 1)["frame"]
+    was = frame()
+    s.cmd("focus", 1, ids["letter"])
+    assert frame() == was
+    s.cmd("pin", b, "top", "off")
+    assert frame() != was
+    for who in (ids["letter"], b):
+        was = frame()
+        s.cmd("focus", 1, who)
+        assert frame() != was, who
+    # With the window it belongs to it stays on top, and before that.
+    s.cmd("pin", ids["letter"], "top")
+    c = s.spawn_window(1, "foot -T third -w 700x600 sh -c 'sleep 1000'")["id"]
+    for who in (c, b, ids["letter"], c, ids["asks"], ids["letter"]):
+        s.cmd("focus", 1, who)
+        assert order()[:2] == ["asks", "letter"], (who, order())
+    s.cmd("move", 1, 40, 880)
+    assert near(s.pixel("dialog", x + 40, y + 40), (0x22, 0x22, 0xcc), 6), s.pixel("dialog", x + 40, y + 40)
+    app.do("plain", "asks")
+    s.cmd("click", 1, x + 40, y + 40)
+    wait_for(lambda: app.heard("button") == ["button asks down", "button asks up"], f"it to be pressed: {app.said()[-9:]}")
+    # What opens when whoever asked for it is gone has nobody in it, and is not put
+    # over what is pinned either.
+    two, three = [s.cmd("cursor-new", n)["cursor"]["id"] for n in ("Robin", "Kim")]
+    s.cmd("move", three, 60, 880)
+    s.cmd("spawn", two, text="sleep 1; exec foot -T late -w 1590x850 sh -c 'sleep 1000'")
+    time.sleep(0.3)
+    s.cmd("cursor-remove", two)
+    wait_for(lambda: "late" in order(), "the late one")
+    late = next(w for w in s.windows().values() if w["title"] == "late")
+    assert not late["focused_by"], late
+    settled(s)
+    assert order()[:2] == ["asks", "letter"], order()
+    s.cmd("move", 1, 40, 880)
+    assert near(s.pixel("dialog", x + 40, y + 40), (0x33, 0x66, 0x99), 6), s.pixel("dialog", x + 40, y + 40)
+    # A new one comes before it too, and one that comes from that; and there may be
+    # many of them.
+    s.cmd("focus", 1, c)
+    app.new("again", "letter")
+    app.new("sure", "again")
+    s.cmd("focus", 1, ids["letter"])
+    assert order()[:4] in (["sure", "again", "asks", "letter"], ["asks", "sure", "again", "letter"]), order()
+    s.cmd("pin", ids["letter"], "top", "off")
+    s.cmd("focus", 1, c)
+    assert order()[0] == "third" and order()[-1] in ("over", "letter"), order()
+    for n in range(18):
+        app.new(f"no{n}", "letter")
+    s.cmd("focus", 1, c)
+    s.cmd("focus", 1, ids["letter"])
+    assert order().index("letter") == 21 and order()[22] == "third", order()
+    # One that is on another desktop stays where it is there: somebody is at it.
+    s.cmd("send", ids["asks"], "desktop", 2)
+    s.cmd("send", b, "desktop", 2)
+    alex = Own(s, "Alex", "1000x700")
+    alex.cmd("desktop", 2)
+    s.cmd("focus", alex.cursor, b)
+    there = lambda: [w["title"] for w in alex.see()["windows"]]
+    was = there()
+    assert sorted(was) == ["asks", "over"]
+    s.cmd("focus", 1, c)
+    s.cmd("focus", 1, ids["letter"])
+    assert there() == was
+    s.alive()
+
+
+def test_a_dialog_and_who_is_beside_it(s):
+    """What is in front of what goes by the desktop each is on: nothing gets in front
+    somewhere because of a click elsewhere. And what comes back to its window is before
+    that."""
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    app.new("letter")
+    app.do("spot", "letter", 0, 0, 300, 200, "cc2222")
+    app.new("asks", "letter")
+    app.do("spot", "asks", 0, 0, 300, 200, "2222cc")
+    letter, asks = [next(n for n, w in s.windows().items() if w["title"] == t) for t in ("letter", "asks")]
+    red, green, blue = (0xcc, 0x22, 0x22), (0x20, 0xa0, 0x40), (0x22, 0x22, 0xcc)
+    x, y = (s.windows()[asks][k] + 60 for k in ("x", "y"))
+    w = s.windows()[letter]
+    assert w["x"] < x < w["x"] + w["width"] and w["y"] < y < w["y"] + w["height"], (w, x, y)
+    s.cmd("move", 1, 1580, 880)
+    front = lambda: next((n for n, c in (("letter", red), ("asks", blue), ("over", green))
+                          if near(s.pixel("beside", x, y), c, 8)), None)
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]]
+    ahead = 1 if order()[0] == "asks" else -1
+    assert front() == "asks", order()
+    # The window is on another desktop, and its question on every one, behind something.
+    s.cmd("send", letter, "desktop", 2)
+    s.cmd("pin", asks, "desktops")
+    b = s.spawn_window(1, "foot -T over -o colors.background=20a040 -o colors-dark.background=20a040 -w 500x400 sh -c 'sleep 1000'")["id"]
+    put(s, b, x - 100, y - 100)
+    s.cmd("move", 1, 1580, 880)
+    s.cmd("focus", 1, b)
+    settled(s)
+    assert front() == "over"
+    alex = Own(s, "Alex", "1000x700")
+    alex.cmd("desktop", 2)
+    settled(s)
+    frame = lambda: s.cmd("shot", "cursor", 1)["frame"]
+    was = frame()
+    s.cmd("focus", alex.cursor, letter)
+    settled(s)
+    assert front() == "over" and frame() == was, order()
+    # (Where both are in one picture, the question is before the window all the same.)
+    alex.cmd("move", 990, 690)
+    at = alex.spot("asks", 60, 60)
+    assert near(alex.pixel(*at), blue, 8), alex.pixel(*at)
+    # It is with its window again, which has been in front meanwhile.
+    s.cmd("pin", asks, "desktops", "off")
+    s.cmd("send", letter, "desktop", 1)
+    s.cmd("send", asks, "desktop", 2)
+    s.cmd("focus", 1, letter)
+    settled(s)
+    assert front() == "letter", order()
+    s.cmd("send", asks, "desktop", 1)
+    settled(s)
+    assert front() == "asks", order()
+    # On top with its window, and not any more when that is put away.
+    s.cmd("pin", b, "top")
+    s.cmd("pin", letter, "top")
+    settled(s)
+    assert front() == "asks", order()
+    was = frame()
+    s.cmd("minimize", letter)
+    settled(s)
+    assert front() == "over" and frame() != was, order()
+    s.alive()
+
+
+def test_all_of_them_move(s):
+    """A screen goes, with windows on it that are pinned on top and dialogs of theirs:
+    each of them is on another one then, and back when it is there again."""
+    first = screen_name(s)
+    other = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("move", 1, 2200, 300)
+    app = Told(s, 1)
+    ids = {}
+    for n in "abc":
+        ids["one" + n] = app.new("one" + n)
+        ids["asks" + n] = app.new("asks" + n, "one" + n)
+    where = lambda: {w["title"]: w["output"] for w in s.windows().values()}
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]]
+    assert set(where().values()) == {other}, where()
+    for how in (("output", other, "off"), ("output", other, "on"), ("output-remove", other)):
+        # (Each pinned one first, and what it asks after that: they are to change places
+        # as soon as one of them has moved.)
+        for n in "bca":
+            s.cmd("pin", ids["one" + n], "top")
+        s.cmd("focus", 1, ids["onea"])
+        s.cmd(*how)
+        now = other if how[-1] == "on" else first
+        assert set(where().values()) == {now}, (how, where())
+        assert all(order().index("asks" + n) < order().index("one" + n) for n in "abc"), (how, order())
+        for n in "bca":
+            s.cmd("pin", ids["one" + n], "top", "off")
+    s.alive()
+
+
+def test_a_free_window_they_may_use(s):
+    """Somebody comes to a desktop where the window in front is one they may only look
+    at. They are given the next one to type in, and not none."""
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    ids = {name: app.new(name) for name in ("theirs", "front")}
+    for name in ids:
+        s.cmd("send", ids[name], "desktop", 2)
+    alex = Own(s, "Alex", "1000x700")
+    level(s, alex.cursor, "window", ids["front"], "see")
+    assert [w["title"] for w in s.cmd("windows")["windows"]][0] == "front"
+    assert s.cursors()[alex.cursor]["focus"] is None
+    alex.cmd("desktop", 2)
+    assert s.cursors()[alex.cursor]["focus"] == ids["theirs"], s.cursors()[alex.cursor]
+    s.alive()
+
+
+def test_in_front_where_it_is_drawn(s):
+    """What the list has in front is drawn in front: a window that comes back, one that
+    is somebody's dialog from now on, and the dialog of a dialog that is elsewhere."""
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    colors = {"red": "cc2222", "blue": "2222cc", "green": "20a040"}
+    for name in colors:
+        app.new(name)
+        app.do("spot", name, 0, 0, 400, 300, colors[name])
+    ids = {w["title"]: n for n, w in s.windows().items()}
+    x, y = (max(s.windows()[n][k] for n in ids.values()) + 40 for k in ("x", "y"))  # (on all of them)
+    alex = Own(s, "Alex", "1000x700")
+    alex.cmd("move", 990, 690)
+    s.cmd("move", 1, 1580, 880)
+
+    def front():
+        """In both pictures, and for a click."""
+        settled(s)
+        time.sleep(0.4)
+        name_of = lambda got: next((n for n, c in colors.items() if near(got, bytes.fromhex(c), 8)), got)
+        there = s.windows()[ids["red"]]
+        told = next(w for w in alex.see()["windows"] if w["id"] == ids["red"])
+        k = told["width"] / there["width"]
+        got = {name_of(s.pixel("front", x, y)), name_of(alex.pixel(
+            round(told["x"] + (x - there["x"]) * k), round(told["y"] + (y - there["y"]) * k)))}
+        listed = [w["title"] for w in s.cmd("windows")["windows"] if w["desktop"] == 1 and not w["minimized"]
+                  and w["title"] in colors]
+        assert got == {listed[0]}, (got, listed)
+        return listed[0]
+    assert front() == "green"
+    s.cmd("focus", 1, ids["blue"])
+    assert front() == "blue"
+    # (What is behind the other as it was drawn, and is the first of them again.)
+    s.cmd("focus", 1, ids["green"])
+    assert front() == "green"
+    app.do("hide", "blue")
+    s.cmd("move", 1, 500, 400)
+    app.do("show", "blue")
+    ids["blue"] = titled(s, "blue")["id"]
+    s.cmd("move", 1, 1580, 880)
+    assert front() == "blue"
+    # It has a window it belongs to only now.
+    s.cmd("focus", 1, ids["red"])
+    assert front() == "red"
+    app.do("child", "blue", "red")
+    assert front() == "blue"
+    # A dialog of that dialog, which is somewhere else.
+    app.do("child", "green", "blue")
+    assert front() == "green"
+    for name in ("blue", "green"):
+        s.cmd("send", ids[name], "desktop", 2)
+    s.cmd("focus", 1, ids["red"])
+    assert front() == "red"
+    s.cmd("send", ids["green"], "desktop", 1)
+    assert front() == "green"
+    app.do("child", "green", "-")
+    s.cmd("focus", 1, ids["red"])
+    assert front() == "red"
+    s.alive()
+
+
+def test_the_one_they_asked_for(s):
+    """The window that is brought up to them goes while they press. They are in the
+    other then: if they ask for that, it is brought up too, and else they see all."""
+    s.cmd("move", 1, 500, 300)
+    a = s.spawn_window(1, "foot -T one -w 500x250 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 500, 650)
+    b = s.spawn_window(1, "foot -T two -w 500x250 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 1580, 880)
+    s.cmd("focus", 1, s.spawn_window(1, "foot -T mine -w 200x80 sh -c 'sleep 1000'")["id"])
+    alex = Own(s, "Alex", "390x700")
+    near_ = lambda: s.cmd("view", alex.cursor)["near"]
+    for asked in (False, True):
+        s.cmd("focus", alex.cursor, a)
+        alex.cmd("view", "near", a)
+        time.sleep(0.6)
+        assert near_() == a
+        alex.cmd("move", *alex.spot("one", 60, 60))
+        alex.cmd("button", "left", "down")
+        s.cmd("minimize", a)
+        assert s.cursors()[alex.cursor]["focus"] == b
+        if asked:
+            s.cmd("focus", alex.cursor, b)
+        alex.cmd("button", "left", "up")
+        wait_for(lambda: near_() == (b if asked else 0), f"what they see next: {asked}", timeout=2)
+        time.sleep(0.5)
+        assert near_() == (b if asked else 0) and s.cursors()[alex.cursor]["focus"] == b
+    s.alive()
