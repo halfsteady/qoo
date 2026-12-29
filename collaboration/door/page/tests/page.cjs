@@ -249,6 +249,7 @@ async function run(page, phone) {
     const index = sockets.length - 1;
     ws.onMessage(data => {
       if (!data.startsWith('here ')) frames.push([index, data]);
+      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one' }));
     });
     if (sockets.length === 1) ws.close({ code: 1013, reason: 'Too many screens <b>now</b>' });
     else if (sockets.length !== 2) ws.send(Buffer.from('ready'));
@@ -369,6 +370,7 @@ async function run(page, phone) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   sockets[1].send(Buffer.from('ready'));
   await visible('#state.live');
+  await visible('#feedback');
   assert.match(await page.innerText('#feedback'), /Tap Apps or the grid/);
   await visible('#touch');
   await visible('#clipboard');
@@ -494,7 +496,8 @@ async function run(page, phone) {
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
-  assert.equal(await page.innerText('#state'), 'My view · shared windows');
+  assert.equal(await page.innerText('#state'), 'My view');
+  await visible('#feedback');
   assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Back.*Apps → Mine/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
@@ -820,11 +823,15 @@ async function displayDensity(browser, base, serve) {
   const page = await browser.newPage({ viewport: { width: 390, height: 750 }, deviceScaleFactor: 2.625 });
   page.setDefaultTimeout(4000);
   const frames = [], urls = [], errors = [];
+  let homeHint = false;
   page.on('pageerror', err => errors.push(err.message));
   await page.route('**/*', serve);
   await page.routeWebSocket('**/*', ws => {
     urls.push(new URL(ws.url()));
-    ws.onMessage(data => { if (!data.startsWith('here ')) frames.push(data); });
+    ws.onMessage(data => {
+      if (!data.startsWith('here ')) frames.push(data);
+      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one', homeHint }));
+    });
     ws.send(Buffer.from('ready'));
   });
   await page.addInitScript(() => {
@@ -875,6 +882,18 @@ async function displayDensity(browser, base, serve) {
   if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-wide.png'), scale: 'css' });
   await page.click('#leave');
   assert(await page.evaluate(() => watched.onchange === null));
+  // A fresh Home already shows how to start. Resizing must not add a second hint.
+  homeHint = true;
+  await page.evaluate(() => localStorage.clear());
+  await metrics(1);
+  await page.goto(base);
+  await page.fill('#name', 'Alex');
+  await page.click('#join button');
+  await page.locator('#state.live').waitFor();
+  await metrics(1, 1024);
+  await page.waitForTimeout(850);
+  assert(await page.isHidden('#feedback'));
+  assert(await page.evaluate(() => !localStorage.getItem('qoo.seenWindowsTip') && !localStorage.getItem('qoo.seenDesktopTip')));
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -983,7 +1002,8 @@ async function signIn(page, base, remembered) {
   await page.evaluate(() => dispatchEvent(new Event('offline')));
   await page.keyboard.press('Enter');
   await visible('text=Waiting for approval');
-  await visible('#ask:focus[aria-disabled=true]');
+  await visible('#title:focus');
+  assert(await page.isHidden('#ask'));
   await page.keyboard.press('Space');
   await page.keyboard.press('Enter');
   assert.deepEqual(await announcements(), []);
@@ -991,19 +1011,22 @@ async function signIn(page, base, remembered) {
   assert.equal(await page.locator('canvas').count(), 0);
   await fits('asked');
   await page.clock.fastForward(55000);
-  assert(await page.isDisabled('#ask'));
+  assert(await page.isHidden('#ask'));
   await page.clock.fastForward(6000);
-  await visible('#ask:focus[aria-disabled=false]');
+  await visible('#ask[aria-disabled=false]:text-is("Ask again")');
+  await page.keyboard.press('Tab');
+  await visible('#ask:focus');
   assert.equal(sockets.length, 1, 'Disabled requests ignore keyboard activation');
   await page.keyboard.press('Space');
-  await visible('#ask:focus[aria-disabled=true]:text-is("Ask again")');
+  await visible('#title:focus');
+  assert(await page.isHidden('#ask'));
   assert.equal(sockets.length, 2);
   alex.state = 'in';
   alex.name = '<i>Alex</i>';
   here.people = [{ name: 'Sam', desktop: 'Studio', admin: true }];
   await page.clock.fastForward(5100);
   await visible('#identity');
-  await visible('#title:focus');
+  await visible('#title:focus:text-is("You’re in")');
   const grant = ['Access granted. Apps run on the host. Others may see what you open.'];
   assert.deepEqual(await announcements(), grant);
   await page.keyboard.press('Tab');
@@ -1017,6 +1040,14 @@ async function signIn(page, base, remembered) {
   assert.equal(await page.locator('#identity i').count(), 0);
   assert(await page.isHidden('#main'));
   assert.equal(sockets.length, 2, 'Admission requires a click to open a screen');
+  alex.resume = true;
+  await poll();
+  await visible('#join button:focus:text-is("Return to my view")');
+  assert.equal(await page.textContent('#intro'), '');
+  delete alex.resume;
+  await poll();
+  await visible('#join button:focus:text-is("Open my view")');
+  assert.match(await page.innerText('#intro'), /Home is your own desktop/);
   alex.name = 'Alex';
   alex.admin = true;
   await poll();
@@ -1037,8 +1068,10 @@ async function signIn(page, base, remembered) {
   await visible('#identity bdi:text-is("Alex")');
   assert(await page.isHidden('#main'));
   here.main = true;
+  alex.resume = true;
   await poll();
   await visible('#main');
+  assert.equal(await page.innerText('#join button'), 'Return to my view');
   assert.equal(await page.innerText('#main'), 'Open the admin screen');
   assert.equal(await page.getAttribute('#main use', 'href'), '#shield');
   assert.equal(await page.getAttribute('#main', 'aria-describedby'), 'admin-note');
@@ -1046,6 +1079,7 @@ async function signIn(page, base, remembered) {
   assert.match(await page.innerText('#intro'), /Only the owner can open the admin screen/);
   await fits('in');
   // The offer can change between a chooser poll and clicking the button.
+  delete alex.resume;
   alex.owner = false;
   await page.click('#main');
   await visible('#identity .badge');
@@ -1092,7 +1126,10 @@ async function signIn(page, base, remembered) {
   assert.deepEqual(await announcements(), grant, 'No grant announcement on direct entry');
   alex.state = 'asked';
   await poll();
-  await visible('#ask[aria-disabled=true]');
+  await visible('text=Waiting for approval');
+  assert(await page.isHidden('#ask'));
+  await page.clock.fastForward(61000);
+  await visible('#ask[aria-disabled=false]');
   await page.focus('#ask');
   alex.state = 'out';
   await poll();

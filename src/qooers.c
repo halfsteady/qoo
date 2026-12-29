@@ -271,22 +271,21 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 		qoo_text_copy(p->note, sizeof(p->note), who->login);
 		p->said = true; // (it is to be seen)
 		int in = qoo_page_button_width(app, "Let in"), out = qoo_page_button_width(app, "Keep out");
-		int by = y + (h - qoo_page_button_height(app)) / 2, x = 10 + w - 8 - in;
-		p->n = in + out + 24;
-		if (w - p->n < 170) { // (there is no room for them beside the name)
-			by = y + h - 2;
-			h += qoo_page_button_height(app) + 8;
-			p->box.height = h;
-			p->n = 8;
-		}
+		char rights[160];
+		qoo_signin_rights(who->level, rights, sizeof(rights));
+		int lines = qoo_text_block(NULL, FONT_SMALL, rights, 0, 0, w - 20, 8, NULL);
+		int by = y + h + lines + 4, x = 10 + w - 8 - in;
+		p->box.height = by - y + qoo_page_button_height(app) + 8;
+		snprintf(id, sizeof(id), "rights-%u", who->id);
+		p = qoo_page_add(app, PANE_LIST, LOOK_TEXT, DO_NOTHING, id, "", 20, y + h - 4, w - 20, lines);
+		qoo_text_copy(p->note, sizeof(p->note), rights);
 		snprintf(id, sizeof(id), "in-%u", who->id);
 		p = qoo_page_button(app, PANE_LIST, DO_LET_IN, id, "Let in", STRONG, x, by, in);
 		p->who = who->id;
 		snprintf(id, sizeof(id), "out-%u", who->id);
 		p = qoo_page_button(app, PANE_LIST, DO_KEEP_OUT, id, "Keep out", QUIET, x - out - 4, by, out);
 		p->who = who->id;
-		app->full[PANE_LIST] = y + h;
-		return y + h + 6;
+		return by + qoo_page_button_height(app) + 14;
 	}
 	whereabouts(who, app->launcher->cursor, line, sizeof(line));
 	qoo_text_copy(p->note, sizeof(p->note), line);
@@ -1306,8 +1305,8 @@ static void draw_person(cairo_t *cr, struct qoo_qooers *app, const struct piece 
 	struct qoo_person *who = p->who ? qoo_person_by_id(app->launcher->cursor->server, p->who) : NULL;
 	bool brief = p->n < 0, tight = brief && app->narrow;
 	struct wlr_box line = *b; // (of a card with buttons below it, that is the rest)
-	if (p->said && p->n == 8) {
-		line.height -= qoo_page_button_height(app) + 8;
+	if (p->said && !p->window) {
+		line.height = app->touch ? 62 : 54;
 	}
 	if (p->on) {
 		qoo_page_fill(cr, b, 9, 0.15, 0.25, 0.37, 1);

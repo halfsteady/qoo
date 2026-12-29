@@ -1252,7 +1252,7 @@ static const char *only(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 /* The same count in the bar and in the list of desktops. Widgets alone
  * still give somebody a reason to visit. Do not name a grey box. */
 int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop,
-		char *text, size_t size, bool capital) {
+		char *text, size_t size) {
 	int windows = 0, widgets = 0;
 	struct qoo_toplevel *w;
 	wl_list_for_each(w, &out->server->toplevels, link) {
@@ -1262,7 +1262,7 @@ int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop
 	}
 	if (windows) return snprintf(text, size, windows == 1 ? "%d window" : "%d windows", windows);
 	if (widgets) return snprintf(text, size, widgets == 1 ? "%d widget" : "%d widgets", widgets);
-	return snprintf(text, size, "%s", capital ? "Empty" : "empty");
+	return snprintf(text, size, "No windows");
 }
 
 /* What there is to say of a desktop of somebody's own, or of one made there for a
@@ -1290,7 +1290,7 @@ static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d,
 	n = (size_t)snprintf(text, size, "%s%s%s", label, strcmp(label, whose) ? "\n" : "",
 		strcmp(label, whose) ? whose : "");
 	char count[32];
-	qoo_desktop_count(cursor, home, d, count, sizeof(count), true);
+	qoo_desktop_count(cursor, home, d, count, sizeof(count));
 	if (n < size) {
 		n += (size_t)snprintf(text + n, size - n, "\n%s%s%s", count, qoo_desktop_full(home, d) ?
 			", full screen" : home->planes[d].on ? ", infinite" : "", here);
@@ -1430,7 +1430,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		char label[40];
 		qoo_desktop_words(output, d, cursor, label, sizeof(label), true);
 		char count[32];
-		qoo_desktop_count(cursor, output, d, count, sizeof(count), true);
+		qoo_desktop_count(cursor, output, d, count, sizeof(count));
 		SAY("%s\n%s", label, count);
 		SAY("%s", qoo_desktop_full(output, d) ? ", full screen" :
 			output->planes[d].on ? ", infinite" : "");

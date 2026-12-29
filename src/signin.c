@@ -133,6 +133,21 @@ static void name_for(struct qoo_server *server, const char *login, const char *n
 	}
 }
 
+/* What is offered at the door, both in People and on the main screen.
+ * A new person's default is taken when they ask, not when somebody answers. */
+void qoo_signin_rights(enum qoo_level level, char *text, size_t size) {
+	char can[96];
+	if (level == QOO_USUAL) {
+		snprintf(can, sizeof(can), "use every window");
+	} else if (level == QOO_OPEN) {
+		snprintf(text, size, "Can only open apps with your files.");
+		return;
+	} else {
+		qoo_level_words(level, "every window", "them", can, sizeof(can));
+	}
+	snprintf(text, size, "Can %s%s.", can, qoo_has(level, QOO_OPEN) ? " and open apps with your files" : "");
+}
+
 /* Put the question to whoever is at the main screen. */
 static void ask(struct qoo_person *who) {
 	struct qoo_server *server = who->server;
@@ -157,16 +172,10 @@ static void ask(struct qoo_person *who) {
 				"they may do is not what this one may do.\n";
 		}
 	}
-	char summary[96], body[560];
-	enum qoo_level level = who->level;
-	char can[96];
-	qoo_level_words(level, "every window", "them", can, sizeof(can));
+	char summary[96], body[560], rights[160];
+	qoo_signin_rights(who->level, rights, sizeof(rights));
 	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
-	/* (By default: a desktop or a window can say otherwise.) */
-	snprintf(body, sizeof(body), "%s\n%sBy default, %s can %s%s. You can change this in "
-		"Qooers.\nThey wait until you answer: here, or there later.", who->login, same, who->name,
-		can, qoo_has(level, QOO_OPEN) ? ". They can open apps, with access to your files" :
-		level == QOO_SEE ? ", and do nothing else" : "");
+	snprintf(body, sizeof(body), "%s\n%s%s", who->login, same, rights);
 	/* (What is on the button says whom it is for: there may be two of these.) */
 	char yes[24];
 	snprintf(yes, sizeof(yes), strlen(who->name) > 14 ? "Let them in" : "Let %s in", who->name);
@@ -175,6 +184,7 @@ static void ask(struct qoo_person *who) {
 	}
 	who->asked = qoo_notify_ask(server, who->name, "Keep out", yes, summary, body, ASK_MS);
 	who->asked_at = now;
+	qoo_banner_signin(server, who->asked);
 }
 
 /* They may come in, or are asked about, or may not: then they are shown out.

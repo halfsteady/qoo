@@ -1190,6 +1190,7 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
 	const char *body);
 void qoo_notify_private(struct qoo_cursor *cursor, pixman_region32_t *hidden);
+void qoo_banner_signin(struct qoo_server *server, uint32_t id);
 uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	const char *body);
 uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about,
@@ -1652,6 +1653,7 @@ struct qoo_person *qoo_person_make(struct qoo_server *server, const char *name,
 bool qoo_person_named(const struct qoo_person *who);
 bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
 bool qoo_signin_open(struct qoo_server *server);
+void qoo_signin_rights(enum qoo_level level, char *text, size_t size);
 void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow);
 void qoo_signin_closed(struct qoo_server *server, uint32_t toast);
 void qoo_signin_save(struct qoo_person *who, char *text, size_t size);

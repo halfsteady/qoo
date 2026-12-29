@@ -4,7 +4,7 @@ Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. 
 
 The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. Only a successful reply can reveal the name form. The appearance preference uses local storage when available.
 
-The chooser explains that apps run on the host and others can see changes to shared windows. The page shows a window tip on personal screens narrower than 640 CSS pixels, a shortcut to Mine on wider screens and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Three local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
+The chooser explains that apps run on the host and others can see changes to shared windows. A new Home has its own hint. Elsewhere the page shows a window tip on personal screens narrower than 640 CSS pixels, a shortcut to Mine on wider screens and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Three local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
 
 Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer.
 
@@ -17,7 +17,7 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `you: null` | A prompt to use a device signed in to Tailscale |
 | `new` | Their login and **Ask to come in** |
 | `asked` | A waiting message that updates automatically and **Ask again** after a minute |
-| `in` | Their name, pointer colour, the participant list and **Open my view**. Only the machine owner sees **Open the admin screen** when the gateway offers it. |
+| `in` | Their name, pointer colour, the participant list and **Open my view** or **Return to my view** while their screen is still open. Only the machine owner sees **Open the admin screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
 Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`, and `as` or `new` for a named account. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
@@ -110,7 +110,7 @@ In [qoo shortcuts](../../../README.md#keys-and-mouse), **Mod** means **Super** b
 
 ## Typing and clipboard
 
-The toolbar identifies a personal screen as **My view · shared windows**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
+The toolbar identifies a personal screen as **My view**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
 
 On any screen, select a field in the remote app and choose **Type** in the bottom controls. Both **Type** and **Clipboard** stay available when the toolbar collapses, on desktops and phones. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores drops. Trying to paste shows a reminder to use **Clipboard** and keeps the typing field focused. Select the remote screen again to return to ordinary noVNC keyboard input.
 

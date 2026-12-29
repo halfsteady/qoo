@@ -574,7 +574,11 @@ def test_one_vnc_server_many_viewers(s):
 
     two.close()
     wait_for(lambda: len(s.cursors()) == 1, "the second cursor to go away")
+    # The first viewer still gets pictures after the second leaves. Let
+    # wayvnc finish that change before it has to set up another seat.
+    one.frame()
     three = Vnc(5913)
+    three.frame()
     three.pointer(900, 200)
     wait_for(lambda: len(s.cursors()) == 2, "a cursor for the new viewer")
     s.alive()
@@ -20092,7 +20096,7 @@ def test_homes_in_the_bar(s):
     s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")
     tap(sam, "homes")
     told = {r["id"]: (r["label"], r.get("value")) for r in sheet(s, sam.cursor)["rows"] if r["id"]}
-    assert told == {f"home-of-{alex.who}": ("Alex", "1 window"), f"home-of-{kim.who}": ("Kim", "empty")}, told
+    assert told == {f"home-of-{alex.who}": ("Alex", "1 window"), f"home-of-{kim.who}": ("Kim", "No windows")}, told
     click_row(s, f"home-of-{alex.who}", sam.cursor)
     assert where(s, sam) == (alex.who, 1)
     assert bar(s, sam, *places) == [("home", 1, sam.who), *four, ("homes", 1, alex.who)]
@@ -20135,7 +20139,7 @@ def test_home_with_only_a_widget(s):
     tip = next(t["text"] for t in s.cmd("tips")["cursors"] if t["id"] == admin.cursor)
     assert "1 widget" in tip and "name it" not in tip, tip
     level(s, visitor.cursor, "window", widget, "nothing")
-    assert count() == "empty  ·  look only"
+    assert count() == "No windows  ·  look only"
 
 
 def test_others_menu_width(s):
@@ -20371,12 +20375,12 @@ def test_homes_shared_with_somebody(s):
     assert where(s, kim) == (kim.who, 1)
     tap(kim, "homes", 0)
     row = next(r for r in sheet(s, kim.cursor)["rows"] if r["id"] == f"home-of-{alex.who}")
-    assert row["value"] == "empty  ·  look only", row
+    assert row["value"] == "No windows  ·  look only", row
     kim.cmd("sheet", "close")
 
     # They hear of it also if they may do hardly anything there; and it is the way there.
     level(s, "everyone", "desktop", here, 1, "nothing")
-    for little, words in (("box", "empty  ·  a grey box"), ("open", "empty")):
+    for little, words in (("box", "No windows  ·  a grey box"), ("open", "No windows")):
         level(s, kim.cursor, "desktop", here, 1, "nothing")
         assert not told(kim)
         level(s, kim.cursor, "desktop", here, 1, little)
@@ -21844,6 +21848,45 @@ def test_banner_on_a_shared_desktop(s):
     assert recent_dot(s, alex)
     alex.cmd("click", *alex.item("clock"))
     assert "Draft saved" in sheet_row(s, "notice-1", alex.cursor)["label"]
+
+
+def test_signin_banner(s):
+    """Admins see a way to People on their own screen, with no second set of answers."""
+    owner = s.cmd("person", "signed", "owner", "ts:1", "kit@example.invalid", "Kit")["person"]
+    kit = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x844")["audience"]
+    ada = Own(s, "Ada", home=True)
+    sol = Own(s, "Sol", home=True)
+    s.cmd("person", ada.who, "admin", "on")
+    screen = lambda: app_banner(shot_image(s.cmd("shot", "audience", kit["id"])))
+    baseline = screen()
+    before, plain = app_banner(ada.picture()), app_banner(sol.picture())
+    ask = lambda: s.cmd("person", "signed", "ts:2", "pip@example.invalid", "Pip")["person"]["id"]
+    pip = ask()
+    wait_for(lambda: screen() != baseline and app_banner(ada.picture()) != before, "both admins told")
+    assert app_banner(sol.picture()) == plain and len(s.notifications()) == 1
+    s.cmd("click", kit["cursor"], 190, 72)
+    page = sheet(s, kit["cursor"])
+    assert page["kind"] == "qooers" and page["page"] == "people"
+    assert sheet_row(s, f"in-{pip}", kit["cursor"])["visible"] and len(s.notifications()) == 1
+    s.cmd("sheet", kit["cursor"], "close")
+    s.cmd("move", kit["cursor"], 30, 700)
+    assert ask() == pip and screen() == baseline  # the same request
+    assert app_banner(ada.picture()) != before
+    s.cmd("person", pip, "enter", "on")
+    wait_for(lambda: app_banner(ada.picture()) == before, "answered elsewhere")
+    s.cmd("person", "signed", "ts:3", "lee@example.invalid", "Lee")
+    wait_for(lambda: screen() != baseline and app_banner(ada.picture()) != before, "a new request")
+    s.cmd("person", ada.who, "admin", "off")
+    wait_for(lambda: app_banner(ada.picture()) == before, "no longer an admin")
+    assert screen() != baseline
+    s.cmd("lock")
+    s.cmd("person", "signed", "ts:4", "sky@example.invalid", "Sky")
+    s.type(1, "pw\n")
+    wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
+    assert screen() == baseline  # neither the old banner nor a new one from behind the lock
+
+
+test_signin_banner.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
 def test_three_banners(s):
@@ -25122,8 +25165,15 @@ def test_a_line_that_is_asked_about(s):
     alex, robin = come(), come("Robin")
     first = here(alex)
     assert first["ok"] and first["to"] == "here" and first["screen"] == "own" and first["visit"]
+    assert first["homeHint"] is True
     assert here(alex) == here(alex, "x" * 32) == first
     assert here(robin)["visit"] != first["visit"]
+    # The hint describes each new connection, even when the screen is already in use.
+    other = next(c["id"] for c in s.cursors().values() if c["name"] == "Robin")
+    s.cmd("desktop", other, 1)
+    joined = come("Robin")
+    assert not here(joined).get("homeHint")
+    joined.line.close()
     second = come()  # (another device of theirs: the same screen)
     assert here(second) == first
     # Whatever else takes its time: an app that is slow over what was copied, and
@@ -25581,7 +25631,8 @@ def test_signing_in_at_the_door(s):
     # The owner is in, and may have the main screen.
     told = here(me)
     assert (told["you"]["name"], told["you"]["state"], told["you"]["admin"], told["main"]) == ("Sam", "in", True, True), told
-    assert told["you"]["owner"] is True
+    assert told["you"]["owner"] is True and not told["you"].get("resume")
+    assert [p["name"] for p in told["people"]] == ["Main screen"], told
     assert not any(p.get("login") for p in s.cmd("people")["people"])  # (looking at the page is not coming in)
     mine = own(me).viewer()
     assert (mine.width, mine.height) == (1000, 700)
@@ -25653,10 +25704,11 @@ def test_signing_in_at_the_door(s):
     their = own(alex)
     their.viewer()
     is_here = lambda: next(p for p in s.cmd("people")["people"] if p["name"] == "Alexx")["audience"]
-    assert is_here()
+    assert is_here() and here(alex)["you"]["resume"]
     their.line.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     their.close()
     wait_for(lambda: not is_here(), "their screen to end", timeout=8)
+    assert not here(alex)["you"].get("resume")
     # Tailscale is started anew, and its interface is another one: open again there.
     def listens():
         with open("/proc/net/tcp") as file:
@@ -25983,7 +26035,7 @@ def test_somebody_who_signs_in(s):
         new = signed(account, f"{name}@example.org".lower(), name)
         body = next(n["body"] for n in questions() if n["summary"] == f"Let {new['name']} in?")
         assert ("only said that this is their name" in body) == known, body
-        assert "click and type in every window, and move and resize them. They can open apps" in body, body
+        assert body.endswith("Can use every window and open apps with your files."), body
         assert person_of(kim)["level"] == "see"
         s.cmd("person", new["id"], "enter", "off")
     # Put away with the other button, it is no answer. Nor is one by somebody who
@@ -26024,14 +26076,23 @@ def test_somebody_who_signs_in(s):
         assert person_of(one["id"])["account"] == one["account"] and one["name"] == one["name"].strip(), one
         assert s.cmd("person", one["id"], "forget")["ok"] and s.cmd("person", two["id"], "forget")["ok"]
     # What they could do is said as it is; and another login of theirs at once.
-    for level, can, cannot in (("nothing", "no windows", "your files"), ("box", "grey boxes", "your files"),
-                               ("see", "look at every window, and do nothing else", "your files"),
-                               ("use", "click and type in every window. They can open apps", "do nothing"),
-                               ("all", "control every window. They can open apps", "do nothing")):
+    for level, rights in (("nothing", "Can see no windows."),
+                          ("box", "Can see grey boxes where the windows are."),
+                          ("see", "Can look at every window."),
+                          ("nothing+open", "Can only open apps with your files."),
+                          ("use", "Can click and type in every window and open apps with your files."),
+                          ("use+move", "Can use every window and open apps with your files."),
+                          ("all", "Can control every window and open apps with your files.")):
         s.cmd("set", "people.level", level)
         who = signed("ts:320", "lou@example.com", "Lou")
         body = questions()[0]["body"]
-        assert "By default, Lou can " in body and can in body and cannot not in body, body
+        assert body == "lou@example.com\n" + rights, body
+        s.cmd("set", "people.level", "box")  # (for the next person)
+        rows = qooers(s)
+        line = rows[f"rights-{who['id']}"]
+        assert line["value"] == rights and line["visible"], line
+        assert line["y"] + line["height"] <= rows[f"in-{who['id']}"]["y"]
+        s.cmd("sheet", 1, "close")
         assert signed("ts:320", "lou@new.example", "Lou")["login"] == "lou@new.example"
         assert len(questions()) == 1 and "lou@new.example" in questions()[0]["body"], questions()
         assert s.cmd("person", who["id"], "forget")["ok"] and not questions()
@@ -29022,8 +29083,8 @@ def test_a_bar_with_little_room(s):
     alex.cmd("click", *alex.item("desktops", 1))
     told = inside(sheet(s, alex.cursor))
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
-        ("home-1", "Home", "empty"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
-        ("desktop-3", "Mail", "empty"), ("this", "This desktop and people…", ""),
+        ("home-1", "Home", "No windows"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "No windows"),
+        ("desktop-3", "Mail", "No windows"), ("this", "This desktop and people…", ""),
         ("notices", "Notifications…", "")], told
     assert "Payroll" not in json.dumps(told) and told["rows"][told["selected"]]["id"] == "desktop-1"
     s.cmd("key", alex.cursor, "Down")
@@ -30198,6 +30259,40 @@ def test_open_an_app_on_a_phone(s):
     ben.cmd("view", "back")
     assert not ben.cmd("view")["near"]
     s.alive()
+
+
+def test_phone_back_home(s):
+    """A fitted Home window comes back with them unless they chose a different zoom or lost it."""
+    phone = Own(s, "Pip", "390x844", home=True)
+    near = lambda: phone.cmd("view")["near"]
+    whole = phone.see()["zoom"]
+    notes = Told(s, phone.cursor)
+    w = notes.new("Notes")
+    fitted = phone.see()["zoom"]
+    assert near() == w and fitted > whole
+    tap(phone, "desktops", 1)
+    click_row(s, "desktop-1", phone.cursor)
+    assert not near() and where(s, phone) == (None, 1)
+    tap(phone, "desktops", 1)
+    click_row(s, "home-1", phone.cursor)
+    assert near() == w and phone.see()["zoom"] == fitted
+    phone.cmd("view", "back")
+    phone.cmd("desktop", 1)
+    phone.cmd("desktop", "home")
+    assert not near() and phone.see()["zoom"] == whole
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    phone.cmd("view", "near", w)
+    phone.cmd("desktop", 1)
+    phone.cmd("view", "zoom", 2)
+    phone.cmd("desktop", "home")
+    assert not near() and phone.see()["zoom"] == whole
+    other = Told(s, phone.cursor)
+    mail = other.new("Mail")
+    assert near() == mail
+    phone.cmd("desktop", 1)
+    other.do("hide", "Mail")
+    phone.cmd("desktop", "home")
+    assert not near() and phone.see()["zoom"] == whole and phone.spot("Notes")
 
 
 def test_a_window_as_wide_as_a_phone(s):
@@ -31693,7 +31788,7 @@ TESTS = [
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_own_app_banner, test_shared_home_app_banner,
-    test_banner_on_a_shared_desktop, test_three_banners,
+    test_banner_on_a_shared_desktop, test_signin_banner, test_three_banners,
     test_notify_self, test_dismiss_after_last_window, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
@@ -31723,7 +31818,7 @@ TESTS = [
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_open_an_app_on_a_phone, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_open_an_app_on_a_phone, test_phone_back_home, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,

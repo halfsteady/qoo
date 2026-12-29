@@ -232,7 +232,7 @@ class Web:
         self.closed = False
         self.left = None    # the code they closed it with, if they said that they do
         self.at = None      # which screen, once they are at it
-        self.named = {}     # as which of the owner's accounts, if as one
+        self.personal = {}  # opening details for this viewer, even when joining a screen
         self.asked = None   # ... and what they asked before that
         self.shown = False  # has anything of it come to them
         self.key = os.urandom(12).hex()
@@ -1118,6 +1118,8 @@ class Door:
                              "name": one["name"] if one else self.plain(visitor["name"]) or visitor["login"],
                              "color": one["color"] if one else None}
             if state == "in":
+                if one and one.get("audience"):
+                    answer["you"]["resume"] = True
                 answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
             if visitor["owner"]:  # (nobody else is told that there is such a thing)
                 if self.options.macs_beside:
@@ -1132,8 +1134,15 @@ class Door:
         when, answer = self.here
         if answer is None or time.monotonic() - when > 1:
             people = (await self.qoo.cmd("people")).get("people", [])
+
+            def called(one):
+                # Even before the owner first opens a screen and qoo knows whose it is.
+                if self.options.gate and one.get("cursor") == 1 and one["name"] == "1":
+                    return "Main screen"
+                return one.get("called") or one["name"]
+
             answer = {"ok": True, "main": not self.options.no_main, "people": [
-                {"name": one.get("called") or one["name"], "color": one["color"], "admin": one["admin"], "agent": one["agent"],
+                {"name": called(one), "color": one["color"], "admin": one["admin"], "agent": one["agent"],
                  "desktop": self.desktop(one.get("desktop_name") or "") if one.get("desktop_open") else None}
                 for one in people if one["here"]]}
             self.here = time.monotonic(), answer
@@ -1320,11 +1329,11 @@ class Door:
         size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
         if "as" in asked or "new" in asked:
             who = await self.soon(web, self.somebody_else(who, asked))
-            web.named = {"as": who["account"][len(NAMED):], "color": who["color"]}
+            web.personal = {"as": who["account"][len(NAMED):], "color": who["color"]}
         name = "" if who else self.spelled(asked.get("name", ""))
         # (Begun, it goes on to its end, and is undone if they have gone by then.)
         begun = []
-        opening = asyncio.ensure_future(self.opened(size, name, who, begun))
+        opening = asyncio.ensure_future(self.opened(web, size, name, who, begun))
         try:
             who, screen = await self.soon(web, asyncio.shield(opening))
         except (Late, asyncio.CancelledError):
@@ -1363,13 +1372,15 @@ class Door:
             screen.pages.discard(old)
             old.over.set()
 
-    async def opened(self, size, name, who, begun):
+    async def opened(self, web, size, name, who, begun):
         async with self.turn:
             begun.append(True)
             told = await self.made(size, lambda size: ("audience", "new-bound", *(
                 [f"person={who['id']}", "screen=" + size] if who else ["screen=" + size, name])))
             if not told.get("ok"):
                 raise Refused(told.get("error", "It could not be opened."))
+            if told.get("home_hint"):
+                web.personal["homeHint"] = True
             who = told["audience"]["person"]
             screen = self.screens.get(who)
             if not screen or screen.id != told["audience"]["id"]:
@@ -1486,7 +1497,7 @@ class Door:
                     await asyncio.sleep(0.02)
             web.at = {"screen": "main"}
             if screen:
-                web.at = {"screen": "own", "visit": screen.visit, "key": web.key, **web.named}
+                web.at = {"screen": "own", "visit": screen.visit, "key": web.key, **web.personal}
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             tasks += [asyncio.ensure_future(one) for one in (

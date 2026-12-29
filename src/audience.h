@@ -134,6 +134,7 @@ struct qoo_audience {
 	struct other *other;           // the pointers of others who are there
 	int nother;
 	struct near near;
+	uint32_t home_near; // the window fitted on their phone when they left Home
 	bool moved;
 };
 
@@ -161,6 +162,7 @@ void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
 	struct own_view *view);
 void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense);
 void qoo_own_drawn(struct qoo_audience *audience, bool dark);
+bool qoo_own_home_hint(struct qoo_audience *audience);
 bool qoo_own_waits(struct qoo_audience *audience);
 void qoo_own_people(struct qoo_audience *audience);
 void qoo_own_renumber(struct qoo_audience *audience, struct qoo_output *output,

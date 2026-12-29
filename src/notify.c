@@ -45,6 +45,7 @@ struct toast {
 	bool default_action;
 	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
 	int button_h;
+	bool signin; // the question at the door, also a way to People on an admin’s own screen
 	bool window_request; // ... for a window: what that is called is not for everybody
 	char *about;   // whom it is about (or NULL), whose letter it has,
 	char no[24], yes[24]; // and what is on the buttons
@@ -876,6 +877,10 @@ static bool visit_title(struct qoo_cursor *by, const struct notice *n, char *tit
 	return true;
 }
 
+static bool sees_signin(struct qoo_cursor *by) {
+	return by && by->own && qoo_cursor_admin(by) && !by->server->locked && !qoo_lent(by);
+}
+
 void qoo_banners_layout(struct qoo_audience *a) {
 	int width = a->width - 2 * TOAST_MARGIN;
 	struct wlr_box area = {.width = a->width, .height = a->height};
@@ -886,8 +891,9 @@ void qoo_banners_layout(struct qoo_audience *a) {
 		struct banner *b = a->banners + i;
 		struct toast *t = toast_by_id(a->server->notify, b->id);
 		struct notice *n = notice_of(a->cursor, b->version);
-		if (!t || t->banner_expired || t->version != b->version || !n ||
-				n->version <= a->cursor->who->history->opened || !readable(a->cursor, n, false, NULL)) {
+		bool visible = t && t->signin ? sees_signin(a->cursor) :
+			n && n->version > a->cursor->who->history->opened && readable(a->cursor, n, false, NULL);
+		if (!t || t->banner_expired || t->version != b->version || !visible) {
 			banner_drop(a, i);
 			continue;
 		}
@@ -896,11 +902,16 @@ void qoo_banners_layout(struct qoo_audience *a) {
 			wlr_scene_node_place_below(&b->node->node, &a->people->node);
 		}
 		char title[sizeof(b->desktop)];
-		bool visit = visit_title(a->cursor, n, title, sizeof(title));
+		bool visit = n && visit_title(a->cursor, n, title, sizeof(title));
 		if (width > 96 && (b->node->dst_width != width || b->dense != a->dense ||
 				(visit && strcmp(b->desktop, title)))) {
 			struct toast copy = *t;
-			if (visit) {
+			if (t->signin) {
+				snprintf(title, sizeof(title), "%s wants to come in", t->about);
+				copy.question = false;
+				copy.summary = title;
+				copy.body = NULL;
+			} else if (visit) {
 				qoo_text_copy(b->desktop, sizeof(b->desktop), title);
 				copy.summary = b->desktop;
 			}
@@ -919,6 +930,7 @@ void qoo_banners_layout(struct qoo_audience *a) {
 
 static bool same_sender(struct toast *a, struct toast *b) {
 	if (a == b) return true;
+	if (a->signin || b->signin) return false;
 	if (a->self || b->self) return a->self == b->self;
 	if (a->client || b->client) return a->client == b->client;
 	return a->source == b->source && !strcmp(a->app, b->app);
@@ -928,7 +940,8 @@ static void banners_changed(struct qoo_server *server, struct toast *arrival) {
 	struct qoo_audience *a;
 	wl_list_for_each(a, &server->audiences, link) {
 		if (!a->own || a->visiting || !a->cursor || !a->people) continue;
-		if (arrival && arrival->off_monitor && notice_of(a->cursor, arrival->version)) {
+		if (arrival && (arrival->signin ? sees_signin(a->cursor) :
+				arrival->off_monitor && notice_of(a->cursor, arrival->version))) {
 			int i = 0;
 			for (; i < a->nbanners; i++) {
 				struct toast *old = toast_by_id(server->notify, a->banners[i].id);
@@ -947,6 +960,16 @@ static void banners_changed(struct qoo_server *server, struct toast *arrival) {
 		}
 		if (a->nbanners) qoo_banners_layout(a);
 	}
+}
+
+/* One arrival per question. It leaves with that question, without putting
+ * the name, login or buttons into anybody's notification history. */
+void qoo_banner_signin(struct qoo_server *server, uint32_t id) {
+	struct toast *t = id ? toast_by_id(server->notify, id) : NULL;
+	if (!t || !t->about) return;
+	t->signin = true;
+	t->version = ++server->notify->version;
+	banners_changed(server, t);
 }
 
 uint32_t qoo_banner_at(struct qoo_audience *a, double x, double y) {
@@ -971,8 +994,12 @@ void qoo_banner_press(struct qoo_cursor *by, uint32_t id, uint32_t button) {
 		struct notice_target target = {0};
 		struct notice *n = notice_of(by, version);
 		struct toast *t = toast_by_id(by->server->notify, id);
-		if (button != BTN_LEFT || !t || t->version != version || !n ||
-				!readable(by, n, false, &target)) return;
+		if (button != BTN_LEFT || !t || t->version != version) return;
+		if (t->signin) {
+			if (sees_signin(by)) qoo_qooers_open(by, "people", 0);
+			return;
+		}
+		if (!n || !readable(by, n, false, &target)) return;
 		/* A reader can go and look. Only a person allowed to use the
 		 * app may ask it to act, just as in Notifications. */
 		if (n->go || n->window) {
