@@ -4197,8 +4197,15 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		qoo_text_block(cr, FONT_SMALL, row->value, lx, y + 25, (int)(right - lx), 12, dim_color);
 		return;
 	}
+	/* Window titles and desktop names may only differ at the end. */
+	bool name = row->action == ACT_LIST_WINDOW ||
+		(row->action == ACT_DESK_GO && (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES));
 	if (row->label_h) {
-		qoo_text_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		if (name) {
+			qoo_text_name_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		} else {
+			qoo_text_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		}
 		if (row->value[0]) {
 			qoo_text_draw(cr, FONT_SMALL, row->value, lx, y + 7 + row->label_h,
 				(int)(right - lx), row->disabled ? faint_color : dim_color);
@@ -4212,7 +4219,11 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 			row->disabled ? faint_color : dim_color);
 		right -= tw + 12;
 	}
-	qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	if (name) {
+		qoo_text_name(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	} else {
+		qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	}
 }
 
 /* Stands for what a click in it does: what the rows are that are in sight, and where.
@@ -4322,7 +4333,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 			PAD + 8, PAD + 38, w - 2 * PAD - 16, dim_color);
 	} else if (sheet->title[0]) {
 		qoo_text_size(FONT_HEAD, "Ag", 0, &tw, &th);
-		qoo_text_draw(cr, FONT_HEAD, sheet->title, PAD + 12,
+		qoo_text_name(cr, FONT_HEAD, sheet->title, PAD + 12,
 			PAD + (TITLE_H - th) / 2.0 - 1, w - 2 * PAD - 24, dim_color);
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
 		cairo_rectangle(cr, PAD + 8, PAD + TITLE_H - 3, w - 2 * PAD - 16, 1);

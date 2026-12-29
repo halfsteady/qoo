@@ -590,7 +590,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 				f->usable ? "" : " · view only");
 			qoo_icon_draw(cr, f->icon, f->app[0] ? f->app : f->title, ix,
 				ry + (LAUNCHER_ROW - icon_size) / 2, icon_size);
-			qoo_text_draw(cr, "Sans 11", f->title, name_x, ry + 4, w - (int)name_x - 20, text_color);
+			qoo_text_name(cr, "Sans 11", f->title, name_x, ry + 4, w - (int)name_x - 20, text_color);
 			qoo_text_draw(cr, "Sans 9", detail, name_x, ry + 23, w - (int)name_x - 20, dim_color);
 			continue;
 		}

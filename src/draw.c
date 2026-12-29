@@ -391,8 +391,8 @@ int qoo_text_name(cairo_t *cr, const char *font, const char *text, double x,
  * Draw a paragraph, wrapped to `width` and cut off (with an ellipsis) after
  * max_lines. Returns its height. With cr NULL it only measures.
  */
-int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
-		double y, int width, int max_lines, const float *rgba) {
+static int text_block(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int width, int max_lines, const float *rgba, bool keep_end) {
 	static cairo_surface_t *probe;
 	cairo_t *use = cr;
 	if (!use) {
@@ -404,6 +404,7 @@ int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 	PangoLayout *layout = text_layout(use, font, text, width);
 	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
 	pango_layout_set_height(layout, -max_lines);
+	if (keep_end) pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);
 	int w = 0, h = 0;
 	pango_layout_get_pixel_size(layout, &w, &h);
 	if (cr) {
@@ -415,6 +416,16 @@ int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 	}
 	g_object_unref(layout);
 	return h;
+}
+
+int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int width, int max_lines, const float *rgba) {
+	return text_block(cr, font, text, x, y, width, max_lines, rgba, false);
+}
+
+int qoo_text_name_block(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int width, int max_lines, const float *rgba) {
+	return text_block(cr, font, text, x, y, width, max_lines, rgba, true);
 }
 
 /* 11 by 12: what an admin does, and what is theirs. */
