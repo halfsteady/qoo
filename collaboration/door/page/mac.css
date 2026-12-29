@@ -1,20 +1,42 @@
 header { margin-bottom: 26px }
+#unknown, #make { margin-top: 10px }
 .brand { color: inherit; text-decoration: none }
 .owner { display: flex; align-items: center; font-size: 13px; font-weight: 600; gap: 6px; color: #805000 }
 :root[data-theme=dark] .owner { color: #f5c461 }
-.owner svg, li > svg {
+.owner svg, .device > svg {
   width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; filter: none;
 }
-#setup summary { cursor: pointer; margin-top: 18px; padding: 12px; border-radius: 10px; background: var(--hover); font-weight: 600 }
+main { align-items: start }
+.card { grid-template-rows: auto 1fr }
+.entry, .tools { padding: 32px clamp(28px, 4vw, 44px) 0; min-width: 0 }
+.tools { padding-block: 0 20px }
+.presence { grid-area: 1 / 2 / 3 / 3 }
+details { min-width: 0 }
+summary { cursor: pointer; padding: 11px 0; font-size: 15px; font-weight: 620 }
+summary + p { margin-top: 4px }
+#setup > summary, #guide summary { border-radius: 10px; background: var(--hover); padding-inline: 12px }
+#which { display: inline-block; max-width: 100% }
+#guide h2 { margin-block: 20px 4px }
+#guide details, #setup, #install, #refresh { margin-top: 12px }
+.card:has(#guide:not([hidden]), #checking:not([hidden])) .tools .back { display: none }
 #paired:not(:empty) { margin-top: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere }
-#match { color: #c2d4f6; font-size: 14px; margin-bottom: 12px }
 #macs .badge { font: 13px ui-monospace, monospace; padding: 2px 6px; margin-left: 0 }
-#pending section, .build, #plain { background: var(--hover); border-radius: 14px; margin-top: 18px; padding: 16px }
+#jump {
+  position: fixed; right: calc(50% + 28px); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 1;
+  width: fit-content; max-width: calc(100% - 32px); margin: auto; padding: 12px 20px;
+  border-radius: 24px; background: var(--accent); color: white; font-weight: 620;
+  text-align: center; box-shadow: 0 3px 14px #07132b4d; text-decoration: none;
+}
+#later { grid-column: 1 / -1; min-width: 0 }
+#later:not(:empty) { padding: 0 20px 20px }
+#later #review { max-width: 440px; margin-inline: auto }
+#review { scroll-margin-top: 12px }
+#review, #handoff, #plain { background: var(--hover); border-radius: 14px; margin-top: 12px; padding: 16px }
 #get .primary { display: flex; align-items: center; justify-content: center; min-height: 48px; margin: 0 0 8px; border-radius: 12px; font-weight: 650; text-decoration: none }
 #get p + p { margin-top: 10px }
 #about { font-size: 14px }
-#pending h2 { display: block; font-size: 18px; overflow-wrap: anywhere; margin-bottom: 6px }
+#review h2 { display: block; font-size: 18px; overflow-wrap: anywhere; margin-bottom: 6px }
 #code { display: block; font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: .12em; text-align: center; margin: 12px 0 }
 .actions { display: flex; gap: 10px; flex-wrap: wrap }
 .actions button { flex: 1; margin: 0 }
@@ -23,36 +45,46 @@ code { display: block; font-size: 14px; color: var(--accent); margin-top: 5px; o
 .copy { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 5px }
 .copy code { margin: 0 }
 .copy button { width: auto; min-height: 44px; margin: 0; padding: 0 14px; font-size: 14px }
-#copied { display: block; font-size: 14px; min-height: 1.4em }
+.copy + span { display: block; font-size: 14px; line-height: 1.3 }
+.copy + span:not(:empty) { margin-top: 4px }
+#refresh { display: inline-block; color: var(--accent) }
 .back { display: inline-block; color: var(--accent); font-size: 15px; margin-top: 16px; padding: 10px 0 }
-:root[data-theme=dark] :is(code, .back, ol li::before) { color: #abcaff }
+:root[data-theme=dark] :is(code, .back, #refresh, ol li::before) { color: #abcaff }
 ol { padding: 0; margin: 22px 0 0; list-style: none; display: grid; gap: 16px; counter-reset: steps }
+ol li > div { min-width: 0; overflow-wrap: anywhere }
 ol li {
   counter-increment: steps; align-items: flex-start; gap: 12px; font-weight: 400;
   min-height: 0; padding: 0; border: 0; text-wrap: pretty;
 }
-ol li p { margin-top: 8px }
 ol li::before {
   content: counter(steps); color: var(--accent); background: var(--hover); border-radius: 50%;
   display: grid; place-items: center; flex: none; width: 26px; height: 26px; font-size: 14px; font-weight: 650;
 }
 strong { font-weight: 650 }
 ul { max-height: none; overflow: visible }
-li > svg { width: 26px; height: 26px; color: #c2d4f6 }
+#macs li { display: block; padding: 16px 0 }
+.device { display: flex; gap: 10px; align-items: center }
+.device > svg { width: 24px; height: 24px; color: #c2d4f6; flex: none }
+.who { flex: 1; overflow-wrap: anywhere }
 .status { display: flex; align-items: center; gap: 7px; color: #c2d4f6; font-size: 14px; font-weight: 430; margin-top: 2px }
 .status::before { content: ''; border: 1.5px solid currentColor; width: 6px; height: 6px; border-radius: 50%; flex: none }
 .live { color: #8ff2d8 }
 .live::before { background: currentColor }
 ul button { width: auto; flex: none; margin-left: auto; background: transparent; border-color: #ffffff70; font-size: 14px; min-height: 44px }
 ul button:hover { background: #ffffff1c }
-.help { border-top: 1px solid #ffffff1f; margin-top: 14px; padding-top: 20px; color: #c2d4f6; font-size: 14px }
-@media (min-width: 731px) {
-  .entry { padding: 40px clamp(28px, 4vw, 44px) 28px }
-}
+ul .show { margin: 6px 0 0; color: #acf1e1; padding: 0; border: 0; text-decoration: underline; text-underline-offset: 4px }
+.replace a { color: white }
+.replace p, #keep { color: #c2d4f6; font-size: 14px }
+#keep { border-top: 1px solid #ffffff1f; padding-top: 16px }
 @media (max-width: 730px) {
-  .presence:has(#macs li) .sky { display: none }
-  .roster { padding-top: 22px }
+  #jump { right: max(16px, env(safe-area-inset-right)) }
+  .entry, .tools { padding-inline: clamp(20px, 6vw, 32px) }
+  .entry { padding-block: 24px 0 }
+  .presence { grid-area: auto; margin-block: 12px }
+  .sky, .presence:has(#macs:empty) { display: none }
+  .roster { padding-top: 20px }
+  .card:has(#guide:not([hidden])) .tools { padding-bottom: 24px }
 }
 @media (max-width: 360px) {
-  li > svg { display: none }
+  .device > svg { display: none }
 }

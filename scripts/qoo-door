@@ -468,6 +468,11 @@ class Macs:
         for path, name in MAC_PAGE.items():
             with open(os.path.join(options.page, name), "rb") as file:
                 self.pages[path] = TYPES[os.path.splitext(name)[1]], file.read()
+        # An open tab can offer a reload when its page changes. Keep the
+        # same routes and API for the tabs already open on older versions.
+        self.version = hashlib.sha256(b"\0".join(body for _, body in self.pages.values())).hexdigest()[:16]
+        kind, html = self.pages["/mac"]
+        self.pages["/mac"] = kind, html.replace(b"MAC_PAGE_VERSION", self.version.encode())
         # The app for the Mac, where it was packed beside the viewer (see mac/bundle.sh).
         self.app = os.path.join(os.path.dirname(options.macs), "..", "share", "qoo-mac", "Qoo-Mac-Host")
         self.pending = None
@@ -600,7 +605,7 @@ class Macs:
     def state(self, account):
         newest = self.newest()
         pending = {k: self.pending[k] for k in ("id", "name", "code")} if self.waiting(account) else None
-        return dict(token=self.token, pending=pending, app=self.about_app(), macs=[
+        return dict(token=self.token, page=self.version, pending=pending, app=self.about_app(), macs=[
             dict(id=device, name=row["name"], connected=device in self.live, outdated=self.outdated(device, newest))
             for device, row in self.load().items() if row["account"] == account])
 

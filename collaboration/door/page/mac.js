@@ -3,24 +3,70 @@ let theme;
 try { theme = localStorage.getItem('qoo.theme'); } catch { /* Storage is optional. */ }
 if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = theme;
-$('address').textContent = location.origin;
-$('plain').hidden = location.protocol === 'https:';
-$('copy').onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(location.origin);
-    $('copied').textContent = 'Copied.';
-  } catch { // (not over http, and a browser may say no: then it is there to be copied by hand)
-    getSelection().selectAllChildren($('address'));
-    $('copied').textContent = 'Selected. Use Copy on your device.';
+
+function copy(button, field, text) {
+  $(field).textContent = text;
+  $(button).onclick = async () => {
+    const status = $(button).parentElement.nextElementSibling;
+    try {
+      await navigator.clipboard.writeText(text);
+      status.textContent = 'Copied.';
+    } catch {
+      getSelection().selectAllChildren($(field));
+      status.textContent = 'Selected. Use Copy on your device.';
+    }
+  };
+}
+
+function start() {
+  // A restored copy of the old HTML has no place for the new instructions.
+  if (!$('checking')) {
+    const reload = document.createElement('a');
+    reload.href = '/mac';
+    reload.textContent = 'Reload the updated page';
+    $('setup').hidden = true;
+    $('notice').replaceChildren(reload);
+    $('notice').hidden = false;
+    return;
   }
-};
+  $('plain').hidden = location.protocol === 'https:';
+  copy('copy', 'address', location.origin);
+  copy('copy-link', 'link', location.origin + '/mac');
+  const platform = navigator.userAgentData?.platform || navigator.platform;
+  const mac = /^Mac/i.test(platform) && !navigator.maxTouchPoints; // iPad can report MacIntel
+  const other = /^(Linux|Windows|Win32|Android|CrOS|iPhone|iPad|iPod|Chrome OS)/i.test(platform) ||
+    navigator.maxTouchPoints > 0;
+  $('handoff').hidden = mac;
+  $('install').open = !other;
+  $('install').querySelector('summary').hidden = $('install').open;
+  // Leaving #review in the URL could auto-scroll to the next request.
+  $('jump').onclick = event => {
+    event.preventDefault();
+    $('review').focus();
+    $('review').scrollIntoView({ block: 'center' });
+  };
+  $('setup').onkeydown = event => {
+    const summary = $('setup').querySelector('summary');
+    if (event.key !== 'Escape' || summary.hidden || !$('setup').open) return;
+    event.preventDefault();
+    $('setup').open = false;
+    summary.focus();
+  };
+  update();
+}
 
 let token, pending, timer, request, sending = false;
-
+let watching;
 function showRequest(next) {
   if (pending?.id === next?.id && pending?.code === next?.code) return;
+  watching?.disconnect();
+  $('jump').hidden = true;
   pending = next;
-  $('pending').replaceChildren();
+  // When someone has scrolled, append the request below the steps.
+  // Inserting it above would displace the line they are reading.
+  const top = scrollY;
+  const target = $('review')?.parentElement || (top > 0 ? $('later') : $('pending'));
+  target.replaceChildren();
   if (!next) return;
   // Use new buttons for each request. A click must only ever approve the
   // request whose code was on the screen when the button was pressed.
@@ -29,15 +75,26 @@ function showRequest(next) {
   panel.querySelector('#code').textContent = next.code;
   panel.querySelector('#approve').onclick = () => update('approve', next.id);
   panel.querySelector('#deny').onclick = () => update('deny', next.id);
-  $('pending').append(panel);
+  target.append(panel);
+  if (top > 0) window.scrollTo(0, top); // Some browsers follow the bottom edge.
+  // Announce only the panel. A scrolled reader can follow the link without
+  // losing their place or focus when a request arrives.
+  watching = new IntersectionObserver(([entry], observer) => {
+    if (observer !== watching || !pending) return;
+    const seen = entry.intersectionRatio >= 0.95;
+    $('jump').hidden = seen;
+    if (seen) observer.disconnect();
+  }, { threshold: 0.95 });
+  watching.observe($('code'));
 }
 
 function showApp(app) {
-  // An older host may not provide all the download details.
-  if (!app?.least || typeof app.arch !== 'string' || !app.arch || !(app.size > 0)) app = null;
-  $('get').hidden = !app;
-  $('make').hidden = !!app;
-  if (!app) return;
+  // Missing metadata from an older door isn't a definite "no download".
+  const ready = !!(app?.least && typeof app.arch === 'string' && app.arch && app.size > 0);
+  $('get').hidden = !ready;
+  $('make').hidden = app !== null;
+  $('unknown').hidden = ready || app === null;
+  if (!ready) return;
   const chip = app.arch === 'arm64' ? 'Apple silicon' : app.arch.includes('arm64') ? 'any Mac' : 'Intel';
   const day = new Date(app.built || NaN); // a date alone is midnight in UTC
   $('about').textContent = 'macOS ' + app.least + ' or later, ' + chip + ', ' +
@@ -46,28 +103,20 @@ function showApp(app) {
   $('unsigned').hidden = app.signed;
 }
 
-$('setup').onkeydown = event => {
-  const summary = $('setup').querySelector('summary');
-  if (event.key !== 'Escape' || summary.hidden || !$('setup').open) return;
-  event.preventDefault();
-  $('setup').open = false;
-  summary.focus();
-};
+let showing;
+function guide(mac) {
+  showing = mac.id;
+  $('which').textContent = mac.id.slice(-6) + ' · ' + mac.name;
+  $('guide').hidden = false;
+}
 
-let firstList = true;
-function showMacs(macs) {
-  // On a phone, show returning visitors their Macs first. Never fold the
-  // instructions under somebody while they are following them.
-  if (!macs.length) {
-    $('setup').open = true;
-    $('setup').querySelector('summary').hidden = true;
-  } else if (firstList && matchMedia('(max-width: 730px)').matches &&
-      !$('setup').contains(document.activeElement)) {
-    $('setup').querySelector('summary').hidden = false;
-    $('setup').open = false;
-  }
-  $('match').hidden = !macs.length;
-  $('replace').hidden = !macs.some(mac => mac.outdated || mac.outdated === null);
+function showMacs(macs, approved) {
+  const setup = $('setup');
+  const summary = setup.querySelector('summary');
+  if (!macs.length || setup.hidden) setup.open = !macs.length;
+  summary.hidden = !macs.length;
+  setup.hidden = false;
+  $('keep').hidden = !macs.length;
   const updating = !$('count').hidden;
   $('count').hidden = false;
   $('count').textContent = macs.length;
@@ -85,16 +134,24 @@ function showMacs(macs) {
       const label = mac.name + ' (' + tag + ')';
       row.querySelector('bdi').textContent = mac.name;
       row.querySelector('.badge').textContent = tag;
-      const remove = row.querySelector('button');
-      remove.setAttribute('aria-label', 'Remove ' + label);
+      const show = row.querySelector('.show');
+      show.setAttribute('aria-label', 'Show a window from ' + label);
+      show.onclick = () => {
+        $('paired').replaceChildren();
+        guide(mac);
+        $('window-title').focus();
+      };
+      const remove = row.querySelector('.unpair');
+      remove.setAttribute('aria-label', 'Unpair ' + label);
       remove.onclick = () => {
-        if (confirm('Remove ' + label + '?\nThis disconnects the Mac. You’ll need to pair it again.')) {
+        if (confirm('Unpair ' + label + '?\nThis disconnects the Mac. You’ll need to pair it again.')) {
           update('remove', mac.id);
         }
       };
       $('macs').append(row);
-      added = mac;
+      if (!added || mac.id === approved) added = mac;
     }
+    row.querySelector('.replace').hidden = $('get').hidden || !(mac.outdated || mac.outdated === null);
     const status = row.querySelector('.status');
     status.classList.toggle('live', mac.connected);
     status.textContent = (mac.connected ? 'Connected' : 'Offline') +
@@ -102,17 +159,21 @@ function showMacs(macs) {
     rows.delete(mac.id);
   }
   for (const row of rows.values()) row.remove();
-  // Approval may have happened in a different tab. On a phone the list
-  // can be below the instructions they are still reading.
+  if (!macs.some(mac => mac.id === showing)) {
+    $('guide').hidden = true;
+    $('paired').replaceChildren();
+  }
   if (added && updating) {
     const name = document.createElement('bdi');
     name.textContent = added.name;
     $('paired').replaceChildren(name, ' paired. Mac ID ' + added.id.slice(-6) + '.');
-    $('paired').dataset.id = added.id;
-  } else if (rows.has($('paired').dataset.id)) {
-    $('paired').replaceChildren();
+    guide(added);
+    if (approved) {
+      $('window-title').focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (approved || !setup.contains(document.activeElement)) setup.open = false;
   }
-  firstList = false;
 }
 
 async function update(action, id) {
@@ -137,13 +198,17 @@ async function update(action, id) {
     token = state.token;
     showRequest(state.pending);
     showApp(state.app);
-    showMacs(state.macs);
+    showMacs(state.macs, action === 'approve' ? id : null);
+    $('refresh').hidden = !state.page || state.page === document.documentElement.dataset.page;
     $('notice').hidden = true;
   } catch (error) {
     if (current !== request) return;
     showRequest(null);
     $('macs').replaceChildren();
-    $('match').hidden = true;
+    $('keep').hidden = true;
+    $('guide').hidden = true;
+    $('setup').hidden = true;
+    showing = null;
     $('paired').replaceChildren();
     $('count').hidden = true;
     $('list-status').hidden = false;
@@ -154,6 +219,7 @@ async function update(action, id) {
   } finally {
     clearTimeout(timeout);
     if (current === request) {
+      $('checking').hidden = true;
       sending = false;
       request = null;
       for (const button of document.querySelectorAll('button')) button.disabled = false;
@@ -162,4 +228,4 @@ async function update(action, id) {
   }
 }
 
-update();
+start();

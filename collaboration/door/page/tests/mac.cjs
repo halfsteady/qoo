@@ -11,19 +11,27 @@ async function pairing(page, width) {
   const state = { token: 'test-token', app: null, pending: { name, id: second, code: '012345' },
     macs: [{ id: first, name, connected: false }] };
   const errors = [], posts = [], questions = [];
-  let unavailable = false;
+  let unavailable = false, checking;
+  // Run the same polls on a shorter clock. A touch iPad can also report MacIntel.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', { value: undefined });
+    Object.defineProperty(navigator, 'platform', { value: location.hash === '#other' ? 'Linux' : location.hash === '#unknown' ? '' : 'MacIntel' });
+    const later = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => later(fn, ms === 3000 ? 350 : ms, ...args);
+  });
   page.setDefaultTimeout(8000);
   page.on('pageerror', error => errors.push(error));
   page.on('dialog', dialog => {
     questions.push(dialog.message());
     return questions.length === 1 ? dialog.dismiss() : dialog.accept();
   });
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== base) return route.abort();
     const at = url.pathname;
     if (at === '/api/here') return route.fulfill(unavailable ? { status: 503 } : { json: here });
     if (at === '/api/macs') {
+      await checking;
       if (unavailable) return route.fulfill({ status: 503, body: 'The list is unavailable.' });
       if (request.method() === 'POST') {
         const { action, id } = request.postDataJSON();
@@ -70,7 +78,8 @@ async function pairing(page, width) {
   await page.press('#connect-mac', 'Enter');
   await visible('#code');
   assert.equal(page.url(), base + '/mac');
-  if (width <= 730) await page.click('#setup summary');
+  await page.click('#setup > summary');
+  if (width <= 730) await page.click('#install > summary');
   assert.equal(await page.innerText('#address'), base);
   assert(await page.isHidden('#plain'));
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
@@ -80,8 +89,10 @@ async function pairing(page, width) {
   assert.equal(await page.innerText('#code'), '012345');
   assert.equal(await page.innerText('#macs .status'), 'Offline');
   // Without a copy to hand out it says how to build one. With one, that is all it offers.
+  assert(await page.isHidden('#make code'));
+  await page.click('#make summary');
   assert.match(await page.innerText('#make'), /make -C mac\/host install/);
-  assert.match(await page.innerText('#make'), /unavailable/);
+  assert.match(await page.innerText('#make'), /No download/);
   assert(await page.isHidden('#get'));
   await fits();
   state.app = { size: 2516582, least: '15.2', arch: 'arm64', signed: false };
@@ -91,11 +102,12 @@ async function pairing(page, width) {
   assert.equal(await page.innerText('#about'), 'macOS 15.2 or later, Apple silicon, 2.4 MB');
   state.app = { ...state.app, built: '2026-12-01' };
   await page.getByText('macOS 15.2 or later, Apple silicon, 2.4 MB, built on December 1', { exact: true }).waitFor();
-  assert.match(await page.innerText('#unsigned'), /Open Anyway/);
+  assert.match(await page.textContent('#unsigned'), /Open Anyway/);
   await fits();
   const app = state.app;
   state.app = { least: app.least, size: app.size };
-  await visible('#make');
+  await visible('#unknown');
+  assert(await page.isHidden('#make'));
   assert(await page.isHidden('#get') && await page.isHidden('#notice'));
   assert.equal(await page.innerText('#code'), '012345');
   state.app = { ...app, signed: true };
@@ -107,28 +119,35 @@ async function pairing(page, width) {
   await page.click('#approve');
   await hidden('#approve');
   assert.match(await page.innerText('#paired'), /Studio Mac.*bbbbbb/);
-  assert(await page.isVisible('#address'), 'Keep the steps open through approval');
+  assert(await page.isHidden('#address') && await page.isHidden('#get'));
+  assert.deepEqual(await page.locator('#guide li strong:first-child').allTextContents(),
+    ['On the Mac', 'In qoo', 'On the Mac']);
+  assert.match(await page.innerText('#guide'), /bbbbbb · Studio Mac/);
+  assert(await page.isHidden('#guide details p:first-of-type'));
+  await page.click('#guide summary');
+  assert.match(await page.innerText('#guide details'), /Allow These Apps/);
   await visible('#macs .live');
   assert.deepEqual(await page.locator('#macs bdi').allTextContents(), [name, name]);
   assert.deepEqual(await page.locator('#macs .badge').allTextContents(), ['aaaaaa', 'bbbbbb']);
   assert.deepEqual(await page.locator('#macs .status').allTextContents(), ['Offline', 'Connected']);
-  // An older app is no fault. The row says it, and how to replace it is beside the download.
-  assert(await page.isHidden('#replace'));
+  // An older app is no fault. The row says it, and how to replace it is beside that Mac.
+  assert(await page.isHidden('#macs li:nth-child(2) .replace'));
   state.macs[1].outdated = true;
   await page.waitForFunction(() => /newer app/.test(document.querySelector('#macs').textContent));
   assert.deepEqual(await page.locator('#macs .status').allTextContents(),
     ['Offline', 'Connected, a newer app is ready']);
-  assert(await page.locator('#replace').evaluate(el => !el.hidden && /stays paired/.test(el.textContent)));
+  assert(await page.isHidden('#macs li:first-child .replace'));
+  assert(await page.locator('#macs li:nth-child(2) .replace').evaluate(el => !el.hidden && /stays paired/.test(el.textContent)));
   await fits();
   // A local build can omit its version just like an older release.
   state.macs[1].outdated = null;
   await page.waitForFunction(() => /may be older/.test(document.querySelector('#macs').textContent));
   assert.deepEqual(await page.locator('#macs .status').allTextContents(),
     ['Offline', 'Connected, its app may be older']);
-  assert(await page.isVisible('#replace'));
+  assert(await page.isVisible('#macs li:nth-child(2) .replace'));
   await fits();
   state.macs[1].outdated = false;
-  await hidden('#replace');
+  await hidden('#macs li:nth-child(2) .replace');
   assert.deepEqual(await page.locator('#macs .status').allTextContents(), ['Offline', 'Connected']);
   await fits();
   if (process.env.SNAPSHOTS) await page.screenshot({ fullPage: true,
@@ -138,13 +157,13 @@ async function pairing(page, width) {
   state.pending = { name: '<b>Book</b>', id: third, code: '987654' };
   await visible('#deny');
   assert.equal(await page.innerText('#code'), '987654');
-  assert.equal(await page.innerText('#pending bdi'), state.pending.name);
+  assert.equal(await page.innerText('#review bdi'), state.pending.name);
   await page.click('#deny');
   await hidden('#deny');
   assert.equal(await page.locator('#macs li').count(), 2);
 
   // Cancel once, then remove just the connected Mac with that name.
-  const remove = page.getByRole('button', { name: 'Remove Studio Mac (bbbbbb)' });
+  const remove = page.getByRole('button', { name: 'Unpair Studio Mac (bbbbbb)' });
   await remove.click();
   assert.equal(posts.length, 2);
   await remove.click();
@@ -161,7 +180,7 @@ async function pairing(page, width) {
   assert.equal(await page.innerText('#notice'), 'The list is unavailable.');
   assert.equal(await page.locator('#macs button').count(), 0);
   unavailable = false;
-  await visible('#macs button');
+  await visible('#macs .unpair');
   assert(await page.isHidden('#notice'));
 
   assert.equal(await page.innerText('#paired'), '', 'Recovery did not pair a Mac');
@@ -172,17 +191,20 @@ async function pairing(page, width) {
     { name: 'Workshop', id: third, connected: false });
   await page.reload();
   await visible('#macs li:nth-child(3)');
-  if (width <= 730) {
-    assert(await page.isVisible('#setup summary') && await page.isHidden('#address'));
+  {
+    assert(await page.isVisible('#setup > summary') && await page.isHidden('#address'));
     assert(await page.locator('#macs').evaluate(el => el.getBoundingClientRect().top < innerHeight));
-    await page.press('#setup summary', 'Enter');
+    await page.press('#setup > summary', 'Enter');
+    if (width <= 730) await page.press('#install > summary', 'Enter');
     await visible('#address');
     await page.press('#copy', 'Escape');
     await visible('#setup summary:focus-visible');
     assert(await page.isHidden('#address'));
   }
-  assert.match(await page.innerText('#match'), /Mac ID/);
-  const chosen = page.getByRole('button', { name: 'Remove Kitchen (bbbbbb)' });
+  await page.getByRole('button', { name: 'Show a window from Kitchen (bbbbbb)' }).click();
+  assert.equal(await page.innerText('#which'), 'bbbbbb · Kitchen');
+  assert(await page.isVisible('#window-title:focus'));
+  const chosen = page.getByRole('button', { name: 'Unpair Kitchen (bbbbbb)' });
   await chosen.focus();
   const fourth = 'd'.repeat(24);
   state.macs.push({ name, id: fourth, connected: true });
@@ -199,10 +221,82 @@ async function pairing(page, width) {
 
   const paired = state.macs;
   state.macs = [];
-  await visible('#list-status');
-  assert(await page.isVisible('#address') && await page.isHidden('#match'));
-  state.macs = paired;
+  await page.waitForFunction(() => document.getElementById('count').textContent === '0');
+  assert(await page.isVisible('#setup') && await page.isHidden('#guide'));
+  if (width > 730) assert(await page.isVisible('#address'));
 
+  // Scroll past a long list. An incoming request must be reachable without
+  // moving focus. Polling the same request doesn't repeat the announcement.
+  state.macs = Array.from({length: 7}, (_, n) => ({
+    name: 'Desk ' + n, connected: false, id: String(n).repeat(24)
+  }));
+  await page.reload();
+  await visible('#macs li:nth-child(7)');
+  await page.click('#setup > summary');
+  if (width <= 730) await page.click('#install > summary');
+  await page.focus('#copy');
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  const position = () => page.locator('#copy').evaluate(el => el.getBoundingClientRect().top);
+  const before = await position();
+  state.pending = { name, id: third, code: '123456' };
+  await visible('#jump');
+  assert(await page.isVisible('#copy:focus'));
+  assert(Math.abs(before - await position()) < 2, 'Keep the current step in view');
+  assert(await page.locator('#jump').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  const code = await page.locator('#code').elementHandle();
+  assert.equal(await page.getAttribute('#later', 'aria-live'), 'polite');
+  state.page = 'new-version';
+  await visible('#refresh');
+  assert(await code.evaluate(el => el === document.getElementById('code')));
+  await page.click('#jump');
+  await hidden('#jump');
+  assert.equal(page.url(), base + '/mac');
+  assert(await page.locator('#approve').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  state.pending = null;
+  await hidden('#review');
+  delete state.page;
+  await hidden('#refresh');
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  state.pending = { name, id: third, code: '654321' };
+  await visible('#jump');
+  state.pending = null;
+  await hidden('#jump');
+  await hidden('#review');
+
+  // The Mac gets the installer. The phone gets the link to open on the Mac.
+  state.macs = [];
+  let release;
+  checking = new Promise(resolve => { release = resolve; });
+  await page.goto(base + '/mac');
+  await visible('#checking');
+  assert(await page.isHidden('#make') && await page.isHidden('#get'));
+  const top = await page.locator('h1').evaluate(el => el.getBoundingClientRect().top);
+  release();
+  await hidden('#checking');
+  assert.equal(await page.locator('h1').evaluate(el => el.getBoundingClientRect().top), top);
+  assert.equal(await page.isVisible('#handoff'), width <= 730);
+  assert.equal(await page.isVisible('#get'), width > 730);
+  if (width <= 730) {
+    await page.click('#copy-link');
+    await page.getByText('Copied.').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + '/mac');
+    await page.click('#install > summary');
+  }
+  await visible('#get');
+  assert.equal(await page.innerText('#address'), base);
+  await fits();
+
+  if (width > 730) {
+    // A known non-Mac offers the /mac link first. An unknown platform offers both.
+    for (const hash of ['other', 'unknown']) {
+      await page.goto(base + '/mac#' + hash);
+      await page.reload();
+      await visible('#handoff');
+      assert.equal(await page.isVisible('#get'), hash === 'unknown');
+    }
+  }
+
+  state.macs = paired;
   // By plain http it says what is missing, and the address can be copied by hand.
   await page.route('http://qoo.invalid/**', route => {
     const at = new URL(route.request().url()).pathname;
@@ -211,23 +305,23 @@ async function pairing(page, width) {
   });
   await page.goto('http://qoo.invalid/mac');
   await visible('#plain');
-  if (width <= 730) await page.click('#setup summary');
+  await page.click('#setup > summary');
+  if (width <= 730) await page.click('#install > summary');
   await page.click('#copy');
   await page.getByText('Selected.').waitFor();
   assert.equal(await page.evaluate(() => String(getSelection())), 'http://qoo.invalid');
   await fits();
   assert.deepEqual(errors, []);
+  await page.close();
 }
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
-    await Promise.all([
-      browser.newPage({ viewport: { width: 1280, height: 900 } }).then(page => pairing(page, 1280)),
-      browser.newPage({ colorScheme: 'dark', hasTouch: true, isMobile: true,
-        viewport: { width: 390, height: 844 } }).then(page => pairing(page, 390))
-    ]);
+    await pairing(await browser.newPage({ viewport: { width: 1280, height: 900 } }), 1280);
+    await pairing(await browser.newPage({ colorScheme: 'dark', hasTouch: true, isMobile: true,
+      viewport: { width: 390, height: 844 } }), 390);
     console.log('PASS Mac page: owner link, approval, denial, same names, removal and reconnection');
   }
   finally { await browser.close(); }

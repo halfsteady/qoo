@@ -149,3 +149,17 @@ NOVNC=/usr/share/novnc node collaboration/door/page/tests/input.cjs
 ```
 
 The browser loads the real viewer against a simulated RFB server. The test runs on both a personal view and the signed-in owner’s admin screen. It records outgoing messages while the access and screen checks finish in either order and while a replacement connects. It substitutes a recorder for the device clipboard and checks that only explicit transfer requests reach the server. It also exercises Chromium’s Pointer Lock with simulated relative movement at two scales. Checking for movement from a real mouse on DeX still needs the device.
+
+## Connect a Mac
+
+When Mac sharing is enabled, the signed-in owner can open **Connect a Mac** at `/mac`. A Mac gets the download first. Another device shows the link to open on the Mac. Copy the address without `/mac` into **Qoo Mac Host**. After **Review Site → Get Pairing Code**, check the site, Mac name and six digits before approving within two minutes.
+
+For a first window, press **Choose…** beside **One window** on the Mac. When the host says **Waiting**, open **Apps → Mac windows** on the intended qoo desktop and match the Mac ID. Now choose the window on the Mac. Others on that desktop can see it. **Stop Sharing** keeps the pairing. **Unpair** disconnects and forgets it.
+
+The page polls `/api/macs` every three seconds. A request arriving while you’re scrolled down appears after the steps with a link to review it. The door stamps the page and its replies with the same revision. If the revision changes, an open tab offers a reload without interrupting approval. Older tabs keep their controls until reloaded. An older door can omit the revision.
+
+The offline browser check covers both layouts, pairing, updates and connection loss.
+
+```sh
+node collaboration/door/page/tests/mac.cjs
+```
