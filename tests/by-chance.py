@@ -224,7 +224,23 @@ class World:
             around = could & of_window(lets) & most
         return of_window(around & bound)
 
+    def rights(self):
+        """What everybody may do with each window, and which state of their view it is."""
+        self.now()
+        return ({(p["id"], n): self.level(p, w) for p in self.people.values()
+                 for n, w in self.windows.items() if n not in self.strays},
+                {n: a["revision"] for n, a in self.audiences.items()})
+
     # -- what has to hold ---------------------------------------------------------
+    def afresh(self, before):
+        """Whoever may do less than before has a new view: what is on its way to them is of the old one."""
+        (had, was), (has, now) = before, self.rights()
+        for n in was.keys() & now.keys():
+            p = self.audiences[n]["person"]
+            less = [w for (who, w), level in had.items() if who == p and level - has.get((who, w), level)]
+            if less and now[n] <= was[n]:
+                raise Wrong(f"afresh: {self.people[p]['name']} may do less with {less}, in the same view")
+
     def tokens(self, p, where, told, admin_too=False):
         """No title in there of a window that they may not see."""
         for title in set(TOKEN.findall(json.dumps(told))):
@@ -862,7 +878,10 @@ def play(steps, name="chance", say=None):
         for at, (what, chance) in enumerate(steps):
             if say:
                 print(at, what, file=say, flush=True)
+            before = world.rights() if what.startswith("says_") else None
             BY_NAME[what](world, random.Random(chance))
+            if before:
+                world.afresh(before)
             world.check(pictures=at % 4 == 3)
         at = len(steps)
         lets_go(world, None)
