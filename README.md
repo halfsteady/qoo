@@ -1307,8 +1307,15 @@ from an SSH session.
 
 ## Layout
 
-Run the headless end-to-end tests with `./dev test`. To split them among
-containers, see [tests/parts.py](tests/parts.py).
+Run the headless end-to-end tests with `./dev test`. To select tests, give
+part of a name, as in `./dev test test_homes_first_visit`. Inside the dev
+container the same command is `python3 tests/run.py test_homes_first_visit`.
+To split a run among containers, see [tests/parts.py](tests/parts.py).
+
+Add a test to the file for its subject in [tests/cases/](tests/cases/).
+Import it in [tests/run.py](tests/run.py) and add it to `TESTS` there, in
+the order it should run. Keep helpers beside the tests that use them.
+Helpers used by several subjects go in [tests/support.py](tests/support.py).
 
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
@@ -1355,7 +1362,9 @@ containers, see [tests/parts.py](tests/parts.py).
     src/buffers.c    memory for the pictures of screens
     src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)
-    tests/run.py     end-to-end tests; screenshots in tests/out/
+    tests/run.py     test list and runner, with screenshots in tests/out/
+    tests/support.py shared sessions, clients and helpers
+    tests/cases/     end-to-end tests by subject
     scripts/         demo, agent, bundle and real-hardware launchers
     scripts/qoo-door the one address: a web server that gives everybody a screen
     scripts/qoo-gate the way in to it from other machines, which knows who comes

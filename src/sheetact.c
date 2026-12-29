@@ -326,7 +326,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	}
 	case ACT_RESTART:
 	case ACT_QUIT:
-		if (server->locked || !admin || sheet_is_lent(server, cursor) ||
+		if (server->locked || !admin || sheet_is_lent(cursor) ||
 				(action == ACT_RESTART && !server->can_restart)) {
 			return false;
 		}

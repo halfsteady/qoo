@@ -886,7 +886,7 @@ void sheet_prompt(struct qoo_cursor *cursor, const char *title,
 
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 		int desktop) {
-	if (sheet_is_lent(cursor->server, cursor)) {
+	if (sheet_is_lent(cursor)) {
 		return; // a lent cursor does not rearrange the desk
 	}
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
@@ -982,7 +982,7 @@ void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel)
 }
 
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about) {
-	if (sheet_is_lent(cursor->server, cursor)) {
+	if (sheet_is_lent(cursor)) {
 		return;
 	}
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
@@ -997,7 +997,7 @@ void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about) {
  * says yes: it is a second press, and a chosen one.) */
 void qoo_menu_quit(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
-	if (server->locked || sheet_is_lent(server, cursor) || !qoo_cursor_admin(cursor)) {
+	if (server->locked || sheet_is_lent(cursor) || !qoo_cursor_admin(cursor)) {
 		return;
 	}
 	/* The launcher offers Restart even at an empty desk. The shortcut
@@ -1064,7 +1064,7 @@ bool qoo_sheet_settles(struct qoo_cursor *cursor) {
 }
 
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output) {
-	if (sheet_is_lent(cursor->server, cursor)) {
+	if (sheet_is_lent(cursor)) {
 		return;
 	}
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
@@ -1083,7 +1083,7 @@ void qoo_settings_open(struct qoo_cursor *cursor, const char *page) {
 void sheet_open_settings(struct qoo_cursor *cursor, const char *page,
 		struct qoo_output *output, int desktop) {
 	struct qoo_server *server = cursor->server;
-	if (sheet_is_lent(server, cursor)) {
+	if (sheet_is_lent(cursor)) {
 		return;
 	}
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_SETTINGS);

@@ -171,7 +171,7 @@ void sheet_open_settings(struct qoo_cursor *cursor, const char *page,
 		struct qoo_output *output, int desktop);
 
 /* menus.c */
-bool sheet_is_lent(struct qoo_server *server, struct qoo_cursor *cursor);
+bool sheet_is_lent(struct qoo_cursor *cursor);
 bool sheet_may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		int action, uint32_t window, int b, const char *ref);
 bool sheet_qooer_removable(struct qoo_server *server, struct qoo_cursor *by,

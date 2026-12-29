@@ -1,6 +1,6 @@
 # Home desktop tests
 
-The tests in [run.py](run.py) start isolated qoo sessions. Select them with
+The tests in [cases/home.py](cases/home.py) start isolated qoo sessions. Select them with
 `python3 tests/run.py test_homes_` in the test container. Each name below
 has the prefix `test_homes_`. Use `Own(..., home=True)` to observe where qoo
 actually started a person. For a new arrival, plain `Own(...)` goes to the

@@ -8,7 +8,7 @@
 
 /* ---- what the rows say --------------------------------------------------- */
 
-bool sheet_is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {
+bool sheet_is_lent(struct qoo_cursor *cursor) {
 	return qoo_lent(cursor) != NULL;
 }
 
@@ -70,7 +70,7 @@ bool sheet_may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 bool sheet_qooer_removable(struct qoo_server *server, struct qoo_cursor *by,
 		struct qoo_cursor *about) {
 	return about != by && about->id != 1 && !qoo_cursor_has_devices(about) &&
-		!sheet_is_lent(server, about) && qoo_cursor_count(server) > 1;
+		!sheet_is_lent(about) && qoo_cursor_count(server) > 1;
 }
 
 static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
@@ -357,7 +357,7 @@ static void add_widget_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->window = toplevel->id;
 		row->disabled = !qoo_may_touch(by, toplevel);
 	}
-	if (qoo_widgets_there(server) && !sheet_is_lent(server, by) && by &&
+	if (qoo_widgets_there(server) && !sheet_is_lent(by) && by &&
 			qoo_may_open_on(by->who, output, desktop)) {
 		if (!any) {
 			sheet_add_sep(sheet);
@@ -581,7 +581,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 		sheet_add_sep(sheet);
 	}
 	here = add_places(sheet, by, output, here);
-	if (here >= 0 && !sheet_is_lent(server, by)) {
+	if (here >= 0 && !sheet_is_lent(by)) {
 		sheet_add_sep(sheet);
 		struct qoo_output *on = sheet_screen_of(server, sheet->rows[here].ref);
 		row = sheet_add_item(sheet, "this", own && on == own ? "Settings and sharing…" : on && on->home &&
@@ -595,7 +595,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 		}
 	}
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
-	if (qoo_cursor_admin(by) && !sheet_is_lent(server, by)) {
+	if (qoo_cursor_admin(by) && !sheet_is_lent(by)) {
 		row = sheet_add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
 		row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
@@ -889,7 +889,7 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	/* A window switch alone cannot invite somebody onto a personal desktop.
 	 * Mine offers both the move and the desktop, then the people who can visit. */
 	bool share = by && sheet_may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "");
-	if (!sheet_is_lent(server, by) && qoo_cursor_admin(by) && !(share && output && output->home)) {
+	if (!sheet_is_lent(by) && qoo_cursor_admin(by) && !(share && output && output->home)) {
 		add_who_rows(sheet, server, by->who, toplevel, NULL, 0);
 	} else if (share) {
 		sheet_add_sep(sheet);
