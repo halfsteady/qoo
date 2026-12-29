@@ -102,7 +102,7 @@ enum action {
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
-	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN,
+	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -163,6 +163,7 @@ struct qoo_sheet {
 	struct sheet_row rows[SHEET_MAX_ROWS];
 	int nrows;
 	int selected, hover;
+	bool earlier; // About also shows previous releases
 	bool moving; // only destinations, from the Share page in Mine
 	bool switching; // while a permission switch is changing
 	int scroll, content_h;
@@ -3221,6 +3222,10 @@ static void build_about(struct qoo_sheet *sheet) {
 		p = end ? end + 1 : p + strlen(p);
 		if (!strncmp(line, "## ", 3)) {
 			about_more(sheet, listed - ABOUT_NEWS);
+			if (listed && !sheet->earlier) {
+				add_item(sheet, "earlier", "Earlier releases…", ACT_EARLIER);
+				return;
+			}
 			listed = 0;
 			add_header(sheet, line + 3);
 		} else if (!strncmp(line, "- ", 2)) {
@@ -5109,6 +5114,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 				"%.47s", row.value);
 		}
 		break;
+	case ACT_EARLIER:
+		sheet->earlier = true;
+		break;
 	case ACT_INSTALL_ADD:
 		install_add_begin(server, server->install_draft_name,
 			server->install_draft_url, NULL);
@@ -5216,6 +5224,7 @@ static void sheet_step(struct qoo_launcher *launcher, int by) {
 static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->permissions = 0;
+	sheet->earlier = false;
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
 	if (sheet->install) {
 		lend_leave(launcher->cursor->server, sheet);

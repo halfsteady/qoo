@@ -2900,7 +2900,12 @@ echo eof > {said}.end
     # About: the version, and what changed in each.
     page("about")
     headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
-    assert headers[0].startswith("qoo ") and any(h.startswith("0.1.0") for h in headers), headers
+    assert headers[0].startswith("qoo ") and not any(h.startswith("0.1.0") for h in headers), headers
+    assert any(row["label"].startswith("•") for row in sheet(s)["rows"])
+    click_row(s, "earlier")
+    assert "earlier" not in ids()
+    headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
+    assert any(h.startswith("0.1.0") for h in headers), headers
     said = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "text"]
     assert not any("*" in line or "`" in line or line.startswith("  -") for line in said), said
     with open(os.path.join(ROOT, "CHANGELOG.md")) as f:
