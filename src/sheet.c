@@ -1486,7 +1486,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet->title[0] = '\0';
 	struct sheet_row *row = add_item(sheet, "apps", "Apps…", ACT_LAUNCHER);
 	row->disabled = !qoo_may_open(by);
-	add_item(sheet, "mine", "What I have open…", ACT_OPEN_MINE);
+	add_item(sheet, "mine", "Mine…", ACT_OPEN_MINE);
 	if (!qoo_cursor_admin(by)) {
 		add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;
