@@ -52,9 +52,9 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
 }
 
-/* The room it takes, however many rows there are of what was found. A window's menu,
- * or a page, is as large as it is. */
+/* Keep the same room for an empty list of notifications or search results. */
 static int whole_height(const struct qoo_launcher *launcher) {
+	if (launcher->reserved_height > launcher->height) return launcher->reserved_height;
 	return launcher->sheet || launcher->qooers ? launcher->height :
 		LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 }
@@ -67,7 +67,7 @@ int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *r
 		return 0;
 	}
 	if (launcher->sheet) {
-		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : launcher->height;
+		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : whole_height(launcher);
 	} else if (launcher->qooers) {
 		return qoo_qooers_shows(launcher->qooers, reader) ? 0 : launcher->height;
 	}
@@ -125,7 +125,9 @@ static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
 		return (struct wlr_box){0};
 	}
 	int width = launcher->shortcuts ? 70 : 92;
-	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + 7, width, 32};
+	int inset = qoo_phone_area(&launcher->area) ? 4 : 7;
+	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + inset, width,
+		LAUNCHER_SEARCH - 2 * inset};
 }
 
 /* It was drawn anew. Does a click in it still do what it did? If not, that is noted
@@ -285,7 +287,7 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 }
 
 static void reopen_label(int count, char *label, size_t size) {
-	snprintf(label, size, "Open again what was open (%d)…", count);
+	snprintf(label, size, "Reopen apps (%d)…", count);
 }
 
 /* Each word can match the action or its keys. Filter again if a window
@@ -590,7 +592,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 				f->usable ? "" : " · view only");
 			qoo_icon_draw(cr, f->icon, f->app[0] ? f->app : f->title, ix,
 				ry + (LAUNCHER_ROW - icon_size) / 2, icon_size);
-			qoo_text_draw(cr, "Sans 11", f->title, name_x, ry + 4, w - (int)name_x - 20, text_color);
+			qoo_text_name(cr, "Sans 11", f->title, name_x, ry + 4, w - (int)name_x - 20, text_color);
 			qoo_text_draw(cr, "Sans 9", detail, name_x, ry + 23, w - (int)name_x - 20, dim_color);
 			continue;
 		}
@@ -668,7 +670,7 @@ static int tiles_take(struct qoo_launcher *launcher, int n) {
 	int count = launcher->apps->count, first = count;
 	while (first && apps[first - 1].builtin != QOO_APP_NORMAL) first--;
 	if (n > first) n = first;
-	int room = LAUNCHER_MAX_RESULTS - 1 - (count - first); // one for Open again
+	int room = LAUNCHER_MAX_RESULTS - 1 - (count - first); // one for Reopen apps
 	if (n > room) n = room;
 	if (launcher->rows <= 2 * TILE_ROWS) {
 		for (int i = first; i < count; i++) {
@@ -1079,7 +1081,9 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 	if (area.width > 0) {
 		if (x + width > area.x + area.width - 8) x = area.x + area.width - 8 - width;
-		if (y + height > area.y + area.height - 8) y = area.y + area.height - 8 - height;
+		/* The position of the cover must not give away the length of the list either. */
+		int room = launcher->reserved_height > height ? launcher->reserved_height : height;
+		if (y + room > area.y + area.height - 8) y = area.y + area.height - 8 - room;
 		if (x < area.x + 8) x = area.x + 8;
 		if (y < area.y + 8) y = area.y + 8;
 	}

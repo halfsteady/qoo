@@ -38,6 +38,8 @@ void qoo_draw_letter_tile(cairo_t *cr, const char *name, double x, double y,
 	double size);
 int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 	double y, int width, int max_lines, const float *rgba);
+int qoo_text_name_block(cairo_t *cr, const char *font, const char *text, double x,
+	double y, int width, int max_lines, const float *rgba);
 int qoo_text_name(cairo_t *cr, const char *font, const char *text, double x,
 		double y, int max_width, const float rgba[4]);
 int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
@@ -157,6 +159,7 @@ struct qoo_launcher {
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
 	int x, y, width, height;
+	int reserved_height; // the full patch behind a shorter private menu
 	int rows; // of apps, that there is room for
 	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;
@@ -216,6 +219,7 @@ struct qoo_back {
 	bool mine, done, minimized;
 	uint64_t home;    // recheck access while the card is open
 	bool blank;       // no more is shown than that something is there
+	uint32_t owner;   // names need not be unique
 	char whose[48];
 	float color[3];   // that person's
 	char desktop[96];

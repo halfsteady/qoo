@@ -414,7 +414,7 @@ static int draw_place(cairo_t *cr, struct qoo_panel *panel, struct qoo_output *o
 		draw_infinite(cr, x + dw - sign - 1.5 + 5, h / 2.0);
 	}
 	int text = x + house + (dw - house - sign - tw) / 2;
-	qoo_text_draw(cr, PANEL_FONT, label, text, ty - 1, dw - sign - house - 8, color);
+	qoo_text_name(cr, PANEL_FONT, label, text, ty - 1, dw - sign - house - 8, color);
 	/* Who is on it: a dot each, in their colours; and a ring in the colour of one
 	 * somebody is pointing at in the panel. */
 	int dots = 0;
@@ -476,7 +476,7 @@ static void list_button(cairo_t *cr, struct qoo_panel *panel,
 		const char *title = qoo_toplevel_title(in);
 		qoo_window_icon(cr, in, x + 6, h / 2.0 - 9, 18);
 		if (end - 36 > 16) {
-			qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty, end - 36, color_text);
+			qoo_text_name(cr, PANEL_FONT, title, x + 30, ty, end - 36, color_text);
 		}
 	}
 	panel_add_item(panel, PANEL_WINDOWS, 0, x, 0, width, h);
@@ -872,7 +872,7 @@ zoom:
 			}
 		}
 		double cx = px + 9 + 9 + 6;
-		cx += qoo_text_draw(cr, PANEL_FONT, name, cx, ty, name_max,
+		cx += qoo_text_name(cr, PANEL_FONT, name, cx, ty, name_max,
 			here ? color_text : color_dim);
 		cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, 0.70);
 		if (mouse) {
@@ -944,7 +944,7 @@ zoom:
 			}
 			cairo_restore(cr);
 			if (label) {
-				qoo_text_draw(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room,
+				qoo_text_name(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room,
 					mark ? color_dim : color_text);
 			}
 			if (mark) {

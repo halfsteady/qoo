@@ -148,6 +148,7 @@ struct sheet_row {
 	uint32_t window;  // the window it is about, where `a` is somebody
 	char app[64];     // the app whose picture is before it
 	int back;         // which of what was open it is, from 1; or the first of a desktop
+	bool one_owner;   // say whose once beside the desktop name
 	bool foot;        // its choices are the buttons at the foot of a card
 	float color[3];
 	int y, h;         // where it is among the rows
@@ -1486,7 +1487,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet->title[0] = '\0';
 	struct sheet_row *row = add_item(sheet, "apps", "Apps…", ACT_LAUNCHER);
 	row->disabled = !qoo_may_open(by);
-	add_item(sheet, "mine", "What I have open…", ACT_OPEN_MINE);
+	add_item(sheet, "mine", "Mine…", ACT_OPEN_MINE);
 	if (!qoo_cursor_admin(by)) {
 		add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;
@@ -1612,8 +1613,9 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	}
 	const char *name = cursor->who->name;
 	bool named = !cursor->who->seat || name[strspn(name, "0123456789")] != '\0';
-	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Open again" :
+	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Reopen apps" :
 		named ? "Welcome back, %s" : "Welcome back", name);
+	bool one_owner = false;
 	for (int i = 0, desk = -1; i < sheet->nback; i++) {
 		struct qoo_back *b = &sheet->back[i];
 		char id[48];
@@ -1624,7 +1626,15 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		if (b->at != desk) {
 			desk = b->at;
 			add_sep(sheet);
-			row_add(sheet, ROW_HEADER, "", b->desktop)->back = i + 1;
+			/* Only compare the rows this person can see. */
+			one_owner = b->owner != 0;
+			for (int j = i + 1; j < sheet->nback && sheet->back[j].at == desk; j++) {
+				const struct qoo_back *other = &sheet->back[j];
+				if ((other->mine || told) && other->owner != b->owner) one_owner = false;
+			}
+			struct sheet_row *heading = row_add(sheet, ROW_HEADER, "", b->desktop);
+			heading->back = i + 1;
+			heading->one_owner = one_owner;
 		}
 		snprintf(id, sizeof(id), "window-%d", i + 1);
 		struct sheet_row *row = add_item(sheet, id, b->name, ACT_BACK_ONE);
@@ -1634,6 +1644,7 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 			snprintf(row->label + used, sizeof(row->label) - used, ", %d windows", b->windows);
 		}
 		row->back = i + 1;
+		row->one_owner = one_owner;
 		row->disabled = b->done;
 		snprintf(row->value, sizeof(row->value), "%s%s", b->done ? "Opened" : b->whose,
 			!b->done && b->minimized ? " · minimized" : "");
@@ -1716,11 +1727,11 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->value, sizeof(row->value), "After the last local input");
 	static const char *const reopen[] = {"Ask", "In Apps", "Off", NULL};
 	const char *how = setting_or_env(server, "reopen", NULL);
-	row = add_choice(sheet, "reopen", "Open again what was open", ACT_SET_REOPEN, reopen);
+	row = add_choice(sheet, "reopen", "Reopen apps", ACT_SET_REOPEN, reopen);
 	row->pick = !strcmp(how, "off") ? 2 : !strcmp(how, "apps");
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
-		"qoo does not keep what is open" : row->pick ? "Find Open again in Apps after a restart" :
-		"when you come back after a restart");
+		"Do not save the list of open apps" : row->pick ? "Show the list in Apps after a restart" :
+		"Ask which apps to reopen after a restart");
 	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
@@ -3101,13 +3112,17 @@ static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 				!strcmp(tasks[t], to->task) ? "last time" : "");
 		}
 		if (ntasks == 0) {
-			snprintf(line, sizeof(line), running && !last[0] ?
-				"Asking it for its tasks…" : running ? "It says: %s" :
-				last[0] ? "It is not connected. It last said: %s" :
-				"It is not connected.", last);
-			row = row_add(sheet, ROW_TEXT, "lend-note", line);
+			if (running) {
+				snprintf(line, sizeof(line), "Loading tasks…");
+			} else {
+				snprintf(line, sizeof(line), "%s didn't answer. Try again.", to->name);
+			}
+			row_add(sheet, ROW_TEXT, "lend-note", line);
+			if (last[0] && strcmp(last, "The server did not answer.")) {
+				add_text(sheet, last);
+			}
 			if (!running) {
-				row = add_item(sheet, "lend-again", "Ask it again", ACT_INSTALL_LEND);
+				row = add_item(sheet, "lend-again", "Try again", ACT_INSTALL_LEND);
 				row->a = to->id;
 				row->button = true;
 				row->disabled = !found;
@@ -3674,7 +3689,8 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		/* The size of the patch covered in another cursor's picture
 		 * must say nothing about how many messages there are. */
 		if (sheet->menu == MENU_NOTICES) {
-			y = 360;
+			if (room > 360) room = 360;
+			launcher->reserved_height = sheet->cy + room + PAD;
 		}
 		sheet->ch = y < room ? y : room;
 		h = sheet->cy + sheet->ch + PAD;
@@ -3886,6 +3902,13 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 }
 
+static void back_dot(cairo_t *cr, const struct qoo_back *b, double x, double y) {
+	cairo_new_path(cr);
+	cairo_arc(cr, x, y, 4, 0, 2 * M_PI);
+	cairo_set_source_rgb(cr, b->color[0], b->color[1], b->color[2]);
+	cairo_fill(cr);
+}
+
 /* Each launch gets a row, even if it opened several windows. */
 static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double x, double y) {
@@ -3937,8 +3960,18 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	if (row->kind == ROW_HEADER) {
 		char where[128];
 		snprintf(where, sizeof(where), "On %s", b->desktop);
-		double end = lx + qoo_text_draw(cr, FONT_HEAD, where, lx, y + 2,
-			(int)(right - lx), text_color);
+		int room = (int)(right - lx);
+		if (row->one_owner) {
+			qoo_text_size("Sans 9", b->whose, 0, &tw, &th);
+			room -= tw + 22 < room / 2 ? tw + 22 : room / 2;
+		}
+		double end = lx + qoo_text_name(cr, FONT_HEAD, where, lx, y + 2, room, text_color);
+		if (row->one_owner && right - end > 22) {
+			back_dot(cr, b, end + 12, y + 12);
+			end += 22;
+			end += qoo_text_name(cr, "Sans 9", b->whose, end, y + 4,
+				(int)(right - end), dim_color);
+		}
 		if (b->plane && right - end > 60 && !strcasestr(row->label, "infini")) {
 			qoo_text_draw(cr, "Sans 9", "infinite", end + 9, y + 4, (int)(right - end) - 9,
 				faint_color);
@@ -3955,36 +3988,39 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	cairo_pop_group_to_source(cr);
 	cairo_paint_with_alpha(cr, row->disabled ? 0.4 : 1);
 	/* (At the one that is pointed at it says what a click does.) */
-	const char *says = selected && !row->disabled ?
-		(b->minimized ? "Open minimized" : "Open just this") : row->value;
-	/* Keep the count readable even when the app name has to be shortened.
-	 * On a phone use the second line for both the count and the owner. */
-	bool split = b->windows > 1 && row->h >= ITEM_TALL;
+	bool show_owner = !row->one_owner && !row->disabled && !selected;
+	const char *says = row->value;
+	if (selected && !row->disabled) {
+		says = b->minimized ? "Open minimized" : "Open just this";
+	} else if (row->one_owner && !row->disabled) {
+		says = b->minimized ? "minimized" : "";
+	}
+	/* On a phone give even a single window's name the full first line.
+	 * Keep the owner and optional window count together below it. */
+	bool split = row->h >= ITEM_TALL && (says[0] || b->windows > 1);
 	double name_end = right, mid = y + row->h / 2.0, detail = mid + (split ? 9 : 0);
 	int room = (int)(right - lx) / 2 + 10;
 	lx += 29;
+	if (split) room = (int)(right - lx) - (show_owner ? 13 : 0);
 	char count[32];
 	int count_w = 0, count_h = 0;
 	if (b->windows > 1) {
 		snprintf(count, sizeof(count), "%d windows", b->windows);
 		qoo_text_size("Sans 9", count, 0, &count_w, &count_h);
 		/* Leave a gap and, beside a name, room for the coloured dot. */
-		int spare = (int)(right - lx) - count_w - (selected || row->disabled ? 9 : 22);
+		int spare = (int)(right - lx) - count_w - (show_owner ? 22 : 9);
 		if (split && spare < room) room = spare < 16 ? 16 : spare;
 	}
-	qoo_text_size("Sans 9", says, room, &tw, &th);
-	qoo_text_draw(cr, "Sans 9", says, right - tw, detail - th / 2.0, room,
-		selected && !row->disabled ? text_color : row->disabled ? faint_color : dim_color);
-	right -= tw + 9;
-	if (!row->disabled && !selected) {
-		cairo_new_path(cr);
-		cairo_arc(cr, right - 1, detail, 4, 0, 2 * M_PI);
-		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
-		cairo_fill(cr);
-		right -= 13;
+	if (says[0]) {
+		qoo_text_size("Sans 9", says, room, &tw, &th);
+		double at = split ? lx + (show_owner ? 13 : 0) : right - tw;
+		if (show_owner) back_dot(cr, b, at - 9, detail);
+		qoo_text_name(cr, "Sans 9", says, at, detail - th / 2.0, room,
+			selected && !row->disabled ? text_color : row->disabled ? faint_color : dim_color);
+		if (!split) right = at - (show_owner ? 22 : 9);
 	}
 	if (count_w && right > lx) {
-		qoo_text_draw(cr, "Sans 9", count, split ? lx : right - count_w, detail - count_h / 2.0,
+		qoo_text_draw(cr, "Sans 9", count, right - count_w, detail - count_h / 2.0,
 			(int)(right - lx), row->disabled ? faint_color : dim_color);
 		right -= count_w + 10;
 	}
@@ -4197,8 +4233,15 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		qoo_text_block(cr, FONT_SMALL, row->value, lx, y + 25, (int)(right - lx), 12, dim_color);
 		return;
 	}
+	/* Window titles and desktop names may only differ at the end. */
+	bool name = row->action == ACT_LIST_WINDOW ||
+		(row->action == ACT_DESK_GO && (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES));
 	if (row->label_h) {
-		qoo_text_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		if (name) {
+			qoo_text_name_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		} else {
+			qoo_text_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
+		}
 		if (row->value[0]) {
 			qoo_text_draw(cr, FONT_SMALL, row->value, lx, y + 7 + row->label_h,
 				(int)(right - lx), row->disabled ? faint_color : dim_color);
@@ -4212,7 +4255,11 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 			row->disabled ? faint_color : dim_color);
 		right -= tw + 12;
 	}
-	qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	if (name) {
+		qoo_text_name(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	} else {
+		qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	}
 }
 
 /* Stands for what a click in it does: what the rows are that are in sight, and where.
@@ -4322,7 +4369,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 			PAD + 8, PAD + 38, w - 2 * PAD - 16, dim_color);
 	} else if (sheet->title[0]) {
 		qoo_text_size(FONT_HEAD, "Ag", 0, &tw, &th);
-		qoo_text_draw(cr, FONT_HEAD, sheet->title, PAD + 12,
+		qoo_text_name(cr, FONT_HEAD, sheet->title, PAD + 12,
 			PAD + (TITLE_H - th) / 2.0 - 1, w - 2 * PAD - 24, dim_color);
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
 		cairo_rectangle(cr, PAD + 8, PAD + TITLE_H - 3, w - 2 * PAD - 16, 1);

@@ -1031,7 +1031,7 @@ that clicked. To use a third-party bar instead of the built-in panel:
 the cursor that opened it.
 
 - *General* has the shortcut key, terminal, screenshot command, *Lock when
-  nobody is here*, *Monitor sleep* and *Open again what was open*.
+  nobody is here*, *Monitor sleep* and *Reopen apps*.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1054,7 +1054,7 @@ same from a script, and `qooctl settings` lists what has been set.
 After a restart, *Welcome back* shows saved apps by desktop. Choose an app,
 reopen everything or choose *Only mine* if offered. Windows return to their
 previous positions where they fit. Choose *Not now* to decide later. The
-*Open again what was open* row in **Apps** brings back the card. Its ×
+*Reopen apps* row in **Apps** brings back the card. Its ×
 forgets the list. Only admins can see and reopen other people's apps.
 The apps still belong to whoever opened them originally. What comes back inside
 each app is up to that app. Limits on a window come back with it, and an
