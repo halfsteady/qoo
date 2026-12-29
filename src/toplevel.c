@@ -1808,6 +1808,55 @@ static void focus_opened(struct qoo_cursor *cursor, struct qoo_toplevel *w, bool
 	}
 }
 
+enum { CASCADE = 28 };
+
+static bool occupied(struct qoo_toplevel *w, struct qoo_cursor *owner,
+		const struct wlr_box *frame) {
+	struct qoo_toplevel *other;
+	wl_list_for_each(other, &w->server->toplevels, link) {
+		if (other == w || other->tree->node.x != frame->x || other->tree->node.y != frame->y ||
+				other->widget || other->fullscreen || other->tile != QOO_TILE_NONE) continue;
+		if (together(w, other) && qoo_toplevel_on_plane(w) == qoo_toplevel_on_plane(other) &&
+				(!owner || qoo_sees(owner, other))) return true;
+	}
+	return false;
+}
+
+/* At an edge the usual steps can all land in the same place. Continue
+ * towards the corner with most room, one title bar at a time. */
+static void cascade(struct qoo_toplevel *w, struct qoo_cursor *owner,
+		struct wlr_box *frame, const struct wlr_box *area) {
+	if (w->hands || w->widget || w->xdg_toplevel->parent ||
+			w->xdg_toplevel->requested.fullscreen || !occupied(w, owner, frame)) return;
+	int width = area->width > frame->width ? area->width - frame->width : 0;
+	int height = area->height > frame->height ? area->height - frame->height : 0;
+	int dx = frame->x - area->x > width / 2 ? -CASCADE : CASCADE;
+	int dy = frame->y - area->y > height / 2 ? -CASCADE : CASCADE;
+	struct wlr_box next = *frame;
+	for (;;) {
+		int x = next.x, y = next.y;
+		next.x += dx;
+		next.y += dy;
+		put_inside(&next, area);
+		if (next.x == x && next.y == y) break;
+		if (!occupied(w, owner, &next)) {
+			*frame = next;
+			return;
+		}
+	}
+	/* With very little room that diagonal may be full already. */
+	for (int step = CASCADE; step; step /= 2) {
+		for (next.y = area->y; next.y <= area->y + height; next.y += step) {
+			for (next.x = area->x; next.x <= area->x + width; next.x += step) {
+				if (!occupied(w, owner, &next)) {
+					*frame = next;
+					return;
+				}
+			}
+		}
+	}
+}
+
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 	toplevel->tag_closed = true;
@@ -1928,25 +1977,23 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			most_h = room.height;
 		}
 	}
-	int step = (int)(toplevel->id % 6) * 28;
-	int x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
-	int y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
+	int step = (int)(toplevel->id % 6) * CASCADE;
+	frame.x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
+	frame.y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
 	if (toplevel->hands) { // (where widgets are found: a large one, and it opens by itself)
-		x = area.x + (area.width - frame.width) / 2;
-		y = area.y + (area.height - frame.height) / 2;
+		frame.x = area.x + (area.width - frame.width) / 2;
+		frame.y = area.y + (area.height - frame.height) / 2;
 	}
-	if (area.width > 0 && area.height > 0) {
-		if (x + frame.width > area.x + area.width) x = area.x + area.width - frame.width;
-		if (y + frame.height > area.y + area.height) y = area.y + area.height - frame.height;
-		if (x < area.x) x = area.x;
-		if (y < area.y) y = area.y;
+	if (!wlr_box_empty(&area)) {
+		put_inside(&frame, &area);
+		cascade(toplevel, owner, &frame, &area);
 	}
-	wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
 	qoo_arrange_changed_of(toplevel);
 	if (area.width > 0 && area.height > 0 &&
 			(frame.width > most_w || frame.height > most_h)) {
 		/* It asked for more room than there is: it gets what there is. */
-		struct wlr_box fit = {x, y,
+		struct wlr_box fit = {frame.x, frame.y,
 			frame.width > most_w ? most_w : frame.width,
 			frame.height > most_h ? most_h : frame.height};
 		qoo_toplevel_set_frame_box(toplevel, &fit);
@@ -1981,17 +2028,16 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		(int)toplevel->cseat->pid, owner ? owner->id : 0);
 }
 
-/* Onto the desktop that they are on, to where they point; or, in its `place`, to the same
- * one there. */
+/* Where they point on their desktop. A tile keeps its place there. */
 static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
-		struct qoo_output *at, int on, bool place) {
+		struct qoo_output *at, int on, bool opening) {
 	if (toplevel->output != at) {
 		qoo_toplevel_send_to_output(toplevel, at);
 	}
 	if (toplevel->output == at && toplevel->desktop != on) {
 		qoo_toplevel_send_to_desktop(toplevel, on);
 	}
-	if (place) {
+	if (toplevel->tile != QOO_TILE_NONE) {
 		return;
 	}
 	struct wlr_box frame, area;
@@ -2009,6 +2055,7 @@ static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 	frame.x = (int)x - frame.width / 2;
 	frame.y = (int)y - frame.height / 2;
 	put_inside(&frame, &area);
+	if (opening) cascade(toplevel, cursor, &frame, &area);
 	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
 	qoo_toplevel_update_visibility(toplevel);
 	qoo_toplevel_refresh_focus(toplevel);
@@ -2032,7 +2079,7 @@ void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 	if (qoo_plane_on(at, on)) {
 		qoo_toplevel_set_tile(toplevel, QOO_TILE_NONE); // (there is no side of a screen to be at)
 	}
-	to_them(toplevel, cursor, at, on, toplevel->tile != QOO_TILE_NONE);
+	to_them(toplevel, cursor, at, on, false);
 	qoo_cursor_set_focus(cursor, toplevel);
 	qoo_panel_update(toplevel->server);
 }
@@ -2087,7 +2134,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 				qoo_cursor_forget_toplevel(other, toplevel);
 			}
 		}
-		to_them(toplevel, cursor, at, on, false);
+		to_them(toplevel, cursor, at, on, true);
 	}
 	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch, false);
 	if (!fresh && !launch->used && cursor->own && !qoo_toplevel_with(toplevel, cursor)) {

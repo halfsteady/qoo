@@ -474,6 +474,25 @@ def test_close_returns_focus(s):
     s.alive()
 
 
+def test_new_windows_at_an_edge(s):
+    """At the bottom right the usual cascade would put every window in the same place."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    right, bottom = area["x"] + area["width"], area["y"] + area["height"]
+    s.cmd("move", 1, right - 1, bottom - 1)
+    app = Told(s, 1)
+    ids = [app.new(f"SSD-{i}") for i in range(7)]
+    windows = s.windows()
+    s.screenshot("stack")
+    places = {(windows[i]["x"], windows[i]["y"]) for i in ids}
+    assert len(places) == len(ids), places
+    for i in ids:
+        w = windows[i]
+        assert area["x"] <= w["x"] <= right - w["width"], w
+        assert area["y"] <= w["y"] <= bottom - w["height"], w
+    assert s.cursors()[1]["focus"] == ids[-1]
+    s.alive()
+
+
 def test_move_window_with_two_cursors(s):
     """Two cursors drag two different windows at the same time."""
     two = s.new_cursor()
@@ -31590,6 +31609,7 @@ TESTS = [
     test_click_does_not_steal_focus,
     test_two_cursors_one_window,
     test_close_returns_focus,
+    test_new_windows_at_an_edge,
     test_move_window_with_two_cursors,
     test_vnc_viewers_get_their_own_cursor,
     test_one_vnc_server_many_viewers,
