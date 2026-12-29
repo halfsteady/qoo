@@ -7,113 +7,127 @@ can work on another desktop while you keep yours in view.
 ## Try it
 
 The demo needs Docker and a browser or VNC viewer. It runs in a container
-with this checkout mounted read-only. **There is no password.** It listens on
-localhost and, if available, your Tailscale address. Run it only where you
-trust everyone who can reach it.
+with this checkout mounted read-only. It listens on localhost and, if
+available, your Tailscale address. **Anyone who can reach it can use it
+without a password.** Run it only where you trust everyone with access.
 
-    ./dev image        # build once and again after updates
+In the [qoo checkout](https://github.com/halfsteady/qoo), run
+
+    ./dev image        # once, and again after updates
     ./dev demo
 
-Open the printed browser link twice to get two cursors. Run `./dev demo stop`
-when you finish. To use your own files and apps, see [hosting a session](#5-everybody-with-a-screen-of-their-own).
-
-[Mac windows](mac/README.md) are experimental. See [hardware coverage and other
-limits](#what-is-not-there-yet) before using qoo as your everyday desktop.
+1. Open the printed browser link. Click **Apps** in the bar or right-click
+   an empty spot on the desktop. Type `terminal` and press Enter.
+2. Drag the new terminal by its title bar to the left edge of the screen.
+   It fills the left half.
+3. Open the same link in a second tab. Open another terminal there and
+   drag it to the right edge. Type a few words in each tab. Switch back
+   and keep typing without clicking. Each cursor remembers its own window.
 
 ![Blue searches Apps while an orange agent types in another window](docs/desktop.png)
 
+To see both cursors work at once, use a second device. Or run `./dev agent`
+where you started the demo and keep typing while a scripted cursor types
+in its own terminal for a minute. You can also
+[drive a cursor yourself](#3-from-a-script-or-an-agent).
+
+If you lock the demo, type `qoo` and press Enter to unlock it. Run
+`./dev demo stop` when you're done. Starting another demo also closes
+this one's windows.
+
+For your own files and apps, see [hosting a session](#5-everybody-with-a-screen-of-their-own).
+[Mac windows](mac/README.md) are experimental. See [hardware coverage and other
+limits](#what-is-not-there-yet) before using qoo as your everyday desktop.
+
 ### 1. From another computer (browser or VNC)
 
-For the running demo, open `http://<this-machine>:6080/vnc.html?autoconnect=1&resize=scale`
-or point a VNC viewer at `<this-machine>:5900`. Each tab or viewer gets its own
-cursor.
+Use the printed address from another device on your tailnet. If the name
+doesn't work, use the demo machine's Tailscale IPv4 address. On the host, open
+`http://localhost:6080/vnc.html?autoconnect=1&resize=scale` or point a VNC
+viewer at `localhost:5900`.
 
-Click **Apps** in the panel, or right-click the desktop, to open your
-launcher. Shortcuts use Alt in the demo. In a browser on a Mac that means the
-**left ⌘ key** (the viewer maps it to Alt), and macOS keeps ⌘Q, ⌘Tab and
-⌘Space for itself, so there the mouse is the dependable way to do everything.
+Shortcuts use Alt in the demo. In a browser on a Mac that's the **left ⌘ key**.
+macOS keeps ⌘Q, ⌘Tab and ⌘Space for itself, so use the mouse there. The
+Mac's built-in Screen Sharing refuses passwordless VNC. Use the browser
+or TigerVNC.
 
-One computer has one physical pointer, so two tabs on the same Mac take turns.
-To see two cursors working *simultaneously*, use a second device, or:
-
-    ./dev agent        # a scripted cursor opens its launcher, starts a terminal, types for a minute
-
-and click and type with your own cursor while it works.
-
-macOS's built-in Screen Sharing refuses password-less VNC servers; use the
-browser link, or TigerVNC.
-
-`./dev demo 2` runs it with two screens side by side, each on its own
-address (the second on ports 6081 and 5901). Open one in each of two browser
-windows and you have two monitors: each has its own desktops, and a viewer's
-cursor lives on the screen it is looking at.
+For two screens side by side, run `./dev demo 2` and open each link in its
+own browser window. The second screen uses ports 6081 and 5901. Each has
+its own desktops, and each cursor stays on its viewer's screen.
 
 ### 2. On this machine's own screen, with real mice and keyboards
 
-    ./dev bundle       # once: collect qoo and its libraries into ./dist
-    ./dev hw           # take over the screen
+Run `./dev image` if you skipped the demo, then `./dev bundle` to collect
+qoo and its libraries in `./dist`.
 
-Log in on the machine's own text console and keep that console on screen.
-qoo uses `loginctl` and logind to borrow the display and input devices from
-that login, without root. Quit with `Mod+Shift+E` on the attached keyboard
-or Ctrl+C in the terminal that started qoo.
+Log in on the machine's text console and run `./dev hw` from this checkout
+with that console on screen. qoo uses `loginctl` and logind to borrow the
+display and input devices from your login, without root.
 
-To load a new bundle without logging out, choose **Apps → Quit → Restart qoo**
-(search for **Quit qoo**) or run `qooctl quit restart`. This closes everyone's
-windows. Save your work first. Restart is available with `./dev hw` and
-`scripts/qoo-at-login` while the screen is unlocked. With the login script,
-the browser page can reconnect after checking access again. If startup fails,
-the script shows the log and returns to the console.
+With two mice and keyboards, **move your mouse, then type**. Repeat with
+the other pair. Each mouse gets a cursor when it first moves. A keyboard
+joins the most recently moved cursor without a keyboard. If the pairings
+are crossed, `Super+2` sends that keyboard to cursor 2. See
+[Keys and mouse](#keys-and-mouse).
 
-The compositor and the terminal find their bundled libraries themselves.
-The standard bundle still uses the host's glibc, PAM and systemd libraries.
-The launcher adds the bundle to the program and app search paths and sets
-the font configuration. It lists local apps with a `.desktop` file, plus the dev container's
-file manager, text editor, image viewer and calculator. Those run from the
-container (`qoo-app thunar`) with your home directory mounted, so they show
-your real files and keep their settings in your real `~/.config`. Their
-notifications reach the desktop too, though without a cursor's colour: the
-container hides which program sent them.
-`./dev hw --headless` runs the same bundle with no screen, for checking it.
+**Save your work first.** Quitting or restarting closes everyone's windows.
 
-To run this bundle without a monitor, see [hosting a session](#5-everybody-with-a-screen-of-their-own).
+- To quit, press `Super+Shift+E`. If windows are open, choose **Quit**.
+- To load a new bundle, choose **Apps → Quit → Restart qoo** (search for
+  **Quit qoo**) or run `qooctl quit restart`.
 
-Only one monitor, and you want a second screen, or someone else wants to
-work beside you? From a terminal inside qoo:
+Restart is available with `./dev hw` and `scripts/qoo-at-login` while the
+screen is unlocked. With the login script, the browser page can reconnect
+after checking access again. If startup fails, the script shows the log
+and returns to the console.
 
-    qoo-share                 # adds a virtual screen and prints its address
-    qoo-share --tailnet       # ...reachable from your other machines too
-    qoo-share --door HDMI-A-1 # everybody with a screen of their own (see 5 below)
-    qoo-share --door --tailnet HDMI-A-1 # ...who sign in through Tailscale
-    qoo-share stop
+The bundle uses the host's glibc, PAM and systemd libraries. To check it
+without taking over the display, run `./dev hw --headless` and press
+Ctrl+C in that terminal to stop it.
 
-The virtual screen sits to the right of the real one. Open the address in a
-browser on another computer: that viewer gets its own cursor, which stays on
-that screen, with that screen's own desktops. (No password; without
-`--tailnet` only this machine can connect, e.g. through an SSH tunnel.)
+**Apps** lists local programs with a `.desktop` file, plus *Thunar File
+Manager*, *Mousepad*, *Ristretto Image Viewer*, *Galculator* and *Displays*.
+Those five run in the dev container with your home directory mounted.
+They see your real files and keep settings in your `~/.config`. Their
+notifications have no cursor colour because the container hides the sender.
 
-Plug in two mice and two keyboards:
+**Adding a screen.** In a terminal inside qoo, run one of these (Python 3 required).
+Each adds a screen to the right of the real one and prints its address.
+Anyone who can reach it can connect without a password.
 
-- each mouse gets its own cursor the first time it moves;
-- each keyboard joins a cursor the first time it types — the cursor whose
-  mouse moved most recently and has no keyboard yet. **Wiggle your mouse, then
-  type**, and the two are paired.
+    qoo-share              # this machine only
+    qoo-share --tailnet    # also reachable from your other devices on Tailscale
 
-If a pairing comes out crossed, `Mod+2` sends that keyboard to cursor 2.
-See [Keys and mouse](#keys-and-mouse) for the modifier and other shortcuts.
+To share an existing screen, find its name with `qooctl outputs`. For
+example, if it's `HDMI-A-1`, choose one of these for
+[a view of your own](#5-everybody-with-a-screen-of-their-own).
+
+    qoo-share --door HDMI-A-1              # this machine only, no sign-in
+    qoo-share --door --tailnet HDMI-A-1    # visitors sign in through Tailscale
+
+`qoo-share stop` ends all screen shares for this session.
 
 ### 3. From a script or an agent
 
-    ./dev ctl cursor-new agent      # → {"cursor": {"id": 2, ...}}
-    ./dev ctl spawn 2 foot          # its window opens focused for cursor 2 only
+In the terminal where you started the demo, create a cursor.
+
+    ./dev ctl cursor-new agent
+
+Use the `id` from the reply in place of `2` throughout this example.
+
+    ./dev ctl spawn 2 foot
+
+Once the new window appears, continue in the original terminal.
+
     ./dev ctl type 2 'echo hi\n'
     ./dev ctl move 2 400 300
     ./dev ctl button 2 left
+    ./dev shot look.png         # save a picture of the demo in this checkout
+    ./dev ctl cursor-remove 2
 
-    ./dev ctl shot cursor 2 look.png    # what is on the screen cursor 2 is at
-
-`./dev ctl help` lists everything. `./dev ctl` talks to the running demo;
-`tools/qooctl` is the same tool for any qoo (it finds `$QOO_SOCKET`).
+`./dev ctl help` lists all commands. For a session outside the demo,
+`tools/qooctl` is the same tool. It uses `$QOO_SOCKET` or finds the only
+qoo socket in `$XDG_RUNTIME_DIR`.
 
 ### 4. Lending a cursor to an agent
 
@@ -483,7 +497,8 @@ device signed in to Tailscale as you. On the host itself use a VNC viewer at
 `localhost:5902`. Save your work before `./dev host stop` or another `./dev host`.
 Both close the apps. If the startup checks fail, the previous session keeps running.
 
-Choose *Open my view*. New visitors start on [Home](#home-a-desktop-of-your-own).
+Choose *Open my view* or, if you've been here before, *Return to my view*.
+New visitors start on [Home](#home-a-desktop-of-your-own).
 You get your own bar and can switch desktops or zoom without
 moving anyone else's view. On a shared desktop you can see each other's pointers
 and work in the same windows. Click a name in the bar to visit a desktop you
@@ -501,14 +516,15 @@ On a phone or tablet, tap a text field in the app, then *Type* to open the keybo
 This sends text in any alphabet on both kinds of screen. The extra keys include
 *Esc*, *Tab*, the arrows and *Ctrl*, which goes with the next key you press.
 
-The bar has two lists there: tap the name of the desktop for all of them, and the
-name of the window for all windows on it, the ones opened last first. *More* beside
-one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
-is open, like *Apps* or a name you are typing, stays open when the phone is turned.
+Tap the desktop name in the bar to list desktops, or the window name to list
+windows on this desktop, newest first. Tap *More* beside a window or **…** for
+the current one to find *Close* and *Maximize*. With a window open on a
+narrow screen, tap the nine dots for *Apps*. Turning the phone keeps menus
+open and preserves what you've typed.
 
-On a phone, opening an app from the whole desktop brings its new window up
-close. *Fit* does the same for the current window. It stays in front for you
-alone. Press near the top or bottom to see more of a tall window. Switch
+In your own view on a phone, opening an app from the whole desktop brings
+its new window up close. *Fit* does the same for the current window. Only
+you see it in front. Press near the top or bottom to see more. Switch
 windows to fit the next one. *Back* restores your view even after rotating
 the phone. On a wider screen use *Fit to my screen* and *Back to the view
 before* in the window menu.
@@ -523,8 +539,9 @@ access before accepting input. Held keys and buttons are released. Your
 screen returns to the same desktop. A screen of your own has no overview or
 map. Tap the clock or choose *Notifications…* in the desktop list to catch up.
 
-*Clipboard* moves text between your device and your qoo clipboard on request.
-One press suffices over HTTPS if the browser allows it.
+Open *Clipboard* to move text between your device and qoo. Over HTTPS,
+choose *Paste from this device* or *Copy to this device* if your browser
+allows it. On HTTP, use *Transfer by hand*.
 
 You can have your screen open on a laptop and on a phone. The first one you look at
 decides how big it is, and the other shows that as large as it can. Put that one away,
