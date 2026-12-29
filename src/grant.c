@@ -705,13 +705,17 @@ void qoo_grant_ask_closed(struct qoo_server *server, uint32_t toast) {
 	}
 }
 
-void qoo_grant_ask_write(struct qoo_server *server, FILE *out) {
+/* (The first reply is always that it is waiting, also where somebody had said
+ * yes before it was asked: how it went is for the one who comes back for it,
+ * and what nobody comes for is undone.) */
+void qoo_grant_ask_write(struct qoo_server *server, FILE *out, bool first) {
 	struct qoo_ask *ask = &server->ask;
+	enum qoo_ask_state state = first ? QOO_ASK_PENDING : ask->state;
 	static const char *const states[] = {"none", "pending", "allowed", "denied"};
-	struct qoo_grant *grant = ask->state == QOO_ASK_ALLOWED ?
+	struct qoo_grant *grant = state == QOO_ASK_ALLOWED ?
 		qoo_grant_by_id(server, ask->grant) : NULL;
 	fprintf(out, "{\"id\":%u,\"state\":\"%s\",\"access\":\"%s\"", ask->id,
-		states[ask->state], ask->terms.view ? "view" : "act");
+		states[state], ask->terms.view ? "view" : "act");
 	if (qoo_home_name(ask->terms.screen)) {
 		fputs(",\"screen\":", out);
 		qoo_home_location(out, qoo_place_by_name(server, ask->terms.screen));

@@ -295,7 +295,10 @@ question on the desktop as a notification with two buttons, *Allow* and
 *Refuse*; leaving it alone refuses as well. Only a person's click on *Allow*
 counts: not a lent cursor's, nor one in the first half second, which may have
 been meant for what was there before. The question lasts only as long as the program that
-asked is still connected. `qooctl share ask-view NAME` asks for less: to
+asked is still connected. The first reply is always `pending`; `share asked` on the same
+connection then says how it went, with the share once it is allowed. That also holds for a
+program started by *Lend*, where you have said yes already and no question comes.
+`qooctl share ask-view NAME` asks for less: to
 **watch only**. Such a share gets pictures, and is told which windows, desktops and
 screens there are. It cannot click or type. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and

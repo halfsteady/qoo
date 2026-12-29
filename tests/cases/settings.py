@@ -919,8 +919,10 @@ while not os.path.exists({s.dir + '/leave'!r}):
                 click_row(s, row)
         wait_for(lambda: not subprocess.run(["pgrep", "-f", adapter], capture_output=True).stdout, "it to end")
         s.cmd("sheet", 1, "close")
-    first, again = ask("share ask demo/main @ Studio", "share ask another")
-    assert first["state"] == "allowed" and first["share"]["level"] == "use" and first["share"]["token"], first
+    asked, first, again = ask("share ask demo/main @ Studio", "share asked", "share ask another")
+    # (Whoever asks waits for the answer, also where it has been given: adapters rely on that.)
+    assert asked["state"] == "pending" and "share" not in asked and "notification" not in asked, asked
+    assert first["id"] == asked["id"] and first["state"] == "allowed" and first["share"]["level"] == "use" and first["share"]["token"], first
     assert again["state"] == "pending" and len(s.notifications()) == 1, again
     # It is in the list as itself, with where it came from.
     row = qooers(s)[f"person-{person(s, first['share']['cursor'])}"]
@@ -934,6 +936,15 @@ while not os.path.exists({s.dir + '/leave'!r}):
     with open(os.path.join(s.dir, "leave"), "w"):
         pass
     wait_for(lambda: not coming(), "nothing of it to be left")
+    os.unlink(os.path.join(s.dir, "leave"))
+    over()
+    # One that leaves without having come for the answer leaves nobody's cursor behind.
+    cursors = len(s.cursors())
+    with open(os.path.join(s.dir, "leave"), "w"):
+        pass
+    asked = ask("share ask demo/main @ Studio")[0]
+    assert asked["state"] == "pending" and not s.notifications(), asked
+    wait_for(lambda: not s.cmd("shares")["shares"] and len(s.cursors()) == cursors, "that to be undone")
     os.unlink(os.path.join(s.dir, "leave"))
     over()
     # Something else than what the page said is a question like any other.
@@ -1041,7 +1052,8 @@ import os, runpy, sys, time
 print("Choose a task on x\\n  1  demo/main\\n  2  other/side\\nTask number (Enter to cancel) ", end="", flush=True)
 task = {{"1": "demo/main", "2": "other/side"}}[input().strip()]
 q = runpy.run_path({os.path.join(ROOT, "tools", "qooctl")!r})["Qoo"]()
-share = q.cmd("share", "ask", task)["request"]["share"]
+assert q.cmd("share", "ask", task)["request"]["state"] == "pending"
+share = q.cmd("share", "asked")["request"]["share"]
 assert q.cmd("as", share["token"])["ok"]
 assert q.cmd("bind")["ok"]
 with open({events!r}, "a") as f:

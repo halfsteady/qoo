@@ -690,12 +690,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				return;
 			}
 			fputs("{\"ok\":true,\"request\":", out);
-			qoo_grant_ask_write(server, out);
+			qoo_grant_ask_write(server, out, true);
 			fputc('}', out);
 			return;
 		} else if (!strcmp(which, "asked")) {
 			fputs("{\"ok\":true,\"request\":", out);
-			qoo_grant_ask_write(server, out);
+			qoo_grant_ask_write(server, out, false);
 			fputc('}', out);
 			return;
 		}

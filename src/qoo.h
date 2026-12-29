@@ -1732,7 +1732,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 	const struct qoo_terms *terms, pid_t pid, bool answered);
 bool qoo_grant_ask_unheard(struct qoo_server *server);
 void qoo_grant_ask_gone(struct qoo_server *server, void *asker);
-void qoo_grant_ask_write(struct qoo_server *server, FILE *out);
+void qoo_grant_ask_write(struct qoo_server *server, FILE *out, bool first);
 void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow);
 void qoo_grant_ask_closed(struct qoo_server *server, uint32_t toast);
 
