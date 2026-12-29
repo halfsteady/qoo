@@ -323,14 +323,24 @@ async function run(page, phone) {
   page.on('request', request => {
     if (request.url().includes('/novnc/')) loads.push(request.url());
   });
-  await page.evaluate(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }));
-  await page.fill('#name', 'Draft');
-  await page.evaluate(() => { navigator.connection.saveData = false; });
+  const connection = info => page.evaluate(value => {
+    Object.defineProperty(navigator, 'connection', { configurable: true, value });
+  }, info);
+  const fast = { effectiveType: '4g', downlink: 5 };
+  for (const info of [null, { saveData: true }, { metered: true }, { type: 'cellular' },
+    { effectiveType: '3g' }, { downlink: 1 }]) {
+    await connection(info && { ...fast, ...info });
+    await page.fill('#name', 'Draft');
+    await page.fill('#name', '');
+  }
+  await connection(fast);
   await page.fill('#name', '   ');
   assert.deepEqual(loads, []);
   const loading = page.waitForRequest('**/novnc/core/rfb.js', { timeout: 2000 });
   await page.fill('#name', '  Zoe\u0308   Park ');
   await loading;
+  assert.equal(await page.evaluate(() => localStorage.getItem('qoo.name')), 'Zoë Park');
+  await page.evaluate(() => { delete navigator.connection; });
   assert.deepEqual(loads, [base + '/novnc/core/rfb.js']);
   await visible('#name-warning');
   assert.equal(sockets.length, 0);
