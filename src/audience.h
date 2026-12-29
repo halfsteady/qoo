@@ -114,6 +114,7 @@ struct qoo_audience {
 	char *door; // the path of the socket
 	int door_fd;
 	struct wl_event_source *door_source;
+	bool waiting_for_frame; // leave the viewer connected until the lock picture is safe
 	struct wl_list watchers;
 
 	/* A screen of somebody's own (own.c): what there is on it besides. */

@@ -545,6 +545,8 @@ static int audience_look(void *data) {
 		if (qoo_audience_present(audience)) { // (shown out, and nothing to be let in to till now)
 			door_make(audience);
 		}
+	} else if (audience->waiting_for_frame) {
+		wl_event_source_fd_update(audience->door_source, WL_EVENT_READABLE);
 	} else if (audience->behind) {
 		wlr_output_schedule_frame(audience->wlr_output);
 	}
@@ -693,6 +695,18 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 static int door_open(int fd, uint32_t mask, void *data) {
 	struct qoo_audience *audience = data;
 	struct qoo_server *server = audience->server;
+	/* The last frame may have been made for somebody typing. If a new
+	 * picture must wait for a buffer, leave the connection in the queue.
+	 * The next audience_look lets us try again, without a busy loop. */
+	if (audience->waiting_for_frame || (server->locked && audience->own)) {
+		qoo_lock_forget_view(audience);
+		if (!qoo_audience_present(audience)) {
+			audience->waiting_for_frame = true;
+			wl_event_source_fd_update(audience->door_source, 0);
+			return 0;
+		}
+		audience->waiting_for_frame = false;
+	}
 	int client_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 	struct watcher *watcher = client_fd >= 0 ? calloc(1, sizeof(*watcher)) : NULL;
 	if (!watcher) {
@@ -700,16 +714,6 @@ static int door_open(int fd, uint32_t mask, void *data) {
 			close(client_fd);
 		}
 		return 0;
-	}
-	/* A new or returning viewer must start with a neutral lock picture,
-	 * even if the last frame was made for somebody typing. */
-	if (server->locked && audience->own) {
-		qoo_lock_forget_view(audience);
-		if (!qoo_audience_present(audience)) {
-			close(client_fd);
-			free(watcher);
-			return 0;
-		}
 	}
 	server->audience_coming = true; // (it is not one more app: no seat for it)
 	watcher->client = wl_client_create(server->display, client_fd);
@@ -741,6 +745,7 @@ static void door_shut(struct qoo_audience *audience) {
 		wl_client_destroy(watcher->client);
 	}
 	if (audience->door_source) {
+		audience->waiting_for_frame = false;
 		wl_event_source_remove(audience->door_source);
 		audience->door_source = NULL;
 	}

@@ -14455,10 +14455,8 @@ test_monitor_sleep_is_a_choice.config = "fullscreen = window\n"
 test_monitor_sleep_is_a_choice.env = {"QOO_TEST_SLEEP_MS": "400"}
 
 
-def test_a_picture_the_monitor_refuses(s):
-    """A monitor that is busy for a moment still gets the last thing that changed."""
-    import tempfile
-    made = tempfile.mkdtemp(prefix="qoo-refuse-")
+def refusing_monitor(made):
+    """With the busy file present, refuse a frame and record each try."""
     busy, told = os.path.join(made, "busy"), os.path.join(made, "told")
     with open(os.path.join(made, "refuse.c"), "w") as f:
         f.write(r"""#define _GNU_SOURCE
@@ -14483,9 +14481,15 @@ bool wlr_scene_output_commit(void *output, const void *options) {
     def lines():
         with open(told) as f:
             return f.read().split()
-    q = Session(s.name + "-busy", env={
+    return busy, lines, {
         "LD_PRELOAD": library, "BUSY": busy, "TOLD": told,
-        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"})
+        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
+
+
+def test_a_picture_the_monitor_refuses(s):
+    """A monitor that is busy for a moment still gets the last thing that changed."""
+    busy, lines, env = refusing_monitor(s.dir)
+    q = Session(s.name + "-busy", env=env)
     try:
         window = q.spawn_window(1, "foot -w 300x200")["id"]
         time.sleep(0.5)
@@ -26217,6 +26221,34 @@ def test_sign_in_while_locked(s):
 test_sign_in_while_locked.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
+def test_a_busy_view_while_locked(s):
+    """A second viewer waits for a neutral picture on the same connection."""
+    busy, lines, env = refusing_monitor(s.dir)
+    env["QOO_LOCK_PASSWORD"] = "pw"
+    with contextlib.closing(Session(s.name + "-busy", env=env)) as q:
+        alex = Own(q, "Alex", "390x780")
+        first = watched(q, alex)
+        q.cmd("lock")
+        first.follow()
+        neutral = bytes(first.seen)
+        q.type(alex.cursor, "p")
+        first.follow()
+        assert first.seen != neutral
+        open(busy, "w").close()
+        start = len(lines())
+        release = threading.Timer(0.6, os.unlink, args=(busy,))
+        release.start()
+        try:
+            second = watched(q, alex)
+        finally:
+            release.join()
+        assert "refused" in lines()[start:]
+        first.follow()
+        assert first.seen == second.seen == neutral
+        q.type(alex.cursor, "w\n")
+        assert not q.cmd("locked")["locked"]
+
+
 def test_lock_feedback_at_one_view(s):
     """Only a single viewer sees that they have typed or that their attempt failed."""
     alex, kim = Own(s, "Alex", "390x780"), Own(s, "Kim", "800x480")
@@ -32141,7 +32173,8 @@ TESTS = [
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
-    test_sign_in_while_locked, test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
+    test_sign_in_while_locked, test_a_busy_view_while_locked,
+    test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,

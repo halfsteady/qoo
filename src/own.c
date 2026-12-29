@@ -1216,8 +1216,8 @@ static void notice(struct qoo_audience *audience) {
 		"by itself.",
 		"Only you and admins see what is here. Open something with Apps.",
 		"This desktop is shared. Start with Apps.",
-		"Password entered. Press Enter to unlock.",
-		"That password is not right. Try again."};
+		"Typing the password. Press Enter when you are done.",
+		"That is not the password of the computer that this runs on. Try again."};
 	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
 	struct qoo_output *out = audience->output;
 	int now = audience->server->locked ? LOCKED : qoo_own_waits(audience) ? WAITING : QUIET;
