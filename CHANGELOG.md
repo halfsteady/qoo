@@ -7,6 +7,9 @@
 - *Qooers* says under *Open apps* that what a person opens runs as you, with your files. The README says what follows from that.
 - Fixed: at Home, on a screen of your own, the key that switches windows (Super+Tab) stayed on the same one.
 - Fixed: a window's *Share* page in *Mine* closes when an admin closes that window or its desktop to whoever opened it. It used to stay, with the window's title.
+- **Long names keep both ends.** Desktops and windows whose names begin alike can be told apart in the bar, the lists, the menus and *Apps*. On a phone, *Welcome back* has the app's name on a line of its own, and says once whose apps are on a desktop if they are all one person's.
+- One name for bringing back what was open: *Reopen apps*, in *Settings*, in *Apps* and on its card. The panel's menu says *Mine*, as the page does. An install that did not answer about its tasks is named, with *Try again*.
+- *Notifications* is as tall as what is in it, and tells nobody else how much that is. *Shortcuts* and *Apps* are easier to hit on a phone.
 - **Shortcuts in Apps.** Type *short* or *keys* there, or press *Shortcuts*, for the keys that work where you are, with a search of their own.
 - Whoever types the password of a locked qoo on a screen of their own sees that it arrives, and is told if it was not right. Nobody else sees either.
 - A new window no longer opens exactly over another one. A maximized app that comes up late on an infinite desktop has the right size there.
