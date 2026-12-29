@@ -632,6 +632,12 @@ static void terms_keep(struct qoo_server *server, const struct qoo_terms *terms)
 	qoo_setting_set(server, "agent.name", terms->name[0] ? terms->name : NULL);
 }
 
+/* The adapter checks the screen in the answer against -screen. Even a
+ * single desktop has a screen, except that a Home is never named. */
+static const char *adapter_screen(const struct qoo_terms *terms) {
+	return qoo_home_name(terms->screen) ? "" : terms->screen;
+}
+
 /*
  * Start the adapter for an install. It lists the tasks there are, and waits to
  * be told the number of one. It is run as it is, with no shell. What it prints goes to a file for the page to show,
@@ -656,8 +662,8 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 		argv[argc++] = name;
 	}
 	/* (That it is kept to a desktop, qoo sees to by itself.) */
-	if (terms->screen[0] && terms->desktop < 0) {
-		snprintf(screen, sizeof(screen), "%s", terms->screen);
+	if (adapter_screen(terms)[0]) {
+		snprintf(screen, sizeof(screen), "%s", adapter_screen(terms));
 		argv[argc++] = "-screen";
 		argv[argc++] = screen;
 	}
@@ -1253,8 +1259,7 @@ bool sheet_run_lend(struct qoo_sheet *sheet, int action,
 			snprintf(terms->screen, sizeof(terms->screen), "%s", usual.screen);
 		}
 		remember_screen(sheet);
-		if (strcmp(was.desktop < 0 ? was.screen : "",
-				terms->desktop < 0 ? terms->screen : "")) {
+		if (strcmp(adapter_screen(&was), adapter_screen(terms))) {
 			lend_afresh(server, sheet);
 		}
 		break;

@@ -1053,11 +1053,15 @@ print("Choose a task on x\\n  1  demo/main\\n  2  other/side\\nTask number (Ente
 task = {{"1": "demo/main", "2": "other/side"}}[input().strip()]
 q = runpy.run_path({os.path.join(ROOT, "tools", "qooctl")!r})["Qoo"]()
 how = "ask" if "-control" in sys.argv else "ask-view"
-first = q.cmd("share", how, task)["request"]
+screen = sys.argv[sys.argv.index("-screen") + 1] if "-screen" in sys.argv else None
+where = ["screen=" + screen] if screen else []
+first = q.cmd("share", how, *where, task)["request"]
+assert first["screen"] == screen
 assert first["state"] == "pending" and "share" not in first and "notification" not in first
 answer = q.cmd("share", "asked")["request"]
 assert answer["id"] == first["id"] and answer["state"] == "allowed"
 share = answer["share"]
+assert answer["screen"] == share["screen"] == screen
 assert q.cmd("as", share["token"])["ok"]
 assert q.cmd("bind")["ok"]
 leaving = {events + ".leave"!r}
@@ -1082,11 +1086,15 @@ while q.cmd("me")["ok"]:
     os.chmod(adapter, 0o755)
     s.cmd("set", "agent.command", text=adapter)
 
-    def start(install, task):
+    def start(install, task, desktop=False):
         before = len(read(events).splitlines())
         s.cmd("sheet", 1, "settings", "agents")
         click_row(s, f"lend-{install}")
         click_row(s, f"task-{task}")
+        if desktop:
+            # The bridge expects the same screen in both replies as on its command line.
+            pick(s, "lend-desktop", "Design")
+            wait_for(lambda: sheet_row(s, "lend-go")["enabled"], "the task on that screen")
         if install == 2:
             pick(s, "lend-may", "see")
             wait_for(lambda: sheet_row(s, "lend-go")["enabled"], "the view-only adapter to list its tasks")
@@ -1116,7 +1124,9 @@ while q.cmd("me")["ok"]:
             click_row(s, "drop-1")
         assert "loan-1" not in qooers(s) and len(s.cursors()) == 1
 
-    first, a = start(1, 1)
+    s.cmd("desktop-name", screen_name(s), 1, "Design")
+    first, a = start(1, 1, desktop=True)
+    assert s.cmd("shares")["shares"][0]["screen"] == screen_name(s)
     second, b = start(2, 2)
     assert {item["id"]: item["access"] for item in s.cmd("shares")["shares"]} == {a: "act", b: "view"}
     assert first != second and loans() == {a, b}
