@@ -46,10 +46,11 @@ static bool theirs(const struct qoo_qooers *app, struct qoo_toplevel *window) {
 		(window->opened_by == by->who->id || (app->tab == TAB_ALL && qoo_cursor_admin(by)));
 }
 
-/* May they say who may use it? An admin of all of them. */
+/* May they say who may use it? An admin of all of them. (Not of one that has since been
+ * closed to them: the page has its title on it.) */
 static bool may_share(const struct qoo_qooers *app, struct qoo_toplevel *window) {
 	struct qoo_cursor *by = by_of(app);
-	return whole(window) && !qoo_home_untold(by, window) &&
+	return whole(window) && qoo_sees(by, window) && !qoo_home_untold(by, window) &&
 		(qoo_cursor_admin(by) || qoo_window_sharer(by->who, window));
 }
 

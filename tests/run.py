@@ -17427,6 +17427,32 @@ def test_bring_what_fills_a_side(s):
     s.alive()
 
 
+def test_mine_lets_go_of_what_is_closed_to_them(s):
+    """The page on which somebody shares a window has its title. When an admin closes the
+    window to them, or the desktop it is on, that page goes, and with it what it says of it."""
+    s.cmd("move", 1, 1500, 850)
+    alex = Own(s, "Alex")
+    app = Told(s, alex.cursor)
+    w = app.new("diary")
+    read_there = lambda: json.dumps(sheet(s, alex.cursor))
+    for words in (("window", w, "nothing"), ("window", w, "box"), ("desktop", "HEADLESS-1", 1, "nothing")):
+        alex.cmd("sheet", "mine", w)
+        assert "Share diary" in read_there()
+        level(s, alex.cursor, *words)
+        app.do("call", "diary", "in_private")
+        wait_for(lambda: s.windows()[w]["title"] == "in private", "its new title")
+        assert "diary" not in read_there() and "in private" not in read_there(), (words, read_there())
+        alex.cmd("sheet", "mine", w)
+        assert "in private" not in read_there(), (words, read_there())
+        level(s, alex.cursor, *words[:-1], "default")
+        app.do("call", "diary", "diary")
+        wait_for(lambda: s.windows()[w]["title"] == "diary", "its old title")
+        alex.cmd("desktop", 1)
+    alex.cmd("sheet", "mine", w)
+    assert "Share diary" in read_there()
+    s.alive()
+
+
 def test_mine_while_people_go(s):
     """Somebody is renamed or forgotten while it is said what they may do; and whoever has the
     page open goes, with all of it."""
@@ -32231,7 +32257,7 @@ TESTS = [
     test_minimized_window_in_the_bar, test_panel_app_letters,
     test_panel_after_an_app_arrives,
     test_mine_after_an_app_arrives,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_lets_go_of_what_is_closed_to_them, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
