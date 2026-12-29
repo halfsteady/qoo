@@ -88,6 +88,7 @@ enum qoo_app_builtin {
 	QOO_APP_WIDGETS,
 	QOO_APP_DESKTOPS,
 	QOO_APP_MINE,
+	QOO_APP_SHORTCUTS,
 };
 
 struct qoo_app {
@@ -114,8 +115,8 @@ struct qoo_app_list {
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 	bool locks, bool ends, bool overview, bool contained);
 void qoo_apps_free(struct qoo_app_list *list);
-int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
-	int max, int *best_score);
+int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
+	int *out, int max, int *best_score);
 bool qoo_program_exists(const char *name);
 const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);

@@ -289,6 +289,14 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 	list->contained = contained;
 	each_data_dir(load_dir_cb, list);
 
+	/* The keyboard reference is also for those who may open no apps. */
+	app = list_add(list);
+	app->name = strdup("Shortcuts");
+	app->detail = strdup("Find the keys for an action");
+	app->exec = strdup("");
+	app->icon = strdup("qoo-shortcuts");
+	app->builtin = QOO_APP_SHORTCUTS;
+
 	if (locks && qoo_lock_available(server)) {
 		app = list_add(list);
 		app->name = strdup("Lock screen");
@@ -401,6 +409,10 @@ static bool is_subsequence(const char *text, const char *query) {
 
 static int score_app(const struct qoo_app *app, const char *query) {
 	const char *hit = find_nocase(app->name, query);
+	if (app->builtin == QOO_APP_SHORTCUTS && (!strcasecmp(query, "keys") ||
+			!strcasecmp(query, "keyboard") || (hit == app->name && strlen(query) >= 5))) {
+		return 110; // ahead of installed apps such as Keyboard Settings
+	}
 	if (hit == app->name) {
 		return 100; // name starts with it
 	}
@@ -419,12 +431,17 @@ static int score_app(const struct qoo_app *app, const char *query) {
 
 /* Fill out[] with indices of the apps matching query, best first. *best_score
  * says how good the first one is: 60 and up, the query is in its name. */
-int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
-		int max, int *best_score) {
+int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
+		int *out, int max, int *best_score) {
 	int n = 0;
 	*best_score = 0;
 	for (int i = 0; i < list->count; i++) {
-		list->apps[i].score = query[0] ? score_app(&list->apps[i], query) : 1;
+		struct qoo_app *app = &list->apps[i];
+		if (find_only && (!query[0] || app->builtin != QOO_APP_SHORTCUTS)) {
+			app->score = 0;
+		} else {
+			app->score = query[0] ? score_app(app, query) : 1;
+		}
 	}
 	/* The list is alphabetical; a stable selection keeps ties that way. */
 	for (int rank = 0; rank < list->count && n < max; rank++) {
@@ -885,6 +902,16 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		cairo_set_line_width(cr, 5);
 		cairo_arc(cr, 0, 0, 5.7, 0, 2 * M_PI);
 		cairo_stroke(cr);
+	} else if (!strcmp(icon, "qoo-shortcuts")) {
+		ink(cr, 0x6b9eff);
+		qoo_rounded_rect(cr, 1, 4, 22, 16, 3);
+		cairo_fill(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+		for (int i = 0; i < 10; i++) {
+			cairo_rectangle(cr, 4 + (i % 5) * 3.5, 7 + (i / 5) * 4, 2, 2);
+		}
+		cairo_rectangle(cr, 7, 15, 10, 2);
+		cairo_fill(cr);
 	} else if (!strcmp(icon, "qoo-lock")) {
 		ink(cr, 0xc99cff);
 		cairo_set_line_width(cr, 2.6);

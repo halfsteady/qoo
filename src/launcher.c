@@ -19,6 +19,7 @@
 #define LAUNCHER_ROW 44
 #define LAUNCHER_ROWS 8
 #define LAUNCHER_PAD 6
+#define SHORTCUTS_NARROW 450
 
 static const float text_color[4] = {0.93f, 0.94f, 0.96f, 1.0f};
 static const float dim_color[4] = {0.60f, 0.62f, 0.67f, 1.0f};
@@ -120,7 +121,9 @@ static uint64_t mix(uint64_t sum, const void *of, size_t size) {
 
 /* In the search field, alongside the hint. */
 static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
-	if (!launcher->shortcuts && launcher->query[0]) return (struct wlr_box){0};
+	if (!launcher->shortcuts && (launcher->query[0] || launcher->width < SHORTCUTS_NARROW)) {
+		return (struct wlr_box){0};
+	}
 	int width = launcher->shortcuts ? 70 : 92;
 	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + 7, width, 32};
 }
@@ -448,7 +451,7 @@ void qoo_popup_frame(cairo_t *cr, int w, int h, const float *owner) {
 
 /* On a phone put the keys below the action instead of truncating either. */
 static void shortcut_draw(cairo_t *cr, const struct qoo_shortcut *row, int width, double y) {
-	if (width < 450) {
+	if (width < SHORTCUTS_NARROW) {
 		qoo_text_draw(cr, "Sans 10", row->action, 20, y + 3, width - 40, text_color);
 		qoo_text_draw(cr, "Sans Bold 9", row->keys, 20, y + 23, width - 40, dim_color);
 		return;
@@ -668,7 +671,9 @@ static int tiles_take(struct qoo_launcher *launcher, int n) {
 	int room = LAUNCHER_MAX_RESULTS - 1 - (count - first); // one for Open again
 	if (n > room) n = room;
 	if (launcher->rows <= 2 * TILE_ROWS) {
-		for (int i = first; i < count; i++) launcher->results[n++] = i;
+		for (int i = first; i < count; i++) {
+			if (apps[i].builtin != QOO_APP_SHORTCUTS) launcher->results[n++] = i;
+		}
 		return n;
 	}
 	for (int k = 0; k < LAUNCHER_TILES; k++) {
@@ -690,10 +695,6 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 	launcher->first_window = -1;
 	launcher->selected = launcher->scroll = launcher->ntiles = 0;
 	launcher->tile = -1;
-	if (!launcher->shortcuts && !strcasecmp(launcher->query, "shortcuts")) {
-		launcher->shortcuts = true;
-		launcher->query[0] = '\0';
-	}
 	if (launcher->shortcuts) {
 		launcher->nfound = launcher->reopen = 0;
 		launcher->runnable = false;
@@ -704,7 +705,7 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 	found_search(launcher);
 	int score = 0, n = launcher->nfound;
 	int *rows = launcher->results;
-	int apps = launcher->find_only ? 0 : qoo_apps_filter(launcher->apps, launcher->query,
+	int apps = qoo_apps_filter(launcher->apps, launcher->query, launcher->find_only,
 		rows, LAUNCHER_MAX_RESULTS - n - 1, &score);
 	if (!launcher->query[0] && !launcher->find_only) {
 		apps = tiles_take(launcher, apps);
@@ -792,6 +793,13 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	qoo_panel_update(cursor->server);
 }
 
+static void shortcuts_toggle(struct qoo_launcher *launcher) {
+	launcher->shortcuts = !launcher->shortcuts;
+	launcher->query[0] = '\0';
+	launcher_refilter(launcher);
+	launcher_render(launcher);
+}
+
 /* Do what is picked. False if it closed as a result. */
 static bool launcher_activate(struct qoo_launcher *launcher) {
 	if (launcher->shortcuts) return true; // a reference, never a command
@@ -811,23 +819,28 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		qoo_desktop_visit(cursor, w);
 		return false;
 	}
-	if ((!launcher->nresults && !tile) || launcher->find_only || !qoo_may_open(cursor)) {
+	if (!launcher->nresults && !tile) return true;
+	int picked = tile ? launcher->tiles[launcher->tile] : launcher->results[launcher->selected];
+	if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_SHORTCUTS) {
+		shortcuts_toggle(launcher);
 		return true;
-	} else if (!tile && launcher->results[launcher->selected] == LAUNCHER_REOPEN) {
+	}
+	if (launcher->find_only || !qoo_may_open(cursor)) {
+		return true;
+	} else if (picked == LAUNCHER_REOPEN) {
 		if (found_follow(launcher) || !launcher->reopen) {
 			launcher_render(launcher);
 			return true;
 		}
 		qoo_menu_back(cursor, false); // (what it was, where and whose)
 		return false;
-	} else if (!tile && launcher->results[launcher->selected] == LAUNCHER_RUN) {
+	} else if (picked == LAUNCHER_RUN) {
 		if (!launcher->runnable) {
 			return true; // (the row says so: nothing would come of it)
 		}
 		qoo_spawn(server, cursor, launcher->query);
 	} else {
-		struct qoo_app *app = &launcher->apps->apps[tile ? launcher->tiles[launcher->tile] :
-			launcher->results[launcher->selected]];
+		struct qoo_app *app = &launcher->apps->apps[picked];
 		if (app->builtin == QOO_APP_QUIT) {
 			qoo_menu_quit(cursor); // (which asks, if there is anything to lose)
 			return false;
@@ -1285,10 +1298,7 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	}
 	struct wlr_box button = shortcuts_button(launcher);
 	if (wlr_box_contains_point(&button, lx - launcher->x, ly - launcher->y)) {
-		launcher->shortcuts = !launcher->shortcuts;
-		launcher->query[0] = '\0';
-		launcher_refilter(launcher);
-		launcher_render(launcher);
+		shortcuts_toggle(launcher);
 		return;
 	}
 	int index = launcher_row_at(launcher, ly), tile = launcher_tile_at(launcher, lx, ly);

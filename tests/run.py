@@ -10705,11 +10705,28 @@ def shortcut_keys(menu):
     return {r["action"]: r["keys"] for r in menu["shortcuts"]}
 
 
+def find_shortcuts(s, cursor, query, by=None):
+    found = find_rows(s, cursor, query, by)
+    assert found["query"] == query and found["results"][0] == "Shortcuts", found
+    assert (by or s).cmd("key", cursor, "Return")["ok"]
+    return (by or s).cmd("launcher", cursor)["launcher"]
+
+
 def test_shortcuts_in_apps(s):
     """A reference only. The keys it gives bring the focused window along."""
     s.cmd("move", 1, 650, 320)
     w = s.spawn_window(1, "foot")["id"]
-    menu = find_rows(s, 1, "shortcuts")
+    # Even the complete word stays editable, including in a longer search.
+    found = find_rows(s, 1, "shortcuts")
+    assert found["query"] == "shortcuts" and found["results"][0] == "Shortcuts", found
+    s.type(1, " for work")
+    assert sheet(s)["query"] == "shortcuts for work"
+    s.cmd("key", 1, "ctrl+u")
+    s.cmd("click", 1, found["x"] + found["width"] - 45, found["y"] + 26)
+    assert shortcut_keys(sheet(s))
+    s.cmd("key", 1, "BackSpace")
+    assert sheet(s)["tiles"]
+    menu = find_shortcuts(s, 1, "short")
     keys = shortcut_keys(menu)
     assert keys["Show all desktops"] == "Alt+W" and "Go home" not in keys
     assert keys["Maximize or restore"] == "Alt+F" and "Move the view" not in keys
@@ -10747,10 +10764,10 @@ def test_shortcuts_in_apps(s):
     assert s.windows()[w]["desktop"] == s.cursors()[1]["desktop"] == 2
 
     s.cmd("desktop-infinite", screen_name(s), 2, "on")
-    keys = shortcut_keys(find_rows(s, 1, "shortcuts"))
+    keys = shortcut_keys(find_shortcuts(s, 1, "keys"))
     assert keys["Move the view"] == "Alt+Shift+Arrow" and "Maximize or restore" not in keys
     share, agent = lend(s, "helper")
-    keys = shortcut_keys(find_rows(s, share["cursor"], "shortcuts", agent))
+    keys = shortcut_keys(find_shortcuts(s, share["cursor"], "shortcuts", agent))
     assert not {"Open Settings", "Quit qoo", "Lock screen", "Take a screenshot"} & keys.keys()
 
 
@@ -10759,6 +10776,10 @@ test_shortcuts_in_apps.env = {"QOO_LOCK_PASSWORD": "test"}
 
 def test_shortcuts_on_my_screen(s):
     """Shortcuts on a phone follow the configured modifier and this person's access."""
+    apps = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(apps, exist_ok=True)
+    with open(os.path.join(apps, "keyboard.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Keyboard Settings\nExec=true\n")
     alex = Own(s, "Alex", "320x600")
     no_admin(s, alex.cursor)
     w = s.spawn_window(1, "foot")["id"]
@@ -10766,7 +10787,8 @@ def test_shortcuts_on_my_screen(s):
     alex.cmd("focus", w)
     menu = alex.cmd("launcher", "open")["launcher"]
     alex.cmd("click", menu["x"] + menu["width"] - 45, menu["y"] + 26)
-    keys = shortcut_keys(sheet(s, alex.cursor))
+    assert sheet(s, alex.cursor)["tiles"]  # no Shortcuts button at this width
+    keys = shortcut_keys(find_shortcuts(s, alex.cursor, "keyboard"))
     assert keys["Go home"] == "Super+Ctrl+0"
     assert not {"Show all desktops", "Quit qoo", "Lock screen", "Take a screenshot",
                 "Bring this window with me", "Close window", "Minimize window"} & keys.keys()
@@ -10774,6 +10796,10 @@ def test_shortcuts_on_my_screen(s):
     s.cmd("audience", alex.id, "size", "320x240")
     menu = sheet(s, alex.cursor)
     assert menu["selected"] == len(keys) - 1 and menu["y"] + menu["height"] <= 240
+    alex.cmd("key", "Escape")
+    # Even without Open apps, one can still read the reference.
+    level(s, alex.cursor, "opens", "off")
+    assert "Open a terminal" not in shortcut_keys(find_shortcuts(s, alex.cursor, "keys"))
     alex.cmd("key", "Escape")
     alex.cmd("key", keys["Go home"])
     assert alex.now()["home"] == alex.who and s.cursors()[1]["desktop"] == 1

@@ -519,6 +519,7 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L"},
 		{live && !lent && admin, "Quit qoo", "Shift+E"},
 	};
+	_Static_assert(QOO_SHORTCUTS <= LAUNCHER_MAX_RESULTS, "launcher results too small");
 	_Static_assert(sizeof(rows) / sizeof(rows[0]) <= QOO_SHORTCUTS, "shortcut list too small");
 	int n = 0;
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
