@@ -1045,6 +1045,8 @@ def test_homes_carry(s):
 
     def menu(one, n=w):
         s.cmd("sheet", one.cursor, "window", n)
+        if "move" in ids(s, one):
+            click_row(s, "move", one.cursor)
         return {i for i in ids(s, one) if i.startswith(("send-", "out-"))}
     assert place() == (alex.who, 1) and menu(alex) == {"out-1", "out-2", "out-3", "out-4"}
     click_row(s, "out-2", alex.cursor)
@@ -2053,6 +2055,7 @@ def test_homes_left_behind(s):
     tap(sam, "homes", 1, "right")
     assert ids(s, sam) == ["back"], sheet(s, sam.cursor)
     s.cmd("sheet", sam.cursor, "window", w)
+    click_row(s, "move", sam.cursor)
     click_row(s, "out-2", sam.cursor)
     assert s.windows()[w]["desktop"] == 2 and s.windows()[w]["output"] == screen_name(s)
     tap(sam, "home", 1)

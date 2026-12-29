@@ -773,7 +773,7 @@ async function adminPhone(page, base, sockets, frames) {
         [label, ...buttons].every(selector => {
           const el = document.querySelector(selector);
           const box = el.getBoundingClientRect();
-          return box.width >= 40 && box.left >= bar.left && box.right <= bar.right &&
+          return box.width >= 40 && (selector === label || box.height >= 38) && box.left >= bar.left && box.right <= bar.right &&
             el.scrollWidth <= el.clientWidth && el.contains(document.elementFromPoint(
               box.left + box.width / 2, box.top + box.height / 2));
         });

@@ -300,6 +300,13 @@ async function wheels(page, input, seen, wake, answer, click) {
       .map(m => m[0] === 4 ? (m[1] ? m[7] : -m[7]) : m[1]);
   };
 
+  // A quick tap on Desktop 1 after Move must not land on Desktop 2.
+  // A second tap a few pixels away still makes a double click.
+  for (const y of [194, 158, 161]) await page.touchscreen.tap(610, y);
+  await page.waitForTimeout(60);
+  assert.deepEqual(input.splice(0).filter(m => m[0] === 5 && m[1] === 1)
+    .map(m => m[4] * 256 + m[5]), [194, 158, 158]);
+
   await wheel(-30);
   await wheel(1, { deltaMode: 1 });
   await wheel(0, { deltaMode: 2, deltaX: -1 });

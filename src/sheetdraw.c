@@ -246,11 +246,12 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 				if (need > w) w = need > 420 ? 420 : need;
 			}
 		}
+		if (sheet->touch && sheet->places) w = MENU_WIDE;
 		w = sheet->menu == MENU_BACK ? CARD_W : w;
 		w = w > area.width - 16 ? area.width - 16 : w;
 		sheet->cx = PAD;
 		sheet->cy = PAD + (sheet->menu == MENU_BACK ? CARD_TITLE :
-			sheet->title[0] ? TITLE_H : 0);
+			sheet->title[0] && !sheet->places ? TITLE_H : 0);
 		sheet->cw = w - 2 * PAD;
 	}
 	int y = 0;
@@ -991,7 +992,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		qoo_text_draw(cr, FONT_SMALL, sheet->returned ?
 			"qoo restarted. This is what was open:" : "This was open before qoo restarted:",
 			PAD + 8, PAD + 38, w - 2 * PAD - 16, dim_color);
-	} else if (sheet->title[0]) {
+	} else if (sheet->title[0] && !sheet->places) {
 		qoo_text_size(FONT_HEAD, "Ag", 0, &tw, &th);
 		qoo_text_name(cr, FONT_HEAD, sheet->title, PAD + 12,
 			PAD + (TITLE_H - th) / 2.0 - 1, w - 2 * PAD - 24, dim_color);

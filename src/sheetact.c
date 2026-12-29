@@ -113,6 +113,23 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_server *server = cursor->server;
 	struct sheet_row row = *from; // (the rows are about to be made again)
 	if (sheet->forget[0] && action == ACT_NONE) return sheet_cancel_forget(launcher);
+	if (action == ACT_PLACES) {
+		sheet->places = !sheet->places;
+		sheet->scroll = 0;
+		sheet->selected = -1;
+		if (!sheet_rebuild(launcher)) {
+			qoo_launcher_close(cursor);
+			return false;
+		}
+		for (int i = 0; i < sheet->nrows; i++) {
+			if (sheet->rows[i].action == ACT_PLACES) {
+				sheet->selected = i; // Back, or Move again
+				break;
+			}
+		}
+		qoo_sheet_render(launcher);
+		return true;
+	}
 	if (action == ACT_CLEAR_FIND) {
 		sheet->find[0] = '\0';
 		return sheet_find_homes(launcher);

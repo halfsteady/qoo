@@ -467,6 +467,7 @@ def test_snap_and_pin(s):
 
     # The window's button in the panel has the same menu.
     right_click(s, two, *panel_item(s, "window", win_b))
+    click_row(s, "move", two)
     assert sheet(s, two)["title"] and sheet_row(s, "send-2", two)["enabled"]
     click_row(s, "send-2", two)
     assert desktops(s)["HEADLESS-1"][1][1] == [win_b]

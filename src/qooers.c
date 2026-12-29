@@ -461,7 +461,7 @@ static int add_switch(struct qoo_qooers *app, enum does does, const char *id, co
 }
 
 int qoo_page_chip_height(struct qoo_qooers *app) {
-	return app->touch ? 36 : 25;
+	return app->touch ? 40 : 25;
 }
 
 int qoo_page_chip_width(const char *label) {
@@ -1052,10 +1052,11 @@ static void build_pick(struct qoo_qooers *app) {
 			of->does == DO_FORGET ? DANGER : STRONG, 10, y, w - 20);
 		y += qoo_page_button_height(app);
 	} else if (can_undo) {
-		struct piece *p = qoo_page_add(app, PANE_PICK, LOOK_OPTION, DO_PICK, "pick-undo", undo, 6, y, w - 12, 34);
+		int h = app->touch ? 40 : 34;
+		struct piece *p = qoo_page_add(app, PANE_PICK, LOOK_OPTION, DO_PICK, "pick-undo", undo, 6, y, w - 12, h);
 		p->n = -1;
 		p->on = !at.said;
-		y += 36;
+		y += h + 2;
 	}
 	enum qoo_can which[QOO_CANS];
 	bool single = of->does == DO_ASK_WINDOW || of->does == DO_ASK_LET;

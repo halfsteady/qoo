@@ -1520,6 +1520,41 @@ def test_a_bar_with_little_room(s):
     s.alive()
 
 
+def test_move_and_share_on_a_phone(s):
+    """Share and Move are visible without scrolling, even with the phone on its side."""
+    alex = Own(s, "Alex", "844x324@3", home=True)
+    c = alex.cursor
+    w = Told(s, c).new("Notes")
+    s.cmd("desktop-name", screen_name(s), 1, "Project")
+    button = next(i for i in alex.cmd("panel")["items"] if i["kind"] == "menu")
+    assert button["width"] >= 38 and button["height"] == 34, button
+    tap(alex, "menu", w)
+
+    def first():
+        m = sheet(s, c)
+        actions = [r for r in m["rows"] if r["id"]]
+        assert [r["id"] for r in actions[:3]] == ["near", "share", "move"], actions
+        for r in actions[:3]:
+            assert r["visible"] and r["y"] + r["height"] <= m["y"] + m["height"], r
+
+    first()
+    click_row(s, "move", c)
+    rows = sheet(s, c)["rows"]
+    assert any("may see or use" in r["label"] and r["visible"] for r in rows)
+    assert sheet_row(s, "out-1", c)["label"] == "Project"
+    assert all(sheet_row(s, f"out-{d}", c)["visible"] for d in range(1, 5))
+    s.cmd("audience", alex.id, "size", "390x778@3")
+    assert sheet_row(s, "out-1", c)["visible"]
+    alex.cmd("key", "Escape")
+    first()
+    click_row(s, "move", c)
+    click_row(s, "back", c)
+    first()
+    click_row(s, "move", c)
+    click_row(s, "out-1", c)
+    assert s.windows()[w]["output"] == screen_name(s) and s.windows()[w]["desktop"] == 1
+
+
 def test_the_bar_on_a_phone_turned_sideways(s):
     """Fit stays beside the window either way up. The desktop list still leads
     to the other desktops and to who is here, even on a very short screen."""
@@ -2319,6 +2354,7 @@ def test_what_is_closed_is_not_told(s):
         assert word not in told, (word, told)
     # Nor do they put a window there.
     s.cmd("sheet", alex.cursor, "window", mine)
+    click_row(s, "move", alex.cursor)
     assert not [r for r in sheet(s, alex.cursor)["rows"] if r["id"] == "send-2"]
     s.cmd("sheet", alex.cursor, "close")
     # A desktop made for a window that is not there for them is not there either.
