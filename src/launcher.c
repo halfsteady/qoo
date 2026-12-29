@@ -52,9 +52,9 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
 }
 
-/* The room it takes, however many rows there are of what was found. A window's menu,
- * or a page, is as large as it is. */
+/* Keep the same room for an empty list of notifications or search results. */
 static int whole_height(const struct qoo_launcher *launcher) {
+	if (launcher->reserved_height > launcher->height) return launcher->reserved_height;
 	return launcher->sheet || launcher->qooers ? launcher->height :
 		LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 }
@@ -67,7 +67,7 @@ int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *r
 		return 0;
 	}
 	if (launcher->sheet) {
-		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : launcher->height;
+		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : whole_height(launcher);
 	} else if (launcher->qooers) {
 		return qoo_qooers_shows(launcher->qooers, reader) ? 0 : launcher->height;
 	}
@@ -1081,7 +1081,9 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 	if (area.width > 0) {
 		if (x + width > area.x + area.width - 8) x = area.x + area.width - 8 - width;
-		if (y + height > area.y + area.height - 8) y = area.y + area.height - 8 - height;
+		/* The position of the cover must not give away the length of the list either. */
+		int room = launcher->reserved_height > height ? launcher->reserved_height : height;
+		if (y + room > area.y + area.height - 8) y = area.y + area.height - 8 - room;
 		if (x < area.x + 8) x = area.x + 8;
 		if (y < area.y + 8) y = area.y + 8;
 	}

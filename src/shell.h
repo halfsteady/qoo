@@ -159,6 +159,7 @@ struct qoo_launcher {
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
 	int x, y, width, height;
+	int reserved_height; // the full patch behind a shorter private menu
 	int rows; // of apps, that there is room for
 	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;

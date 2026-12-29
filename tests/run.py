@@ -3589,16 +3589,22 @@ def test_recent_notifications(s):
         page = sheet(s)
         x, y, w, h = (page[k] for k in ("x", "y", "width", "height"))
         image = shot_image(watcher.cmd("shot", "cursor", share["cursor"])).convert("RGB")
-        assert len(image.crop((x + 4, y + 4, x + w - 4, y + h - 4)).getcolors(2) or []) == 1
-        return x, y, w, h
+        return (x, y, w, h), image
 
     assert not recent()
-    empty = masked()
+    empty, before = masked()
     s.cmd("sheet", 1, "close")
     for i in range(22):
         s.cmd("dismiss", s.cmd("notify", 1, text=f"Build {i}")["id"])
     expected = [f"Build {i}" for i in range(21, 1, -1)]
-    assert recent() == expected and masked() == empty
+    assert recent() == expected
+    full, after = masked()
+    x, y, w, h = full
+    assert empty[:3] == full[:3] and empty[3] < h, (empty, full)
+    # The card fits its contents, but a watcher sees the same full patch both times.
+    box = (x + 4, y + 4, x + w - 4, y + h - 4)
+    assert len(before.crop(box).getcolors(2) or []) == 1
+    assert before.crop(box).tobytes() == after.crop(box).tobytes()
     assert not sheet_row(s, "notice-1")["enabled"]
     assert re.search(r"\d{1,2}:\d\d", sheet_row(s, "notice-1")["value"])
     s.cmd("sheet", 1, "close")

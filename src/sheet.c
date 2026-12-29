@@ -3678,7 +3678,8 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		/* The size of the patch covered in another cursor's picture
 		 * must say nothing about how many messages there are. */
 		if (sheet->menu == MENU_NOTICES) {
-			y = 360;
+			if (room > 360) room = 360;
+			launcher->reserved_height = sheet->cy + room + PAD;
 		}
 		sheet->ch = y < room ? y : room;
 		h = sheet->cy + sheet->ch + PAD;
