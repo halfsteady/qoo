@@ -1710,12 +1710,7 @@ const viewer = () => import('/novnc/core/rfb.js');
 // The viewer loads many small modules. Give it a head start while the
 // visitor types, without opening a screen or sending the name.
 function prepareViewer() {
-  const line = navigator.connection;
-  if (!this.value.trim() || line?.saveData) return;
-  // A manual name may be only a draft. Wait for Submit on a slow,
-  // cellular or metered link, or without a usable speed estimate.
-  if (this === field && (line?.effectiveType !== '4g' || !(line.downlink >= 2) ||
-      line.type === 'cellular' || line.metered)) return;
+  if (!this.value.trim() || navigator.connection?.saveData) return;
   this.removeEventListener('input', prepareViewer);
   viewer().catch(() => {}); // openScreen handles errors when the viewer is needed.
 }

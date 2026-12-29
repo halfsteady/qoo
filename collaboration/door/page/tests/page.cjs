@@ -323,17 +323,12 @@ async function run(page, phone) {
   page.on('request', request => {
     if (request.url().includes('/novnc/')) loads.push(request.url());
   });
-  const connection = info => page.evaluate(value => {
-    Object.defineProperty(navigator, 'connection', { configurable: true, value });
-  }, info);
-  const fast = { effectiveType: '4g', downlink: 5 };
-  for (const info of [null, { saveData: true }, { metered: true }, { type: 'cellular' },
-    { effectiveType: '3g' }, { downlink: 1 }]) {
-    await connection(info && { ...fast, ...info });
-    await page.fill('#name', 'Draft');
-    await page.fill('#name', '');
-  }
-  await connection(fast);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } });
+  });
+  await page.fill('#name', 'Draft');
+  // A browser without the connection API can also start loading as we type.
+  await page.evaluate(() => { Object.defineProperty(navigator, 'connection', { value: undefined }); });
   await page.fill('#name', '   ');
   assert.deepEqual(loads, []);
   const loading = page.waitForRequest('**/novnc/core/rfb.js', { timeout: 2000 });
