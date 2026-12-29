@@ -1726,6 +1726,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else if (url[0]) {
 			snprintf(server->address, sizeof(server->address), "%s", strcmp(url, "none") ? url : "");
 			server->address_signs = !strcmp(qoo_next_word(&rest), "signin");
+			snprintf(server->address_macs, sizeof(server->address_macs), "%s",
+				server->address_signs ? qoo_next_word(&rest) : "");
 		}
 		fputs("{\"ok\":true,\"address\":", out);
 		qoo_json_string(out, server->address);

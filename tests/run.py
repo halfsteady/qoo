@@ -26993,6 +26993,57 @@ asyncio.run(exercise())
     assert all(len(line.encode()) <= 4096 and (not line or line.isprintable()) for line in text.split("\n"))
 
 
+def test_mac_choice(s):
+    """Only admins see the switch. The running share is separate from the next one."""
+    url = "https://desk.example:6082/"
+
+    def row(*options):
+        s.cmd("address", url, *options)
+        s.cmd("sheet", 1, "settings", "qooers")
+        return sheet_row(s, "macs")
+
+    assert row()["value"] == "Needs sign-in"
+    # A share script from before the switch reports only the address and sign-in.
+    assert not row("signin")["enabled"]
+    for state in ("missing", "failed", "fixed-on", "fixed-off"):
+        assert not row("signin", "macs-" + state)["enabled"]
+    assert row("signin", "macs-on")["on"]
+    click_row(s, "macs")
+    changed = sheet_row(s, "macs")
+    assert not changed["on"] and changed["value"] == "On now · Off next time", changed
+    assert "macs = off\n" in read(s.env["QOO_SETTINGS"])
+    assert row("signin", "macs-off")["value"] == "Off now"
+    click_row(s, "macs")
+    assert sheet_row(s, "macs")["value"] == "Off now · On next time"
+    saved = read(s.env["QOO_SETTINGS"])
+    assert "macs = on\n" in saved and saved.count("\nmacs = ") == 1
+
+    alex = Own(s, "Alex", "390x844")
+    no_admin(s, alex.cursor)
+    alex.cmd("sheet", "settings", "qooers")
+    assert not any(r["id"] == "macs" for r in sheet(s, alex.cursor)["rows"])
+    s.cmd("person", alex.who, "admin", "on")
+    alex.cmd("sheet", "settings", "qooers")
+    box = sheet_row(s, "macs", alex.cursor)
+    assert box["visible"] and box["on"]
+    s.cmd("person", alex.who, "admin", "off")
+    saved = read(s.env["QOO_SETTINGS"])
+    alex.cmd("click", *middle(box))
+    assert read(s.env["QOO_SETTINGS"]) == saved and "macs = on\n" in saved
+
+
+test_mac_choice.settings = "# Nothing chosen yet\n"
+
+
+def test_broken_mac_choice(s):
+    """An unrelated save cannot restore the legacy default after a malformed choice."""
+    s.cmd("set", "mod", "alt")
+    assert "macs = off\n" in read(s.env["QOO_SETTINGS"])
+
+
+test_broken_mac_choice.settings = "macs\n"
+
+
 def test_sharing_with_macs(s):
     """Macs have a door of their own, outside of the container. It is there when it is asked
     for, or written down, and ends with the sharing. Without qoo-mac the rest goes on."""
@@ -27068,7 +27119,29 @@ def test_sharing_with_macs(s):
     wait_for(lambda: len(doors()) == 1 and doors() != before, "the door before to end")
     said, told = share(QOO_MACS="0")
     assert not told and "http://" in said
-    share()
+
+    # The switch can close just the Mac door, without taking HTTPS or pairings with it.
+    other = home + "/qoo/settings"
+    paired = home + "/qoo/macs.json"
+    with open(paired, "w") as f:
+        f.write("{}\n")
+    for line in ("macs = off", "macs", "macs = perhaps", "macs = off\nmacs = on"):
+        with open(other, "w") as f:
+            f.write(line + "\n")
+        said, told = share()
+        assert not told and "https://" in said and "Your Macs" not in said, said
+        assert at.told("qooctl.log").splitlines()[-1].endswith(" signin macs-off")
+    assert share(QOO_MACS="1")[1]
+    assert share("--macs", QOO_MACS="0")[1]
+    assert read(paired) == "{}\n"
+    os.unlink(home + "/qoo/share")
+    with open(other, "w") as f:
+        f.write("macs = on\n")
+    assert not share(QOO_MACS="0")[1]
+    assert not share(QOO_SETTINGS=other + ".absent")[1]
+    said, told = share()
+    assert told and "https://" in said
+    assert at.told("qooctl.log").splitlines()[-1].endswith(" signin macs-on")
     # It ends as well when the next one's file is there before it has looked again.
     on = f"{at.run}/qoo-gate-wayland-7-{at.port}/on"
     open(on + ".next", "w").close()
@@ -27134,7 +27207,7 @@ def test_serving_a_session(s):
     assert f"-p 127.0.0.1:{at.port}:5900" in ran and "127.0.0.2:" not in ran and f"--network {net}" in ran, ran
     assert f"QOO_SOCKET={at.run}/qoo-wayland-7.sock" in ran and "/another/one" not in ran + at.told("qooctl.log"), ran
     # qoo is told where others can come in: by a name, if they find it by that.
-    assert f" address http://127.0.0.2:{at.port + 180}/ signin\n" in at.told("qooctl.log"), at.told("qooctl.log")
+    assert f" address http://127.0.0.2:{at.port + 180}/ signin macs-missing\n" in at.told("qooctl.log"), at.told("qooctl.log")
     published = len(at.told("qooctl.log"))
     # What is missing for a new one leaves the one there is alone.
     first, index = pid(), at.top + "/collaboration/door/page/index.html"
@@ -27206,7 +27279,7 @@ def test_serving_a_session(s):
         assert good and pid() != first and at.left() == there, (said, at.left())
         updates = at.told("qooctl.log")[before:]
         urls = [line.split(" address ")[1] for line in updates.splitlines() if " address http" in line]
-        assert urls == [f"http://{called}:{at.port + 180}/ signin"], updates
+        assert urls == [f"http://{called}:{at.port + 180}/ signin macs-missing"], updates
         assert "--name here.tail.example --name here " in at.told("run")
     os.unlink(at.fake + "/status")
     # A screen at another port changes nothing about that; and once it has ended, nobody can come there.
@@ -32252,7 +32325,7 @@ TESTS = [
     test_sign_in_while_locked, test_a_busy_view_while_locked,
     test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
-    test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_share_logs, test_mac_choice, test_broken_mac_choice, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
     test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,

@@ -2009,6 +2009,40 @@ static void add_person(struct qoo_sheet *sheet, struct qoo_person *who,
 static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct qoo_cursor *by);
 
+/* The share that supplied the invitation knows which doors started. A
+ * change here is only for the next start, and leaves current Macs alone. */
+static void mac_setting(struct qoo_sheet *sheet, struct qoo_server *server) {
+	const char *state = server->address_macs;
+	bool fixed = !strcmp(state, "macs-fixed-on") || !strcmp(state, "macs-fixed-off");
+	bool now = !strcmp(state, "macs-on") || !strcmp(state, "macs-fixed-on");
+	const char *why = !server->address[0] ? "Sharing is off" :
+		!server->address_signs ? "Needs sign-in" :
+		!strcmp(state, "macs-missing") ? "Viewer not installed" :
+		!strcmp(state, "macs-failed") ? "Could not start" :
+		!fixed && !now && strcmp(state, "macs-off") ? "Status unknown" :
+		server->settings_unread ? "Settings unreadable" : NULL;
+	struct sheet_row *row = add_item(sheet, "macs", "Connect a Mac", ACT_SET_TO);
+	row->disabled = why || fixed;
+	if (why) {
+		snprintf(row->value, sizeof(row->value), "%s", why);
+		return;
+	}
+	if (fixed) {
+		snprintf(row->value, sizeof(row->value), "%s by qoo-share", now ? "On" : "Off");
+	} else {
+		const char *saved = qoo_setting_get(server, "macs");
+		bool next = saved ? !strcmp(saved, "on") : now;
+		row->check = next;
+		snprintf(row->ref, sizeof(row->ref), "macs");
+		snprintf(row->hint, sizeof(row->hint), "%s", next ? "off" : "on");
+		snprintf(row->value, sizeof(row->value), "%s now%s", now ? "On" : "Off",
+			server->settings_unsaved ? " · Not saved" : next == now ? "" :
+			next ? " · On next time" : " · Off next time");
+		add_text(sheet, "Changes apply next time sharing starts. Only the owner can pair a Mac.");
+	}
+	if (now) add_text(sheet, "To disconnect now, use the Connect a Mac page or stop sharing on the Mac.");
+}
+
 /* For admins that is an app of its own (qooers.c); others see who is here. */
 static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
@@ -2019,6 +2053,8 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 			"Open Qooers from Apps or from Admin in the bar on the main screen.");
 		add_sep(sheet);
 		add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
+		add_sep(sheet);
+		mac_setting(sheet, server);
 		return;
 	}
 	add_header(sheet, "Here now");

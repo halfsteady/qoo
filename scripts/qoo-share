@@ -29,8 +29,9 @@
 # With --door as well, Tailscale says who somebody is: you are an admin, anybody
 # else is asked about first, and the VNC port stays with this machine.
 #
-# What is always to be so can be written down in ~/.config/qoo/share, a word on
-# each line: secure, macs.
+# Defaults go in ~/.config/qoo/share, one word per line: secure, macs.
+# Settings → Qooers can change the Macs choice for the next start.
+# --macs and QOO_MACS take precedence.
 set -e
 case "${1:-}" in
 -h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;;
@@ -126,6 +127,7 @@ if [ "${1:-}" = stop ]; then
 fi
 
 SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK= SECURE= MACS=
+MAC_OVERRIDE=${QOO_MACS:-}
 ALWAYS=${XDG_CONFIG_HOME:-$HOME/.config}/qoo/share
 always() { [ -f "$ALWAYS" ] && grep -qx "[[:space:]]*$1[[:space:]]*" "$ALWAYS" 2>/dev/null; }
 if [ "${QOO_SECURE:-}" = 1 ] || { [ -z "${QOO_SECURE:-}" ] && always secure; }; then SECURE=1; fi
@@ -138,7 +140,7 @@ while [ $# -gt 0 ]; do
 	--door) DOOR=1 ;;
 	--no-signin) SIGNIN= ;;
 	--secure) SECURE=1 ;;
-	--macs) MACS=1 ;;
+	--macs) MACS=1 MAC_OVERRIDE=1 ;;
 	--check) CHECK=1 ;;
 	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
 	*) SCREEN=$1 ;;
@@ -147,7 +149,27 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$DOOR" ] && [ -n "$TAILNET" ] || SIGNIN=
 [ -n "$SIGNIN" ] || MACS=
-[ -z "$MACS" ] || SECURE=1 # (the app on a Mac comes by https only)
+# A previous macs line still asks for HTTPS even if the switch is now Off.
+[ -z "$MACS" ] || SECURE=1
+if [ -n "$SIGNIN" ] && [ -z "$MAC_OVERRIDE" ]; then
+	settings=${QOO_SETTINGS:-${XDG_CONFIG_HOME:-$HOME/.config}/qoo/settings}
+	if [ -f "$settings" ]; then
+		# A missing choice leaves the share file in charge. Only one clear On counts.
+		choice=$(awk '
+			/^[[:space:]]*macs([^[:alnum:]_.-]|$)/ {
+				n++
+				on = $0 ~ /^[[:space:]]*macs[[:space:]]*=[[:space:]]*on[[:space:]]*$/
+			}
+			END { if (n) print (n == 1 && on ? "on" : "off") }
+		' "$settings" 2>/dev/null) || choice=off
+		case "$choice" in
+		on) MACS=1 SECURE=1 ;;
+		off) MACS= ;;
+		esac
+	elif [ -e "$settings" ] || [ -L "$settings" ]; then
+		MACS=
+	fi
+fi
 
 # Selecting a free port, replacing a viewer and undoing a failed start
 # all use the same names. Only one launcher may change them at a time.
@@ -195,14 +217,14 @@ if [ -n "$DOOR" ]; then
 	[ "${VIEWER:-0}" -ge 2 ] 2>/dev/null ||
 		fail "the image $IMAGE is from before this version of qoo (./dev image makes it anew)"
 fi
-MAC_VIEWER=
-if [ -n "$MACS" ]; then
+MAC_VIEWER= MAC_STATE=
+if [ -n "$SIGNIN" ]; then
 	for one in "${QOO_MAC:-}" "$SELF/../dist-mac/bin/qoo-mac" "$SELF/../../dist-mac/bin/qoo-mac"; do
 		if [ -z "$MAC_VIEWER" ] && [ -n "$one" ] && [ -x "$one" ]; then MAC_VIEWER=$(readlink -f "$one"); fi
 	done
 	if [ -z "$MAC_VIEWER" ] || [ ! -f "$PAGE/mac.html" ]; then
-		echo "qoo-share: no Mac can connect: there is no qoo-mac here (./dev mac bundle makes it)" >&2
-		MACS=
+		[ -z "$MACS" ] || echo "qoo-share: no Mac can connect: there is no qoo-mac here (./dev mac bundle makes it)" >&2
+		MACS= MAC_STATE=missing
 	fi
 fi
 if [ -n "$SIGNIN" ]; then
@@ -417,7 +439,7 @@ if [ -n "$DOOR" ]; then
 			if [ ! -S "$GATE/macs" ]; then
 				stop_mac
 				echo "qoo-share: no Mac can connect: $(tail -1 "$MAC_LOG")" >&2
-				MACS=
+				MACS= MAC_STATE=failed
 			fi
 		fi
 		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
@@ -489,7 +511,11 @@ fi
 same_session
 READY=1
 # (For whoever wants to invite somebody. A qoo from before that is told nothing.)
-[ -z "$DOOR" ] || timeout 5 qooctl address "$HTTP://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} >/dev/null 2>&1 || true
+if [ -n "$SIGNIN" ] && [ -z "$MAC_STATE" ]; then
+	MAC_STATE=${MAC_OVERRIDE:+fixed-}
+	if [ -n "$MACS" ]; then MAC_STATE=${MAC_STATE}on; else MAC_STATE=${MAC_STATE}off; fi
+fi
+[ -z "$DOOR" ] || timeout 5 qooctl address "$HTTP://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} ${MAC_STATE:+macs-$MAC_STATE} >/dev/null 2>&1 || true
 AT="$HOST:$PORT   (no password)"
 [ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG
