@@ -929,7 +929,7 @@ def test_a_window_as_wide_as_a_phone(s):
     assert robin.see()["zoom"] == 1 and abs(2 * x + w - 1000) <= 2
     assert abs(2 * y + h - 734) <= 2, (x, y, w, h)
     s.cmd("sheet", robin.cursor, "window", b)
-    assert next(r for r in sheet(s, robin.cursor)["rows"] if r["id"] == "near")["label"].startswith("Back")
+    assert next(r for r in sheet(s, robin.cursor)["rows"] if r["id"] == "near")["label"] == "Restore previous view"
     click_row(s, "near", robin.cursor)
     assert s.cmd("view", robin.cursor)["near"] == 0
     # Where the desktop ends, it is darker beside it; that goes with it.
