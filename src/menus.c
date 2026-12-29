@@ -760,12 +760,12 @@ bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window)
 }
 
 /* What others will have of it on a desktop for all, before it goes there. */
-static void add_exposure(struct qoo_sheet *sheet, struct qoo_toplevel *window) {
+const char *qoo_window_exposure(struct qoo_toplevel *window) {
 	enum qoo_level as = qoo_window_goes_as(window);
-	sheet_add_text(sheet, qoo_has(as, QOO_SEE) ?
+	return qoo_has(as, QOO_SEE) ?
 		"People there may see or use this window as soon as you move it." :
 		qoo_has(as, QOO_BOX) ? "People there see a grey box until you share this window." :
-		"People there can’t see this window until you share it.");
+		"People there can’t see this window until you share it.";
 }
 
 static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
@@ -778,7 +778,7 @@ static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
 		snprintf(id, sizeof(id), "out-%d", d + 1);
 		if (!said && sheet->moving) {
 			sheet_add_header(sheet, "Move to a shared desktop");
-			add_exposure(sheet, window);
+			sheet_add_text(sheet, qoo_window_exposure(window));
 			said = true;
 		}
 		struct sheet_row *row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_PLACE);
@@ -943,7 +943,7 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		 * fit under the warning even on a phone held sideways. */
 		row = sheet_add_item(sheet, "back", "", ACT_PLACES);
 		snprintf(row->label, sizeof(row->label), "‹  Back  ·  %s", sheet->title);
-		if (toplevel->output && toplevel->output->home) add_exposure(sheet, toplevel);
+		if (toplevel->output && toplevel->output->home) sheet_add_text(sheet, qoo_window_exposure(toplevel));
 		if (!window_places(sheet, server, by, toplevel)) return false;
 	} else {
 		add_window_actions(sheet, server, by, toplevel);

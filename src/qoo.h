@@ -1206,6 +1206,7 @@ void qoo_notify_dismiss(struct qoo_server *server, uint32_t id);
 void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 	double lx, double ly);
 uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly);
+void qoo_banner_moved(struct qoo_cursor *by, struct qoo_toplevel *window);
 void qoo_banner_press(struct qoo_cursor *cursor, uint32_t id, uint32_t button);
 bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id);
 void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor);
@@ -2216,11 +2217,13 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_qooers_renumber(struct qoo_output *output, int index);
 void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
 void qoo_mine_moved(struct qoo_cursor *cursor, struct qoo_toplevel *window);
+bool qoo_mine_may_share(struct qoo_cursor *by, struct qoo_toplevel *window);
 void qoo_mine_open(struct qoo_cursor *cursor, const char *tab, uint32_t window);
 enum qoo_level qoo_agents_level(struct qoo_server *server);
 void qoo_agents_switch(struct qoo_server *server, enum qoo_can can);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
+const char *qoo_window_exposure(struct qoo_toplevel *window);
 bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window);
 void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);

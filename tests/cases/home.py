@@ -1097,7 +1097,83 @@ def test_homes_carry(s):
     menu(alex, v)
     click_row(s, "out-3", alex.cursor)
     assert place(v) == (None, 3) and place() == (alex.who, 1)
+    # Alex cannot share Kim's window. Go to it takes the whole row.
+    alex.cmd("click", 1200 - 100, 145)
+    assert where(s, alex) == (None, 3) and not sheet(s, alex.cursor)
     s.alive()
+
+
+def test_after_a_move_on_a_phone(s):
+    """Only the mover can go or share from the card, even after turning the phone."""
+    alex = Own(s, "Alex", "390x778@3", home=True)
+    kim = Own(s, "Kim", home=True)
+    s.cmd("person", kim.who, "admin", "on")
+    kim.cmd("desktop", "home", alex.who)
+    s.cmd("desktop-name", screen_name(s), 2, text="Project")
+    app = Told(s, alex.cursor)
+    w = app.new("diary")
+    blue = (69, 125, 237)
+    shown = lambda width: near(alex.pixel(width - 60, 145), blue, 5)
+
+    def move():
+        s.cmd("sheet", alex.cursor, "window", w)
+        click_row(s, "move", alex.cursor)
+        click_row(s, "out-2", alex.cursor)
+        assert where(s, alex) == (alex.who, 1) and s.windows()[w]["desktop"] == 2
+
+    move()
+    assert shown(390) and not recent_dot(s, alex) and not s.notifications()
+    assert not near(kim.pixel(1200 - 60, 145), blue, 5)
+    monitor = shot_image(s.cmd("shot", "screen", screen_name(s)))
+    assert not near(monitor.getpixel((monitor.width - 60, 145)), blue, 5)
+    s.cmd("audience", alex.id, "size", "844x324@3")
+    assert shown(844)
+    alex.cmd("click", 844 - 100, 145)
+    assert sheet(s, alex.cursor)["window"] == w and "share-back" in mine_rows(s, alex.cursor)
+    assert where(s, alex) == (alex.who, 1)
+    s.cmd("sheet", alex.cursor, "close")
+    assert not shown(844)
+
+    alex.cmd("desktop", 2)
+    alex.cmd("click", *alex.spot("diary"))
+    s.cmd("key", alex.cursor, "alt+ctrl+shift+0")
+    move()
+    assert shown(844)
+    s.cmd("audience", alex.id, "size", "390x778@3")
+    assert shown(390)
+    alex.cmd("click", 390 - 275, 145)
+    assert where(s, alex) == (None, 2) and s.cursors()[alex.cursor]["focus"] == w
+    alex.cmd("desktop", "home")
+    assert not shown(390)
+
+
+def test_after_a_move_goes_away(s):
+    """A private move card can be dismissed and never outlives its window or destination."""
+    alex = Own(s, "Alex", home=True)
+    app = Told(s, alex.cursor)
+    shown = lambda: near(alex.pixel(1200 - 60, 145), (69, 125, 237), 5)
+
+    def move(name):
+        w = app.new(name)
+        s.cmd("sheet", alex.cursor, "window", w)
+        click_row(s, "move", alex.cursor)
+        click_row(s, "out-2", alex.cursor)
+        assert shown()
+        return w
+
+    move("one")
+    alex.cmd("click", 1200 - 36, 66)
+    assert not shown() and where(s, alex) == (alex.who, 1)
+    s.cmd("send", move("two"), "desktop", 3)
+    wait_for(lambda: not shown(), "the old destination to go", timeout=2)
+    move("three")
+    app.do("hide", "three")
+    wait_for(lambda: not shown(), "the closed window's card to go", timeout=2)
+    move("four")
+    wait_for(lambda: not shown(), "the card to time out", timeout=8, interval=0.4)
+    alex.cmd("click", *alex.item("clock"))
+    assert sheet(s, alex.cursor)["title"] == "Notifications"
+    assert not any(r["id"].startswith("notice-") for r in sheet(s, alex.cursor)["rows"])
 
 
 def test_homes_a_grey_box_first(s):
