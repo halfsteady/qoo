@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Shortcuts in Apps.** Type *short* or *keys* there, or press *Shortcuts*, for the keys that work where you are, with a search of their own.
+- Whoever types the password of a locked qoo on a screen of their own sees that it arrives, and is told if it was not right. Nobody else sees either.
+- A new window no longer opens exactly over another one. A maximized app that comes up late on an infinite desktop has the right size there.
+- A minimized window has a mark of its own in the bar. On an infinite desktop, *Fit all* or *Reset* stands beside the zoom, with its key.
+- With several notifications to answer, the list stays open and goes on to the next one, unless an app comes to the front.
+- *Desktops* in *Settings* describes the screen you are at, and *About* shows older releases only when asked.
 - A signed-in browser tab reconnecting after an update picks up the new page and returns to the same screen. In full screen or with text in the controls, it offers *Reload* instead.
 - Sharing again right after it stopped leaves no second door for Macs running.
 - After a restart the picture is back in an open browser tab sooner: what sharing needs starts side by side, and a request that comes a moment too early waits for it instead of being sent away.
