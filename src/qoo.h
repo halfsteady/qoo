@@ -486,7 +486,7 @@ struct qoo_server {
 	bool settings_unread;         // there is a file of them, and it could not be read
 	bool fullscreen_desktop;      // a full-screen window gets a desktop of its own
 	bool any_full_top;            // some screen has a full-screen window on top
-	/* Controlplaine installs to lend this desktop to (sheet.c). */
+	/* Controlplaine installs to lend this desktop to (lend.c). */
 	struct qoo_install installs[QOO_MAX_INSTALLS];
 	int ninstalls;
 	uint32_t install_ids;
