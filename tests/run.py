@@ -2359,6 +2359,227 @@ def test_last_ordinary_desktop(s):
     assert s.windows()[w]["desktop"] == 1
 
 
+def frame_of(w):
+    return w["x"], w["y"], w["width"], w["height"]
+
+
+def panel_windows(s):
+    return [i["id"] for i in s.cmd("panel")["items"] if i["kind"] == "window"]
+
+
+def arrange_and_carry(s, win):
+    """A half and a maximize share the same way back to the floating window."""
+    floating = frame_of(s.windows()[win])
+    top = s.cmd("panel")["height"]
+    left = (0, top, 800, 900 - top)
+
+    def check(step, frame, tile="none", desktop=1, minimized=False):
+        wait_for(lambda: frame_of(s.windows()[win]) == frame, f"{step} to give {frame}")
+        w = s.windows()[win]
+        assert (w["tile"], w["minimized"], w["desktop"]) == (tile, minimized, desktop), (step, w)
+        assert s.cursors()[1]["focus"] == (None if minimized else win), step
+        assert panel_windows(s) == [win], step
+
+    s.cmd("key", 1, "alt+Left")
+    check("left", left, "left")
+    s.cmd("key", 1, "alt+f")
+    check("maximize", (0, top, 1600, 900 - top), "maximized")
+    s.cmd("key", 1, "alt+f")
+    check("restore", floating)
+    s.cmd("key", 1, "alt+m")
+    check("minimize", floating, minimized=True)
+    s.cmd("click", 1, *panel_item(s, "window", win))
+    check("back from the bar", floating)
+    s.cmd("key", 1, "alt+Left")
+    check("left again", left, "left")
+    for desktop in (3, 1):
+        s.cmd("key", 1, f"ctrl+alt+shift+{desktop}")
+        settled(s)
+        check(f"carry to {desktop}", left, "left", desktop)
+    s.cmd("key", 1, "alt+Left")
+    check("float again", floating)
+
+
+def test_arrange_then_full_screen(s):
+    """Take a window away and back, then watch a film on each kind of desktop."""
+    out = screen_name(s)
+    for desktop, name in enumerate(("Writing", "Sketches", "Mail"), 1):
+        s.cmd("desktop-name", out, desktop, text=name)
+    names = desktop_names(s)
+    for desktop in (1, 2):
+        s.cmd("desktop", 1, desktop)
+        settled(s)
+        if desktop == 2:
+            s.cmd("desktop-infinite", out, 2, "on")
+        win = s.spawn_window(1, "foot -T Film -w 480x320 -e cat")["id"]
+        if desktop == 1:
+            arrange_and_carry(s, win)
+        else:
+            look(s, 1, "zoom", 0.5)
+            look(s, 1, "pan", 80, -40)
+        view, frame = look(s), frame_of(s.windows()[win])
+        s.cmd("key", 1, "alt+shift+f")
+        wait_for(lambda: frame_of(s.windows()[win]) == (0, 0, 1600, 900), "the whole screen")
+        assert s.cursors()[1]["focus"] == win and not s.cmd("panel")["items"]
+        made = desktop_names(s)
+        assert made[desktop] and made[:desktop] + made[desktop + 1:] == names, made
+        s.cmd("key", 1, "alt+shift+f")
+        wait_for(lambda: frame_of(s.windows()[win]) == frame, "the film back in place")
+        assert look(s) == view and s.cursors()[1]["focus"] == win and panel_windows(s) == [win]
+        assert desktop_names(s) == names and desktops(s)[out][0] == desktop
+        s.cmd("key", 1, "alt+q")
+        wait_for(lambda: not s.windows(), "the film to close")
+        assert desktop_names(s) == names and not s.cursors()[1]["focus"] and not panel_windows(s)
+
+
+def windows_in_turn(s, phone=None):
+    """Both bars keep opening order while Tab takes the bottom window to the top."""
+    cursor = phone.cursor if phone else 1
+    places = {}
+
+    def check(focus, away=None):
+        windows = s.windows()
+        assert s.cursors()[cursor]["focus"] == focus, (focus, windows)
+        assert {k: frame_of(w) for k, w in windows.items()} == places
+        assert [k for k, w in windows.items() if w["minimized"]] == ([] if away is None else [away])
+        if phone:
+            tap(phone, "windows")
+            rows = sheet(s, cursor)["rows"]
+            assert [r["id"] for r in rows] == [f"window-{w}" for w in reversed(places)], rows
+            assert [r["id"] for r in rows if r["value"] == "minimized"] == (
+                [f"window-{away}"] if away else [])
+            phone.cmd("key", "Escape")
+            assert not sheet(s, cursor) and s.cursors()[cursor]["focus"] == focus
+        else:
+            assert panel_windows(s) == list(places)
+
+    def new(title, away=None):
+        w = s.spawn_window(cursor, f"foot -T {title} -w 320x200 -e cat")
+        places[w["id"]] = frame_of(w)
+        check(w["id"], away)
+        return w["id"]
+
+    a, b, c, d, e = [new(title) for title in "ABCDE"]
+    for target in (a, b, c, d, e):
+        s.cmd("key", cursor, "alt+Tab")
+        check(target)
+    s.cmd("close", c)
+    wait_for(lambda: c not in s.windows(), "C to close")
+    del places[c]
+    check(e)
+    s.cmd("key", cursor, "alt+m")
+    check(d, e)
+    f = new("F", e)
+    if phone:
+        for width, height in ((844, 390), (390, 844)):
+            s.cmd("audience", phone.id, "size", f"{width}x{height}")
+            check(f, e)
+            x, y, w, h = in_picture(phone, "F")
+            assert x < width and x + w > 0 and 34 <= y < height, (x, y, w, h)
+    for target in (a, b, d, f):
+        s.cmd("key", cursor, "alt+Tab")
+        check(target, e)
+    if phone:
+        tap(phone, "windows")
+        click_row(s, f"window-{e}", cursor)
+    else:
+        s.cmd("click", cursor, *panel_item(s, "window", e))
+    check(e)
+
+
+def test_windows_in_turn(s):
+    windows_in_turn(s)
+
+
+def test_windows_in_turn_on_a_phone(s):
+    windows_in_turn(s, Own(s, "Pip", "390x844", home=True))
+
+
+def drawing_and_palette(q, home):
+    out = screen_name(q)
+    ordinary = panel_windows(q)
+    q.cmd("desktop-name", out, 2, text="Sketches")
+    q.cmd("desktop-infinite", out, 2, "on")
+    q.cmd("key", 1, "ctrl+alt+2")
+    settled(q)
+    sketch = home.launch(q, "scribble")
+    put(q, sketch, 160, 150)
+    original = frame_of(q.windows()[sketch])
+    look(q, 1, "pan", 100, 50)
+    assert place(q, sketch) == (60, 100)
+    look(q, 1, "zoom", 0.5)
+    small = q.windows()[sketch]
+    assert small["scale"] == 0.5 and abs(2 * small["width"] - original[2]) <= 2
+    assert q.cursors()[1]["focus"] == sketch and panel_windows(q) == [sketch]
+    look(q, 1, "fit")
+    x, y, width, height = frame_of(q.windows()[sketch])
+    assert 0 <= x <= 1600 - width and 34 <= y <= 900 - height
+    assert q.cursors()[1]["focus"] == sketch
+    q.cmd("move", 1, 1100, 400)
+    palette = home.launch(q, "colours")
+    assert panel_windows(q) == [sketch, palette]
+    look(q, 1, "zoom", 1.25)
+    view = look(q, 1, "reset")
+    assert view["zoom"] == 1 and q.cursors()[1]["focus"] == palette
+    frames = [frame_of(q.windows()[win]) for win in (sketch, palette)]
+    assert frames[0][2:] == original[2:]
+    q.cmd("key", 1, "ctrl+alt+1")
+    settled(q)
+    assert look(q) is None and not q.cursors()[1]["focus"]
+    assert panel_windows(q) == ordinary
+    q.cmd("key", 1, "ctrl+alt+2")
+    settled(q)
+    assert look(q) == view and q.cursors()[1]["focus"] == palette
+    assert panel_windows(q) == [sketch, palette]
+    assert [frame_of(q.windows()[win]) for win in (sketch, palette)] == frames
+    return view, frames
+
+
+def test_fit_then_go_back(s):
+    """Fit a drawing, add a palette, go elsewhere and come back to both."""
+    home = Reopening(s)
+    with home.session("drawing") as q:
+        drawing_and_palette(q, home)
+
+
+def test_reopen_after_arranging(s):
+    """Notes put away, a drawing and its palette on a second, infinite desktop.
+    Going back and forth and restarting both preserve the arrangement."""
+    home = Reopening(s)
+    env = {**home.env, "QOO_CAN_RESTART": "1"}
+    with contextlib.closing(Session(s.name + "-before", env=env)) as q:
+        q.cmd("move", 1, 500, 400)
+        notes = home.launch(q, "notebook")
+        put(q, notes, 230, 180)
+        notes_frame = frame_of(q.windows()[notes])
+        arrange_and_carry(q, notes)
+        q.cmd("key", 1, "alt+m")
+        assert q.windows()[notes]["minimized"] and not q.cursors()[1]["focus"]
+
+        view, frames = drawing_and_palette(q, home)
+        q.cmd("key", 1, "alt+shift+e")
+        click_row(q, "restart")
+        assert q.proc.wait(timeout=5) == 85
+
+    with home.session("after") as q:
+        assert desktop_names(q)[1] == "Sketches" and infinite(q, 2) == view
+        home.offer(q, 3)
+        home.back(q)
+        notes, sketch, palette = [titled(q, title + "_MARKER")["id"]
+                                  for title in ("NOTEBOOK", "SCRIBBLE", "COLOURS")]
+        assert q.windows()[notes]["minimized"] and q.windows()[notes]["desktop"] == 1
+        q.cmd("desktop", 1, 2)
+        settled(q)
+        assert look(q) == view and set(panel_windows(q)) == {sketch, palette}
+        assert [frame_of(q.windows()[win]) for win in (sketch, palette)] == frames, q.windows()
+        q.cmd("desktop", 1, 1)
+        settled(q)
+        q.cmd("click", 1, *panel_item(q, "window", notes))
+        wait_for(lambda: frame_of(q.windows()[notes]) == notes_frame, "the original notes")
+        assert q.cursors()[1]["focus"] == notes and not q.windows()[notes]["minimized"]
+        home.offer(q, 0)
+
+
 def test_full_screen_desktop(s):
     """As on a Mac: a full-screen window gets a desktop to itself, next to
     the one it was on, and that desktop goes when it leaves full screen. The
@@ -32059,6 +32280,7 @@ TESTS = [
     test_full_screen,
     test_full_screen_desktop,
     test_tab_at_home,
+    test_arrange_then_full_screen, test_windows_in_turn, test_windows_in_turn_on_a_phone, test_fit_then_go_back, test_reopen_after_arranging,
     test_desktop_menu,
     test_snap_and_pin,
     test_settings_paging, test_desktop_directions, test_settings_page,
