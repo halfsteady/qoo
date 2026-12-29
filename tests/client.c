@@ -22,7 +22,10 @@
  *     full NAME                    ask to fill the screen
  *     frames NAME RRGGBB N         draw N times, waiting for the next frame each time
  *     dots NAME FROM N             draw N times without waiting, one dot more each
- *     sharp NAME, clear NAME       draw it twice as sharp, or see-through
+ *     sharp NAME                   draw it twice as sharp
+ *     opaque NAME [oversized|partial]  draw in ARGB and say which of it is opaque
+ *     clear NAME [empty]           draw it see-through, with no region or an empty one
+ *     viewport NAME                from the next frame, fit twice as many pixels each way
  *     spot NAME X Y W H RRGGBB [frame]  draw that much of it in another colour, and
  *                                  say that only that is new. With frame, report
  *                                  when it is time to draw the next one
@@ -58,6 +61,7 @@
 #include "shell.h"
 #include "tag.h"
 #include "decoration.h"
+#include "viewporter.h"
 
 #define KEY_N 49
 
@@ -78,6 +82,7 @@ struct surface {
 	int nspot, frames;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
+	struct wp_viewport *viewport;
 	int x, y;
 	struct zwlr_layer_surface_v1 *layer; // if it is a panel
 };
@@ -85,6 +90,7 @@ struct surface {
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct wl_subcompositor *parts;
+static struct wp_viewporter *viewporter;
 static struct xdg_wm_base *shell;
 static struct zxdg_decoration_manager_v1 *decorations;
 static struct wl_seat *seat;
@@ -225,10 +231,14 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 }
 static const struct wl_buffer_listener buffer_listener = {buffer_release};
 
+enum fill { XRGB, OPAQUE, OVERSIZED, PARTIAL, EMPTY, CLEAR };
+
 /* `scale` times as sharp: then its right half has another colour. With so many
- * `dots`, the last of which is said to be new. `clear`: it can be seen through. */
-static void paint(struct surface *surface, int scale, int dots, bool clear) {
-	int width = surface->width * scale, height = surface->height * scale;
+ * `dots`, the last of which is said to be new. */
+static void paint(struct surface *surface, int scale, int dots, enum fill fill) {
+	int density = surface->viewport ? 2 * scale : scale;
+	int width = surface->width * density, height = surface->height * density;
+	int corner = 21; // left transparent when only part is opaque
 	int stride = width * 4, size = stride * height;
 	int fd = memfd_create("client", MFD_CLOEXEC);
 	if (fd < 0 || ftruncate(fd, size) < 0) {
@@ -238,6 +248,8 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 	for (int i = 0; i < size / 4; i++) {
 		int x = i % width, y = i / width, dot = (y - 10) / 20 * 14 + (x - 10) / 20;
 		bool on = x >= 10 && y >= 10 && x < 290 && dot < dots;
+		bool clear = fill == CLEAR || fill == EMPTY ||
+			(fill == PARTIAL && x < corner * density && y < corner * density);
 		pixels[i] = clear ? 0 : on ? 0xffffffff - (uint32_t)dot * 0x000a0000 :
 			scale > 1 && x >= width / 2 ? 0xff996633 : surface->color;
 		for (int s = 0; s < surface->nspot; s++) {
@@ -250,13 +262,26 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 	munmap(pixels, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
 	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride,
-		clear ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
+		fill == XRGB ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888);
 	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	wl_surface_attach(surface->wl, buffer, surface->attach_x, surface->attach_y);
 	surface->attach_x = surface->attach_y = 0;
 	wl_surface_set_buffer_scale(surface->wl, scale);
+	if (fill == CLEAR) {
+		wl_surface_set_opaque_region(surface->wl, NULL);
+	} else if (fill != XRGB) {
+		struct wl_region *region = wl_compositor_create_region(compositor);
+		if (fill == OVERSIZED) {
+			wl_region_add(region, -10, -10, surface->width + 20, surface->height + 20);
+		} else if (fill != EMPTY) {
+			wl_region_add(region, 0, 0, surface->width, surface->height);
+			if (fill == PARTIAL) wl_region_subtract(region, 0, 0, corner, corner);
+		}
+		wl_surface_set_opaque_region(surface->wl, region);
+		wl_region_destroy(region);
+	}
 	if (dots < 0) { // (only the last of the spots)
 		struct spot *spot = &surface->spot[surface->nspot - 1];
 		wl_surface_damage(surface->wl, spot->x, spot->y, spot->w, spot->h);
@@ -269,7 +294,7 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 }
 
 static void draw(struct surface *surface) {
-	paint(surface, 1, 0, false);
+	paint(surface, 1, 0, XRGB);
 }
 
 static void next_frame(struct surface *surface);
@@ -308,6 +333,10 @@ static void part_show(struct surface *part) {
 }
 
 static void part_drop(struct surface *part) {
+	if (part->viewport) {
+		wp_viewport_destroy(part->viewport);
+		part->viewport = NULL;
+	}
 	wl_subsurface_destroy(part->sub);
 	wl_surface_destroy(part->wl);
 	part->sub = NULL;
@@ -790,6 +819,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 		shm = wl_registry_bind(registry, number, &wl_shm_interface, 1);
 	} else if (!strcmp(what, wl_subcompositor_interface.name)) {
 		parts = wl_registry_bind(registry, number, &wl_subcompositor_interface, 1);
+	} else if (!strcmp(what, wp_viewporter_interface.name)) {
+		viewporter = wl_registry_bind(registry, number, &wp_viewporter_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
 		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
@@ -911,7 +942,7 @@ static void obey(struct wl_display *display, char *line) {
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "dots")) { // (one after the other, waiting for nothing)
 		for (int from = atoi(word[2]), i = from; i < from + atoi(word[3]); i++) {
-			paint(it, 1, i, false);
+			paint(it, 1, i, XRGB);
 		}
 	} else if (!strcmp(word[0], "spot") && it->nspot < 128) {
 		it->spot[it->nspot++] = (struct spot){atoi(word[2]), atoi(word[3]), atoi(word[4]),
@@ -920,7 +951,7 @@ static void obey(struct wl_display *display, char *line) {
 			it->frames = 1;
 			request_frame(it);
 		}
-		paint(it, 1, -1, false);
+		paint(it, 1, -1, XRGB);
 	} else if (!strcmp(word[0], "plain")) {
 		it->nspot = 0;
 		draw(it);
@@ -930,8 +961,16 @@ static void obey(struct wl_display *display, char *line) {
 		part_show(it);
 	} else if (!strcmp(word[0], "gone") && it->sub) {
 		part_drop(it);
-	} else if (!strcmp(word[0], "sharp") || !strcmp(word[0], "clear")) {
-		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
+	} else if (!strcmp(word[0], "sharp")) {
+		paint(it, 2, 0, XRGB);
+	} else if (!strcmp(word[0], "viewport") && viewporter && !it->viewport) {
+		it->viewport = wp_viewporter_get_viewport(viewporter, it->wl);
+		wp_viewport_set_destination(it->viewport, it->width, it->height);
+	} else if (!strcmp(word[0], "opaque")) {
+		paint(it, 1, 0, !strcmp(word[2], "oversized") ? OVERSIZED :
+			!strcmp(word[2], "partial") ? PARTIAL : OPAQUE);
+	} else if (!strcmp(word[0], "clear")) {
+		paint(it, 1, 0, !strcmp(word[2], "empty") ? EMPTY : CLEAR);
 	} else if (!strcmp(word[0], "frames")) {
 		it->color = color_of(word[2]);
 		it->frames = atoi(word[3]);

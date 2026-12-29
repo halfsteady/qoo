@@ -912,8 +912,6 @@ def test_copies_of_what_comes_and_goes(s):
     alex = Own(s, "Alex", "1000x700")
     s.cmd("move", 1, 1500, 850)
     alex.cmd("move", 990, 690)
-    look(s, 1, "zoom", 0.7)
-    alex.cmd("view", "zoom", 0.7)
 
     def colour(title, x, y):
         """Of that place in the app, on both."""
@@ -935,9 +933,39 @@ def test_copies_of_what_comes_and_goes(s):
 
     shows("under", 20, 20, "336699", "the one below")
     shows("over", 20, 20, "ffffff", "the one above")
-    # A part comes, has another put in its place at once, and goes, while nothing
-    # else in the window is drawn; and what is above stays above.
-    under.do("part", "part", "under", 100, 60, 180, 120, "aa2222")
+    # The same part, still in ARGB, stops declaring itself opaque and then starts again.
+    under.do("part", "part", "under", 79, 39, 181, 121, "aa2222")
+    under.do("opaque", "part")
+    for zoom in (1, 0.7):
+        look(s, 1, "zoom", zoom)
+        alex.cmd("view", "zoom", zoom)
+        shows("under", 110, 70, "aa2222", f"opaque at {zoom}")
+        under.do("clear", "part")
+        shows("under", 110, 70, "336699", f"seen through at {zoom}")
+        under.do("opaque", "part")
+        shows("under", 110, 70, "aa2222", f"opaque again at {zoom}")
+    # An empty region is as good as none. A larger one covers the whole part.
+    under.do("clear", "part", "empty")
+    shows("under", 90, 50, "336699", "an empty region")
+    under.do("opaque", "part", "oversized")
+    shows("under", 90, 50, "aa2222", "a region reaching beyond it")
+    shows("under", 73, 50, "336699", "outside the part but inside that region")
+    # At an odd offset and a fractional zoom, the corner shows through even
+    # though the opaque region reaches all four sides. Also with a larger buffer.
+    for viewport in (False, True):
+        if viewport:
+            under.do("viewport", "part")
+            under.do("opaque", "part")
+            shows("under", 90, 50, "aa2222", "a whole buffer fitted to the part")
+        under.do("opaque", "part", "partial")
+        for zoom in (0.5, 0.9, 0.7):
+            look(s, 1, "zoom", zoom)
+            alex.cmd("view", "zoom", zoom)
+            how = f"zoom={zoom}, viewport={viewport}"
+            shows("under", 90, 50, "336699", f"the clear corner, {how}")
+            shows("under", 110, 70, "aa2222", f"beside the corner, {how}")
+    # Another part takes its place at once, and goes, while nothing else
+    # in the window is drawn; and what is above stays above.
     for n in range(12):
         rgb = f"{40 + n * 16:02x}aa{200 - n * 16:02x}"
         shows("under", 110, 70, "aa2222" if not n else rgb_was, f"part {n}")
