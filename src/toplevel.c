@@ -100,6 +100,11 @@ bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel) {
 			qoo_plane_tree(toplevel->output) : toplevel->server->layer_windows;
 	bool moved = toplevel->tree->node.parent != parent;
 	if (moved) {
+		/* When its last viewer leaves, hide the window before putting it back.
+		 * Otherwise it visits a monitor for an instant and changes scale. */
+		if (!view && !qoo_toplevel_on_current(toplevel)) {
+			wlr_scene_node_set_enabled(&toplevel->tree->node, false);
+		}
 		wlr_scene_node_reparent(&toplevel->tree->node, parent);
 	}
 	if (toplevel->controls && toplevel->controls_plane != plane) {

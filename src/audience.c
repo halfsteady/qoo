@@ -49,6 +49,7 @@
 #include <unistd.h>
 
 #include <wlr/render/pixman.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 
 #include "audience.h"
 #include "shell.h"
@@ -327,12 +328,94 @@ void qoo_audience_icon(struct qoo_audience *audience, struct qoo_cursor *by,
 	*copy = NULL;
 }
 
+/* A window on a monitor takes its scale from the scene as usual. On a
+ * desktop kept going out of sight the scene sees only its shadow output.
+ * Ask for the detail that somebody looking at the window can use. */
+static int wanted_density(struct qoo_toplevel *window, double normal) {
+	if (!window->mapped || window->widget || window->server->locked ||
+			qoo_toplevel_on_current(window)) {
+		return 0;
+	}
+	/* foot resizes a floating window to whole cells on a change of scale,
+	 * even if configured to keep the same size. Leave its grid alone. */
+	const char *id = window->xdg_toplevel->app_id;
+	if (id && (!strcmp(id, "foot") || !strcmp(id, "footclient"))) return 0;
+	double best = normal;
+	struct qoo_audience *a;
+	wl_list_for_each(a, &window->server->audiences, link) {
+		if (!a->own || a->paused || a->leaving || a->dense <= normal ||
+				!sees(a, window) || look_of(a, window) != QOO_SEE) continue;
+		struct item item = {.pinned = pinned(a, window)};
+		if (item.pinned && a->near.id) continue;
+		place_of(a, window, &item.frame);
+		struct wlr_box box = spot_of(a, &item), screen = {0, 0, a->width, a->height};
+		if (wlr_box_intersection(&box, &box, &screen)) {
+			best = fmax(best, fmin(a->dense, a->dense * aim(a, item.pinned).zoom));
+		}
+	}
+	int scale = lround(fmin(best, 3) * 120);
+	return scale > lround(normal * 120) ? scale : 0;
+}
+
+static void prefer_density(struct wlr_surface *surface, int x, int y, void *data) {
+	double scale = *(double *)data;
+	wlr_fractional_scale_v1_notify_scale(surface, scale);
+	wlr_surface_set_preferred_buffer_scale(surface, ceil(scale));
+}
+
+static int density_tick(void *data) {
+	struct qoo_server *server = data;
+	uint32_t now = qoo_now_msec();
+	bool again = false;
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &server->audiences, link) {
+		if (audience->own && audience->dense > 1) {
+			again = true;
+			break;
+		}
+	}
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &server->toplevels, link) {
+		double normal = w->output ? w->output->wlr_output->scale : 1;
+		int want = wanted_density(w, normal);
+		if (want != w->want_density) {
+			w->want_density = want;
+			w->density_since = now;
+		}
+		/* Wait out a turn of the phone. Keep the sharper buffers for a
+		 * short absence, but hand a visible window straight back. */
+		int before = w->density;
+		if (qoo_toplevel_on_current(w) || now - w->density_since >=
+				(want > before ? 300u : 3000u)) {
+			w->density = want;
+		}
+		if (before || w->density) {
+			/* Include new popups and subsurfaces. Both wlroots setters
+			 * suppress repeats of the same preference. */
+			double scale = w->density ? w->density / 120.0 : normal;
+			wlr_xdg_surface_for_each_surface(w->xdg_toplevel->base, prefer_density, &scale);
+		}
+		again |= want || w->density;
+	}
+	if (again) {
+		wl_event_source_timer_update(server->density_timer, LOOK_MS);
+	} else {
+		wl_event_source_remove(server->density_timer);
+		server->density_timer = NULL;
+	}
+	return 0;
+}
+
 /* Make the picture what it should be, as things are. */
 static void refresh(struct qoo_audience *audience) {
 	struct qoo_server *server = audience->server;
 	audience->dirty = false;
 	if (audience->own) {
 		qoo_own_aim(audience);
+		if (audience->dense > 1 && !server->density_timer) {
+			server->density_timer = wl_event_loop_add_timer(server->loop, density_tick, server);
+			if (server->density_timer) wl_event_source_timer_update(server->density_timer, LOOK_MS);
+		}
 	}
 	bool dark = server->locked || !audience->output;
 	wlr_scene_node_set_enabled(&audience->wallpaper->node, !dark);
@@ -1055,6 +1138,7 @@ void qoo_audience_finish(struct qoo_server *server) {
 	wl_list_for_each_safe(audience, tmp, &server->audiences, link) {
 		audience_end(audience);
 	}
+	if (server->density_timer) wl_event_source_remove(server->density_timer);
 }
 
 /* A picture of what they see, as of now. (Not an older one, if this one

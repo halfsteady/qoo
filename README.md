@@ -535,6 +535,12 @@ A phone has two or three points where its browser counts one. The page says so
 that, as long as it stays below six million points (`qoo-door --points`) and there
 is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
 
+When a window is visible only in personal views, qoo asks the app to
+draw more detail for the sharpest view, up to three pixels per point.
+This includes the window's menus. A monitor showing that desktop takes
+precedence. Apps can ignore the request. The standard foot terminal
+keeps its usual scale so its grid stays the same size.
+
 After a reload or a short absence the page checks the connection and your
 access before accepting input. Held keys and buttons are released. Your
 screen returns to the same desktop. A screen of your own has no overview or

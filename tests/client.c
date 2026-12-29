@@ -55,6 +55,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "activation.h"
+#include "fractional.h"
 #include "idle.h"
 #include "layer.h"
 #include "primary.h"
@@ -70,10 +71,10 @@ struct surface {
 	char name[64], opens_by_key[64], opens_by_click[64];
 	bool carried; // from the next press on
 	uint32_t icon; // colour of the next drag icon, or zero
-	int attach_x, attach_y;
 	bool maximize; // after the first buffer
 	bool hiding;  // what it is asked until that is through is about nothing any more
 	struct wl_surface *wl;
+	struct wp_fractional_scale_v1 *fractional;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
 	int width, height;
@@ -91,6 +92,7 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct wl_subcompositor *parts;
 static struct wp_viewporter *viewporter;
+static struct wp_fractional_scale_manager_v1 *scales;
 static struct xdg_wm_base *shell;
 static struct zxdg_decoration_manager_v1 *decorations;
 static struct wl_seat *seat;
@@ -213,13 +215,44 @@ static struct surface *by_wl(struct wl_surface *wl) {
 
 /* ---- what is shown -------------------------------------------------------- */
 
+static void surface_output(void *data, struct wl_surface *wl, struct wl_output *output) {}
+static void surface_transform(void *data, struct wl_surface *wl, uint32_t transform) {}
+static void buffer_scale(void *data, struct wl_surface *wl, int32_t scale) {
+	say("scale %s %d", name_of(data), scale);
+}
+static const struct wl_surface_listener surface_listener = {
+	.enter = surface_output, .leave = surface_output,
+	.preferred_buffer_scale = buffer_scale, .preferred_buffer_transform = surface_transform,
+};
+
+static void fractional_scale(void *data, struct wp_fractional_scale_v1 *object, uint32_t scale) {
+	say("fractional %s %u", name_of(data), scale);
+}
+static const struct wp_fractional_scale_v1_listener fractional_listener = {fractional_scale};
+
+static void surface_create(struct surface *surface) {
+	surface->wl = wl_compositor_create_surface(compositor);
+	wl_surface_add_listener(surface->wl, &surface_listener, surface);
+	if (scales) {
+		surface->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(scales, surface->wl);
+		wp_fractional_scale_v1_add_listener(surface->fractional, &fractional_listener, surface);
+	}
+}
+
+static void surface_drop(struct surface *surface) {
+	if (surface->fractional) wp_fractional_scale_v1_destroy(surface->fractional);
+	wl_surface_destroy(surface->wl);
+	surface->fractional = NULL;
+	surface->wl = NULL;
+}
+
 static struct surface *surface_new(const char *name, int width, int height) {
 	struct surface *surface = calloc(1, sizeof(*surface));
 	snprintf(surface->name, sizeof(surface->name), "%s", name);
 	surface->width = width;
 	surface->height = height;
 	surface->color = 0xff336699;
-	surface->wl = wl_compositor_create_surface(compositor);
+	surface_create(surface);
 	surface->next = surfaces;
 	surfaces = surface;
 	return surface;
@@ -266,8 +299,7 @@ static void paint(struct surface *surface, int scale, int dots, enum fill fill) 
 	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
 	wl_shm_pool_destroy(pool);
 	close(fd);
-	wl_surface_attach(surface->wl, buffer, surface->attach_x, surface->attach_y);
-	surface->attach_x = surface->attach_y = 0;
+	wl_surface_attach(surface->wl, buffer, 0, 0);
 	wl_surface_set_buffer_scale(surface->wl, scale);
 	if (fill == CLEAR) {
 		wl_surface_set_opaque_region(surface->wl, NULL);
@@ -324,7 +356,7 @@ static uint32_t color_of(const char *word) {
 
 /* Shown with what it is a part of. */
 static void part_show(struct surface *part) {
-	part->wl = part->wl ? part->wl : wl_compositor_create_surface(compositor);
+	if (!part->wl) surface_create(part);
 	part->sub = wl_subcompositor_get_subsurface(parts, part->wl, part->parent->wl);
 	wl_subsurface_set_desync(part->sub);
 	wl_subsurface_set_position(part->sub, part->x, part->y);
@@ -338,9 +370,8 @@ static void part_drop(struct surface *part) {
 		part->viewport = NULL;
 	}
 	wl_subsurface_destroy(part->sub);
-	wl_surface_destroy(part->wl);
 	part->sub = NULL;
-	part->wl = NULL;
+	surface_drop(part);
 }
 
 static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
@@ -749,7 +780,7 @@ static void carry(struct surface *from, uint32_t serial) {
 	wl_data_device_start_drag(clipboard, source, from->wl, icon ? icon->wl : NULL, serial);
 	if (icon) {
 		icon->color = from->icon;
-		icon->attach_x = icon->attach_y = -8;
+		wl_surface_offset(icon->wl, -8, -8);
 		draw(icon);
 		from->icon = 0;
 	}
@@ -814,11 +845,13 @@ static const struct xdg_wm_base_listener shell_listener = {shell_ping};
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
 	if (!strcmp(what, wl_compositor_interface.name)) {
-		compositor = wl_registry_bind(registry, number, &wl_compositor_interface, 4);
+		compositor = wl_registry_bind(registry, number, &wl_compositor_interface, 6);
 	} else if (!strcmp(what, wl_shm_interface.name)) {
 		shm = wl_registry_bind(registry, number, &wl_shm_interface, 1);
 	} else if (!strcmp(what, wl_subcompositor_interface.name)) {
 		parts = wl_registry_bind(registry, number, &wl_subcompositor_interface, 1);
+	} else if (!strcmp(what, wp_fractional_scale_manager_v1_interface.name)) {
+		scales = wl_registry_bind(registry, number, &wp_fractional_scale_manager_v1_interface, 1);
 	} else if (!strcmp(what, wp_viewporter_interface.name)) {
 		viewporter = wl_registry_bind(registry, number, &wp_viewporter_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
@@ -989,8 +1022,7 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "icon")) {
 		it->icon = color_of(word[2]);
 	} else if (!strcmp(word[0], "no-icon") && it->wl) {
-		wl_surface_destroy(it->wl);
-		it->wl = NULL;
+		surface_drop(it);
 	} else if (!strcmp(word[0], "carry-now") && clipboards) {
 		carry(it, last_serial);
 	} else if (!strcmp(word[0], "carry") && clipboards) {

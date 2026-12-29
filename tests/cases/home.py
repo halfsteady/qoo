@@ -318,6 +318,113 @@ def test_homes_size_pixels(s):
     assert picture.crop((x - 4, y - 4, x + 5, y + 5)).getbbox() == (4, 4, 5, 5)
 
 
+def wait_for_app_scale(app, scale, *surfaces):
+    """Both Wayland preferences, the second in units of 1/120."""
+    def preferred():
+        latest = {}
+        for line in app.heard("scale", "fractional"):
+            kind, name, value = line.split()
+            latest[kind, name] = int(value)
+        return all(latest.get(("scale", name)) == scale and
+                   latest.get(("fractional", name)) == 120 * scale for name in surfaces)
+
+    wait_for(preferred, f"{surfaces} to be asked to draw at {scale}×")
+
+
+def test_homes_app_scale(s):
+    """The sharpest screen looking at a home sets the scale of the whole window."""
+    alex = Own(s, "Alex", "1100x640@2", home=True)
+    home = f"home:{alex.who}"
+    s.cmd("desktop-infinite", home, 1, "off")
+    wait_for_home_size(s, alex.who, 1100, 640)
+    app = Told(s, alex.cursor)
+    app.new("paper")
+    wait_for_app_scale(app, 2, "paper")
+
+    # New surfaces need the preference even after the window has settled.
+    app.do("part", "page", "paper", 100, 60, 80, 40, "ffffff")
+    wait_for_app_scale(app, 2, "page")
+    alex.cmd("click", *alex.spot("paper"))
+    app.do("menu", "menu", "paper")
+    wait_for_app_scale(app, 2, "menu")
+
+    kim = Own(s, "Kim", "1100x640@3", home=True)
+    level(s, kim.cursor, "desktop", home, 1, "see")
+    app.listen()
+    kim.cmd("desktop", "home", alex.who)
+    s.cmd("audience", kim.id, "size", "1100x640@2")
+    time.sleep(0.45)
+    assert not app.heard("scale", "fractional")
+    s.cmd("audience", kim.id, "size", "1100x640@3")
+    wait_for_app_scale(app, 3, "paper", "page", "menu")
+
+    app.listen()
+    s.cmd("audience", kim.id, "end")
+    s.cmd("audience", alex.id, "end")
+    time.sleep(0.5)
+    assert not app.heard("scale", "fractional"), app.heard("scale", "fractional")
+    wait_for_app_scale(app, 1, "paper", "page")
+
+
+def test_app_scale_coordinates(s):
+    """A 1× picture and a click keep their places when another viewer needs more detail."""
+    alex = Own(s, "Alex", "1100x640", home=True)
+    home = f"home:{alex.who}"
+    s.cmd("desktop-infinite", home, 1, "off")
+    wait_for_home_size(s, alex.who, 1100, 640)
+    app = Told(s, alex.cursor)
+    w = app.new("letter")
+    app.do("spot", "letter", 64, 64, 1, 1, "ffffff", "frame")
+    before = s.windows()[w]["content"]
+    x, y = before["x"] + 64, before["y"] + 64
+
+    def check():
+        assert s.windows()[w]["content"] == before
+        alex.cmd("move", 20, 620)
+        picture = alex.picture()
+        assert picture.size == (1100, 640) and picture.getpixel((x, y)) == (255, 255, 255)
+        app.listen()
+        alex.cmd("click", x, y)
+        wait_for(lambda: "at letter 64 64" in app.heard("at"), "a click at the white pixel")
+        return picture.crop((x - 5, y - 5, x + 6, y + 6)).tobytes()
+
+    original = check()
+    kim = Own(s, "Kim", "1100x640@2", home=True)
+    level(s, kim.cursor, "desktop", home, 1, "see")
+    level(s, kim.cursor, "window", w, "box")
+    kim.cmd("desktop", "home", alex.who)
+    time.sleep(0.55)
+    assert not app.heard("scale", "fractional")
+    level(s, kim.cursor, "window", w, "see")
+    wait_for_app_scale(app, 2, "letter")
+    assert check() == original
+
+
+def test_app_scale_terminal(s):
+    """A phone joining does not change the terminal's grid."""
+    alex = Own(s, "Alex", "1100x640", home=True)
+    window = s.spawn_window(alex.cursor, "foot -w 350x590 -e cat")["id"]
+    before = s.windows()[window]["content"]
+    s.cmd("audience", alex.id, "size", "1100x640@3")
+    time.sleep(0.65)
+    assert s.windows()[window]["content"] == before
+
+
+def test_hidden_desktop_app_scale(s):
+    """When the monitor turns to the desktop its own scale takes precedence."""
+    alex = Own(s, "Alex", "1600x900@2")
+    alex.cmd("desktop", 2)
+    app = Told(s, alex.cursor)
+    app.new("letter")
+    wait_for_app_scale(app, 2, "letter")
+    app.listen()
+    s.cmd("desktop", 1, 2)
+    wait_for_app_scale(app, 1, "letter")
+    app.listen()
+    time.sleep(0.6)
+    assert not app.heard("scale", "fractional"), app.heard("scale", "fractional")
+
+
 def test_homes_change_of_screen(s):
     """Only physical outputs come and go. A visitor can resize, lock and
     disconnect while on somebody else's desktop."""

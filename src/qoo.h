@@ -473,6 +473,7 @@ struct qoo_server {
 	char owners[24][36];   // viewers of the main screen that are the owner's, by name
 	unsigned nowners;      // (how many there were: the oldest one goes first)
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
+	struct wl_event_source *density_timer;
 	struct wl_list captures;  // capture.link: how those get to them
 	struct wl_global *capture_global; // partial copies for viewers
 	uint32_t next_audience_id;
@@ -981,6 +982,8 @@ struct qoo_toplevel {
 	char page[32];           // ... which of its pages that program says this is
 	struct qoo_hands *hands; // several people are in it at once, each by themselves
 
+	int density, want_density; // extra detail requested for a screen of one's own, in 120ths
+	uint32_t density_since;
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
 	/* tree is the outer frame; surface_tree holds the client's content. */
