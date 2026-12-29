@@ -747,6 +747,8 @@ its title, until you say more: *Share with everyone* or one person at a time, on
 the same *Share…* page. *Share the whole desktop…* includes widgets. In the window
 menu, choose *Move to…* then *Home* or the name of a shared desktop. The shortcuts
 are `Mod+Ctrl+Shift+0` and `Mod+Ctrl+Shift+1`…`9`.
+After a move from Home in the window menu, a card on your own screen offers
+*Go to it* and, if you can share that window, *Share…*.
 
 - Admins can go to everybody's, from a screen of their own and from the main screen: the same
   button lists them, and so does somebody's page in *Qooers*. They can change there what the

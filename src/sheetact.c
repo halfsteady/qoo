@@ -476,20 +476,19 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_WIN_SEND_DESK:
 		qoo_toplevel_send_to_desktop(window, row.b);
 		break;
+	case ACT_WIN_SEND_SCREEN:
 	case ACT_WIN_SEND_PLACE:
-		if (output && sheet->moving) {
+		if (output && action == ACT_WIN_SEND_PLACE && sheet->moving) {
 			qoo_launcher_close(cursor);
 			qoo_toplevel_send_to(window, output, row.b);
 			qoo_mine_moved(cursor, window);
 			return false;
 		}
 		if (output) {
-			qoo_toplevel_send_to(window, output, row.b);
-		}
-		break;
-	case ACT_WIN_SEND_SCREEN:
-		if (output) {
-			qoo_toplevel_send_to_output(window, output);
+			bool out = window->output && window->output->home && !output->home;
+			int desk = action == ACT_WIN_SEND_SCREEN ? qoo_output_front(output) : row.b;
+			qoo_toplevel_send_to(window, output, desk);
+			if (out && window->output == output) qoo_banner_moved(cursor, window);
 		}
 		break;
 	case ACT_Q_NAME_SET:

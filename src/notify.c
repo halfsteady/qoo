@@ -22,6 +22,7 @@
 #define TOAST_MARGIN 12
 #define TOAST_VISIBLE 4       // per screen; the rest wait their turn
 #define TOAST_DEFAULT_MS 6000
+#define MOVED_MS 10000 // (there is something to choose)
 #define TOAST_MOST 60         // kept at once, across all screens
 
 /* A question has two buttons, and takes no click in its first moments where
@@ -44,6 +45,7 @@ struct toast {
 	bool has_color;
 	bool default_action;
 	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
+	struct qoo_toplevel *move; // only while drawing or pressing a private move card
 	int button_h;
 	bool signin; // the question at the door, also a way to People on an admin’s own screen
 	bool window_request; // ... for a window: what that is called is not for everybody
@@ -113,6 +115,10 @@ static int toast_width(struct toast *toast) {
 /* Where a question's buttons are, from its corner: 0 to refuse, 1 to allow. */
 static struct wlr_box question_button(struct toast *toast, int which) {
 	const int pad = 12, gap = 8, width = (toast->box.width - 2 * pad - 4 - gap) / 2;
+	if (toast->move && !toast->yes[0]) {
+		return (struct wlr_box){pad + 4, toast->box.height - pad - toast->button_h,
+			which ? 0 : 2 * width + gap, toast->button_h};
+	}
 	return (struct wlr_box){pad + 4 + which * (width + gap),
 		toast->box.height - pad - toast->button_h, width, toast->button_h};
 }
@@ -125,7 +131,7 @@ static int button_height(struct toast *toast) {
 static void toast_draw(struct toast *toast, int wide, double scale) {
 	const int pad = 12, icon = 32;
 	int text_x = pad + 4 + icon + 10;
-	int text_w = wide - text_x - pad;
+	int text_w = wide - text_x - pad - (toast->move ? 32 : 0);
 	bool has_app = toast->app && toast->app[0];
 	bool has_body = toast->body && toast->body[0];
 	/* (A question is shown whole: nothing that is being agreed to may be
@@ -140,7 +146,7 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 		body_h = qoo_text_block(NULL, "Sans 9", toast->body, 0, 0, text_w, lines, NULL);
 	}
 	int text_h = app_h + (has_app ? 2 : 0) + summary_h + (has_body ? 3 + body_h : 0);
-	toast->button_h = toast->question ? button_height(toast) : 0;
+	if (!toast->move) toast->button_h = toast->question ? button_height(toast) : 0;
 	int height = (text_h > icon ? text_h : icon) + 2 * pad +
 		(toast->question ? toast->button_h + pad : 0);
 
@@ -165,7 +171,8 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 	}
 	cairo_fill(cr);
 
-	qoo_icon_draw(cr, toast->icon, has_app ? toast->app :
+	if (toast->move) qoo_window_icon(cr, toast->move, pad + 4, pad, icon);
+	else qoo_icon_draw(cr, toast->icon, has_app ? toast->app :
 		toast->about ? toast->about : toast->summary,
 		pad + 4, pad, icon);
 
@@ -182,10 +189,12 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 	if (has_body) {
 		qoo_text_block(cr, "Sans 9", toast->body, text_x, y, text_w, lines, soft);
 	}
+	if (toast->move) qoo_text_draw(cr, "Sans 14", "×", wide - 29, 7, 24, soft);
 	toast->box.width = wide;
 	toast->box.height = height;
 	for (int i = 0; toast->question && i < 2; i++) {
 		struct wlr_box box = question_button(toast, i);
+		if (!box.width) continue;
 		const char *label = i ? toast->yes : toast->no;
 		int th;
 		qoo_rounded_rect(cr, box.x + 0.5, box.y + 0.5, box.width - 1,
@@ -856,9 +865,8 @@ static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
 	return NULL;
 }
 
-/* A private banner is a view of a live message, never a second copy of
- * its text or an extra clock. The history belongs to this person, the
- * scene node to this picture. Neither survives a change of recipient. */
+/* The scene node belongs to this picture. Dropping it leaves any entry
+ * in the person's notification history alone. */
 static void banner_drop(struct qoo_audience *a, int i) {
 	struct banner *b = a->banners + i;
 	if (b->node) wlr_scene_node_destroy(&b->node->node);
@@ -881,19 +889,88 @@ static bool sees_signin(struct qoo_cursor *by) {
 	return by && by->own && qoo_cursor_admin(by) && !by->server->locked && !qoo_lent(by);
 }
 
+/* Unlike a notification, a move belongs to this one picture. Look up
+ * the same opening in the same place both to draw it and to act on it. */
+static struct qoo_toplevel *moved_window(struct qoo_audience *a, struct banner *b) {
+	struct qoo_cursor *by = a->cursor;
+	struct qoo_toplevel *w = qoo_toplevel_by_id(a->server, b->window);
+	return by && by->own && !a->visiting && by->who->id == b->mover &&
+		!by->who->agent && !qoo_lent(by) && qoo_may_find(by, w) &&
+		w->opening == b->opening && w->output->serial == b->screen && w->desktop == b->at &&
+		(a->output != w->output || a->desktop != w->desktop) ? w : NULL;
+}
+
+static struct toast move_card(struct banner *b, struct qoo_toplevel *w) {
+	struct toast card = {.move = w, .question = true, .node = b->node, .summary = b->desktop,
+		.button_h = 40, .box = {0, 0, b->node->dst_width, b->node->dst_height}, .no = "Go to it"};
+	if (b->share) strcpy(card.yes, "Share…");
+	return card;
+}
+
+static void draw_move(struct qoo_audience *a, struct banner *b, struct qoo_toplevel *w, int width) {
+	char name[128], title[sizeof(b->desktop)], body[128];
+	qoo_desktop_words(w->output, w->desktop, a->cursor, name, sizeof(name), true);
+	snprintf(title, sizeof(title), "Moved to %s", name);
+	const char *exposure = qoo_window_exposure(w, true);
+	bool share = qoo_mine_may_share(a->cursor, qoo_window_whole(w));
+	if (b->node->dst_width == width && b->dense == a->dense && !strcmp(b->desktop, title) &&
+			b->exposure == exposure && b->share == share) return;
+	b->share = share;
+	b->exposure = exposure;
+	b->dense = a->dense;
+	qoo_text_copy(b->desktop, sizeof(b->desktop), title);
+	struct toast card = move_card(b, w);
+	qoo_text_copy(body, sizeof(body), exposure);
+	card.body = body;
+	toast_draw(&card, width, a->dense);
+}
+
+static int move_expire(void *data) {
+	struct qoo_audience *a = data;
+	for (int i = 0; i < a->nbanners; i++) {
+		if (a->banners[i].window) {
+			banner_drop(a, i);
+			qoo_banners_layout(a);
+			break;
+		}
+	}
+	return 0;
+}
+
+void qoo_banner_moved(struct qoo_cursor *by, struct qoo_toplevel *w) {
+	struct qoo_audience *a = by->own ? qoo_audience_by_id(by->server, by->guest) : NULL;
+	if (!a || a->cursor != by || !a->people || !a->server->notify) return;
+	struct banner b = {.window = w->id, .opening = w->opening, .screen = w->output->serial,
+		.at = w->desktop, .mover = by->who->id};
+	if (!moved_window(a, &b)) return;
+	if (!a->move_timer) a->move_timer = wl_event_loop_add_timer(a->server->loop, move_expire, a);
+	if (!a->move_timer) return;
+	move_expire(a);
+	/* First, so the actions fit even with another banner on a short screen. */
+	if (a->nbanners == BANNER_LIMIT) banner_drop(a, 0);
+	memmove(a->banners + 1, a->banners, (size_t)a->nbanners * sizeof(b));
+	do b.id = ++a->server->notify->next_id; while (!b.id);
+	a->banners[0] = b;
+	a->nbanners++;
+	wl_event_source_timer_update(a->move_timer, MOVED_MS);
+	qoo_banners_layout(a);
+}
+
 void qoo_banners_layout(struct qoo_audience *a) {
-	int width = a->width - 2 * TOAST_MARGIN;
 	struct wlr_box area = {.width = a->width, .height = a->height};
-	if (width > TOAST_WIDTH && !qoo_phone_area(&area)) width = TOAST_WIDTH;
 	a->banners_hidden = a->cursor->launcher != NULL;
 	int y = a->server->panel_height + TOAST_MARGIN;
 	for (int i = 0; i < a->nbanners;) {
 		struct banner *b = a->banners + i;
-		struct toast *t = toast_by_id(a->server->notify, b->id);
-		struct notice *n = notice_of(a->cursor, b->version);
-		bool visible = t && t->signin ? sees_signin(a->cursor) :
-			n && n->version > a->cursor->who->history->opened && readable(a->cursor, n, false, NULL);
-		if (!t || t->banner_expired || t->version != b->version || !visible) {
+		int width = a->width - 2 * TOAST_MARGIN;
+		if (width > TOAST_WIDTH && (b->window || !qoo_phone_area(&area))) width = TOAST_WIDTH;
+		struct qoo_toplevel *w = b->window ? moved_window(a, b) : NULL;
+		struct toast *t = b->window ? NULL : toast_by_id(a->server->notify, b->id);
+		struct notice *n = t ? notice_of(a->cursor, b->version) : NULL;
+		bool visible = t && !t->banner_expired && t->version == b->version &&
+			(t->signin ? sees_signin(a->cursor) : n && n->version > a->cursor->who->history->opened &&
+			readable(a->cursor, n, false, NULL));
+		if (!w && !visible) {
 			banner_drop(a, i);
 			continue;
 		}
@@ -903,7 +980,9 @@ void qoo_banners_layout(struct qoo_audience *a) {
 		}
 		char title[sizeof(b->desktop)];
 		bool visit = n && visit_title(a->cursor, n, title, sizeof(title));
-		if (width > 96 && (b->node->dst_width != width || b->dense != a->dense ||
+		if (w) {
+			if (width > 96) draw_move(a, b, w, width);
+		} else if (width > 96 && (b->node->dst_width != width || b->dense != a->dense ||
 				(visit && strcmp(b->desktop, title)))) {
 			struct toast copy = *t;
 			if (t->signin) {
@@ -988,7 +1067,23 @@ void qoo_banner_press(struct qoo_cursor *by, uint32_t id, uint32_t button) {
 	if (!a || a->cursor != by) return;
 	for (int i = 0; i < a->nbanners; i++) {
 		if (a->banners[i].id != id) continue;
-		uint64_t version = a->banners[i].version;
+		struct banner *b = &a->banners[i];
+		if (b->window) {
+			struct qoo_toplevel *w = moved_window(a, b);
+			struct toast card = move_card(b, w);
+			double x = by->guest_x - b->node->node.x, y = by->guest_y - b->node->node.y;
+			struct wlr_box go = question_button(&card, 0), share = question_button(&card, 1);
+			move_expire(a); // the × and the rest of the card simply dismiss it
+			if (w && button == BTN_LEFT) {
+				if (wlr_box_contains_point(&go, x, y)) qoo_desktop_visit(by, w);
+				else if (wlr_box_contains_point(&share, x, y) &&
+						qoo_mine_may_share(by, qoo_window_whole(w))) {
+					qoo_mine_open(by, NULL, qoo_window_whole(w)->id);
+				}
+			}
+			return;
+		}
+		uint64_t version = b->version;
 		banner_drop(a, i);
 		qoo_banners_layout(a);
 		struct notice_target target = {0};

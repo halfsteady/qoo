@@ -58,7 +58,12 @@ struct watcher { // a program that came in by their door
 
 #define BANNER_LIMIT 3
 struct banner {
-	char desktop[180]; // the title drawn on the last visit card
+	/* A move has no notification or history entry. Only its mover sees it. */
+	uint32_t window, opening, screen, mover;
+	int at;
+	bool share;
+	const char *exposure;
+	char desktop[180]; // the last title drawn for a visit or move
 	uint32_t id;
 	uint64_t version;
 	struct wlr_scene_buffer *node;
@@ -126,8 +131,9 @@ struct qoo_audience {
 	struct wlr_scene_tree *over;   // all that is in front of the windows
 	struct wlr_scene_rect *side[4]; // round a desktop that ends in the picture
 	struct wlr_scene_rect *snap;   // where the window they carry would go
-	struct banner banners[BANNER_LIMIT]; // in order, oldest first, only in this picture
+	struct banner banners[BANNER_LIMIT]; // a move first, then oldest first, only in this picture
 	int nbanners;
+	struct wl_event_source *move_timer;
 	bool banners_hidden;
 	struct wlr_scene_tree *people;
 	struct wlr_scene_buffer *notice;

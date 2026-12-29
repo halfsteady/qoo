@@ -48,8 +48,7 @@ static bool theirs(const struct qoo_qooers *app, struct qoo_toplevel *window) {
 
 /* May they say who may use it? An admin of all of them. (Not of one that has since been
  * closed to them: the page has its title on it.) */
-static bool may_share(const struct qoo_qooers *app, struct qoo_toplevel *window) {
-	struct qoo_cursor *by = by_of(app);
+bool qoo_mine_may_share(struct qoo_cursor *by, struct qoo_toplevel *window) {
 	return whole(window) && qoo_sees(by, window) && !qoo_home_untold(by, window) &&
 		(qoo_cursor_admin(by) || qoo_window_sharer(by->who, window));
 }
@@ -58,7 +57,7 @@ static bool may_share(const struct qoo_qooers *app, struct qoo_toplevel *window)
 static struct qoo_toplevel *shared_window(const struct qoo_qooers *app) {
 	struct qoo_toplevel *window = app->share ?
 		qoo_toplevel_by_id(by_of(app)->server, app->share) : NULL;
-	return window && may_share(app, window) ? window : NULL;
+	return window && qoo_mine_may_share(by_of(app), window) ? window : NULL;
 }
 
 /* Whom there is something to say of: not whoever has opened it, and no admin. */
@@ -212,7 +211,7 @@ static void add_foot(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	bool own = window->opened_by == by->who->id;
 	const struct { bool there; enum does does; const char *id, *label; int how; } does[] = {
 		{qoo_may(by, window, QOO_CLOSE), DO_WIN_CLOSE, "close-it", "Close", DANGER},
-		{may_share(app, window), DO_WIN_SHARE, "share", own || app->narrow ? "Share…" :
+		{qoo_mine_may_share(by, window), DO_WIN_SHARE, "share", own || app->narrow ? "Share…" :
 			"Who may use it…", PLAIN},
 		{can_bring(by, window), DO_WIN_BRING, "bring", app->narrow ? "Bring" : "Bring it here", PLAIN},
 		{qoo_may_find(by, window), DO_WIN_GO, "go", "Go to it", STRONG},
@@ -441,7 +440,7 @@ static bool about(const struct qoo_qooers *app, const struct piece *p, struct qo
 		struct qoo_person **who) {
 	*window = p->window ? qoo_toplevel_by_id(by_of(app)->server, p->window) : NULL;
 	*who = p->who ? qoo_person_by_id(by_of(app)->server, p->who) : NULL;
-	return (*window ? may_share(app, *window) : !p->window) && (*who || !p->who);
+	return (*window ? qoo_mine_may_share(by_of(app), *window) : !p->window) && (*who || !p->who);
 }
 
 /* Why that cannot be switched for them, if it cannot. */
@@ -949,7 +948,7 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_STOP:
 	case DO_SHARE_BACK:
-		if (may_share(app, window) && !settled(app, window, NULL)) {
+		if (qoo_mine_may_share(by, window) && !settled(app, window, NULL)) {
 			struct qoo_output *at = window->output;
 			if (p->does == DO_SHARE_BACK && !(at && at->home) && boxed(app, window)) {
 				qoo_share_window_usual(by->who, window);

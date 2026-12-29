@@ -1386,6 +1386,8 @@ void qoo_own_end(struct qoo_audience *audience) {
 	audience->pointer_shown = (struct shown){0};
 	free(audience->other);
 	audience->other = NULL;
+	if (audience->move_timer) wl_event_source_remove(audience->move_timer);
+	audience->move_timer = NULL;
 	audience->nbanners = 0;
 	audience->people = NULL;
 	audience->over = NULL; // (all of it goes with the picture)
