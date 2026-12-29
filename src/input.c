@@ -371,7 +371,8 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 static struct qoo_toplevel *cycle_target(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_toplevel *toplevel, *fallback = NULL;
-	struct qoo_output *output = qoo_cursor_output(cursor);
+	struct qoo_output *output;
+	qoo_cursor_desktop(cursor, &output);
 	/* Windows on the screen this cursor is at. Walk from the bottom of the
 	 * stack; prefer windows nobody is using. */
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {

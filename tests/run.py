@@ -30759,6 +30759,20 @@ def test_open_an_app_on_a_phone(s):
     s.alive()
 
 
+def test_tab_at_home(s):
+    """Mod+Tab switches between two windows on the phone's Home desktop."""
+    phone = Own(s, "Pip", "390x844", home=True)
+    app = Told(s, phone.cursor)
+    first = app.new("Notes")
+    second = app.new("Mail")
+    assert s.cursors()[phone.cursor]["focus"] == second
+    phone.cmd("key", "alt+Tab")
+    assert s.cursors()[phone.cursor]["focus"] == first
+    wait_for(lambda: phone.cmd("view")["near"] == first, "Notes to fit the phone")
+    phone.cmd("key", "alt+Tab")
+    assert s.cursors()[phone.cursor]["focus"] == second
+
+
 def test_phone_back_home(s):
     """A fitted Home window comes back with them unless they chose a different zoom or lost it."""
     phone = Own(s, "Pip", "390x844", home=True)
@@ -32044,6 +32058,7 @@ TESTS = [
     test_title_press, test_window_controls,
     test_full_screen,
     test_full_screen_desktop,
+    test_tab_at_home,
     test_desktop_menu,
     test_snap_and_pin,
     test_settings_paging, test_desktop_directions, test_settings_page,
