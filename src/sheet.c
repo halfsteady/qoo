@@ -3295,8 +3295,6 @@ static void build_about(struct qoo_sheet *sheet) {
 	about_more(sheet, listed - ABOUT_NEWS);
 }
 
-/* Make the rows again from how things are now. False: what it was about
- * has gone. */
 /* Is that page for them? */
 static bool page_for(struct qoo_cursor *cursor, int page) {
 	return qoo_cursor_admin(cursor) || page == PAGE_QOOERS || page == PAGE_ABOUT;
@@ -3345,10 +3343,67 @@ static void permission_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	add_text(sheet, "Window and desktop rules can change this.");
 }
 
+static void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	snprintf(sheet->title, sizeof(sheet->title), "Settings");
+	/* (How qoo is set up is an admin's to say. Who is here anybody can
+	 * see, and what they are called themselves is theirs.) */
+	if (!page_for(cursor, sheet->page) || (sheet->lend && !qoo_cursor_admin(cursor))) {
+		if (sheet->install) {
+			lend_leave(server, sheet);
+			sheet->install = 0;
+		}
+		sheet->page = PAGE_QOOERS;
+		sheet->lend = false;
+	}
+	switch (sheet->page) {
+	case PAGE_DESKTOPS: build_desktops(sheet, server); break;
+	case PAGE_WINDOWS: build_windows(sheet, server); break;
+	case PAGE_QOOERS:
+		if (sheet->lend) {
+			build_lend(sheet, server, cursor);
+		} else {
+			build_qooers(sheet, server, cursor);
+		}
+		break;
+	case PAGE_ABOUT: build_about(sheet); break;
+	case PAGE_LOOK: build_look(sheet, server); break;
+	default: build_general(sheet, server); break;
+	}
+}
+
+static bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	if (sheet->menu == MENU_NOTICES) {
+		return build_notices(sheet, cursor);
+	} else if (sheet->menu == MENU_ZOOM) {
+		return build_zoom(sheet, cursor);
+	} else if (sheet->menu == MENU_DESKTOP) {
+		return build_desktop_menu(sheet, server, cursor);
+	} else if (sheet->menu == MENU_WINDOW) {
+		return build_window_menu(sheet, server, cursor);
+	} else if (sheet->menu == MENU_QOOER) {
+		return build_qooer_menu(sheet, server, cursor);
+	} else if (sheet->menu == MENU_QUIT) {
+		return build_quit_menu(sheet, server);
+	} else if (sheet->menu == MENU_BACK) {
+		return build_back(sheet, cursor);
+	} else if (sheet->menu == MENU_DESKTOPS) {
+		return build_desktop_list(sheet, server, cursor);
+	} else if (sheet->menu == MENU_HOMES) {
+		return build_home_list(sheet, cursor);
+	} else if (sheet->menu == MENU_WINDOWS) {
+		return build_window_list(sheet, cursor);
+	} else {
+		return build_panel_menu(sheet, server, cursor);
+	}
+}
+
+/* Make the rows again from how things are now. False: what it was about
+ * has gone. */
 static bool sheet_rebuild(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
-	struct qoo_server *server = cursor->server;
 	if (sheet->kind == SHEET_PROMPT) {
 		return true; // (its rows were made once, by whoever asked)
 	}
@@ -3361,53 +3416,9 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 	sheet->drafted = sheet->drafted && sheet->lend; // (left: nothing came of it)
 	bool ok = true;
 	if (sheet->kind == SHEET_SETTINGS) {
-		snprintf(sheet->title, sizeof(sheet->title), "Settings");
-		/* (How qoo is set up is an admin's to say. Who is here anybody can
-		 * see, and what they are called themselves is theirs.) */
-		if (!page_for(cursor, sheet->page) || (sheet->lend && !qoo_cursor_admin(cursor))) {
-			if (sheet->install) {
-				lend_leave(server, sheet);
-				sheet->install = 0;
-			}
-			sheet->page = PAGE_QOOERS;
-			sheet->lend = false;
-		}
-		switch (sheet->page) {
-		case PAGE_DESKTOPS: build_desktops(sheet, server); break;
-		case PAGE_WINDOWS: build_windows(sheet, server); break;
-		case PAGE_QOOERS:
-			if (sheet->lend) {
-				build_lend(sheet, server, cursor);
-			} else {
-				build_qooers(sheet, server, cursor);
-			}
-			break;
-		case PAGE_ABOUT: build_about(sheet); break;
-		case PAGE_LOOK: build_look(sheet, server); break;
-		default: build_general(sheet, server); break;
-		}
-	} else if (sheet->menu == MENU_NOTICES) {
-		ok = build_notices(sheet, cursor);
-	} else if (sheet->menu == MENU_ZOOM) {
-		ok = build_zoom(sheet, cursor);
-	} else if (sheet->menu == MENU_DESKTOP) {
-		ok = build_desktop_menu(sheet, server, cursor);
-	} else if (sheet->menu == MENU_WINDOW) {
-		ok = build_window_menu(sheet, server, cursor);
-	} else if (sheet->menu == MENU_QOOER) {
-		ok = build_qooer_menu(sheet, server, cursor);
-	} else if (sheet->menu == MENU_QUIT) {
-		ok = build_quit_menu(sheet, server);
-	} else if (sheet->menu == MENU_BACK) {
-		ok = build_back(sheet, cursor);
-	} else if (sheet->menu == MENU_DESKTOPS) {
-		ok = build_desktop_list(sheet, server, cursor);
-	} else if (sheet->menu == MENU_HOMES) {
-		ok = build_home_list(sheet, cursor);
-	} else if (sheet->menu == MENU_WINDOWS) {
-		ok = build_window_list(sheet, cursor);
+		sheet_build_settings(sheet, cursor);
 	} else {
-		ok = build_panel_menu(sheet, server, cursor);
+		ok = sheet_build_menu(sheet, cursor);
 	}
 	if (sheet->permissions) {
 		permission_list(sheet, cursor);
@@ -4526,6 +4537,287 @@ static bool cancel_forget(struct qoo_launcher *launcher) {
 	return true;
 }
 
+/* False if the action has closed the sheet. */
+static bool sheet_run_lend(struct qoo_sheet *sheet, int action,
+		const struct sheet_row *row) {
+	struct qoo_cursor *cursor = sheet->launcher->cursor;
+	struct qoo_server *server = cursor->server;
+	struct qoo_terms *terms = &sheet->terms;
+	struct qoo_install *install = (action >= ACT_INSTALL_URL &&
+		action < ACT_INSTALL_DRAFT) || action == ACT_LEND_GO ?
+		install_by_id(server, row->a) : NULL;
+	char text[300];
+	switch (action) {
+	case ACT_LEND:
+		sheet->lend = true;
+		sheet->install = 0;
+		sheet->scroll = 0;
+		sheet->selected = -1;
+		break;
+	case ACT_LEND_BACK:
+		lend_leave(server, sheet);
+		if (!sheet->install) {
+			qoo_qooers_open(cursor, NULL, 0);
+			return false;
+		}
+		sheet->install = 0;
+		sheet->task_gone = false;
+		sheet->task[0] = '\0';
+		sheet->scroll = 0;
+		sheet->selected = -1;
+		break;
+	case ACT_LEND_TASK:
+		sheet->task_gone = false;
+		snprintf(sheet->task, sizeof(sheet->task), "%.95s", row->label);
+		break;
+	/* (All of this is for this loan. The adapter is told some of it when it is
+	 * started.) */
+	case ACT_LEND_MAY: {
+		bool view = terms->view;
+		if (row->cell >= 0 && row->cell < row->ncans) {
+			terms_switch(terms, row->cans[row->cell]);
+		}
+		if (view != terms->view) {
+			lend_afresh(server, sheet);
+		}
+		break;
+	}
+	case ACT_LEND_DESKTOP: {
+		struct qoo_terms was = *terms, usual;
+		if (row->cell == 1) {
+			terms_here(sheet, terms, cursor);
+		} else {
+			terms_usual(server, &usual);
+			terms->desktop = -1;
+			snprintf(terms->screen, sizeof(terms->screen), "%s", usual.screen);
+		}
+		remember_screen(sheet);
+		if (strcmp(was.desktop < 0 ? was.screen : "",
+				terms->desktop < 0 ? terms->screen : "")) {
+			lend_afresh(server, sheet);
+		}
+		break;
+	}
+	case ACT_LEND_SCREEN: {
+		/* A label in a cell may be shortened. Keep the actual screen. */
+		const char *name = "";
+		if (row->cell > 0) {
+			struct qoo_output *out;
+			wl_list_for_each(out, &server->outputs, link) {
+				if (out->serial == sheet->screen_choices[row->cell] &&
+						!out->going && !wlr_box_empty(&out->box)) {
+					name = out->wlr_output->name;
+					break;
+				}
+			}
+			if (!name[0]) {
+				break;
+			}
+		}
+		snprintf(terms->screen, sizeof(terms->screen), "%s", name);
+		remember_screen(sheet);
+		lend_afresh(server, sheet);
+		break;
+	}
+	case ACT_LEND_APART:
+		terms->apart = row->cell == 1 ? QOO_APART_BOX : QOO_APART_DOOR;
+		break;
+	case ACT_LEND_NAME: {
+		char name[sizeof(terms->name)];
+		qoo_text_copy(name, sizeof(name), row->value);
+		if (strcmp(terms->name, name)) {
+			snprintf(terms->name, sizeof(terms->name), "%s", name);
+			lend_afresh(server, sheet);
+		}
+		break;
+	}
+	case ACT_LEND_KEEP:
+		if (!lend_problem(sheet)) {
+			terms_keep(server, terms);
+		}
+		break;
+	case ACT_INSTALL_URL:
+		if (install && !clean_url(text, sizeof(text), row->value)) {
+			snprintf(server->install_note, sizeof(server->install_note),
+				"Not changed: an address is https:// and a name, with nothing after "
+				"it (http:// only for this machine).");
+		} else if (install && !install_running(server, install) &&
+				strcmp(text, install->url)) {
+			snprintf(install->url, sizeof(install->url), "%.255s", text);
+			install->task[0] = '\0'; // (another server: another set of tasks,
+			install->cpi[0] = '\0';  //  and not asked who it is)
+			installs_save(server);
+		}
+		break;
+	case ACT_INSTALL_REMOVE:
+		if (install) {
+			char log[512];
+			install_stop(server, install, false);
+			install_log_path(server, install, log, sizeof(log));
+			unlink(log);
+			int at = (int)(install - server->installs);
+			memmove(install, install + 1,
+				(server->ninstalls - at - 1) * sizeof(*install));
+			server->ninstalls--;
+			installs_save(server);
+		}
+		break;
+	case ACT_INSTALL_LEND:
+		if (install && !lend_taken(server, install, sheet)) {
+			if (sheet->install != install->id) {
+				lend_leave(server, sheet);
+				/* (What it was last lent to is offered, and not more than that.) */
+				sheet->task_gone = false;
+				snprintf(sheet->task, sizeof(sheet->task), "%s", install->task);
+				sheet->scroll = 0;
+				sheet->selected = -1;
+			}
+			sheet->install = install->id;
+			install_start(server, install, terms);
+		}
+		break;
+	case ACT_LEND_GO: {
+		/* Revalidate at the actual press. If what they saw has changed,
+		 * rebuild and let them read it before they press again. */
+		char summary[640];
+		if (!install || install->id != sheet->install || !sheet->task[0] ||
+				!lend_summary(sheet, true, summary, sizeof(summary)) ||
+				sheet->nrows < 2 ||
+				strcmp(sheet->rows[sheet->nrows - 2].id, "lend-summary") ||
+				strcmp(sheet->rows[sheet->nrows - 2].label, summary)) {
+			break;
+		}
+		/* Its number in the list the adapter printed, to that same adapter,
+		 * which knows exactly which task that was: the one on the button. */
+		char tasks[AGENT_TASKS][96];
+		int numbers[AGENT_TASKS];
+		int n = install && install_waits(server, install) ?
+			install_tasks(server, install, tasks, numbers) : 0;
+		for (int t = 0; t < n; t++) {
+			if (!strcmp(tasks[t], sheet->task)) {
+				snprintf(text, sizeof(text), "%d\n", numbers[t]);
+				install_say(install, text);
+				install->chosen = install->allowed = true;
+				install->came = false;
+				install->allowed_at = qoo_now_msec();
+				install->terms = *terms;
+				snprintf(install->task, sizeof(install->task), "%.95s", tasks[t]);
+				installs_save(server);
+				qoo_qooers_open(cursor, NULL, 0); // (it is seen to come there)
+				return false;
+			}
+		}
+		break;
+	}
+	case ACT_INSTALL_DRAFT:
+		if (row->b) {
+			snprintf(server->install_draft_url, sizeof(server->install_draft_url),
+				"%.255s", row->value);
+		} else {
+			snprintf(server->install_draft_name, sizeof(server->install_draft_name),
+				"%.47s", row->value);
+		}
+		break;
+	case ACT_INSTALL_ADD:
+		install_add_begin(server, server->install_draft_name,
+			server->install_draft_url, NULL);
+		if (server->install_pending.active) {
+			server->install_draft_name[0] = '\0';
+			server->install_draft_url[0] = '\0';
+		}
+		break;
+	case ACT_INSTALL_FIND: {
+		char file[512], ask[300];
+		install_file(server, "peers", file, sizeof(file));
+		snprintf(ask, sizeof(ask), "%.255s/api/federation/peers", agent_local(server));
+		server->install_note[0] = '\0';
+		server->install_find_pid = fetch_start(ask, file);
+		server->install_find = 1;
+		break;
+	}
+	case ACT_INSTALL_SUGGEST:
+		if (row->b >= 0 && row->b < server->ninstall_found) {
+			install_add_begin(server, server->install_found[row->b].name,
+				server->install_found[row->b].url, server->install_found[row->b].cpi);
+		}
+		break;
+	}
+	return true;
+}
+
+static void sheet_run_setting(struct qoo_sheet *sheet, int action,
+		const struct sheet_row *row) {
+	struct qoo_server *server = sheet->launcher->cursor->server;
+	char text[300];
+	switch (action) {
+	case ACT_SET_MOD:
+		qoo_setting_set(server, "mod",
+			server->mod == WLR_MODIFIER_ALT ? "super" : "alt");
+		break;
+	case ACT_SET_LOCK: {
+		static const int steps[] = {0, 1, 5, 10, 30, 60};
+		double minutes = atof(setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
+		int next = steps[0];
+		for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+			if (steps[i] > minutes) {
+				next = steps[i];
+				break;
+			}
+		}
+		snprintf(text, sizeof(text), "%d", next);
+		qoo_setting_set(server, "lock_after", text);
+		break;
+	}
+	case ACT_SET_SLEEP:
+		snprintf(text, sizeof(text), "%d", sleep_steps[row->cell]);
+		qoo_setting_set(server, "sleep_after", text);
+		break;
+	case ACT_SET_FULLSCREEN:
+		qoo_setting_set(server, "fullscreen",
+			server->fullscreen_desktop ? "window" : "desktop");
+		break;
+	case ACT_SET_KEY:
+		/* (An emptied box is a choice too, for "none" or "the usual one": it
+		 * is kept, or the config file's would be back next time.) */
+		qoo_setting_set(server, row->ref, row->value);
+		break;
+	case ACT_SET_REOPEN: {
+		static const char *const to[] = {"ask", "apps", "off"};
+		qoo_setting_set(server, "reopen", to[row->cell]);
+		break;
+	}
+	case ACT_SET_TO:
+		/* (The row carries what a click turns the setting to.) */
+		qoo_setting_set(server, row->ref, row->hint);
+		break;
+	case ACT_SET_BACKDROP:
+		qoo_setting_set(server, "backdrop", row->ref);
+		qoo_setting_set(server, "wallpaper", "");
+		break;
+	case ACT_SET_PICTURE: {
+		const char *path = row->b >= 0 && row->b < npictures ?
+			pictures[row->b].path : "";
+		const char *name = strrchr(path, '/');
+		if (name && !strcmp(name + 1, row->label)) { // (still the one the row named)
+			qoo_setting_set(server, "wallpaper", path);
+		}
+		break;
+	}
+	case ACT_SET_FLAG: {
+		const char *now = qoo_setting_get(server, row->ref);
+		if (row->b) {
+			qoo_setting_set(server, row->ref, now && !strcmp(now, "off") ? NULL : "off");
+			break;
+		}
+		qoo_setting_set(server, row->ref, now && !strcmp(now, "on") ? NULL : "on");
+		break;
+	}
+	case ACT_EARLIER:
+		sheet->earlier = true;
+		break;
+	}
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 static bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -4659,10 +4951,6 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		action = ACT_NONE;
 	}
 	struct qoo_grant *grant = about ? qoo_grant_for_cursor(server, about->id) : NULL;
-	struct qoo_terms *terms = &sheet->terms;
-	struct qoo_install *install = (action >= ACT_INSTALL_URL &&
-		action < ACT_INSTALL_DRAFT) || action == ACT_LEND_GO ?
-		install_by_id(server, row.a) : NULL;
 	char text[300];
 
 	sheet->switching = row.levels != NO_LEVELS;
@@ -4989,262 +5277,36 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 
 	case ACT_LEND:
-		sheet->lend = true;
-		sheet->install = 0;
-		sheet->scroll = 0;
-		sheet->selected = -1;
-		break;
 	case ACT_LEND_BACK:
-		lend_leave(server, sheet);
-		if (!sheet->install) {
-			qoo_qooers_open(cursor, NULL, 0);
-			return false;
-		}
-		sheet->install = 0;
-		sheet->task_gone = false;
-		sheet->task[0] = '\0';
-		sheet->scroll = 0;
-		sheet->selected = -1;
-		break;
 	case ACT_LEND_TASK:
-		sheet->task_gone = false;
-		snprintf(sheet->task, sizeof(sheet->task), "%.95s", row.label);
-		break;
-	/* (All of this is for this loan. The adapter is told some of it when it is
-	 * started.) */
-	case ACT_LEND_MAY: {
-		bool view = terms->view;
-		if (row.cell >= 0 && row.cell < row.ncans) {
-			terms_switch(terms, row.cans[row.cell]);
-		}
-		if (view != terms->view) {
-			lend_afresh(server, sheet);
-		}
-		break;
-	}
-	case ACT_LEND_DESKTOP: {
-		struct qoo_terms was = *terms, usual;
-		if (row.cell == 1) {
-			terms_here(sheet, terms, cursor);
-		} else {
-			terms_usual(server, &usual);
-			terms->desktop = -1;
-			snprintf(terms->screen, sizeof(terms->screen), "%s", usual.screen);
-		}
-		remember_screen(sheet);
-		if (strcmp(was.desktop < 0 ? was.screen : "",
-				terms->desktop < 0 ? terms->screen : "")) {
-			lend_afresh(server, sheet);
-		}
-		break;
-	}
-	case ACT_LEND_SCREEN: {
-		/* A label in a cell may be shortened. Keep the actual screen. */
-		const char *name = "";
-		if (row.cell > 0) {
-			struct qoo_output *out;
-			wl_list_for_each(out, &server->outputs, link) {
-				if (out->serial == sheet->screen_choices[row.cell] &&
-						!out->going && !wlr_box_empty(&out->box)) {
-					name = out->wlr_output->name;
-					break;
-				}
-			}
-			if (!name[0]) {
-				break;
-			}
-		}
-		snprintf(terms->screen, sizeof(terms->screen), "%s", name);
-		remember_screen(sheet);
-		lend_afresh(server, sheet);
-		break;
-	}
+	case ACT_LEND_MAY:
+	case ACT_LEND_DESKTOP:
+	case ACT_LEND_SCREEN:
 	case ACT_LEND_APART:
-		terms->apart = row.cell == 1 ? QOO_APART_BOX : QOO_APART_DOOR;
-		break;
-	case ACT_LEND_NAME: {
-		char name[sizeof(terms->name)];
-		qoo_text_copy(name, sizeof(name), row.value);
-		if (strcmp(terms->name, name)) {
-			snprintf(terms->name, sizeof(terms->name), "%s", name);
-			lend_afresh(server, sheet);
-		}
-		break;
-	}
+	case ACT_LEND_NAME:
 	case ACT_LEND_KEEP:
-		if (!lend_problem(sheet)) {
-			terms_keep(server, terms);
-		}
+	case ACT_INSTALL_URL:
+	case ACT_INSTALL_REMOVE:
+	case ACT_INSTALL_LEND:
+	case ACT_LEND_GO:
+	case ACT_INSTALL_DRAFT:
+	case ACT_INSTALL_ADD:
+	case ACT_INSTALL_FIND:
+	case ACT_INSTALL_SUGGEST:
+		if (!sheet_run_lend(sheet, action, &row)) return false;
 		break;
 	case ACT_SET_MOD:
-		qoo_setting_set(server, "mod",
-			server->mod == WLR_MODIFIER_ALT ? "super" : "alt");
-		break;
-	case ACT_SET_LOCK: {
-		static const int steps[] = {0, 1, 5, 10, 30, 60};
-		double minutes = atof(setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
-		int next = steps[0];
-		for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
-			if (steps[i] > minutes) {
-				next = steps[i];
-				break;
-			}
-		}
-		snprintf(text, sizeof(text), "%d", next);
-		qoo_setting_set(server, "lock_after", text);
-		break;
-	}
+	case ACT_SET_LOCK:
 	case ACT_SET_SLEEP:
-		snprintf(text, sizeof(text), "%d", sleep_steps[row.cell]);
-		qoo_setting_set(server, "sleep_after", text);
-		break;
 	case ACT_SET_FULLSCREEN:
-		qoo_setting_set(server, "fullscreen",
-			server->fullscreen_desktop ? "window" : "desktop");
-		break;
 	case ACT_SET_KEY:
-		/* (An emptied box is a choice too, for "none" or "the usual one": it
-		 * is kept, or the config file's would be back next time.) */
-		qoo_setting_set(server, row.ref, row.value);
-		break;
-	case ACT_SET_REOPEN: {
-		static const char *const to[] = {"ask", "apps", "off"};
-		qoo_setting_set(server, "reopen", to[row.cell]);
-		break;
-	}
+	case ACT_SET_REOPEN:
 	case ACT_SET_TO:
-		/* (The row carries what a click turns the setting to.) */
-		qoo_setting_set(server, row.ref, row.hint);
-		break;
 	case ACT_SET_BACKDROP:
-		qoo_setting_set(server, "backdrop", row.ref);
-		qoo_setting_set(server, "wallpaper", "");
-		break;
-	case ACT_SET_PICTURE: {
-		const char *path = row.b >= 0 && row.b < npictures ?
-			pictures[row.b].path : "";
-		const char *name = strrchr(path, '/');
-		if (name && !strcmp(name + 1, row.label)) { // (still the one the row named)
-			qoo_setting_set(server, "wallpaper", path);
-		}
-		break;
-	}
-	case ACT_SET_FLAG: {
-		const char *now = qoo_setting_get(server, row.ref);
-		if (row.b) {
-			qoo_setting_set(server, row.ref, now && !strcmp(now, "off") ? NULL : "off");
-			break;
-		}
-		qoo_setting_set(server, row.ref, now && !strcmp(now, "on") ? NULL : "on");
-		break;
-	}
-	case ACT_INSTALL_URL:
-		if (install && !clean_url(text, sizeof(text), row.value)) {
-			snprintf(server->install_note, sizeof(server->install_note),
-				"Not changed: an address is https:// and a name, with nothing after "
-				"it (http:// only for this machine).");
-		} else if (install && !install_running(server, install) &&
-				strcmp(text, install->url)) {
-			snprintf(install->url, sizeof(install->url), "%.255s", text);
-			install->task[0] = '\0'; // (another server: another set of tasks,
-			install->cpi[0] = '\0';  //  and not asked who it is)
-			installs_save(server);
-		}
-		break;
-	case ACT_INSTALL_REMOVE:
-		if (install) {
-			char log[512];
-			install_stop(server, install, false);
-			install_log_path(server, install, log, sizeof(log));
-			unlink(log);
-			int at = (int)(install - server->installs);
-			memmove(install, install + 1,
-				(server->ninstalls - at - 1) * sizeof(*install));
-			server->ninstalls--;
-			installs_save(server);
-		}
-		break;
-	case ACT_INSTALL_LEND:
-		if (install && !lend_taken(server, install, sheet)) {
-			if (sheet->install != install->id) {
-				lend_leave(server, sheet);
-				/* (What it was last lent to is offered, and not more than that.) */
-				sheet->task_gone = false;
-				snprintf(sheet->task, sizeof(sheet->task), "%s", install->task);
-				sheet->scroll = 0;
-				sheet->selected = -1;
-			}
-			sheet->install = install->id;
-			install_start(server, install, terms);
-		}
-		break;
-	case ACT_LEND_GO: {
-		/* Revalidate at the actual press. If what they saw has changed,
-		 * rebuild and let them read it before they press again. */
-		char summary[640];
-		if (!install || install->id != sheet->install || !sheet->task[0] ||
-				!lend_summary(sheet, true, summary, sizeof(summary)) ||
-				sheet->nrows < 2 ||
-				strcmp(sheet->rows[sheet->nrows - 2].id, "lend-summary") ||
-				strcmp(sheet->rows[sheet->nrows - 2].label, summary)) {
-			break;
-		}
-		/* Its number in the list the adapter printed, to that same adapter,
-		 * which knows exactly which task that was: the one on the button. */
-		char tasks[AGENT_TASKS][96];
-		int numbers[AGENT_TASKS];
-		int n = install && install_waits(server, install) ?
-			install_tasks(server, install, tasks, numbers) : 0;
-		for (int t = 0; t < n; t++) {
-			if (!strcmp(tasks[t], sheet->task)) {
-				snprintf(text, sizeof(text), "%d\n", numbers[t]);
-				install_say(install, text);
-				install->chosen = install->allowed = true;
-				install->came = false;
-				install->allowed_at = qoo_now_msec();
-				install->terms = *terms;
-				snprintf(install->task, sizeof(install->task), "%.95s", tasks[t]);
-				installs_save(server);
-				qoo_qooers_open(cursor, NULL, 0); // (it is seen to come there)
-				return false;
-			}
-		}
-		break;
-	}
-	case ACT_INSTALL_DRAFT:
-		if (row.b) {
-			snprintf(server->install_draft_url, sizeof(server->install_draft_url),
-				"%.255s", row.value);
-		} else {
-			snprintf(server->install_draft_name, sizeof(server->install_draft_name),
-				"%.47s", row.value);
-		}
-		break;
+	case ACT_SET_PICTURE:
+	case ACT_SET_FLAG:
 	case ACT_EARLIER:
-		sheet->earlier = true;
-		break;
-	case ACT_INSTALL_ADD:
-		install_add_begin(server, server->install_draft_name,
-			server->install_draft_url, NULL);
-		if (server->install_pending.active) {
-			server->install_draft_name[0] = '\0';
-			server->install_draft_url[0] = '\0';
-		}
-		break;
-	case ACT_INSTALL_FIND: {
-		char file[512], ask[300];
-		install_file(server, "peers", file, sizeof(file));
-		snprintf(ask, sizeof(ask), "%.255s/api/federation/peers", agent_local(server));
-		server->install_note[0] = '\0';
-		server->install_find_pid = fetch_start(ask, file);
-		server->install_find = 1;
-		break;
-	}
-	case ACT_INSTALL_SUGGEST:
-		if (row.b >= 0 && row.b < server->ninstall_found) {
-			install_add_begin(server, server->install_found[row.b].name,
-				server->install_found[row.b].url, server->install_found[row.b].cpi);
-		}
+		sheet_run_setting(sheet, action, &row);
 		break;
 	default:
 		break;
