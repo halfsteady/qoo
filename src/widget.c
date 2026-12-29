@@ -1105,7 +1105,7 @@ void qoo_widget_limits(struct qoo_toplevel *toplevel) {
 		qoo_access_kept(toplevel->server, &toplevel->access, kept.limits);
 	}
 	if (kept.shared) {
-		qoo_shared_kept(toplevel->server, &toplevel->shared, kept.shared);
+		qoo_window_shared_kept(toplevel, kept.shared);
 	}
 	free(words);
 }
@@ -1150,7 +1150,7 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 		qoo_access_kept(server, &toplevel->access, kept.limits);
 	}
 	if (kept.shared) {
-		qoo_shared_kept(server, &toplevel->shared, kept.shared);
+		qoo_window_shared_kept(toplevel, kept.shared);
 	}
 	struct wlr_box box;
 	double x = 0, y = 0;

@@ -895,6 +895,32 @@ bool qoo_window_sharer(struct qoo_person *who, struct qoo_toplevel *toplevel) {
 		toplevel == qoo_window_whole(toplevel) && qoo_window_own(who, toplevel);
 }
 
+static bool same(const struct qoo_access *a, const struct qoo_access *b) {
+	bool so = a->everyone == b->everyone;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		so = so && (!a->of[i].who || qoo_access_said(b, a->of[i].who) == a->of[i].level) &&
+			(!b->of[i].who || qoo_access_said(a, b->of[i].who) == b->of[i].level);
+	}
+	return so;
+}
+
+/* What whoever has opened it shares of all that they open. */
+static struct qoo_access gives_of(struct qoo_toplevel *toplevel) {
+	struct qoo_person *owner = toplevel->opened_by ?
+		qoo_person_by_id(toplevel->server, toplevel->opened_by) : NULL;
+	return owner ? owner->gives : (struct qoo_access){0};
+}
+
+static bool not_as_opened(struct qoo_toplevel *toplevel) {
+	return toplevel->shared.everyone != gives_of(toplevel).everyone;
+}
+
+/* Has everybody something else of it than of what they open today, without a word about it?
+ * (They have changed that since, and what was open keeps what it had.) */
+bool qoo_window_older(struct qoo_toplevel *toplevel) {
+	return !toplevel->share_said && not_as_opened(toplevel);
+}
+
 /* With that one, or with everybody. False: there are too many already. */
 bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level) {
 	level = of_window(level);
@@ -904,6 +930,7 @@ bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_leve
 	qoo_access_before(toplevel->server);
 	bool done = qoo_access_say(&toplevel->shared, who, level);
 	if (done) {
+		if (!who) toplevel->share_said = not_as_opened(toplevel);
 		qoo_reopen_access_changed(toplevel);
 	}
 	qoo_access_after(toplevel->server);
@@ -966,6 +993,8 @@ static bool admin_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint
 	if (!done) {
 		toplevel->shared = shared;
 		toplevel->access = access;
+	} else if (!who) {
+		toplevel->share_said = not_as_opened(toplevel);
 	}
 	return done;
 }
@@ -1005,29 +1034,28 @@ bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel,
 	return done;
 }
 
-/* As it is said there, all of it. */
-void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like) {
+static void share_as(struct qoo_toplevel *toplevel, const struct qoo_access *like, bool said) {
 	struct qoo_access as = *like; // (it may be of the one that is changed)
 	qoo_access_say(&as, toplevel->opened_by, QOO_UNSAID);
 	as.boxed = like->boxed;
-	if (!toplevel->mapped) {
-		toplevel->shared = as;
-		return;
-	}
-	qoo_access_before(toplevel->server);
+	if (toplevel->mapped) qoo_access_before(toplevel->server);
 	toplevel->shared = as;
+	toplevel->share_said = said && not_as_opened(toplevel);
+	if (!toplevel->mapped) return;
 	qoo_reopen_access_changed(toplevel);
 	qoo_access_after(toplevel->server);
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
-static bool same(const struct qoo_access *a, const struct qoo_access *b) {
-	bool so = a->everyone == b->everyone;
-	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
-		so = so && (!a->of[i].who || qoo_access_said(b, a->of[i].who) == a->of[i].level) &&
-			(!b->of[i].who || qoo_access_said(a, b->of[i].who) == b->of[i].level);
-	}
-	return so;
+/* As it is said there, all of it. */
+void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like) {
+	share_as(toplevel, like, true);
+}
+
+/* The same, but they have not said it of this window. */
+void qoo_window_share_unsaid(struct qoo_toplevel *toplevel, const struct qoo_access *like) {
+	if (like->boxed) toplevel->before_box = gives_of(toplevel); // (as in another run it is not known)
+	share_as(toplevel, like, false);
 }
 
 /* On a desktop of somebody's own only those have it who may come there. What was said of the
@@ -1098,16 +1126,15 @@ static void tell_titles(struct qoo_person *owner) {
 
 /* ---- out of their own desktop ---------------------------------------------- */
 
-/* Can it leave its owner's Home as a grey box? Not what they have said something else of, or
- * an admin has: that goes on counting where it comes to. (Nor a dialog whose window went
+/* Can it leave its owner's Home as a grey box? Not if they have said what everybody may do
+ * with it, or an admin has: that goes on counting where it comes to. (Nor a dialog whose window went
  * before it, and is shared by now.) */
 bool qoo_window_can_box(struct qoo_toplevel *toplevel) {
 	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
 	struct qoo_person *owner = toplevel->output && toplevel->output->home ?
 		qoo_home_owner(toplevel->output) : NULL;
 	return owner && owner->id == whole->opened_by && whole->output == toplevel->output &&
-		same(&whole->shared, &owner->gives) &&
-		(!whole->access.everyone || whole->access.limited);
+		!whole->share_said && (!whole->access.everyone || whole->access.limited);
 }
 
 /* And does it, if nothing is said of this one? */
@@ -1124,35 +1151,45 @@ enum qoo_level qoo_window_goes_as(struct qoo_toplevel *toplevel) {
 	return qoo_window_box_first(toplevel) ? level & QOO_BOX : level;
 }
 
+static void box(struct qoo_toplevel *toplevel, const struct qoo_access *as) {
+	struct qoo_access was = toplevel->shared;
+	qoo_window_share_unsaid(toplevel, as);
+	toplevel->before_box = was;
+}
+
 /* It is about to go to a desktop for all. There others see that something is there, until
- * its owner says more. Whoever has less than that of all they open has no more of this one. */
-void qoo_window_left_home(struct qoo_toplevel *toplevel, bool box) {
-	if (!box || !qoo_window_can_box(toplevel)) return;
-	const struct qoo_access *gives = &qoo_home_owner(toplevel->output)->gives;
-	struct qoo_access as = {.everyone = gives->everyone ? gives->everyone & QOO_BOX : QOO_BOX};
+ * its owner says more. What they had said of one person counts there too, and whoever has
+ * less than that of it has no more by this. */
+void qoo_window_left_home(struct qoo_toplevel *toplevel, bool first) {
+	if (!first || !qoo_window_can_box(toplevel)) return;
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
+	const struct qoo_access *has = &whole->shared, *gives = &qoo_home_owner(toplevel->output)->gives;
+	struct qoo_access as = {.everyone = has->everyone ? has->everyone & QOO_BOX : QOO_BOX};
 	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
-		if (gives->of[i].who && !(gives->of[i].level & ~QOO_BOX)) {
-			qoo_access_say(&as, gives->of[i].who, gives->of[i].level);
+		uint32_t who = has->of[i].who;
+		enum qoo_level level = has->of[i].level;
+		if (who && (!(level & ~QOO_BOX) || level != qoo_access_said(gives, who))) {
+			qoo_access_say(&as, who, level);
 		}
 	}
 	as.boxed = true;
-	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
-	qoo_window_share_like(whole, &as);
-	if (whole != toplevel) qoo_window_share_like(toplevel, &as); // (should it be let go by that)
+	box(whole, &as);
+	if (whole != toplevel) box(toplevel, &as); // (should it be let go by that)
 }
 
 /* It is at Home again, and nothing was said of it on the way: it is as it was. (Not while a
  * dialog of it is still elsewhere, or it is the dialog and the window is.) */
 void qoo_window_back_home(struct qoo_toplevel *toplevel) {
-	struct qoo_person *owner = qoo_home_owner(toplevel->output);
 	struct qoo_toplevel *whole = qoo_window_whole(toplevel), *each;
+	struct qoo_person *owner = toplevel->output && toplevel->output->home ?
+		qoo_home_owner(toplevel->output) : NULL;
 	if (!owner || owner->id != whole->opened_by || !whole->shared.boxed) return;
 	wl_list_for_each(each, &toplevel->server->toplevels, link) {
 		if (qoo_window_whole(each) == whole && each->output != toplevel->output) return;
 	}
 	wl_list_for_each(each, &toplevel->server->toplevels, link) {
 		if (each->shared.boxed && qoo_window_whole(each) == whole) {
-			qoo_window_share_like(each, &owner->gives);
+			qoo_window_share_unsaid(each, &each->before_box);
 		}
 	}
 }
@@ -1169,6 +1206,7 @@ void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was)
 	if (by != was) {
 		struct qoo_person *who = by ? qoo_person_by_id(toplevel->server, by) : NULL;
 		toplevel->shared = who ? who->gives : (struct qoo_access){0};
+		toplevel->share_said = false;
 	}
 }
 
@@ -1177,6 +1215,15 @@ void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was)
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level) {
 	bool done = who == owner->id || qoo_access_say(&owner->gives, who, of_window(level));
 	qoo_gives_save(owner->server);
+	/* What is open keeps what it had, also when it is opened again: that has to be said now.
+	 * (One of them saves the offers for all.) */
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &owner->server->toplevels, link) {
+		if (toplevel->mapped && toplevel->reopen_id[0] && toplevel->opened_by == owner->id) {
+			qoo_reopen_access_changed(toplevel);
+			break;
+		}
+	}
 	tell_titles(owner);
 	return done;
 }
@@ -1204,6 +1251,7 @@ int qoo_person_give_now(struct qoo_person *owner) {
 	wl_list_for_each(toplevel, &owner->server->toplevels, link) {
 		if (toplevel->mapped && qoo_window_sharer(owner, toplevel)) {
 			toplevel->shared = owner->gives;
+			toplevel->share_said = false;
 			if (toplevel->reopen_id[0]) remember = toplevel;
 			n++;
 		}
@@ -1244,6 +1292,7 @@ void qoo_access_forget(struct qoo_server *server, uint32_t who) {
 			bool boxed = toplevel->shared.boxed; // (nobody has said anything of it by that)
 		qoo_access_say(&toplevel->shared, who, QOO_UNSAID);
 		toplevel->shared.boxed = boxed;
+		qoo_access_say(&toplevel->before_box, who, QOO_UNSAID);
 	}
 	struct qoo_person *other;
 	wl_list_for_each(other, &server->people, link) {
@@ -1465,7 +1514,7 @@ void qoo_access_kept(struct qoo_server *server, struct qoo_access *access, char 
 
 /* What they shared it with in another run. (It gives nobody anything: so nothing has to be
  * held back of it, and it can be changed as before.) */
-void qoo_shared_kept(struct qoo_server *server, struct qoo_access *shared, char *words) {
+static void shared_kept(struct qoo_server *server, struct qoo_access *shared, char *words) {
 	*shared = (struct qoo_access){0};
 	char *said;
 	bool all = true;
@@ -1480,8 +1529,12 @@ void qoo_shared_kept(struct qoo_server *server, struct qoo_access *shared, char 
 	}
 }
 
-/* What each of those who are known lets others do with what they open:
- * "n:Alex=*=see,c:2=nothing|c:1=*=nothing". (There is no "=" in a name.) */
+void qoo_window_shared_kept(struct qoo_toplevel *toplevel, char *words) {
+	shared_kept(toplevel->server, &toplevel->shared, words);
+	toplevel->share_said = not_as_opened(toplevel);
+}
+
+/* Who shows what leaves their Home at once: their names, with a "|" between. */
 static void sends_save(struct qoo_server *server) {
 	char *text = NULL;
 	size_t size;
@@ -1505,6 +1558,8 @@ static void sends_save(struct qoo_server *server) {
 	free(text);
 }
 
+/* What each of those who are known lets others do with what they open:
+ * "n:Alex=*=see,c:2=nothing|c:1=*=nothing". (There is no "=" in a name.) */
 void qoo_gives_save(struct qoo_server *server) {
 	char *text = NULL;
 	size_t size;

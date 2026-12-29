@@ -17,7 +17,7 @@
 
 #define TERMINAL "qoo.terminal"
 enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, FIELD = 66,
-	RECORD = LINE + 2 * FIELD * (QOO_MAX_ACCESS + 1) };
+	RECORD = LINE + 2 * FIELD * (QOO_MAX_ACCESS + 1) + FIELD };
 enum { ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
 
 struct place {
@@ -29,6 +29,7 @@ struct place {
 	struct qoo_access limits;
 	struct qoo_access shared; // what whoever opened it lets others do with it,
 	bool plain; // or that they had said nothing, where that is not so of all they open
+	bool unsaid; // it had that by itself, though it is not as what they open by now
 	bool minimized;
 	char person[44], screen[64], id[128];
 	int desk, x, y, width, height, tile, flags;
@@ -196,6 +197,12 @@ static bool rules(struct qoo_server *server, char *line, struct place *p, bool h
 		bool shared = to[0] == '~'; // (said by whoever has opened it)
 		if (!strcmp(to, "~")) {
 			p->plain = true;
+			continue;
+		}
+		/* (By itself. Neither is in a line where it goes without saying.) */
+		if (!strcmp(to, "unsaid") || !strcmp(to, "boxed")) {
+			p->unsaid = true;
+			p->shared.boxed = to[0] == 'b' && !home;
 			continue;
 		}
 		int level = qoo_level_by_name(strsep(&to, ":") + shared);
@@ -690,6 +697,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 	p->shared = w->shared;
 	/* (Where it is not as all that they open now, that has to be said.) */
 	p->plain = qoo_access_none(&w->shared) && !qoo_access_none(&who->gives);
+	p->unsaid = qoo_window_older(w);
 	identify(p->person, who, out->home != 0);
 	strcpy(p->id, w->reopen_id);
 	if (p->group) strcpy(p->tag, w->reopen_tag);
@@ -768,6 +776,9 @@ static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool
 		if (!write_said(r->server, &p->limits, home, "", text, &used) ||
 				!write_said(r->server, &p->shared, home, "~", text, &used)) return false;
 		if (p->plain) used += snprintf(text + used, FIELD, "|~");
+		if (p->unsaid) {
+			used += snprintf(text + used, FIELD, p->shared.boxed ? "|boxed" : "|unsaid");
+		}
 		text[used++] = '\n';
 		text[used] = '\0';
 	}
@@ -1178,7 +1189,8 @@ static struct offer *by_hand(struct qoo_reopen *r, struct qoo_launch *l) {
 
 /* What they had said of it themselves, or that it was nothing. */
 static void shared_again(struct qoo_toplevel *w, const struct place *p) {
-	if (p->plain || !qoo_access_none(&p->shared)) qoo_window_share_like(w, &p->shared);
+	if (p->unsaid) qoo_window_share_unsaid(w, &p->shared);
+	else if (p->plain || !qoo_access_none(&p->shared)) qoo_window_share_like(w, &p->shared);
 }
 
 static enum qoo_level common(const struct qoo_access *a, const struct qoo_access *b, uint32_t who) {
@@ -1204,7 +1216,7 @@ static void shared_less(struct qoo_toplevel *w, const struct place *p) {
 		room = room && (!who || qoo_access_say(&both, who, common(of[0], of[1], who)));
 	}
 	if (!room) both = (struct qoo_access){.everyone = QOO_NOTHING};
-	qoo_window_share_like(w, &both);
+	qoo_window_share_unsaid(w, &both);
 }
 
 static void limited_again(struct qoo_toplevel *w, const struct place *p) {

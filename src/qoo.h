@@ -967,6 +967,8 @@ struct qoo_toplevel {
 	uint32_t opened_by;       // the person or agent whose own it is, by that
 	struct qoo_access access; // and what was said of it
 	struct qoo_access shared; // and what they let others do with it, as far as others may
+	bool share_said; // of everybody they have said that of this one: it did not come with it
+	struct qoo_access before_box; // what it was until it left their Home as a grey box
 	char reopen_id[128];
 	char reopen_tag[129]; // a hint for its place within a launch, never for who it belongs to
 	bool tag_closed; // the first tag or the first map, whichever came first
@@ -1574,7 +1576,6 @@ void qoo_person_key(FILE *out, struct qoo_person *who);
 struct qoo_person *qoo_person_of_key(struct qoo_server *server, const char *key);
 bool qoo_access_keep(struct qoo_server *server, FILE *out, const struct qoo_access *access);
 void qoo_access_kept(struct qoo_server *server, struct qoo_access *access, char *words);
-void qoo_shared_kept(struct qoo_server *server, struct qoo_access *shared, char *words);
 bool qoo_access_saved(struct qoo_server *server, const char *name);
 bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat);
 bool qoo_kept_off(struct qoo_person *who, struct qoo_output *output, int desktop);
@@ -1626,6 +1627,9 @@ bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32
 	enum qoo_level level);
 bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel, enum qoo_level level);
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
+void qoo_window_share_unsaid(struct qoo_toplevel *toplevel, const struct qoo_access *like);
+bool qoo_window_older(struct qoo_toplevel *toplevel);
+void qoo_window_shared_kept(struct qoo_toplevel *toplevel, char *words);
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
 bool qoo_window_can_box(struct qoo_toplevel *toplevel);
 bool qoo_window_box_first(struct qoo_toplevel *toplevel);

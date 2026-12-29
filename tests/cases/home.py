@@ -1285,11 +1285,70 @@ def test_homes_grey_box_and_dialogs(s):
     home(d)
     assert seen() == [] and not any(x.get("shared") for x in s.windows().values())
 
+    # And when the dialog is closed out there, its window at home is as before.
+    out(d)
+    assert s.windows()[w]["shared"]["everyone"] == "box"
+    app.do("hide", "asks")
+    wait_for(lambda: not s.windows()[w].get("shared"), "the window at home to be as it was")
+    d = app.new("again", "diary")
+
     # What is shared stays shared, and what belongs to it comes along so.
     out(w)
     level(s, "everyone", "shared", w, "default")
     out(d)
-    assert seen() == ["asks", "diary"]
+    assert seen() == ["again", "diary"]
+    s.alive()
+
+
+def test_homes_grey_box_and_older_windows(s):
+    """What was open keeps what it had when somebody changes what they open: nobody has said
+    anything of it by that. And what is said of one person is not said of the others."""
+    alex, kim, robin = [Own(s, name, home=True) for name in ("Alex", "Kim", "Robin")]
+    app = Told(s, alex.cursor)
+    out = lambda n: s.cmd("send", n, "screen", screen_name(s))
+    back = lambda n: s.cmd("send", n, "screen", f"home:{alex.who}")
+    shared = lambda n: s.windows()[n].get("shared")
+    seen = lambda one: sorted(str(n.get("title")) for n in one.see()["windows"])
+    gives = lambda *how: s.cmd("person", alex.who, "gives", "everyone", *how)
+    for one in (kim, robin):
+        one.cmd("desktop", 1)
+    w = app.new("older")
+    gives("see")
+    out(w)
+    assert shared(w)["everyone"] == "box" and seen(kim) == ["None"]
+    gives("nothing")  # (and once more while it is away)
+    back(w)
+    assert shared(w) is None, "it has what it had, not what is opened today"
+    out(w)
+    assert shared(w)["everyone"] == "box"
+    back(w)
+
+    # What they had said of everybody goes with it. Setting all that is open is not that.
+    level(s, "everyone", "shared", w, "see")
+    out(w)
+    assert shared(w)["everyone"] == "see" and seen(kim) == ["older"]
+    back(w)
+    gives("default")
+    s.cmd("person", alex.who, "gives", "now")
+    out(w)
+    assert shared(w)["everyone"] == "box"
+    back(w)
+
+    # And what they had said of one person.
+    level(s, kim.cursor, "shared", w, "see")
+    out(w)
+    assert shared(w) == {"everyone": "box", "people": {str(kim.who): "see"}}
+    assert seen(kim) == ["older"] and seen(robin) == ["None"]
+    back(w)
+    assert shared(w)["people"] == {str(kim.who): "see"} and shared(w)["everyone"] in (None, "default"), shared(w)
+
+    # Whom they share all with is no word about this one, but what they keep from somebody is.
+    level(s, kim.cursor, "shared", w, "default")
+    s.cmd("person", alex.who, "gives", kim.who, "all")
+    s.cmd("person", alex.who, "gives", robin.who, "nothing")
+    v = app.new("newer")
+    out(v)
+    assert seen(kim) == ["None"] and seen(robin) == [], (seen(kim), seen(robin))
     s.alive()
 
 
@@ -1312,6 +1371,14 @@ def test_homes_grey_box_reopened(s):
         w = titled(q, "NOTEBOOK_MARKER")
         assert w["output"] == "HEADLESS-1" and not w.get("shared") and kim.spot("NOTEBOOK_MARKER")
         q.cmd("send", w["id"], "screen", f"home:{alex.who}")
+        q.cmd("person", alex.who, "gives", "everyone", "see")  # (it is older than that)
+    with home.session("older", crash=True) as q:
+        kim, alex = Own(q, "Kim"), Own(q, "Alex", home=True)
+        home.offer(q, 1, alex.cursor)
+        home.back(q, alex.cursor)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["home"] == alex.who and not w.get("shared"), w
+        q.cmd("person", alex.who, "gives", "everyone", "default")
         q.cmd("send", w["id"], "screen", "HEADLESS-1")
         assert q.windows()[w["id"]]["shared"]["everyone"] == "box"
     with home.session("more") as q:
@@ -1320,6 +1387,9 @@ def test_homes_grey_box_reopened(s):
         home.back(q, alex.cursor)
         w = titled(q, "NOTEBOOK_MARKER")
         assert w["output"] == "HEADLESS-1" and w["shared"]["everyone"] == "box", w
+        q.cmd("send", w["id"], "screen", f"home:{alex.who}")
+        assert not q.windows()[w["id"]].get("shared"), "at Home it is as it was, in another run too"
+        q.cmd("send", w["id"], "screen", "HEADLESS-1")
         assert [n.get("title") for n in kim.see()["windows"]] == [None]
         q.cmd("sheet", alex.cursor, "mine")
         click_row(q, "share", alex.cursor)

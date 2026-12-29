@@ -765,8 +765,8 @@ After a move from Home in the window menu, a card on your own screen offers
 - It is as large as your screen, and changes with it. On a phone it stays as you left it on a
   larger one, and what a smaller screen had to move goes back afterwards.
 - What you move out of your Home is a grey box to other people and agents at first; admins
-  see it. Back at Home it is as it was. A window you had already said something about keeps
-  that. If you would rather have others see it at once, turn off *Show a grey box first* on
+  see it. Back at Home it is as it was. If you had already said what everyone may do with
+  that window, or one person, that counts there from the start. If you would rather have others see it at once, turn off *Show a grey box first* on
   *What I open*, in *Mine*. Windows you open on a shared desktop are not affected.
 - A window at home is for those who may come there. *Share…* on it can keep it from them, and
   not let others see it: for that, move it to a desktop for all.
