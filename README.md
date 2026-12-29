@@ -518,16 +518,17 @@ This sends text in any alphabet on both kinds of screen. The extra keys include
 
 Tap the desktop name in the bar to list desktops, or the window name to list
 windows on this desktop, newest first. Tap *More* beside a window or **…** for
-the current one to find *Close* and *Maximize*. With a window open on a
-narrow screen, tap the nine dots for *Apps*. Turning the phone keeps menus
-open and preserves what you've typed.
+the current one to find *Share this window…*, *Move to…*, *Maximize*
+and *Close*. With a window open on a narrow screen, tap the nine dots for
+*Apps*. Turning the phone keeps menus open and preserves what you've typed.
 
 In your own view on a phone, opening an app from the whole desktop brings
 its new window up close. *Fit* does the same for the current window. Only
-you see it in front. Press near the top or bottom to see more. Switch
-windows to fit the next one. *Back* restores your view even after rotating
-the phone. On a wider screen use *Fit to my screen* and *Back to the view
-before* in the window menu.
+you see it in front. A tall window starts at the top. Press near the top
+or bottom to see more. Opening or closing the keyboard keeps the place
+you tapped in sight. Switch windows to fit the next one. *Back* restores
+your view even after rotating the phone. On a wider screen use *Fit to my
+screen* and *Back to the view before* in the window menu.
 
 A phone has two or three points where its browser counts one. The page says so
 (`scale=3` as it comes in, `size 390x750@3` later), and the picture is made as sharp as
@@ -743,10 +744,9 @@ or the two houses at the end of the row.
 To share one window from a private Home, choose *Share this window… → Move
 just this window…* and pick a destination. Others there see a grey box, without
 its title, until you say more: *Share with everyone* or one person at a time, on
-the same *Share…* page. *Share the whole desktop…* includes widgets. In the window menu, use *Move to
-your own desktop* to take a window home or pick a destination under *Move to a
-shared desktop* to take it back. The shortcuts are `Mod+Ctrl+Shift+0` and
-`Mod+Ctrl+Shift+1`…`9`.
+the same *Share…* page. *Share the whole desktop…* includes widgets. In the window
+menu, choose *Move to…* then *Home* or the name of a shared desktop. The shortcuts
+are `Mod+Ctrl+Shift+0` and `Mod+Ctrl+Shift+1`…`9`.
 
 - Admins can go to everybody's, from a screen of their own and from the main screen: the same
   button lists them, and so does somebody's page in *Qooers*. They can change there what the

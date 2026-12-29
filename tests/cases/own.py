@@ -1348,10 +1348,69 @@ def test_the_way_back_when_the_phone_is_turned(s):
     s.alive()
 
 
+def test_the_first_line_on_a_phone(s):
+    """Launch, switch, turn and type on a desktop with edges and one without."""
+    alex = Own(s, "Alex", "844x324@3")
+    size = lambda wh: s.cmd("audience", alex.id, "size", wh + "@3")
+    for desk in (1, 2):
+        if desk == 2:
+            s.cmd("desktop-infinite", "HEADLESS-1", desk, "on")
+            alex.cmd("desktop", desk)
+            s.cmd("desktop", 1, desk)  # start tall terminals from the monitor
+            alex.cmd("view", "zoom", 0.4)
+        title = f"letter-{desk}"
+        launch = 1 if desk == 2 else alex.cursor
+        a = s.spawn_window(launch, f"foot -T {title} -w 640x500 sleep 1000")["id"]
+        if desk == 2:
+            # They chose the zoom, so only an explicit Fit should bring it up.
+            assert not alex.cmd("view")["near"]
+            alex.cmd("view", "near", a)
+        frame = lambda: in_picture(alex, title)
+
+        def top():
+            x, y, w, h = frame()
+            assert abs(y - 34) <= 1 and abs(w - 844) <= 2 and h > 324, (desk, frame())
+
+        wait_for(lambda: alex.cmd("view")["near"] == a, "the new terminal to fill the phone")
+        top()
+        size("844x240")
+        top()
+        size("844x324")
+        top()
+        # Even when Type opens before a second tap, move just enough for this line.
+        alex.cmd("click", 350, 302)
+        size("844x240")
+        y = frame()[1]
+        assert 236 <= y + (302 - 34) < 240, frame()
+        size("844x324")
+        assert frame()[1] == y, frame()
+        size("390x778")
+        x, y, w, h = frame()
+        assert abs(w - 390) <= 2 and abs(2 * y + h - 778 - 34) <= 2, frame()
+        size("844x324")
+        top()
+        other = s.spawn_window(launch, f"foot -T other-{desk} -w 500x600 sleep 1000")["id"]
+        s.cmd("focus", alex.cursor, other)
+        wait_for(lambda: alex.cmd("view")["near"] == other, "the other window")
+        assert abs(in_picture(alex, f"other-{desk}")[1] - 34) <= 1
+        s.cmd("focus", alex.cursor, a)
+        wait_for(lambda: alex.cmd("view")["near"] == a, "the first terminal")
+        top()
+        alex.cmd("view", "back")
+
+    # An infinite desktop they moved themselves stays put while they type.
+    alex.cmd("view", "zoom", 2)
+    alex.cmd("view", "pan", 20, 40)
+    before = alex.cmd("view")["view"]
+    for wh in ("844x240", "844x324"):
+        size(wh)
+        now = alex.cmd("view")
+        assert not now["near"] and now["view"] == before, now
+
+
 def test_what_does_not_fit_beside_a_keyboard(s):
-    """Of a window that is higher than the screen when it is as wide, there is the
-    end; or the place they pressed, which stays in sight when a keyboard comes up.
-    Pressed near an edge, there is more that way."""
+    """Fit starts at the top. Pressing an edge shows more that way, and
+    a keyboard leaves the last place pressed in sight."""
     s.cmd("move", 1, 800, 450)
     a = s.spawn_window(1, "foot -T tall -w 500x780 sh -c 'sleep 1000'")["id"]
     s.cmd("move", 1, 1580, 880)
@@ -1360,8 +1419,8 @@ def test_what_does_not_fit_beside_a_keyboard(s):
     alex.cmd("move", 10, 380)
     alex.cmd("view", "near")
     x, y, w, h = in_picture(alex, "tall")
-    assert abs(w - 750) <= 2 and abs(y + h - 390) <= 2 and y < -300, (x, y, w, h)
-    # They point at something near the end of it: that is the end all the same.
+    assert abs(w - 750) <= 2 and abs(y - 34) <= 1 and h > 750, (x, y, w, h)
+    # Hovering over the end is not a press. Fit still starts at the top.
     alex.cmd("view", "back")
     alex.cmd("move", *alex.spot("tall", 200, 700))
     alex.cmd("view", "near")
@@ -1370,6 +1429,15 @@ def test_what_does_not_fit_beside_a_keyboard(s):
     alex.cmd("click", 300, 210)
     time.sleep(0.6)
     assert in_picture(alex, "tall") == (x, y, w, h)
+    # A press near the bottom brings up the next part, after the double tap delay.
+    alex.cmd("click", 300, 360)
+    assert in_picture(alex, "tall") == (x, y, w, h)
+    wait_for(lambda: in_picture(alex, "tall")[1] < y - 100, "the next part")
+    for _ in range(6):
+        alex.cmd("click", 300, 360)
+        time.sleep(0.5)
+    y = in_picture(alex, "tall")[1]
+    assert abs(y + h - 390) <= 2, (y, h)
     # At the top of it: that is in the middle then. And on, to the beginning.
     alex.cmd("click", 300, 60)
     assert in_picture(alex, "tall") == (x, y, w, h)

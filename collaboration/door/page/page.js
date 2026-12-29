@@ -1066,6 +1066,14 @@ function trackInput(session, mount) {
   for (const type of ['gesturestart', 'gesturemove', 'gestureend']) {
     mount.addEventListener(type, event => {
       const { type: kind, clientX, clientY } = event.detail;
+      // noVNC 1.6 groups taps up to 50 CSS pixels apart at the first
+      // point. Move followed by Desktop 1 can then choose Desktop 2.
+      // Keep a little room for a real double tap on the same control.
+      if (session.own && type === 'gesturestart' && kind === 'onetap') {
+        const first = session.rfb?._gestureFirstDoubleTapEv?.detail;
+        if (first?.type === kind && Math.hypot(clientX - first.clientX, clientY - first.clientY) > 12)
+          session.rfb._gestureLastTapTime = null;
+      }
       if (kind === 'drag' || kind === 'longpress') drag = type === 'gestureend' ? null : { clientX, clientY };
     }, true);
   }

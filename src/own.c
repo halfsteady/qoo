@@ -204,16 +204,10 @@ static bool can_be_near(struct qoo_audience *audience, struct qoo_toplevel *topl
 		!(toplevel->sticky && infinite(audience));
 }
 
-/* `y`: how far down the desktop they point, in the picture they have. */
-static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel, double y) {
-	struct wlr_box frame;
-	qoo_audience_frame(audience, toplevel, &frame);
-	/* (If not all of it fits: the end of it, where something is being written
-	 * as a rule; but with the place they point at.) */
-	bool in = audience->cursor->focus == toplevel && y >= frame.y && y < frame.y + frame.height;
-	struct near *near = &audience->near;
-	*near = (struct near){.id = toplevel->id, .top = frame.height,
-		.at = in ? y - frame.y : frame.height, .timer = near->timer};
+/* Start with the first line. The pointer may still be over the app
+ * launcher or a window list, which says nothing about where to type. */
+static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
+	audience->near = (struct near){.id = toplevel->id, .timer = audience->near.timer};
 }
 
 /* Where that is looked at from. */
@@ -240,15 +234,19 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	near->y = frame.y + frame.height / 2.0;
 	double part = high / zoom;
 	if (frame.height > part + 1) {
-		double low = frame.height - part, room = part / 8;
+		double low = frame.height - part;
 		near->top = within(near->top, 0, low);
 		double at = within(near->at, 0, frame.height), in = (at - near->top) / part;
 		if (near->pressed && (in < 0.25 || in > 0.75)) {
 			near->top = at - part / 2; // (there is more, that way)
 		}
-		near->top = within(near->top, at + room - part, at - room);
+		/* On a change of height leave that place where it is if possible.
+		 * Keep the last pixel inside the picture even after rounding. */
+		near->top = within(near->top, at + 1 / zoom - part, at);
 		near->top = within(near->top, 0, low);
 		near->y = frame.y + near->top + part / 2;
+	} else {
+		near->top = 0;
 	}
 	near->pressed = false;
 	if (zoom == 1) { // (a point of theirs is a point of the desktop)
@@ -292,8 +290,7 @@ static void near_aim(struct qoo_audience *audience) {
 		struct qoo_toplevel *toplevel = near_next(audience);
 		near->id = toplevel ? toplevel->id : 0;
 		if (toplevel && toplevel->id != was) {
-			near_to(audience, toplevel, zoom > 0 ? near->y +
-				(cursor->guest_y - audience->my) / zoom : 0);
+			near_to(audience, toplevel);
 		}
 		if (toplevel) {
 			near_place(audience, toplevel);
@@ -388,7 +385,7 @@ static void turn(struct qoo_audience *audience, struct qoo_output *output,
 		/* Their focus may still be parked until this move finishes. */
 		struct qoo_toplevel *window = qoo_toplevel_by_id(audience->server, audience->home_near);
 		if (phone && can_be_near(audience, window)) {
-			near_to(audience, window, 0);
+			near_to(audience, window);
 		}
 		audience->home_near = 0;
 	}
@@ -493,13 +490,12 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	if (!audience || (toplevel && !qoo_own_near_can(cursor, toplevel))) {
 		return;
 	}
-	double y = audience->y + (cursor->guest_y - audience->my) / audience->zoom;
 	if (toplevel && cursor->focus != toplevel) {
 		qoo_cursor_set_focus(cursor, toplevel); // (it is the one they are in)
 	}
 	stand_back(audience);
 	if (toplevel) {
-		near_to(audience, toplevel, y);
+		near_to(audience, toplevel);
 		qoo_own_aim(audience);
 	}
 	changed(audience);
@@ -1463,6 +1459,7 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	double all[4] = {0};
 	struct wlr_box frame;
 	struct qoo_toplevel *toplevel, *seen = NULL;
+	bool width_changed = width != audience->width;
 	uint32_t near = stand_back(audience);
 	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
 		int part = qoo_toplevel_on_plane(toplevel) ?
@@ -1500,9 +1497,20 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	}
 	qoo_own_aim(audience);
 	if (cursor && audience->output && infinite(audience)) {
-		turned(audience, all, seen);
+		/* A keyboard changes only the height. Don't pan a view they
+		 * placed themselves, even if the last window goes out of sight. */
+		struct own_view *view = view_of(audience, false);
+		if (width_changed || (view && view->fitted)) {
+			turned(audience, all, seen);
+		}
 	}
 	if (near) {
+		/* A turn starts at the top again. For Type, keep the last press,
+		 * even when the keyboard arrived during the double tap delay. */
+		if (width_changed) {
+			audience->near.top = audience->near.at = 0;
+		}
+		audience->near.pressed = false;
 		audience->near.zoom = 0; // (it is another picture anyhow)
 		stand_near(audience, near);
 	}

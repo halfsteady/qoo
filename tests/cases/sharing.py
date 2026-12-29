@@ -798,8 +798,14 @@ def test_a_share_cannot_get_round_its_limits(s):
     assert agent.raw("as " + share["token"])["ok"]
     bar = mine["x"] + 60, mine["y"] + 12
     assert agent.cmd("click", cid, *bar, "right")["ok"]
-    rows = {r["id"]: r for r in s.cmd("launcher", cid)["launcher"]["rows"]}
+    def choose(name):
+        row = next(r for r in sheet(s, cid)["rows"] if r["id"] == name)
+        assert agent.cmd("click", cid, row["x"] + 40, row["y"] + 10)["ok"]
+        return {r["id"]: r for r in sheet(s, cid)["rows"]}
+
+    rows = choose("move")
     assert "send-2" not in rows and "send-3" in rows and "screen-HEADLESS-2" not in rows, list(rows)
+    rows = choose("back")
     assert "every-desktop" not in rows and rows["close"]["enabled"]
     s.cmd("send", mine["id"], "screen", "HEADLESS-2")
     agent.cmd("click", cid, rows["close"]["x"] + 40, rows["close"]["y"] + 10)

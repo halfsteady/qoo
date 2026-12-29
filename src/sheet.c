@@ -248,6 +248,9 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			return sheet_find_homes(launcher);
 		}
 	}
+	if (sheet->places && (sym == XKB_KEY_Escape || sym == XKB_KEY_Left)) {
+		return sheet_run(launcher, ACT_PLACES, &sheet->rows[0]);
+	}
 	if (sheet->permissions) {
 		if (sym == XKB_KEY_Escape || sym == XKB_KEY_Left) {
 			return sheet_permissions_run(launcher, NULL);

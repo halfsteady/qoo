@@ -26,7 +26,7 @@ enum action {
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
 	ACT_DESK_FIT, ACT_DESK_BACKDROP, ACT_DESK_UNSAY, ACT_DESK_LEVEL,
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
-	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES, ACT_CLEAR_FIND,
+	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES, ACT_CLEAR_FIND, ACT_PLACES,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_PLACE, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
@@ -107,6 +107,7 @@ struct qoo_sheet {
 	int nrows;
 	int selected, hover;
 	bool earlier; // About also shows previous releases
+	bool places; // destinations in the window menu
 	bool moving; // only destinations, from the Share page in Mine
 	bool switching; // while a permission switch is changing
 	int scroll, content_h;

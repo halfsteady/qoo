@@ -759,6 +759,15 @@ bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window)
 	return false;
 }
 
+/* What others will have of it on a desktop for all, before it goes there. */
+static void add_exposure(struct qoo_sheet *sheet, struct qoo_toplevel *window) {
+	enum qoo_level as = qoo_window_goes_as(window);
+	sheet_add_text(sheet, qoo_has(as, QOO_SEE) ?
+		"People there may see or use this window as soon as you move it." :
+		qoo_has(as, QOO_BOX) ? "People there see a grey box until you share this window." :
+		"People there can’t see this window until you share it.");
+}
+
 static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
 		struct qoo_toplevel *window, struct qoo_output *desks) {
 	bool said = false;
@@ -767,13 +776,9 @@ static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
 		char id[48], label[96];
 		qoo_desktop_words(desks, d, by, label, sizeof(label), true);
 		snprintf(id, sizeof(id), "out-%d", d + 1);
-		if (!said) {
+		if (!said && sheet->moving) {
 			sheet_add_header(sheet, "Move to a shared desktop");
-			enum qoo_level as = qoo_window_goes_as(window);
-			sheet_add_text(sheet, qoo_has(as, QOO_SEE) ?
-				"People there may see or use this window as soon as you move it." :
-				qoo_has(as, QOO_BOX) ? "People there see a grey box until you share this window." :
-				"People there can’t see this window until you share it.");
+			add_exposure(sheet, window);
 			said = true;
 		}
 		struct sheet_row *row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_PLACE);
@@ -786,23 +791,60 @@ static void add_destinations(struct qoo_sheet *sheet, struct qoo_cursor *by,
 	}
 }
 
-static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server,
-		struct qoo_cursor *by) {
-	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, sheet->window);
-	if (!toplevel || !toplevel->mapped) {
-		return false;
-	}
-	snprintf(sheet->title, sizeof(sheet->title), "%s", qoo_toplevel_title(toplevel));
-	if (sheet->moving) {
-		if (!qoo_window_can_move_out(by, toplevel)) return false;
-		add_destinations(sheet, by, toplevel, qoo_cursor_desks(by));
-		if (sheet_may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "")) {
-			sheet_add_sep(sheet);
-			struct sheet_row *back = sheet_add_item(sheet, "back", "‹  Back to sharing", ACT_WIN_SHARE);
-			back->window = toplevel->id;
+/* With no sheet, stop at the first destination. Offer Move only when
+ * they can actually put the window somewhere else. */
+static bool window_places(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by, struct qoo_toplevel *toplevel) {
+	struct sheet_row *row;
+	int before = sheet ? sheet->nrows : 0;
+	struct qoo_output *output = toplevel->output;
+	if (output && !toplevel->sticky && !toplevel->fullscreen) {
+		for (int d = 0; d < output->ndesktops; d++) {
+			if (d == toplevel->desktop || output->desktop_owner[d] ||
+					!sheet_may_do(server, by, ACT_WIN_SEND_DESK, toplevel->id, d, "")) {
+				continue;
+			}
+			if (!sheet) return true;
+			char id[48], label[96];
+			qoo_desktop_words(output, d, by, label, sizeof(label), true);
+			snprintf(id, sizeof(id), "send-%d", d + 1);
+			row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_DESK);
+			row->b = d;
 		}
-		return true;
+		/* (To a desktop of their own, and from there to the ones in the bar.) */
+		struct qoo_output *own = by && by->own ? qoo_home_of(by->who) : NULL, *other,
+			*desks = by && by->own && output->home ? qoo_cursor_desks(by) : NULL;
+		if (own && own != output && sheet_may_do(server, by, ACT_WIN_SEND_PLACE, toplevel->id, 0,
+				own->wlr_output->name)) {
+			if (!sheet) return true;
+			char label[96];
+			qoo_desktop_words(own, 0, by, label, sizeof(label), true);
+			row = sheet_add_item(sheet, "send-home", label, ACT_WIN_SEND_PLACE);
+			snprintf(row->ref, sizeof(row->ref), "%s", own->wlr_output->name);
+		}
+		if (sheet) {
+			add_destinations(sheet, by, toplevel, desks);
+		} else if (desks && qoo_window_can_move_out(by, toplevel)) {
+			return true;
+		}
+		wl_list_for_each(other, &server->outputs, link) {
+			if (other == output || other == desks || !sheet_may_do(server, by, ACT_WIN_SEND_SCREEN,
+					toplevel->id, 0, other->wlr_output->name)) {
+				continue;
+			}
+			if (!sheet) return true;
+			char id[48], label[96];
+			snprintf(id, sizeof(id), "screen-%s", other->wlr_output->name);
+			snprintf(label, sizeof(label), "Screen %s", other->wlr_output->name);
+			row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_SCREEN);
+			snprintf(row->ref, sizeof(row->ref), "%s", other->wlr_output->name);
+		}
 	}
+	return sheet && sheet->nrows > before;
+}
+
+static void add_window_actions(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by, struct qoo_toplevel *toplevel) {
 	struct sheet_row *row;
 	/* (On an infinite desktop there is no side of a screen to be put against, and
 	 * nothing to maximize to. What it is all the same can be undone.) */
@@ -816,6 +858,17 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		sheet_add_item(sheet, "near", back ? "Back to the view before" : "Fit to my screen",
 			ACT_WIN_NEAR)->b = back; // (what it does is what it says)
 		sheet_add_sep(sheet);
+	}
+	/* A window switch alone cannot invite somebody onto a personal desktop.
+	 * Mine offers both the move and the desktop, then the people who can visit. */
+	bool share = by && sheet_may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "");
+	bool permissions = !sheet_is_lent(by) && qoo_cursor_admin(by) &&
+		!(share && toplevel->output && toplevel->output->home);
+	if (share && !permissions) {
+		sheet_add_item(sheet, "share", "Share this window…", ACT_WIN_SHARE);
+	}
+	if (window_places(NULL, server, by, toplevel)) {
+		sheet_add_item(sheet, "move", "Move to…", ACT_PLACES);
 	}
 	if (by && by->own) { // (the rest is no matter of their own screen)
 		sheet_add_header(sheet, "For everyone who sees it");
@@ -852,52 +905,9 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		row->check = true;
 		row->disabled = toplevel->fullscreen;
 	}
-	struct qoo_output *output = toplevel->output;
-	if (output && !toplevel->sticky && !toplevel->fullscreen) {
+	if (permissions) {
 		sheet_add_sep(sheet);
-		for (int d = 0; d < output->ndesktops; d++) {
-			if (d == toplevel->desktop || output->desktop_owner[d] ||
-					!sheet_may_do(server, by, ACT_WIN_SEND_DESK, toplevel->id, d, "")) {
-				continue;
-			}
-			char id[48], label[96], name[40];
-			qoo_desktop_label(output, d, name, sizeof(name));
-			snprintf(id, sizeof(id), "send-%d", d + 1);
-			snprintf(label, sizeof(label), output->desktop_names[d][0] ?
-				"Move to %s" : "Move to desktop %s", name);
-			row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_DESK);
-			row->b = d;
-		}
-		/* (To a desktop of their own, and from there to the ones in the bar.) */
-		struct qoo_output *own = by && by->own ? qoo_home_of(by->who) : NULL, *other,
-			*desks = by && by->own && output->home ? qoo_cursor_desks(by) : NULL;
-		if (own && own != output && sheet_may_do(server, by, ACT_WIN_SEND_PLACE, toplevel->id, 0,
-				own->wlr_output->name)) {
-			row = sheet_add_item(sheet, "send-home", "Move to your own desktop", ACT_WIN_SEND_PLACE);
-			snprintf(row->ref, sizeof(row->ref), "%s", own->wlr_output->name);
-		}
-		add_destinations(sheet, by, toplevel, desks);
-		wl_list_for_each(other, &server->outputs, link) {
-			if (other == output || other == desks || !sheet_may_do(server, by, ACT_WIN_SEND_SCREEN,
-					toplevel->id, 0, other->wlr_output->name)) {
-				continue;
-			}
-			char id[48], label[96];
-			snprintf(id, sizeof(id), "screen-%s", other->wlr_output->name);
-			snprintf(label, sizeof(label), "Move to screen %s",
-				other->wlr_output->name);
-			row = sheet_add_item(sheet, id, label, ACT_WIN_SEND_SCREEN);
-			snprintf(row->ref, sizeof(row->ref), "%s", other->wlr_output->name);
-		}
-	}
-	/* A window switch alone cannot invite somebody onto a personal desktop.
-	 * Mine offers both the move and the desktop, then the people who can visit. */
-	bool share = by && sheet_may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "");
-	if (!sheet_is_lent(by) && qoo_cursor_admin(by) && !(share && output && output->home)) {
 		add_who_rows(sheet, server, by->who, toplevel, NULL, 0);
-	} else if (share) {
-		sheet_add_sep(sheet);
-		sheet_add_item(sheet, "share", "Share this window…", ACT_WIN_SHARE);
 	}
 	sheet_add_sep(sheet);
 	if (!toplevel->widget) {
@@ -908,12 +918,41 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		snprintf(row->ref, sizeof(row->ref), "remove");
 	}
 	row->danger = true;
+}
+
+static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by) {
+	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, sheet->window);
+	if (!toplevel || !toplevel->mapped) {
+		return false;
+	}
+	snprintf(sheet->title, sizeof(sheet->title), "%s", qoo_toplevel_title(toplevel));
+	if (sheet->moving) {
+		if (!qoo_window_can_move_out(by, toplevel)) return false;
+		add_destinations(sheet, by, toplevel, qoo_cursor_desks(by));
+		if (sheet_may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "")) {
+			sheet_add_sep(sheet);
+			struct sheet_row *back = sheet_add_item(sheet, "back", "‹  Back to sharing", ACT_WIN_SHARE);
+			back->window = toplevel->id;
+		}
+		return true;
+	}
+	struct sheet_row *row;
+	if (sheet->places) {
+		/* Let the title take them back. All four usual destinations then
+		 * fit under the warning even on a phone held sideways. */
+		row = sheet_add_item(sheet, "back", "", ACT_PLACES);
+		snprintf(row->label, sizeof(row->label), "‹  Back  ·  %s", sheet->title);
+		if (toplevel->output && toplevel->output->home) add_exposure(sheet, toplevel);
+		if (!window_places(sheet, server, by, toplevel)) return false;
+	} else {
+		add_window_actions(sheet, server, by, toplevel);
+	}
 	for (int i = 0; i < sheet->nrows; i++) {
 		row = &sheet->rows[i];
-		if (row->action != ACT_WIN_LEVEL) { // (those are about somebody as well)
-			row->a = row->window = toplevel->id;
-		}
-		if (row->action != ACT_NONE && row->action != ACT_WIN_LEVEL &&
+		if (row->action == ACT_WIN_LEVEL || row->action == ACT_PLACES) continue;
+		row->a = row->window = toplevel->id;
+		if (row->action != ACT_NONE &&
 				!sheet_may_do(server, by, row->action, row->a, row->b, row->ref)) {
 			row->disabled = true;
 		}

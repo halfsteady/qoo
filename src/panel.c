@@ -31,7 +31,7 @@
 #define PANEL_WINDOW_MIN 56
 #define PANEL_LIST_W 44  // the button of the windows that have none
 #define PANEL_WORDED 480 // less, and "Apps" is a picture only (if there are windows)
-#define PANEL_MENU_W 36  // the button of a window's menu, there
+#define PANEL_MENU_W 40  // the button of a window's menu, there
 #define PANEL_TITLE_LEAST 64 // of a window's name, before "3 windows" is only "3"
 #define PANEL_GAP 5      // between those of windows
 #define PANEL_ZOOM_W 52  // how big things are on an infinite desktop

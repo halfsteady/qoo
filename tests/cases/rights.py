@@ -443,6 +443,9 @@ def test_mine_fixed_sharing_on_a_phone(s):
     level(s, kim.cursor, "window", window, "default")
     wait_for(lambda: rows()[row]["enabled"], "the row to be available")
     assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
+    assert rows()[row]["height"] >= 38
+    click_row(s, row, alex.cursor)
+    assert rows()["pick-undo"]["height"] >= 38
 
 
 def test_mine_after_an_app_arrives(s):

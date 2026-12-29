@@ -1290,8 +1290,10 @@ def test_a_window_on_every_infinite_desktop(s):
     click_row(s, "every-desktop")
     s.cmd("sheet", 1, "window", a)
     now = {r["id"] for r in sheet(s)["rows"]}
-    assert not now & {"every-desktop", "maximize", "snap", "on-top"} and "send-2" in now, now
+    assert not now & {"every-desktop", "maximize", "snap", "on-top"} and "move" in now, now
     assert "separate desktop" in sheet_row(s, "fullscreen")["label"]
+    click_row(s, "move")
+    assert sheet_row(s, "send-2")["enabled"]
     s.alive()
 
 

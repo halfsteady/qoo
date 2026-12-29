@@ -1047,6 +1047,8 @@ def test_homes_carry(s):
 
     def menu(one, n=w):
         s.cmd("sheet", one.cursor, "window", n)
+        if "move" in ids(s, one):
+            click_row(s, "move", one.cursor)
         return {i for i in ids(s, one) if i.startswith(("send-", "out-"))}
     assert place() == (alex.who, 1) and menu(alex) == {"out-1", "out-2", "out-3", "out-4"}
     click_row(s, "out-2", alex.cursor)
@@ -1117,6 +1119,7 @@ def test_homes_a_grey_box_first(s):
 
     # By its menu, which says so.
     s.cmd("sheet", alex.cursor, "window", w)
+    click_row(s, "move", alex.cursor)
     assert "People there see a grey box until you share this window." in told(), told()
     click_row(s, "out-2", alex.cursor)
     assert said() == box and s.windows()[w]["desktop"] == 2
@@ -1170,6 +1173,7 @@ def test_homes_a_grey_box_first(s):
     keys("0")
     assert not seen(kim)
     s.cmd("sheet", alex.cursor, "window", w)
+    click_row(s, "move", alex.cursor)
     assert "People there may see or use this window as soon as you move it." in told(), told()
     s.cmd("sheet", alex.cursor, "close")
     keys("2")
@@ -1190,6 +1194,7 @@ def test_homes_grey_box_and_dialogs(s):
     seen = lambda: sorted(str(n.get("title")) for n in kim.see()["windows"])
     assert seen() == []
     s.cmd("sheet", alex.cursor, "window", d)
+    click_row(s, "move", alex.cursor)
     assert any("a grey box until" in r["label"] for r in sheet(s, alex.cursor)["rows"])
     s.cmd("sheet", alex.cursor, "close")
     out(d)
@@ -2223,6 +2228,7 @@ def test_homes_left_behind(s):
     tap(sam, "homes", 1, "right")
     assert ids(s, sam) == ["back"], sheet(s, sam.cursor)
     s.cmd("sheet", sam.cursor, "window", w)
+    click_row(s, "move", sam.cursor)
     click_row(s, "out-2", sam.cursor)
     assert s.windows()[w]["desktop"] == 2 and s.windows()[w]["output"] == screen_name(s)
     tap(sam, "home", 1)
