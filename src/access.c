@@ -1558,10 +1558,11 @@ static void shared_kept(struct qoo_server *server, struct qoo_access *shared, ch
 }
 
 void qoo_window_shared_kept(struct qoo_toplevel *toplevel, char *words, bool boxed, bool unsaid) {
-	struct qoo_access as;
-	shared_kept(toplevel->server, &as, words);
-	if (boxed || unsaid) qoo_window_share_unsaid(toplevel, &as, boxed);
-	else qoo_window_share_like(toplevel, &as);
+	/* (Nobody is told: it is only just being put there, and whoever does that tells them.) */
+	shared_kept(toplevel->server, &toplevel->shared, words);
+	toplevel->boxed = boxed;
+	if (boxed) toplevel->before_box = gives_of(toplevel);
+	toplevel->share_said = !boxed && !unsaid && not_as_opened(toplevel);
 }
 
 /* Who shows what leaves their Home at once: their names, with a "|" between. */
