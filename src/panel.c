@@ -223,6 +223,23 @@ static void draw_more(cairo_t *cr, double x, double y) {
 	cairo_stroke(cr);
 }
 
+/* A window put away: down to the low dash of its minimize button. */
+static void draw_minimized(cairo_t *cr, double x, double y) {
+	cairo_save(cr);
+	cairo_new_path(cr);
+	cairo_move_to(cr, x - 4, y - 4);
+	cairo_line_to(cr, x, y);
+	cairo_line_to(cr, x + 4, y - 4);
+	cairo_move_to(cr, x - 5, y + 4);
+	cairo_line_to(cr, x + 5, y + 4);
+	cairo_set_source_rgb(cr, color_text[0], color_text[1], color_text[2]);
+	cairo_set_line_width(cr, 2);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
 /* What a desktop is called in the bar: of somebody's own screen, or of a monitor. */
 void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor *own,
 		char *label, size_t size) {
@@ -911,24 +928,19 @@ zoom:
 				panel_hot(panel, PANEL_WINDOW, toplevel->id) ? 0.08 : 0);
 			cairo_fill(cr);
 
-			const char *title = qoo_toplevel_title(toplevel);
-			cairo_save(cr);
-			if (toplevel->minimized) {
-				cairo_push_group(cr);
-			}
 			bool seen = toplevel->seen_by[0] && bw > 60;
-			int room = bw - (seen ? 30 : 8) - 30;
+			int mark = toplevel->minimized ? 16 : 0;
+			int end = bw - (seen ? 30 : 8);
+			int room = end - 30 - mark;
 			bool label = room >= 34; // enough for a few letters and the ellipsis
-			int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18) / 2;
+			/* Where the name would not fit, centre the icon and mark together. */
+			int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18 - mark) / 2;
 			qoo_window_icon(cr, toplevel, x + icon, h / 2.0 - 9, 18);
-			if (toplevel->minimized) {
-				cairo_pop_group_to_source(cr);
-				cairo_paint_with_alpha(cr, 0.45);
-			}
-			cairo_restore(cr);
 			if (label) {
-				qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty, room,
-					toplevel->minimized ? color_dim : color_text);
+				qoo_text_draw(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room, color_text);
+			}
+			if (mark) {
+				draw_minimized(cr, x + (label ? end : icon + 18 + mark) - 6, h / 2.0);
 			}
 			if (seen) { // somebody else is shown it: an eye
 				double ex = x + bw - 16, ey = h / 2.0;
@@ -1499,10 +1511,16 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		}
 	} else if (cursor->hover_kind == PANEL_WINDOW) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, cursor->hover_id);
-		if (!toplevel) {
+		if (!toplevel || !qoo_sees(cursor, toplevel)) {
 			return;
 		}
 		SAY("%.120s", qoo_toplevel_title(toplevel));
+		if (toplevel->minimized) {
+			SAY("\nMinimized");
+			if (qoo_may_use(cursor, toplevel) || qoo_may(cursor, toplevel, QOO_MOVE)) {
+				SAY(" · Restore with a click");
+			}
+		}
 		if (cursor->own) {
 			if (!qoo_may_use(cursor, toplevel)) {
 				SAY("\nYou can only %s it. An admin can let you use it", only(cursor, toplevel));

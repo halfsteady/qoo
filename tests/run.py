@@ -17086,6 +17086,48 @@ def test_mine_fixed_sharing_on_a_phone(s):
     assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
 
 
+def test_minimized_window_in_the_bar(s):
+    """A minimized window keeps its button, with a visible mark and a hint
+    only for someone who can restore it."""
+    s.cmd("move", 1, 600, 400)
+    w = Told(s, 1).new("Notes")
+    x, y = panel_item(s, "window", w)
+    box = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
+
+    def marked():
+        image = shot_image(s.cmd("shot", "screen", screen_name(s)))
+        right = box["x"] + box["width"]
+        return all(min(image.getpixel((right - i, y + 4))) > 190 for i in range(10, 17))
+
+    def tip(cursor):
+        return next(t for t in s.cmd("tips")["cursors"] if t["id"] == cursor)
+
+    assert not marked()
+    s.cmd("minimize", w)
+    wait_for(marked, "the low dash on the button")
+    assert panel_item(s, "window", w) == (x, y)
+    s.cmd("move", 1, x, y)
+    wait_for(lambda: tip(1)["showing"], "the note on the button")
+    assert "Restore" in tip(1)["text"] and "Notes" in tip(1)["text"]
+    s.screenshot("restore")
+    s.cmd("button", 1, "left")
+    assert not s.windows()[w]["minimized"] and s.cursors()[1]["focus"] == w
+    wait_for(lambda: not marked() and "Restore" not in tip(1)["text"], "the mark and hint to go")
+
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("person", alex.who, "window", w, "see")
+    s.cmd("minimize", w)
+    alex.cmd("move", *alex.item("window", w))
+    assert "Minimized" in tip(alex.cursor)["text"] and "Restore" not in tip(alex.cursor)["text"]
+    s.cmd("person", alex.who, "window", w, "see+move")
+    wait_for(lambda: "Restore" in tip(alex.cursor)["text"], "permission to bring it back")
+    s.cmd("person", alex.who, "window", w, "nothing")
+    wait_for(lambda: ("window", w) not in items(s, alex.cursor), "the private button to go")
+    assert "Notes" not in tip(alex.cursor)["text"] and "Restore" not in tip(alex.cursor)["text"]
+    s.alive()
+
+
 def test_panel_app_letters(s):
     """The letter and colour come from the app name, including before installation."""
     s.cmd("move", 1, 600, 400)
@@ -31950,7 +31992,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_panel_app_letters,
+    test_minimized_window_in_the_bar, test_panel_app_letters,
     test_panel_after_an_app_arrives,
     test_mine_after_an_app_arrives,
     test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
