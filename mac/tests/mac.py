@@ -930,6 +930,8 @@ def test_mac_says_why_not(s):
     mac.answer = fakemac.NO_TURN
     s.click_window(1, w.here)
     s.type(1, "abc")
+    # (Not before: once the Mac has said something itself, qoo says nothing.)
+    wait_for(lambda: "did not take that" in run.read(s.mac_log), "a word about it")
     mac.notice("Open \033]0;x\007 the dialog", 11)
     said = wait_for(lambda: "the dialog" in (t := run.read(s.mac_log)) and t, "the notice")
     assert said.count("Notes did not take that. If it is in front") == 1, said
