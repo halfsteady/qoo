@@ -935,9 +935,17 @@ zoom:
 			bool label = room >= 34; // enough for a few letters and the ellipsis
 			/* Where the name would not fit, centre the icon and mark together. */
 			int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18 - mark) / 2;
+			cairo_save(cr);
+			if (mark) cairo_push_group(cr);
 			qoo_window_icon(cr, toplevel, x + icon, h / 2.0 - 9, 18);
+			if (mark) {
+				cairo_pop_group_to_source(cr);
+				cairo_paint_with_alpha(cr, 0.45);
+			}
+			cairo_restore(cr);
 			if (label) {
-				qoo_text_draw(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room, color_text);
+				qoo_text_draw(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room,
+					mark ? color_dim : color_text);
 			}
 			if (mark) {
 				draw_minimized(cr, x + (label ? end : icon + 18 + mark) - 6, h / 2.0);

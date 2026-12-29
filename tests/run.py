@@ -17235,6 +17235,11 @@ def test_minimized_window_in_the_bar(s):
     assert not marked()
     s.cmd("minimize", w)
     wait_for(marked, "the low dash on the button")
+    # The mark stays bright, but both the icon and title remain dim.
+    image = shot_image(s.cmd("shot", "screen", screen_name(s))).convert("RGB")
+    for left, right in ((6, 24), (30, 82)):
+        part = image.crop((box["x"] + left, y - 9, box["x"] + right, y + 9))
+        assert max(high for low, high in part.getextrema()) < 190
     assert panel_item(s, "window", w) == (x, y)
     s.cmd("move", 1, x, y)
     wait_for(lambda: tip(1)["showing"], "the note on the button")
