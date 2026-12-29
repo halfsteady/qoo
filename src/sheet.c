@@ -5236,6 +5236,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		if (sym == XKB_KEY_Right || (row->cell == 0 &&
 				(sym == XKB_KEY_Left || sym == XKB_KEY_Escape))) {
 			row->cell = sym == XKB_KEY_Right ? 0 : -1;
+			sheet_show(launcher, sheet->selected);
 			qoo_sheet_render(launcher);
 			return true;
 		}
@@ -5564,11 +5565,19 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 static void sheet_keep_in_sight(struct qoo_sheet *sheet, bool keys) {
 	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_DESKTOPS ||
 		sheet->menu == MENU_WINDOWS || sheet->menu == MENU_HOMES);
-	if (!keys && !list) return;
 	int top = sheet->scroll, bottom = top + sheet->ch - foot_height(sheet), best = -1;
 	struct sheet_row *was = sheet->selected >= 0 && sheet->selected < sheet->nrows ?
 		&sheet->rows[sheet->selected] : NULL;
 	if (was ? was->foot : sheet->kind != SHEET_SETTINGS) return;
+	if (!keys && !list) {
+		/* Scrolling past a control must not leave Enter ready to toggle
+		 * it or remove a desktop. Keep the text they are editing. */
+		if (sheet->kind == SHEET_SETTINGS && was && (was->y < top || was->y + was->h > bottom)) {
+			was->cell = -1;
+			if (was->kind != ROW_FIELD) sheet->selected = -1;
+		}
+		return;
+	}
 	int target = was ? was->y : top;
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
