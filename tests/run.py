@@ -4865,7 +4865,7 @@ class Reopening:
         q.cmd("launcher", cursor, "open")
         q.type(cursor, name)
         results = sheet(q, cursor)["results"]
-        assert results[0] == name and not any(r.startswith("Open again") for r in results), results
+        assert results[0] == name and not any(r.startswith("Reopen apps (") for r in results), results
         q.cmd("key", cursor, "Return")
         w = wait_for(lambda: set(q.windows()) - before, f"picking {name}").pop()
         settled(q)
@@ -4876,9 +4876,9 @@ class Reopening:
         """How much Apps offers them: their own and, for an admin, everybody's."""
         q.cmd("launcher", cursor, "close")
         menu = q.cmd("launcher", cursor, "open")["launcher"]
-        offers = [r for r in menu["results"] if r.startswith("Open again")]
+        offers = [r for r in menu["results"] if r.startswith("Reopen apps (")]
         if count:
-            label = f"Open again what was open ({count})…"
+            label = f"Reopen apps ({count})…"
             assert offers == [label] and menu["results"][0] == label and menu["selected"] == 0, menu
         else:
             assert not offers, menu
@@ -7092,7 +7092,7 @@ def test_reopen_people(s):
         share, agent = lend(q, "helper")
         cid = share["cursor"]
         offered = agent.cmd("launcher", cid, "open")["launcher"]["results"]
-        assert not any(row.startswith("Open again") for row in offered), offered
+        assert not any(row.startswith("Reopen apps (") for row in offered), offered
         assert agent.cmd("launcher", cid, "close")["ok"]
         guest = Guest(q)
         assert guest.cursor and q.cmd("launcher", guest.cursor, "open")["launcher"] is None
@@ -7338,7 +7338,7 @@ def test_reopen_setting_and_lock(s):
         q.cmd("key", 1, "Escape")
         q.cmd("sheet", 1, "settings", "general")
         row = sheet_row(q, "reopen")
-        assert row["label"] == "Open again what was open" and row["pick"] == "Ask", row
+        assert row["label"] == "Reopen apps" and row["pick"] == "Ask", row
         pick(q, "reopen", "Off")
         assert sheet_row(q, "reopen")["pick"] == "Off"
         q.cmd("sheet", 1, "close")

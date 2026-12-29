@@ -1612,7 +1612,7 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	}
 	const char *name = cursor->who->name;
 	bool named = !cursor->who->seat || name[strspn(name, "0123456789")] != '\0';
-	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Open again" :
+	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Reopen apps" :
 		named ? "Welcome back, %s" : "Welcome back", name);
 	for (int i = 0, desk = -1; i < sheet->nback; i++) {
 		struct qoo_back *b = &sheet->back[i];
@@ -1716,11 +1716,11 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->value, sizeof(row->value), "After the last local input");
 	static const char *const reopen[] = {"Ask", "In Apps", "Off", NULL};
 	const char *how = setting_or_env(server, "reopen", NULL);
-	row = add_choice(sheet, "reopen", "Open again what was open", ACT_SET_REOPEN, reopen);
+	row = add_choice(sheet, "reopen", "Reopen apps", ACT_SET_REOPEN, reopen);
 	row->pick = !strcmp(how, "off") ? 2 : !strcmp(how, "apps");
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
-		"qoo does not keep what is open" : row->pick ? "Find Open again in Apps after a restart" :
-		"when you come back after a restart");
+		"Do not save the list of open apps" : row->pick ? "Show the list in Apps after a restart" :
+		"Ask which apps to reopen after a restart");
 	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	add_text(sheet, "Press Enter to save a text field. qoo saves changes in "

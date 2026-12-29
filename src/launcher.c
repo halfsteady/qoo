@@ -287,7 +287,7 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 }
 
 static void reopen_label(int count, char *label, size_t size) {
-	snprintf(label, size, "Open again what was open (%d)…", count);
+	snprintf(label, size, "Reopen apps (%d)…", count);
 }
 
 /* Each word can match the action or its keys. Filter again if a window
@@ -670,7 +670,7 @@ static int tiles_take(struct qoo_launcher *launcher, int n) {
 	int count = launcher->apps->count, first = count;
 	while (first && apps[first - 1].builtin != QOO_APP_NORMAL) first--;
 	if (n > first) n = first;
-	int room = LAUNCHER_MAX_RESULTS - 1 - (count - first); // one for Open again
+	int room = LAUNCHER_MAX_RESULTS - 1 - (count - first); // one for Reopen apps
 	if (n > room) n = room;
 	if (launcher->rows <= 2 * TILE_ROWS) {
 		for (int i = first; i < count; i++) {
