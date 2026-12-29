@@ -32,7 +32,7 @@ def until(ready):
     raise TimeoutError("no reply from the test app")
 
 
-def usage(s):
+def resources(s):
     s.alive()
     proc = Path("/proc", str(s.proc.pid))
     mem = {line.split(":")[0]: int(line.split()[1])
@@ -47,17 +47,23 @@ def usage(s):
                 watches += (proc / "fdinfo" / fd.name).read_text().count("tfd:")
         except FileNotFoundError:
             pass
+    return proc, mem, len(files), timers, watches
+
+
+def usage(s):
+    proc, mem, fds, timers, watches = resources(s)
     children = sum(len(p.read_text().split()) for p in proc.glob("task/*/children"))
 
     def storage(folder):
         return sum(p.lstat().st_blocks for p in Path(folder).rglob("*") if p.is_file()) // 2
 
     return (mem["Rss"], mem["Private_Dirty"] + mem["Private_Clean"], mem["Pss_Shmem"],
-            len(files), timers, watches, children, storage("/dev/shm"), storage("/run"),
+            fds, timers, watches, children, storage("/dev/shm"), storage("/run"),
             storage(s.runtime))
 
 
-def exercise(s, rounds, names, check_offers):
+def workloads(s, check_offers=False):
+    """Activities shared with long-day.py, the baseline window and the two soak probes."""
     from PIL import Image
     output = run.screen_name(s)
     s.cmd("move", 1, 300, 250)
@@ -179,6 +185,12 @@ def exercise(s, rounds, names, check_offers):
             assert picture["png"]
 
     tasks = [windows, own, guests, agents, menus, notifications, zoom, clipboard, shots]
+
+    return tasks, base, frames, trace
+
+
+def exercise(s, rounds, names, check_offers):
+    tasks, base, frames, trace = workloads(s, check_offers)
 
     def mixed(i):
         for task in tasks:
