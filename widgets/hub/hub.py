@@ -2014,12 +2014,41 @@ class Hub:
         op, q = m.get("op"), qoo.Lent(m.get("as"))
         if op not in self.LENT:
             raise No(f"{str(op)[:40]!r} is not something an agent can ask for", "unknown")
+        most = self.number_of(m, "most", 1 << 23, 1 << 23)
         try:
-            return {"ok": True, **await getattr(self, "agent_" + op)(m, await self.agent(q), q)}
+            return self.cut_to(op, {"ok": True, **await getattr(self, "agent_" + op)(m, await self.agent(q), q)}, most)
+        except No as e:
+            e.said = self.cut_to(None, e.said, most)
+            raise
         except qoo.Refused as e:
             raise No(str(e), "ended") from None
         finally:
             q.close()
+
+    @staticmethod
+    def number_of(m, key, usual, most):
+        said = usual if m.get(key) is None else m[key]
+        if isinstance(said, bool) or not isinstance(said, (int, float)) or not said >= 0: # (NaN is not, either)
+            raise No(f"{key}: a number, from 0", "bad")
+        return min(said, most)
+
+    @staticmethod
+    def cut_to(op, answer, most):
+        """No longer than it can take (`most`, in bytes). What was only asked for is refused then; of what
+        has been done, or was refused, the longer parts are left out, as it has to hear of that."""
+        size = len(json.dumps(answer))
+        if size <= most:
+            return answer
+        if op in ("library", "api", "list", "read", "source"):
+            sizes = {k[:200]: len(json.dumps(v)) for k, v in list(answer.get("store", {}).items())[:50]}
+            raise No("that is longer than you can take", "too_large", size=size, **({"keys": sizes} if sizes else {}))
+        return {**{k: v for k, v in answer.items() if k not in ("report", "store")}, "cut": True}
+
+    def page_of(self, m, text):
+        """A long text, or a part of it: from which character on, and how many."""
+        at, chars = int(self.number_of(m, "from", 0, len(text))), int(self.number_of(m, "chars", len(text), len(text)))
+        end = min(at + chars, len(text))
+        return {"text": text[at:end], "from": at, "size": len(text), "next": end if end < len(text) else None}
 
     async def agent(self, q):
         """Who that is, and how things stand for it."""
@@ -2115,7 +2144,7 @@ class Hub:
         return {"widget": {**{k: w.get(k) for k in ("id", "name", "about", "kind", "size")}, **{k: says.get(k) for k in ("settings", "keeps")}}}
 
     async def agent_api(self, m, who, q):
-        return {"text": library.read(os.path.join(HERE, "API.md")) or library.read(os.path.join(HERE, "..", "API.md")) or ""}
+        return self.page_of(m, library.read(os.path.join(HERE, "API.md")) or library.read(os.path.join(HERE, "..", "API.md")) or "")
 
     async def agent_list(self, m, who, q):
         there = []
@@ -2167,18 +2196,20 @@ class Hub:
         return {**await self.put_down(w, who), "report": report}
 
     async def agent_read(self, m, who, q):
-        w = await self.agents(m, who, {"type"})
-        wait = m.get("wait") or 0
-        if not isinstance(wait, (int, float)) or not wait >= 0: # (NaN is not, either)
-            raise No("wait: so many seconds", "bad")
-        wait = min(wait, 60)
-        if wait and m.get("changes") == w.changes: # (until somebody does something in it)
+        w, keys, before = await self.agents(m, who, {"type"}), m.get("keys"), m.get("changes")
+        if keys is not None and not (isinstance(keys, list) and all(isinstance(k, str) for k in keys)):
+            raise No("keys: a list of names", "bad")
+        until = time.monotonic() + self.number_of(m, "wait", 0, 60)
+        while before == w.changes and time.monotonic() < until: # (until somebody does something in it)
             try:
-                await asyncio.wait_for(w.changed.wait(), wait)
+                await asyncio.wait_for(w.changed.wait(), min(1, until - time.monotonic()))
             except asyncio.TimeoutError:
                 pass
+            # Paused, ended, locked, or no longer its to see: then it does not wait for the rest of it.
             w = await self.agents(m, await self.agent(q), {"type"})
-        return {"store": w.kept.data, "settings": w.about["settings"], "changes": w.changes}
+        if before == w.changes:
+            return {"changes": w.changes, "unchanged": True}
+        return {"store": {k: v for k, v in w.kept.data.items() if keys is None or k in keys}, "settings": w.about["settings"], "changes": w.changes}
 
     async def agent_put(self, m, who, q):
         w, values, settings = await self.agents(m, who, {"type"}), self.values_of(m, "store"), self.values_of(m, "settings")
@@ -2200,7 +2231,8 @@ class Hub:
 
     async def agent_source(self, m, who, q):
         w = await self.agents(m, who, ALL_OF_IT)
-        return {"source": w.kept.source(), "version": w.about["version"]}
+        page = self.page_of(m, w.kept.source())
+        return {"source": page.pop("text"), **page, "version": w.about["version"]}
 
     async def agent_remove(self, m, who, q):
         await self.take(await self.agents(m, who, ALL_OF_IT), who["by"])

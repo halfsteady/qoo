@@ -2817,16 +2817,59 @@ def test_agents_kept_out():
                 assert not said["ok"] and said["code"] in ("bad", "unknown"), (odd[:60], said)
         assert well("read", id=note)["store"] == {}
         well("put", id=note, store={"text": "\ud800 \u202e fine"})
-        assert well("read", id=note, wait=0.2, changes=well("read", id=note)["changes"])["store"]["text"].endswith("fine")
-        # Somebody takes it away while it waits for an answer there: it hears that at once.
-        now, heard = well("read", id=note)["changes"], []
-        waits = threading.Thread(target=lambda: heard.append((no("none", "read", id=note, wait=30, changes=now), time.monotonic())))
-        waits.start()
-        time.sleep(0.5)
-        since = time.monotonic()
+        assert well("read", id=note)["store"]["text"].endswith("fine")
+        # So much of it as it can take: a part, a page, or a word that it is longer. What has been done it hears of anyway.
+        well("put", id=note, store={"long": "x" * 5000})
+        assert set(well("read", id=note, keys=["text", "no"])["store"]) == {"text"}
+        r = q.call(**{"as": share["token"], "op": "read", "id": note, "most": 2000})
+        assert r["code"] == "too_large" and r["size"] > 5000 and r["keys"]["long"] == 5002 and "store" not in r, r
+        r = q.call(**{"as": share["token"], "op": "put", "id": note, "store": {"long": 1}, "was": {"long": 2}, "most": 2000})
+        assert r["code"] == "stale" and r["cut"] and "store" not in r, r
+        whole, parts, at = well("api")["text"], [], 0
+        while at is not None:
+            page = well("api", **{"from": at, "chars": 3000})
+            parts.append(page["text"])
+            at = page["next"]
+        assert "".join(parts) == whole and len(parts) == -(-len(whole) // 3000) and page["size"] == len(whole)
+        short = well("new", source=ASKS, most=250)
+        assert short["cut"] and "report" not in short and well("source", id=short["widget"]["id"], chars=20)["next"] == 20
+        well("remove", id=short["widget"]["id"])
+        for odd in ({"most": True}, {"most": -1}, {"keys": "text"}, {"keys": [1]}):
+            no("bad", "read", id=note, **odd)
+        # While it waits for an answer there it is paused, the screen is locked, it may not see the widget any more,
+        # or somebody takes that away: it hears so at once, and not when the time is over.
+        now, me = well("read", id=note)["changes"], next(p["id"] for p in q.cmd("people")["people"] if p["name"] == "Robin")
+        assert well("read", id=note, changes=now, wait=0.2) == {"ok": True, "changes": now, "unchanged": True}
+
+        def ends(code, how, back=lambda: None):
+            heard = []
+            waits = threading.Thread(target=lambda: heard.append((ask("read", id=note, wait=40, changes=now), time.monotonic())))
+            waits.start()
+            time.sleep(0.3)
+            assert not heard, heard
+            since = time.monotonic()
+            how()
+            waits.join(20)
+            assert heard and heard[0][0].get("code") == code and heard[0][1] - since < 6, (code, since, heard)
+            back()
+
+        def unlock():
+            q.cmd("type", 1, text="open sesame")
+            q.cmd("key", 1, "Return")
+            wait_for(lambda: not q.cmd("locked")["locked"], "unlock")
+
+        ask = lambda op, **m: q.call(**{"as": share["token"], "op": op, **m})
+        window = q.window(note)["id"]
+        ends("paused", lambda: q.cmd("share-pause", share["id"], "on"), lambda: q.cmd("share-pause", share["id"], "off"))
+        ends("locked", lambda: q.cmd("lock"), unlock)
+        ends("none", lambda: q.cmd("person", me, "window", window, "box"), lambda: q.cmd("person", me, "window", window, "default"))
+        ends("none", lambda: q.run("remove", note))
+        other, well2, _, _ = an_agent(q, "windows=all", "Kim")
+        share, robins, note = other, share, well2("add", id="note")["widget"]["id"]
+        now = well2("read", id=note)["changes"]
+        ends("ended", lambda: q.cmd("unshare", other["id"]))
+        share = robins
         q.run("remove", note)
-        waits.join(20)
-        assert heard and heard[0][1] - since < 6, heard
         # Not while it is paused, or the screen is locked; and not with a secret that is none.
         q.cmd("share-pause", share["id"], "on")
         no("paused", "add", id="clock"), no("paused", "list")

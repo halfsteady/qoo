@@ -1531,7 +1531,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(cursor, &at);
-		fputs("{\"ok\":true,\"path\":", out);
+		// (version: of what can be asked there)
+		fputs("{\"ok\":true,\"version\":1,\"path\":", out);
 		qoo_json_string(out, path);
 		fprintf(out, ",\"adds\":%s", at && qoo_may_open(cursor) ? "true" : "false");
 		if (at && at->home) {

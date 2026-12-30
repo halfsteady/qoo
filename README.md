@@ -231,12 +231,12 @@ at that moment:
 
 | | |
 |---|---|
-| `library`, with an `id` more about that one; `api` | what there is, and how a widget is written |
+| `library`, with an `id` more about that one; `api` | what there is, and how a widget is written (`api` and `source` give a part of the text with `from` and `chars`, and say where the `next` one starts) |
 | `list` | those it can see: which are its own, what it may do with each, what went wrong in one |
 | `check`, `new`, `change` with a `source` | run one out of sight, show it, show another version of it |
 | `add` with an `id` | one from the library. `new` and `add` take `settings` and a `store`, too |
 | `put` with `store` or `settings` | put values in. With `was`, only if they are still as they were |
-| `read` | what is in it. With `changes` from the answer before and `wait` (60 s at most) it answers when somebody has done something there: that is how a question gets its answer |
+| `read` | what is in it. With `changes` from the answer before and `wait` (60 s at most) it answers when somebody has done something there: that is how a question gets its answer. It says `unchanged` when the time is over, and ends within about a second when the share is paused, changed or ended or the screen is locked. `keys` names the values that are wanted |
 | `source`, `remove` | its file; take it away (for a week it can be brought back) |
 
 It may change and remove what it made, also in a later share of the same name, and with the
