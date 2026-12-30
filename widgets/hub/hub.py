@@ -1055,6 +1055,7 @@ class Widget(Runner):
         await self.stop()
         if self.saving: # (what was in it when it went)
             self.save_data()
+        self.changed.set() # (whoever waits for something in it need not wait any longer)
 
 
 class Question(Runner):
@@ -2069,7 +2070,11 @@ class Hub:
             return {}
         if not isinstance(said, dict) or not all(isinstance(k, str) and 0 < len(k) <= 200 for k in said):
             raise No(f"{key}: an object, with a value for each name", "bad")
-        if len(json.dumps(said)) > 1 << 20:
+        try:
+            size = len(json.dumps(said, allow_nan=False)) # (NaN and Infinity are nothing that a widget could read)
+        except (ValueError, RecursionError):
+            raise No(f"{key}: that is not what JSON can hold", "bad") from None
+        if size > 1 << 20:
             raise No(f"{key}: that is more than 1 MB at once", "bad")
         return said
 
@@ -2163,7 +2168,10 @@ class Hub:
 
     async def agent_read(self, m, who, q):
         w = await self.agents(m, who, {"type"})
-        wait = min(max(float(m.get("wait") or 0), 0), 60)
+        wait = m.get("wait") or 0
+        if not isinstance(wait, (int, float)) or not wait >= 0: # (NaN is not, either)
+            raise No("wait: so many seconds", "bad")
+        wait = min(wait, 60)
         if wait and m.get("changes") == w.changes: # (until somebody does something in it)
             try:
                 await asyncio.wait_for(w.changed.wait(), wait)
@@ -2214,8 +2222,8 @@ class Hub:
                     answer = e.said
                 except Full as e:
                     answer = {"ok": False, "error": str(e)}
-                except (ValueError, KeyError, TypeError) as e:
-                    answer = {"ok": False, "error": repr(e)}
+                except (ValueError, KeyError, TypeError, RecursionError) as e:
+                    answer = {"ok": False, "error": repr(e)[:300], "code": "bad"}
                 to.write(json.dumps(answer).encode() + b"\n")
                 await to.drain()
         except (OSError, ValueError):

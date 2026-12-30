@@ -2801,6 +2801,32 @@ def test_agents_kept_out():
             no("unknown", op, id=mine)
         no("none", "read", id="nothere"), no("none", "add", id="../../etc/passwd"), no("none", "add", id="mine/x")
         no("bad", "new"), no("bad", "new", source=7), no("bad", "new", source="x" * (300 << 10)), no("bad", "add", id="todo", store=[1])
+        # Nor does it harm the others with something odd: the same program goes on, and what is kept can be read.
+        note = well("add", id="note")["widget"]["id"]
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(20)
+            c.connect(os.path.join(q.env["XDG_RUNTIME_DIR"], "qoo-widgets", f"{q.env['WAYLAND_DISPLAY']}.sock"))
+            f = c.makefile("rw")
+            start = '{"as": "%s", "id": "%s", "op": ' % (share["token"], note)
+            for odd in ('"read", "wait": NaN}', '"read", "wait": "soon"}', '"read", "wait": -1}', '"read", "wait": [1]}', '"put", "store": {"a": NaN}}',
+                        '"put", "store": {"a": 1e999}}', '"put", "settings": {"a": -Infinity}}', '"put", "store": {"": 1}}', '"put", "store": {"a": %s1%s}}' % ("[" * 100000, "]" * 100000),
+                        '"put", "store": {"a": "%s"}}' % ("x" * (1 << 20)), '"put"}', '"new", "source": "\\ud800"}', '"add", "id": "note", "settings": 5}', '[]}', '{"a": 1}}', '"read"', "[]", "5", ""):
+                f.write((odd if odd in ("[]", "5", "") else start + odd) + "\n")
+                f.flush()
+                said = json.loads(f.readline())
+                assert not said["ok"] and said["code"] in ("bad", "unknown"), (odd[:60], said)
+        assert well("read", id=note)["store"] == {}
+        well("put", id=note, store={"text": "\ud800 \u202e fine"})
+        assert well("read", id=note, wait=0.2, changes=well("read", id=note)["changes"])["store"]["text"].endswith("fine")
+        # Somebody takes it away while it waits for an answer there: it hears that at once.
+        now, heard = well("read", id=note)["changes"], []
+        waits = threading.Thread(target=lambda: heard.append((no("none", "read", id=note, wait=30, changes=now), time.monotonic())))
+        waits.start()
+        time.sleep(0.5)
+        since = time.monotonic()
+        q.run("remove", note)
+        waits.join(20)
+        assert heard and heard[0][1] - since < 6, heard
         # Not while it is paused, or the screen is locked; and not with a secret that is none.
         q.cmd("share-pause", share["id"], "on")
         no("paused", "add", id="clock"), no("paused", "list")
