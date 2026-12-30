@@ -240,11 +240,13 @@ at that moment:
 | `source`, `remove` | its file; take it away (for a week it can be brought back) |
 
 It may change and remove what it made, also in a later share of the same name, and with the
-right to do everything with a widget that of others. `put` and `read` need the right to type
-there. There are eight widgets of one agent at most, and they stay when its share ends. What an
-agent wrote, or put something in, asks before it reads from an address or is told what is open
-here, and a yes to that counts only from a person. `QOO_SHARE=<token> qoo-widgets add todo` does
-the same from a shell.
+right to do everything with a widget that of others. With `most` an answer has no more bytes
+than that: what was only asked for is refused then, with `"code": "too_large"` and how long it
+is, and of what was done the longer parts are left out (`"cut": true`). `put` and `read` need
+the right to type there. There are eight widgets of one agent at most, and they stay when its
+share ends. What an agent wrote, or put something in, asks before it reads from an address or
+is told what is open here, and a yes to that counts only from a person. `QOO_SHARE=<token>
+qoo-widgets add todo` does the same from a shell.
 
 An agent that may not do something with a window can ask for it, instead of sending its
 person elsewhere to change that: `ask-window 41 use To fill in the address`. Whoever is at
