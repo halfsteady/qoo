@@ -9,6 +9,10 @@ export const widget = {
     font: { label: "Letters", type: "choice", options: ["Plain", "Code"], value: "Plain" },
     size: { label: "Size", type: "choice", options: [13, 15, 18], value: 15 },
   },
+  keeps: {
+    pages: { example: [{ id: "kit", text: "Packing list\nLantern and matches" }, { id: "route", text: "Route\nFollow the river to the bridge." }], about: "Each page has a unique id and takes its title from the first nonblank line." },
+    at: { example: "route", about: "The id of the open page." },
+  },
   sample: {
     store: {
       at: "a",
@@ -24,9 +28,23 @@ const title = (text) => text.split("\n").find((l) => l.trim())?.trim().replace(/
 const fresh = () => Date.now().toString(36);
 
 export default function Textpad({ settings, width }) {
-  const [pages, setPages] = useStore("pages", [{ id: "first", text: "" }]);
+  const [saved, setPages] = useStore("pages", [{ id: "first", text: "" }]);
   const [at, setAt] = useStore("at", "first");
   const [sure, setSure] = useState(null);
+  const pages = useMemo(() => {
+    const list = Array.isArray(saved) ? saved.filter((p) => p != null) : [];
+    if (!list.length) return [{ id: "first", text: "" }];
+    const ids = new Set(list.map((p) => p.id));
+    return list.map((p, i) => {
+      let id = p.id;
+      if (id == null || id === "") {
+        id = `page-${i}`;
+        while (ids.has(id)) id += "-";
+      }
+      const page = typeof p === "object" ? p : { text: p };
+      return { ...page, id, text: String(page.text ?? "") };
+    });
+  }, [saved]);
   const page = pages.find((p) => p.id === at) ?? pages[0];
   const count = page.text.trim() ? page.text.trim().split(/\s+/).length : 0;
 

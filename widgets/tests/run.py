@@ -46,7 +46,7 @@ export default function Hears() {
   const [text, setText] = useStore("text", "");
   const note = (what) => setHeard((was) => [...was.slice(-300), what]);
   return <Col p={16} gap={8}>
-    <Box h={40} bg="fill" r={8} onClick={(e) => note(["click", e.by.name, Math.round(e.x)])}><Text>Press</Text></Box>
+    <Box h={40} bg="fill" r={8} onClick={(e) => note(["click", e.by.name, Math.round(e.x), e.by.agent])}><Text>Press</Text></Box>
     <Box h={80} bg="fill" r={8} onDrag={(e) => note(["drag", e.by.name, e.phase, Math.round(e.dx), !!e.cancelled])} />
     <Input value={text} placeholder="Type" onChange={setText} onSubmit={(t, e) => note(["enter", t])} />
     <Text>{"heard " + heard.length}</Text>
@@ -176,7 +176,7 @@ def test_apart():
         q.cmd("place", term["id"], w["x"] + 100, w["y"] + 60)
         q.cmd("move", 1, *q.at(w, 40, 30))
         q.cmd("button", 1, "left")
-        wait_for(lambda: q.heard(id, "click"), "the click")
+        assert wait_for(lambda: q.heard(id, "click"), "the click")[0][3] is False
         assert [x["id"] for x in q.cmd("windows")["windows"]] == [term["id"], w["id"]]
         assert q.s.cursors()[1]["focus"] == w["id"], q.s.cursors()[1]
         q.shot("apart")
@@ -1575,6 +1575,114 @@ def test_icons():
         assert [w for w in check(["no-such-icon-as-this"])["report"]["warnings"] if "icon" in w], "it would not say so"
 
 
+def test_library_keeps():
+    """Each example arrives from outside, changes the picture and can be edited here."""
+    with Session("library_keeps") as q:
+        _, well, _, _ = an_agent(q, "windows=all", "Finch")
+        for name in ("todo", "board", "poll", "note", "textpad", "score", "countdown", "links", "habits", "calendar", "world", "shapes"):
+            q.cmd("move", 1, 1400, 800)
+            widget = well("library", id=name)["widget"]
+            examples = {k: info["example"] for k, info in widget["keeps"].items() if info["about"].strip()}
+            assert examples and len(examples) == len(widget["keeps"]), name
+            id = well("add", id=name)["widget"]["id"]
+            w = q.window(id)
+
+            def picture():
+                return q.cmd("shot", "window", w["id"])["png"]
+
+            def put():
+                before = picture()
+                well("put", id=id, store=examples)
+                wait_for(lambda: picture() != before, lambda: (name, "new contents"))
+                stored = well("read", id=id)["store"]
+                assert all(stored.get(k) == v for k, v in examples.items()), name
+                assert not next(x for x in well("list")["widgets"] if x["id"] == id)["error"], name
+
+            def click(x, y):
+                q.cmd("click", 1, *q.at(w, x, y))
+
+            def saved(key):
+                def changed():
+                    store = well("read", id=id)["store"]
+                    return store if key in store and store[key] != examples[key] else None
+                return wait_for(changed, lambda: (name, key, "a change"))[key]
+
+            put()
+            q.shot("filled-" + name)
+            if name == "todo":
+                click(27, 61)
+                items = saved("items")
+                assert items[0]["done"]["by"] and items[1] == examples["items"][1], items
+                examples = {"items": [{"text": 17}, {"text": "Second"}]}
+                put()
+                click(27, 61)
+                first, second = saved("items")
+                assert first["done"] and first["text"] == "17" and "done" not in second
+            elif name == "board":
+                q.cmd("drag", 1, *q.at(w, 80, 74), *q.at(w, 470, 74))
+                assert {c["id"]: c["col"] for c in saved("cards")} == {1: 2, 2: 1}
+            elif name == "poll":
+                click(85, 72)
+                assert len(saved("options")[0]["votes"]) == 2
+            elif name == "note":
+                q.cmd("move", 1, *q.at(w, 80, 80))
+                time.sleep(0.1)
+                click(24, 198)
+                assert saved("paper") == 0
+            elif name == "textpad":
+                click(28, 23)
+                assert saved("at") == examples["pages"][0]["id"]
+            elif name == "score":
+                click(239, 75)
+                assert saved("players")[0]["n"] == examples["players"][0]["n"] + 1
+            elif name == "links":
+                click(291, 29)
+                click(51, 80)
+                assert saved("links") == examples["links"][1:]
+            elif name == "habits":
+                click(292, 62)
+                assert saved("habits")[0]["days"]
+            elif name == "calendar":
+                click(110, 407)
+                q.cmd("type", 1, text="Tea")
+                q.cmd("key", 1, "Return")
+                day = next(iter(examples["days"]))
+                assert [e["text"] for e in saved("days")[day]] == [e["text"] for e in examples["days"][day]] + ["Tea"]
+            elif name == "world":
+                click(289, 31)
+                q.cmd("type", 1, text="Toronto")
+                q.cmd("key", 1, "Return")
+                assert saved("places")[-1] == ["Toronto", "America/Toronto"]
+            elif name == "shapes":
+                click(100, 60)
+                q.cmd("type", 1, text="!")
+                assert "!" in saved("text")
+            well("remove", id=id)
+
+
+def test_agent_list():
+    """When the second agent asks a question, the first row takes us to its desktop."""
+    with Session("agent_list") as q:
+        id = q.call(op="add", id="agents", by=1)["id"]
+        w = q.window(id)
+        q.cmd("move", 1, 1400, 800)
+
+        pine, _, _, _ = an_agent(q, "windows=all", "Pine")
+        q.cmd("move", pine["cursor"], 100, 750)
+        share, _, _, raw = an_agent(q, "windows=all", "Willow")
+        q.cmd("desktop", share["cursor"], 2)
+        assert raw(f"doing {share['cursor']} waiting <Choose a plan> " + "a" * 104)["ok"]
+        # The waiting badge in the header distinguishes this update from either arrival.
+        def waiting():
+            image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+            r, g, b = image.getpixel((270, 27))[:3]
+            return r > 200 and g > 130 and b < 140
+        wait_for(waiting, "the waiting badge")
+        q.shot("agent-list")
+        q.cmd("click", 1, *q.at(w, 100, 80))
+        wait_for(lambda: q.s.cursors()[1]["desktop"] == 2, "the desktop of the agent waiting")
+
+
 def test_library():
     use_library("library", ["draw", "todo", "poll", "board", "score", "habits"])
 
@@ -2643,9 +2751,8 @@ def test_agents():
         seen = next(x for x in agent.cmd("windows")["windows"] if x["id"] == w["id"])
         assert seen["widget"] and "kept" not in seen, seen
         assert agent.raw(f"click {cid} 450 236")["ok"]
-        wait_for(lambda: q.heard(id, "click"), "its press")
-        who = q.heard(id, "click")[0][1]
-        assert "Robin" in who, q.heard(id)
+        press = wait_for(lambda: q.heard(id, "click"), "its press")[0]
+        assert press[3] is True and "Robin" in press[1], press
         for line in ("widget-door", "widget-page", "widget-page near=1", f"widget {w['id']} off", f"widget {w['id']} on", f"widget {w['id']} choose remove"):
             assert agent.raw(line)["ok"] is False, line
         assert q.cmd("windows")["windows"][0]["widget"]

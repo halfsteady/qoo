@@ -6,6 +6,12 @@ export const widget = {
   size: [360, 250],
   accent: "#6fdc8c",
   settings: {},
+  keeps: {
+    habits: {
+      example: [{ id: 1, name: "Walk outside", days: {} }, { id: 2, name: "Read a chapter", days: { [format.date(new Date(), "yyyy-MM-dd")]: 1 } }],
+      about: "Give each habit a unique id and name, with days mapping each completed YYYY-MM-DD date to 1.",
+    },
+  },
   sample: {
     store: {
       habits: [["Walk outside", [0, 1, 2, 3, 4, 6, 7]], ["Read a chapter", [1, 2, 4, 5]], ["Play the piano", [0, 1, 2]], ["No sugar", [1, 3, 4, 5, 6]]].map(([name, days], id) => ({ id, name, days: Object.fromEntries(days.map((n) => [format.date(new Date(Date.now() - n * 864e5), "yyyy-MM-dd"), 1])) })),
@@ -23,7 +29,12 @@ function row(days, today) { // how many in a row, up to today or yesterday
 
 export default function Habits({ width }) {
   const today = useNow("day");
-  const [habits, setHabits] = useStore("habits", []);
+  const [saved, setHabits] = useStore("habits", []);
+  const habits = (Array.isArray(saved) ? saved : []).filter((x) => x != null).map((x, i) => {
+    const h = typeof x === "object" ? x : { name: x };
+    const days = h.days && typeof h.days === "object" && !Array.isArray(h.days) ? h.days : {};
+    return { ...h, id: h.id ?? "habit-" + i, name: String(h.name ?? ""), days };
+  });
   const [over, setOver] = useState(null);
   const days = Array.from({ length: Math.max(4, Math.min(14, Math.floor((width - 190) / 25))) }, (_, i) => i).reverse().map((i) => back(today, i));
   const flip = (h, k) => setHabits(habits.map((x) => { if (x !== h) return x; const { [k]: had, ...rest } = x.days; return { ...x, days: had ? rest : { ...x.days, [k]: 1 } }; }));

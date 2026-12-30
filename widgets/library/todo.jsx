@@ -6,6 +6,12 @@ export const widget = {
   size: [300, 360],
   accent: "#7c9cff",
   settings: { title: { label: "What it is called", value: "To-do" }, sink: { label: "What is done goes to the end", value: true } },
+  keeps: {
+    items: {
+      example: [{ id: 1, text: "Buy seeds", by: "Mia", color: "#ff8a5c" }, { id: 2, text: "Fill the pots", done: { by: "Theo", color: "#5cc8ff" } }],
+      about: "Give each task a unique id and text, and omit done until someone checks it off.",
+    },
+  },
   sample: {
     store: {
       items: [
@@ -38,7 +44,11 @@ function Item({ item, dragged, set, remove, drag }) {
 }
 
 export default function Todo({ settings }) {
-  const [items, setItems] = useStore("items", []);
+  const [saved, setItems] = useStore("items", []);
+  const items = (Array.isArray(saved) ? saved : []).filter((x) => x != null).map((x, i) => {
+    const item = typeof x === "object" ? x : { text: x };
+    return { ...item, id: item.id ?? "item-" + i, text: String(item.text ?? "") };
+  });
   const [held, setHeld] = useState(null); // { id, from, at }
   const left = items.filter((i) => !i.done).length;
   const shown = settings.sink ? [...items.filter((i) => !i.done), ...items.filter((i) => i.done)] : items;
@@ -53,7 +63,7 @@ export default function Todo({ settings }) {
     if (!held) return;
     const at = Math.max(0, Math.min(shown.length - 1, held.from + Math.round(e.dy / 34)));
     if (at !== held.at) {
-      const next = shown.filter((i) => i.id !== held.id);
+      const next = shown.filter((i) => i !== item);
       next.splice(at, 0, item);
       setItems(next);
       setHeld({ ...held, at });
@@ -72,8 +82,8 @@ export default function Todo({ settings }) {
         <Scroll flex={1} gap={1}>
           {shown.map((i) => (
             <Item key={i.id} item={i} dragged={held?.id === i.id} drag={drag(i)}
-              set={(v) => setItems(items.map((x) => (x.id === i.id ? { ...x, ...v } : x)))}
-              remove={() => setItems(items.filter((x) => x.id !== i.id))} />
+              set={(v) => setItems(items.map((x) => (x === i ? { ...x, ...v } : x)))}
+              remove={() => setItems(items.filter((x) => x !== i))} />
           ))}
         </Scroll>
       ) : (

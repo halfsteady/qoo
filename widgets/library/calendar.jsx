@@ -9,6 +9,15 @@ export const widget = {
     monday: { label: "Weeks begin on Monday", value: true },
     feed: { label: "Address of a calendar (.ics)", value: "" },
   },
+  keeps: {
+    days: {
+      example: { [format.date(new Date(), "yyyy-MM-dd")]: [
+        { id: 1, text: "Pick up the cake", by: "Mia", color: "#ff8a5c" },
+        { id: 2, text: "Dinner at Theo’s", by: "Theo", color: "#5cc8ff" },
+      ] },
+      about: "Map each local YYYY-MM-DD date to a list of entries with unique ids and text.",
+    },
+  },
   sample: {
     store: Object.fromEntries([[0, "Dinner at Ada's", "#8be08b"], [0, "Send the parcel", "#ff8a5c"], [2, "Swimming", "#5cc8ff"], [5, "Dentist", "#ff8a5c"], [-3, "x", "#5cc8ff"]].reduce((all, [n, text, color], i) => {
       const day = format.date(new Date(Date.now() + n * 864e5), "yyyy-MM-dd");
@@ -50,7 +59,9 @@ function events(text, from, to) {
 
 export default function Calendar({ settings, height }) {
   const today = useNow("day");
-  const [days, setDays] = useStore("days", {});
+  const [saved, setDays] = useStore("days", {});
+  const days = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  const entries = (k) => (Array.isArray(days[k]) ? days[k] : []).filter((x) => x != null);
   const [month, setMonth] = useState(0);  // from this one
   const [chosen, setChosen] = useState(null);
   const { data: ics, error } = useFetch(settings.feed ? settings.feed.replace(/^webcal:/, "https:") : null, { as: "text", every: 900 });
@@ -60,9 +71,11 @@ export default function Calendar({ settings, height }) {
   const weeks = cells[35].getMonth() === first.getMonth() ? 6 : 5;
   const fed = useMemo(() => (ics ? events(ics, cells[0], new Date(+cells[41] + 864e5)) : {}), [ics, key(first)]);
   const names = settings.monday ? "MTWTFSS" : "SMTWTFS";
-  const at = chosen ?? key(today), list = [...(fed[at] ?? []).sort((a, b) => (a.at ?? "").localeCompare(b.at ?? "")), ...(days[at] ?? [])];
-  const add = (t, e) => { if (t.trim()) { setDays({ ...days, [at]: [...(days[at] ?? []), { id: Date.now(), text: t.trim(), by: e.by.name, color: e.by.color }] }); } };
-  const remove = (id) => { const rest = days[at].filter((x) => x.id !== id), { [at]: _, ...other } = days; setDays(rest.length ? { ...other, [at]: rest } : other); };
+  const at = chosen ?? key(today);
+  const local = entries(at).map((x) => typeof x === "object" ? x : { text: String(x) });
+  const list = [...(fed[at] ?? []).sort((a, b) => (a.at ?? "").localeCompare(b.at ?? "")), ...local];
+  const add = (t, e) => { if (t.trim()) { setDays({ ...days, [at]: [...local, { id: Date.now(), text: t.trim(), by: e.by.name, color: e.by.color }] }); } };
+  const remove = (entry) => { const rest = local.filter((x) => x !== entry), { [at]: _, ...other } = days; setDays(rest.length ? { ...other, [at]: rest } : other); };
   return (
     <Col p={16} gap={8}>
       <Row align="center">
@@ -74,7 +87,7 @@ export default function Calendar({ settings, height }) {
       <Grid cols={7} gap={0}>
         {[...names].map((n, i) => <Text key={"n" + i} align="center" size="xs" weight="medium" color="faint" py={3}>{n}</Text>)}
         {cells.slice(0, weeks * 7).map((d) => {
-          const k = key(d), now = k === key(today), dots = [...(fed[k] ?? []).map(() => "accent"), ...(days[k] ?? []).map((x) => x.color)].slice(0, 3);
+          const k = key(d), now = k === key(today), dots = [...(fed[k] ?? []).map(() => "accent"), ...entries(k).map((x) => x.color ?? "accent")].slice(0, 3);
           return (
             <Col key={k} h={39} align="center" justify="center" gap={3} radius={10} bg={k === at && !now ? "text/10" : undefined} onClick={() => setChosen(k)} quiet>
               <Box w={26} h={24} radius={12} align="center" justify="center" bg={now ? "accent" : undefined}>
@@ -91,10 +104,10 @@ export default function Calendar({ settings, height }) {
         {!list.length && <Text size="sm" color="faint" px={4}>Nothing written down</Text>}
         {list.map((e, i) => (
           <Row key={e.id ?? "f" + i} gap={9} px={4} align="center">
-            <Box w={3} h={16} radius={2} bg={e.fed ? "accent" : e.color} tip={e.by} />
+            <Box w={3} h={16} radius={2} bg={e.fed ? "accent" : e.color ?? "accent"} tip={e.by} />
             {e.at && <Text size="sm" color="dim" tabular>{e.at}</Text>}
-            <Text size={13.5} flex={1} lines={1}>{e.text}</Text>
-            {!e.fed && <Button size="sm" h={20} w={20} kind="quiet" icon="x" onClick={() => remove(e.id)} />}
+            <Text size={13.5} flex={1} lines={1}>{String(e.text ?? "")}</Text>
+            {!e.fed && <Button size="sm" h={20} w={20} kind="quiet" icon="x" onClick={() => remove(e)} />}
           </Row>
         ))}
       </Scroll>
