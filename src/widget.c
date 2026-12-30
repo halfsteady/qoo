@@ -1885,6 +1885,31 @@ bool qoo_widgets_there(struct qoo_server *server) {
 	return door.path && !(said && !strcmp(said, "off")) && qoo_program_exists("qoo-widgets");
 }
 
+/* Where it can be spoken to (as in widgets/hub/hub.py). NULL: nowhere. */
+const char *qoo_widgets_path(void) {
+	static char path[256];
+	const char *said = getenv("QOO_WIDGETS_SOCKET"), *run = getenv("XDG_RUNTIME_DIR"),
+		*display = getenv("WAYLAND_DISPLAY");
+	if (said && *said) {
+		snprintf(path, sizeof(path), "%s", said);
+	} else if (!run || !display) {
+		return NULL;
+	} else {
+		snprintf(path, sizeof(path), "%s/qoo-widgets/%s.sock", run, display);
+	}
+	return path;
+}
+
+/* Somebody wants something of it who cannot start it. (It ends at once if there is one.) */
+void qoo_widgets_run(struct qoo_server *server) {
+	static uint32_t last;
+	uint32_t now = qoo_now_msec();
+	if (!last || now - last > 3000) { // (it takes a moment, and they may ask again meanwhile)
+		last = now ? now : 1;
+		qoo_spawn(server, NULL, "exec qoo-widgets start");
+	}
+}
+
 /* The place to choose or ask for one, for this cursor: what they add comes about where
  * they point, or on that desktop if they came from its menu. */
 void qoo_widgets_open(struct qoo_cursor *cursor, struct qoo_output *output, int desktop) {

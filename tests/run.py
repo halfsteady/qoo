@@ -371,7 +371,7 @@ from cases.sharing import (
     test_a_share_cannot_get_round_its_limits, shot_of, fill, test_a_picture_stops_with_its_share,
     test_a_program_that_does_not_read_is_let_go, test_an_old_apps_list_locks_nothing,
     test_demo_screen_addresses, test_share_launchers, test_sharing_by_https, test_browser_door_log,
-    test_share_logs, test_sharing_with_macs, test_serving_a_session, test_a_log_with_little_room,
+    test_agents_say_what_they_do, test_share_logs, test_sharing_with_macs, test_serving_a_session, test_a_log_with_little_room,
     test_a_log_that_grows,
 )
 
@@ -708,7 +708,7 @@ TESTS = [
     test_sign_in_while_locked, test_a_busy_view_while_locked,
     test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
-    test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_share_logs, test_mac_choice, test_broken_mac_choice, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_agents_say_what_they_do, test_share_logs, test_mac_choice, test_broken_mac_choice, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
     test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,

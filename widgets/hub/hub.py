@@ -33,6 +33,8 @@ AROUND = {"keep", "undo", "done", "dismiss", "stop", "change", "back", "ask", "a
           "versions", "version", "again-size", "duplicate", "remove", "closed"}
 FREE = {"done", "set", "closed", "remove"} # (and these without anybody: they are about itself)
 MOST = int(os.environ.get("QOO_WIDGETS_MOST") or 60) # widgets, in all
+MOST_OF_AN_AGENT = min(8, MOST) # of one agent
+ALL_OF_IT = {"move", "type", "close"} # what somebody may do who may have a widget changed
 # How much one of them may use: a normal one is at 20 MB, all it draws in is less than 150.
 LID = ("--slice=qoo-widgets", "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0", "-p", "TasksMax=32")
 # And how much this here may, whatever they send it. What it starts that is no widget of anybody's
@@ -40,7 +42,8 @@ LID = ("--slice=qoo-widgets", "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0", "
 OWN_LID = ("-p", "MemoryMax=1G", "-p", "MemorySwapMax=0")
 SCOPE = ("systemd-run", "--user", "--scope", "--quiet", "--collect", "--no-ask-password")
 # To one that is only being tried out of sight qoo looks like this, whatever is open.
-SOMEWHERE = {"people": [{"name": "Sam", "color": "#6b9eff", "here": True, "agent": False, "desktop": 1}, {"name": "Robin", "color": "#3ccf91", "here": True, "agent": False, "desktop": 2}],
+SOMEWHERE = {"people": [{"name": "Sam", "color": "#6b9eff", "here": True, "agent": False, "desktop": 1}, {"name": "Robin", "color": "#3ccf91", "here": True, "agent": False, "desktop": 2},
+                        {"name": "Builder", "color": "#d99bff", "here": True, "agent": True, "desktop": 1, "paused": False, "doing": {"state": "working", "text": "Running the tests", "since": 1000 * int(time.time() - 260)}}],
              "desktops": [{"name": "Work", "index": 1, "windows": 2, "showing": True, "here": True}, {"name": "2", "index": 2, "windows": 0, "showing": False, "here": False}],
              "windows": [{"id": 1, "title": "Notes", "app": "editor", "desktop": 1}, {"id": 2, "title": "Mail", "app": "mail", "desktop": 1}]}
 SOME = {"cpu": 0.34, "cores": [0.2, 0.6, 0.35, 0.8], "memory": {"used": 13.2e9, "total": 33.5e9}, "disk": {"used": 611e9, "total": 1000e9}, "net": {"down": 5.4e6, "up": 7.2e5},
@@ -82,6 +85,14 @@ def under_a_lid(argv):
 
 class Full(Exception):
     """There is no room for one more."""
+
+
+class No(Exception):
+    """What an agent wanted cannot be: why, and a word for that."""
+
+    def __init__(self, why, code="denied", **more):
+        super().__init__(why)
+        self.said = {"ok": False, "error": why, "code": code, **more}
 
 
 class Away(Exception):
@@ -477,6 +488,7 @@ class Widget(Runner):
         self.failing = False
         self.resting = None # why it is not run any more, until it is another
         self.gone = self.looking = self.shown = False
+        self.changes, self.changed = 0, asyncio.Event() # (what is in it: how often, and once more)
         super().__init__(hub, [], {"QOO_WIDGET_ID": kept.id})
 
     def __str__(self):
@@ -485,6 +497,12 @@ class Widget(Runner):
     @property
     def about(self):
         return self.kept.about
+
+    @property
+    def agent(self):
+        """What the agent is called that added it, if one did."""
+        label = (self.about.get("agent") or {}).get("label")
+        return label and library.plain(label.partition(" @ ")[0])
 
     async def run(self):
         while not self.gone and await self.hub.fits(self):
@@ -584,6 +602,9 @@ class Widget(Runner):
     # its data
 
     def stored(self, key, value, by):
+        self.changes += 1
+        self.changed.set()
+        self.changed = asyncio.Event()
         if value is None:
             self.kept.data.pop(key, None)
         else:
@@ -595,6 +616,19 @@ class Widget(Runner):
             return
         if not self.saving:
             self.saving = asyncio.get_running_loop().call_later(0.8, self.save_data)
+
+    def put(self, values):
+        """From outside: it is told, as if somebody had done it there."""
+        anew = False
+        for key, value in values.items():
+            self.stored(key, value, 0)
+            if value is None:
+                anew = True # (what it begins with, only it knows)
+            else:
+                self.tell(op="store", key=key, value=value)
+        if anew:
+            self.send("S" + json.dumps({"store": self.kept.data, "settings": self.about["settings"]}))
+            self.load(self.kept.source(), other=False)
 
     def save_data(self):
         if self.saving:
@@ -610,9 +644,18 @@ class Widget(Runner):
     @property
     def careful(self):
         """One that was made here, for whoever asked, may look things up. What came from somebody
-        else asks for each address it did not say it needs; and so does any that knows what is
-        open here, and who there is: with an address it can tell that to somebody."""
-        return bool(self.about.get("shared") or self.about.get("qoo"))
+        else asks for each address it did not say it needs; and so does what an agent has written
+        or put something in (`told`), and any that knows what is open here, and who there is: with
+        an address it can tell that to somebody."""
+        return bool(self.about.get("shared") or self.about.get("told") or self.about.get("qoo"))
+
+    def tell_careful(self):
+        """An agent puts something in: from now on it asks. (Where it has been, it may go on going.)"""
+        if not self.about.get("told"):
+            if not self.careful:
+                self.about["agreed"] = sorted({*self.about.get("agreed", []), *self.about["hosts"]})
+            self.about["told"] = True
+            self.kept.save()
 
     def allowed(self, host, at_home):
         """What is in the network at home is a thing of its own: a name that is out on the
@@ -631,7 +674,7 @@ class Widget(Runner):
     def may_know(self):
         """(Once it knew, what it kept can be about that: it stays one that is careful.)"""
         if self.about.get("qoo") is None:
-            if self.about.get("shared"):
+            if self.about.get("shared") or self.about.get("told"):
                 self.wish("qoo", what="qoo")
                 return False
             self.about["qoo"] = True
@@ -1058,7 +1101,7 @@ class Question(Runner):
             return self.send("Q")
         asked, about = self.widget.asks_for[name], self.widget.about
         home = [net.shown(h) for h in asked.get("home", [])]
-        now = {"name": name, "widget": library.plain(about.get("name", "A widget")), "what": asked["what"], "knows": bool(about.get("qoo")), "address": bool(asked.get("address")), "home": home,
+        now = {"name": name, "widget": library.plain(about.get("name", "A widget")), "what": asked["what"], "knows": bool(about.get("qoo")), "address": bool(asked.get("address")), "home": home, "agent": self.widget.agent,
                "places": [net.shown(h) for h in sorted(asked.get("hosts") or (about.get("agreed", []) if asked["what"] == "qoo" else []), key=lambda h: net.shown(h) not in home)]}
         if not self.height:
             self.height = self.high(now)
@@ -1088,13 +1131,16 @@ class Question(Runner):
         elif m.get("name") == name: # (and not one that came in its place just now)
             if m.get("yes") is True and time.monotonic() - self.since < 0.7:
                 return log(f"{self}: that yes came before it could be read")
+            if m.get("yes") is True and await self.hub.is_lent(by): # (it may be its own widget that asks)
+                await self.hub.qoo.cmd("notify", by, text="That is for a person to say\nAn agent cannot allow what a widget asks for.")
+                return log(f"{self}: an agent said yes, which does not count")
             await self.widget.answered(name, m.get("yes") is True, by)
 
 
 class Page:
     """One that is a page in a browser. It has nothing to say to us, and we nothing to it:
     we start it, lay it where it goes, and write down where it is."""
-    busy = chrome = process = None
+    busy = chrome = process = agent = None
     soon_gone = False
 
     def __init__(self, hub, kept):
@@ -1310,7 +1356,7 @@ class Gallery(Runner):
             w = pages.get(f["window"]) or ours.get(f["pid"])
             state = (getattr(w, "chrome", None) or {}).get("state")
             found.append({"window": f["window"], "id": w and w.id, "name": library.plain(w.about.get("name") or f["title"]) if w else library.plain(f["title"]), "icon": w.about.get("icon", "square") if isinstance(w, Widget) else "globe",
-                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "picture": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
+                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "agent": w and w.agent, "picture": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
                           "state": "making" if state in ("making", "changing") else "trial" if w and w.about.get("trial") else "broken" if state in ("broken", "failed") else None})
         found.sort(key=lambda f: (not f["here"], f["desktop"], f["name"].lower()))
         self.on = {f["window"]: f for f in found}
@@ -1627,8 +1673,9 @@ class Hub:
         that they are there, not what is on them. And what is kept from somebody, or was opened to
         somebody, by name, it does not say at all: whoever reads it here may be the one."""
         all_ = self.latest[what]
-        if what == "system": # (one that somebody shared does not need to know which computer this is)
-            return {**all_, "host": SOME["host"]} if getattr(runner, "about", {}).get("shared") else all_
+        if what == "system": # (one that somebody shared, or an agent made, does not need to know which computer this is)
+            about = getattr(runner, "about", {})
+            return {**all_, "host": SOME["host"]} if about.get("shared") or about.get("told") else all_
         its = next((w for w in all_["windows"] if runner.process and w.get("pid") == runner.process.pid), {})
         spot = lambda of: (of.get("output"), of.get("home"), of.get("archive")) # (a desktop of somebody's own is on no screen)
         screen, on, there = its.get("output"), its.get("desktop"), spot(its)
@@ -1644,8 +1691,16 @@ class Hub:
                         desktops.append({"name": not s["made_for"][i] and name or str(i + 1), "index": i + 1, "windows": len(s["windows"][i]), "showing": s["current"] == i + 1, "here": i + 1 == on})
         windows = [{"id": w["id"], "title": w.get("title"), "app": w.get("app_id"), "desktop": on} for w in all_["windows"]
                    if desktops and spot(w) == there and w.get("desktop") == on and not w.get("widget") and "access" not in w]
-        people = [{"name": p.get("name"), "color": p.get("color"), "here": True, "agent": bool(p.get("agent")), "desktop": p.get("desktop") if its and spot(p) == there else None}
-                  for p in all_["people"] if p.get("here")]
+        people = []
+        for p in all_["people"]:
+            if not p.get("here"):
+                continue
+            with_it = bool(its) and spot(p) == there
+            one = {"name": p.get("name"), "color": p.get("color"), "here": True, "agent": bool(p.get("agent")), "desktop": p.get("desktop") if with_it else None}
+            if one["agent"]: # (what it does can be about what is on its desktop: only if that is for whoever reads it here)
+                doing = p.get("doing") if p.get("desktop_open") or with_it and "home" in its else None
+                one.update(paused=bool(p.get("paused")), doing=doing and {**doing, "since": 1000 * doing["since"]})
+            people.append(one)
         return {"people": people, "desktops": desktops, "windows": windows}
 
     async def people(self):
@@ -1658,6 +1713,11 @@ class Hub:
     async def is_admin(self, by):
         """(By nobody: that is from the control socket.)"""
         return not by or any(p.get("cursor") == by and p.get("admin") for p in await self.people())
+
+    async def is_lent(self, by):
+        """Is that the cursor of an agent, or a person's that was lent to one? (Somebody with a screen
+        of their own has a share too, but is the one it is for.)"""
+        return any(p.get("cursor") == by and (p.get("agent") or p.get("share") and not p.get("audience")) for p in await self.people())
 
     def note(self, what, by, **said):
         n = self.history.add(what, **said)
@@ -1783,19 +1843,24 @@ class Hub:
             self.note("back", by, id=id, name=kept.about.get("name"))
             self.run(kept)
 
-    async def add(self, id, place=None, settings=None, by=None):
+    async def add(self, id, place=None, settings=None, by=None, **more):
         for w in library.library(self.built_in):
             if w["id"] == id:
                 return await self.add_source(library.read(w["file"]), place, by=by, about={
-                    "from": id, "settings": {**w.get("settings", {}), **(settings or {})}, **{k: w[k] for k in ("hosts", "home", "agreed", "qoo", "shared") if w.get(k)}})
+                    "from": id, "settings": {**w.get("settings", {}), **(settings or {})}, **{k: w[k] for k in ("hosts", "home", "agreed", "qoo", "shared", "told") if w.get(k)}, **more})
         raise KeyError(id)
 
     async def add_source(self, source, place=None, about=None, trial=False, by=None):
         self.room()
-        kept = library.Kept.new({"kept": await self.at(place, by), "trial": {"base": None} if trial else None, **(about or {})})
+        about = dict(about or {})
+        store = about.pop("store", None)
+        kept = library.Kept.new({"kept": await self.at(place, by), "trial": {"base": None} if trial else None, **about})
+        if store:
+            kept.data = store
+            kept.save_data()
         kept.add_version(source)
         w = self.run(kept)
-        self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "to try" if trial else None)
+        self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "by an agent" if kept.about.get("agent") else "to try" if trial else None)
         if trial:
             w.trial()
         return w
@@ -1912,6 +1977,12 @@ class Hub:
             return {"ok": not report["error"], "report": report}
         elif op == "source":
             return {"ok": True, "source": w.kept.source(), "data": w.kept.data, "about": w.about}
+        elif op == "read":
+            return {"ok": True, "store": w.kept.data, "settings": w.about["settings"], "changes": getattr(w, "changes", 0)}
+        elif op == "put":
+            if not isinstance(w, Widget):
+                return {"ok": False, "error": "that is a page, with nothing to put in"}
+            w.put(self.values_of(m, "store"))
         elif op == "back":
             if not self.bring_back(id, m.get("by")):
                 return {"ok": False, "error": f"there is no {id} that was taken away"}
@@ -1931,11 +2002,216 @@ class Hub:
             return {"ok": False, "error": f"no such thing as {op}"}
         return {"ok": True}
 
+    # an agent that was lent a cursor
+
+    LENT = {"library", "api", "list", "check", "add", "new", "change", "read", "put", "source", "remove"}
+
+    async def for_agent(self, m):
+        """It says which it is by the secret of its share, and that is only asked of qoo: who it is,
+        what it may do with each widget, and whether it may add one where it is now. So a share that
+        is paused, or has ended, does nothing here either."""
+        op, q = m.get("op"), qoo.Lent(m.get("as"))
+        if op not in self.LENT:
+            raise No(f"{str(op)[:40]!r} is not something an agent can ask for", "unknown")
+        try:
+            return {"ok": True, **await getattr(self, "agent_" + op)(m, await self.agent(q), q)}
+        except qoo.Refused as e:
+            raise No(str(e), "ended") from None
+        finally:
+            q.close()
+
+    async def agent(self, q):
+        """Who that is, and how things stand for it."""
+        seen = await q.cmd("windows")
+        if not seen.get("ok"):
+            raise No(seen.get("error") or "not now", seen.get("code") or "denied")
+        way = await q.cmd("widget-way", q.share["cursor"])
+        if not way.get("ok"):
+            raise No(way.get("error") or "not now", way.get("code") or "denied")
+        return {"by": q.share["cursor"], "label": q.share["label"], "adds": way["adds"], "place": way.get("place"),
+                "sees": {w["id"]: w for w in seen["windows"] if w.get("widget") and not w.get("box")}}
+
+    def is_its(self, w, who):
+        """One that came of the same agent: also in a later share, as that has the same name then."""
+        return (w.about.get("agent") or {}).get("label") == who["label"]
+
+    async def agents(self, m, who, right):
+        """The one it means, if it sees it, and may do that. Its own it may always change."""
+        w = self.widgets.get(str(m.get("id")))
+        window = await w.window() if isinstance(w, Widget) else None
+        seen = who["sees"].get((window or {}).get("id"))
+        if not seen:
+            raise No(f"there is no widget {str(m.get('id'))[:20]} that this share can see", "none")
+        if not set(right) <= set(seen["can"]) and not (self.is_its(w, who) and "see" in seen["can"]):
+            raise No("that is not this share's to do with a widget it did not make", "denied")
+        return w
+
+    def may_add(self, who):
+        if not who["adds"]:
+            raise No("this share may not open anything where it is now", "denied")
+        self.room()
+        its = [w.id for w in self.widgets.values() if isinstance(w, Widget) and self.is_its(w, who)]
+        if len(its) >= MOST_OF_AN_AGENT:
+            raise No(f"you have {len(its)} widgets here: change one of them, or take one away", "full", widgets=its)
+
+    def source_of(self, m):
+        source = m.get("source")
+        if not isinstance(source, str) or not source.strip():
+            raise No("source: the text of the file", "bad")
+        if len(source.encode()) > 256 << 10:
+            raise No("that is too long for a widget: 256 kB at most", "bad")
+        return source
+
+    @staticmethod
+    def values_of(m, key):
+        said = m.get(key)
+        if said is None:
+            return {}
+        if not isinstance(said, dict) or not all(isinstance(k, str) and 0 < len(k) <= 200 for k in said):
+            raise No(f"{key}: an object, with a value for each name", "bad")
+        if len(json.dumps(said)) > 1 << 20:
+            raise No(f"{key}: that is more than 1 MB at once", "bad")
+        return said
+
+    async def runs(self, source, w=None, data=None, settings=None):
+        """Is it a widget? (Looked at as nobody's: it goes nowhere on the way that nobody agreed to.)"""
+        async with self.few:
+            report = await Check(self, source, {"settings": {**(w.about["settings"] if w else {}), **(settings or {})}}, {**(w.kept.data if w else {}), **(data or {})},
+                                 allowed=w.allowed if w else lambda host, at_home: False).run()
+        report.pop("picture", None)
+        return {k: report.get(k) for k in ("error", "warnings", "hosts", "layout", "widget") if report.get(k)}
+
+    async def about_it(self, w, who, seen=None):
+        """What an agent is told of one."""
+        window = await w.window() or {}
+        seen = seen or who["sees"].get(window.get("id")) or {}
+        return {"id": w.id, "window": window.get("id"), "name": w.about.get("name"), "from": w.about.get("from"), "yours": self.is_its(w, who), "can": seen.get("can"),
+                **{k: window.get(k) for k in ("x", "y", "width", "height", "desktop")}, "version": w.about["version"], "changes": w.changes,
+                "error": (w.trouble or w.resting) if w.failing or w.resting else None,
+                "asks": [host for a in w.asks_for.values() for host in a.get("hosts", [])] + ["what is open here" for a in w.asks_for.values() if a["what"] == "qoo"]}
+
+    async def put_down(self, w, who):
+        """It is there, and qoo has a window of it: only then is there something to say of it."""
+        for _ in range(100):
+            if w.gone or w.shown and await w.window():
+                break
+            await asyncio.sleep(0.05)
+        said = await self.about_it(w, who)
+        return {"widget": {**said, "can": said["can"] or ["see", "move", "type", "close"]}}
+
+    async def agent_library(self, m, who, q):
+        ours = [w for w in library.library(self.built_in) if not w["mine"]]
+        if m.get("id") is None:
+            return {"widgets": [{k: w.get(k) for k in ("id", "name", "about", "kind", "size")} for w in ours]}
+        w = next((w for w in ours if w["id"] == m["id"]), None)
+        if not w:
+            raise No(f"there is no {str(m['id'])[:40]} in the library", "none")
+        says = (await self.runs(library.read(w["file"]))).get("widget") or {}
+        return {"widget": {**{k: w.get(k) for k in ("id", "name", "about", "kind", "size")}, **{k: says.get(k) for k in ("settings", "keeps")}}}
+
+    async def agent_api(self, m, who, q):
+        return {"text": library.read(os.path.join(HERE, "API.md")) or library.read(os.path.join(HERE, "..", "API.md")) or ""}
+
+    async def agent_list(self, m, who, q):
+        there = []
+        for w in list(self.widgets.values()):
+            window = await w.window() if isinstance(w, Widget) else None
+            if window and window["id"] in who["sees"]:
+                there.append(await self.about_it(w, who))
+        return {"widgets": there, "adds": who["adds"]}
+
+    async def agent_check(self, m, who, q):
+        report = await self.runs(self.source_of(m), data=self.values_of(m, "store"), settings=self.values_of(m, "settings"))
+        return {"well": not report.get("error"), "report": report}
+
+    async def agent_add(self, m, who, q):
+        self.may_add(who)
+        if not any(w["id"] == m.get("id") and not w["mine"] for w in library.library(self.built_in)):
+            raise No(f"there is no {str(m.get('id'))[:40]} in the library", "none")
+        store, settings = self.values_of(m, "store"), self.values_of(m, "settings")
+        w = await self.add(m["id"], who["place"], settings, who["by"], agent=self.maker_of(who), **({"told": True} if store or settings else {}), store=store)
+        return await self.put_down(w, who)
+
+    async def agent_new(self, m, who, q):
+        self.may_add(who)
+        source, store, settings = self.source_of(m), self.values_of(m, "store"), self.values_of(m, "settings")
+        report = await self.runs(source, data=store, settings=settings)
+        if report.get("error"):
+            raise No(report["error"], "broken", report=report)
+        who = await self.agent(q) # (that took a moment: is it still so?)
+        self.may_add(who)
+        w = await self.add_source(source, who["place"], {"settings": settings, "agent": self.maker_of(who), "told": True, "store": store}, by=who["by"])
+        return {**await self.put_down(w, who), "report": report}
+
+    async def agent_change(self, m, who, q):
+        w, source = await self.agents(m, who, ALL_OF_IT), self.source_of(m)
+        if w.busy or w.about.get("trial"):
+            raise No("somebody is having it changed just now", "busy")
+        report = await self.runs(source, w)
+        if report.get("error"):
+            raise No(report["error"], "broken", report=report)
+        who = await self.agent(q)
+        w = await self.agents(m, who, ALL_OF_IT)
+        if w.busy or w.about.get("trial"):
+            raise No("somebody is having it changed just now", "busy")
+        w.tell_careful()
+        w.about["changed"] = True
+        w.kept.add_version(source, str(m.get("what") or "Changed by an agent")[:200], who["label"])
+        w.load(source)
+        self.note("changed", who["by"], id=w.id, name=w.about.get("name"), text="by an agent")
+        return {**await self.put_down(w, who), "report": report}
+
+    async def agent_read(self, m, who, q):
+        w = await self.agents(m, who, {"type"})
+        wait = min(max(float(m.get("wait") or 0), 0), 60)
+        if wait and m.get("changes") == w.changes: # (until somebody does something in it)
+            try:
+                await asyncio.wait_for(w.changed.wait(), wait)
+            except asyncio.TimeoutError:
+                pass
+            w = await self.agents(m, await self.agent(q), {"type"})
+        return {"store": w.kept.data, "settings": w.about["settings"], "changes": w.changes}
+
+    async def agent_put(self, m, who, q):
+        w, values, settings = await self.agents(m, who, {"type"}), self.values_of(m, "store"), self.values_of(m, "settings")
+        if not values and not settings:
+            raise No("store or settings: what is to be put in", "bad")
+        for key, was in self.values_of(m, "was").items():
+            if w.kept.data.get(key) != was: # (somebody has been at it since it looked)
+                raise No(f"{key} is not as it was: look again", "stale", store={key: w.kept.data.get(key)}, changes=w.changes)
+        if sum(len(json.dumps(v)) for v in values.values()) + len(json.dumps(w.kept.data)) > 7 << 20:
+            raise No("there is no room for that in this widget", "full")
+        w.tell_careful()
+        if settings:
+            w.about["settings"].update(settings)
+            w.kept.save()
+            w.tell(op="settings", value=settings)
+        if values:
+            w.put(values)
+        return {"changes": w.changes}
+
+    async def agent_source(self, m, who, q):
+        w = await self.agents(m, who, ALL_OF_IT)
+        return {"source": w.kept.source(), "version": w.about["version"]}
+
+    async def agent_remove(self, m, who, q):
+        await self.take(await self.agents(m, who, ALL_OF_IT), who["by"])
+        return {}
+
+    @staticmethod
+    def maker_of(who):
+        return {"label": who["label"], "at": int(time.time())}
+
     async def client(self, come, to):
         try:
             async for line in come:
                 try:
-                    answer = await self.command(json.loads(line))
+                    m = json.loads(line)
+                    if not isinstance(m, dict):
+                        raise ValueError("a line is an object")
+                    answer = await (self.for_agent(m) if "as" in m else self.command(m))
+                except No as e:
+                    answer = e.said
                 except Full as e:
                     answer = {"ok": False, "error": str(e)}
                 except (ValueError, KeyError, TypeError) as e:

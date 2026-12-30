@@ -96,13 +96,15 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 	if (cursor && cursor->focus && !is_main(who)) {
 		snprintf(in, sizeof(in), "in %.70s", qoo_page_app_of(cursor->focus));
 	}
+	char does[160] = "";
+	bool says = grant && who->agent && by && qoo_grant_doing_words(grant, by, does, sizeof(does));
 	const char *how = who->entry == QOO_ENTRY_OUT ? "Is not let in" : !qoo_page_here(who) ?
 		"Not here now" : grant && grant->paused ? "paused" : cursor && cursor == by ?
-		"you" : is_main(who) ? "owner only" : in[0] ? in :
+		"you" : is_main(who) ? "owner only" : says ? does : in[0] ? in :
 		!cursor || (grant && grant->view) ? "Look only" : cursor->own ? "own screen" :
 		cursor && !qoo_cursor_has_devices(cursor) && !who->agent ? "no mouse or keyboard" : "";
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
-	char line[240];
+	char line[400];
 	snprintf(line, sizeof(line), "%s%s%s%s%s%.60s", where, where[0] && how[0] ? "  ·  " : "", how,
 		who->nkeeps && !who->admin ? "  ·  kept there" : "", from ? "  ·  from " : "", from ? from + 3 : "");
 	qoo_text_copy(text, size, line);

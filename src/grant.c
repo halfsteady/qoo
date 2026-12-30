@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "qoo.h"
@@ -362,6 +363,61 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 	}
 	qoo_apart_write(server, out, grant);
 	fputc('}', out);
+}
+
+/*
+ * What an agent says it is doing. Nobody checks that, and nothing depends on it:
+ * it is there to be read, in Qooers, over its name in the bar, and by widgets.
+ */
+static const char *const doings[] = {"", "working", "waiting", "idle"};
+
+/* False: that is none of the words for it. ("": it says nothing any more.) */
+bool qoo_grant_says(struct qoo_server *server, struct qoo_grant *grant, const char *doing,
+		const char *text) {
+	for (size_t i = 0; i < sizeof(doings) / sizeof(doings[0]); i++) {
+		if (strcmp(doing, doings[i])) {
+			continue;
+		}
+		char line[sizeof(grant->does)];
+		qoo_text_copy(line, sizeof(line), i ? text : "");
+		for (char *c = line; *c; c++) { // (one line of it, wherever that is shown)
+			*c = (unsigned char)*c < ' ' || *c == 0x7f ? ' ' : *c;
+		}
+		if (grant->doing == i && !strcmp(grant->does, line)) {
+			return true; // (it still is: since when is as it was)
+		}
+		grant->doing = (enum qoo_doing)i;
+		memcpy(grant->does, line, sizeof(line));
+		grant->does_since = time(NULL);
+		qoo_panel_update(server);
+		return true;
+	}
+	return false;
+}
+
+void qoo_grant_write_doing(FILE *out, struct qoo_grant *grant) {
+	if (!grant->doing) {
+		fputs("null", out);
+		return;
+	}
+	fprintf(out, "{\"state\":\"%s\",\"text\":", doings[grant->doing]);
+	qoo_json_string(out, grant->does);
+	fprintf(out, ",\"since\":%lld}", (long long)grant->does_since);
+}
+
+/* The same for people to read, if it is for this one to know: it can be about what is on
+ * a desktop that is closed to them. */
+bool qoo_grant_doing_words(struct qoo_grant *grant, struct qoo_cursor *by, char *text, size_t size) {
+	struct qoo_cursor *cursor = qoo_cursor_by_id(by->server, grant->cursor);
+	struct qoo_output *at = NULL;
+	int on = cursor ? qoo_cursor_desktop(cursor, &at) : 0;
+	if (!grant->doing || !(qoo_cursor_admin(by) || (at && qoo_desktop_open_to(at, on, by)))) {
+		return false;
+	}
+	static const char *const alone[] = {"", "working", "waits for somebody", "nothing to do now"};
+	snprintf(text, size, "%s%s", grant->does[0] && grant->doing == QOO_DOING_WAIT ? "waits: " : "",
+		grant->does[0] ? grant->does : alone[grant->doing]);
+	return true;
 }
 
 /* Is this cursor one that was made to be lent? Such a cursor is the
@@ -908,7 +964,7 @@ static const char *check_words(struct qoo_server *server,
 	/* Things it does as its own cursor: the first word names the cursor. */
 	static const char *const as_cursor[] = {"move", "move-rel", "button",
 		"scroll", "key", "type", "focus", "spawn", "desktop", "launcher",
-		"click", "drag", "scroll-at", "view", "pinch", "launched", NULL};
+		"click", "drag", "scroll-at", "view", "pinch", "launched", "widget-way", NULL};
 	if (one_of(word[0], as_cursor)) {
 		return (uint32_t)atoi(word[1]) == grant->cursor ? NULL :
 			"a shared cursor can only act as itself";
@@ -945,6 +1001,11 @@ const char *qoo_grant_check(struct qoo_server *server, uint32_t grant_id,
 		return "this share has ended";
 	} else if (!strcmp(line, "me") || !strcmp(line, "bind")) {
 		return NULL; // it may always ask how things stand, or tie itself down
+	} else if (!strncmp(line, "doing ", 6)) {
+		/* (Also while it is paused: else what is read here is what it did before.) */
+		*code = "denied";
+		return !grant->guest && (uint32_t)strtoul(line + 6, NULL, 10) == grant->cursor ? NULL :
+			"a shared cursor can only speak for itself";
 	} else if (grant->paused) {
 		*code = "paused";
 		return "this share is paused";

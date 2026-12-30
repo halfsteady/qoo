@@ -139,6 +139,10 @@ Every command prints one line of JSON. Examples:
     qooctl shot window 5 a.png            ...of one window (as it shows on screen)
     qooctl shot cursor 2 a.png            ...of the screen cursor 2 is on
                                         (with no file name: base64 in the reply)
+    qooctl doing 3 working 'the tests'  what the agent with cursor 3 says it is doing (or:
+                                        waiting, for a person; idle; nothing: take it back)
+    qooctl widget-way 3                 where that agent can speak to the program that
+                                        runs the widgets, and may it add one where it is
     qooctl layers                       surfaces from bars and other layer-shell programs
     qooctl quit
     qooctl quit restart                 close windows and restart (console login or ./dev hw)

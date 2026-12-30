@@ -1510,6 +1510,54 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			fprintf(out, ",\"ticket\":\"%s\"", ticket);
 		}
 		fputc('}', out);
+	} else if (!strcmp(cmd, "widget-way")) {
+		/* widget-way CURSOR: where an agent that was lent this cursor finds the program that
+		 * runs the widgets (which is started, if it does not run), and whether it may add one
+		 * where it is now. That program takes its secret, and asks here who it is. */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		const char *path = qoo_widgets_there(server) ? qoo_widgets_path() : NULL;
+		if (!cursor) return;
+		if (!path) {
+			reply_error(out, "there are no widgets here");
+			return;
+		}
+		bool runs = false;
+		struct ipc_client *client;
+		wl_list_for_each(client, &server->ipc_clients, link) {
+			runs = runs || client->widget_final;
+		}
+		if (!runs) {
+			qoo_widgets_run(server);
+		}
+		struct qoo_output *at = NULL;
+		int on = qoo_cursor_desktop(cursor, &at);
+		fputs("{\"ok\":true,\"path\":", out);
+		qoo_json_string(out, path);
+		fprintf(out, ",\"adds\":%s", at && qoo_may_open(cursor) ? "true" : "false");
+		if (at && at->home) {
+			struct qoo_person *owner = qoo_home_owner(at);
+			fprintf(out, ",\"place\":{\"home\":\"person:%u\"}", owner ? owner->id : 0);
+		} else if (at) {
+			fputs(",\"place\":{\"output\":", out);
+			qoo_json_string(out, at->wlr_output->name);
+			fprintf(out, ",\"desktop\":%d}", qoo_ordinary_number(at, on) + 1);
+		}
+		fputc('}', out);
+	} else if (!strcmp(cmd, "doing")) {
+		/* doing CURSOR working|waiting|idle [TEXT]: what the agent that was lent this cursor
+		 * says of itself. (waiting: for a person.) doing CURSOR: nothing any more. */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+		char *doing = qoo_next_word(&rest);
+		unescape(rest);
+		if (!grant || grant->guest) {
+			reply_error(out, "that cursor is not lent to an agent");
+		} else if (!qoo_grant_says(server, grant, doing, rest)) {
+			reply_error(out, "usage: doing CURSOR [working|waiting|idle [TEXT]]");
+		} else {
+			fputs("{\"ok\":true}", out);
+		}
 	} else if (!strcmp(cmd, "widget-page")) {
 		/* widget-page [KEPT]: the next window of a browser that has the mark this answers
 		 * with in QOO_WIDGET_PAGE is a page, and goes where that says, before anybody sees
@@ -2520,7 +2568,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		if (!why && cursor && (!qoo_cursor_live(cursor) || qoo_overview_at(cursor))) {
 			size_t len = strcspn(line, " ");
 			static const char *const still[] = {"me", "bind", "windows",
-				"desktops", "outputs", "panel", "desktop", NULL};
+				"desktops", "outputs", "panel", "desktop", "doing", "widget-way", NULL};
 			bool allowed = false;
 			for (int i = 0; still[i]; i++) {
 				allowed = allowed || (strlen(still[i]) == len &&

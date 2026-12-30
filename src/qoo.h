@@ -307,6 +307,10 @@ struct qoo_window_request {
 	bool withdrawn; // it went by itself: nobody has said no
 };
 
+/* What an agent can say of itself: that it works, that it waits for a person, or
+ * that it has nothing to do. */
+enum qoo_doing { QOO_DOING_UNSAID, QOO_DOING_WORK, QOO_DOING_WAIT, QOO_DOING_IDLE };
+
 struct qoo_grant {
 	struct wl_list link;
 	uint32_t id;
@@ -330,6 +334,9 @@ struct qoo_grant {
 	uint32_t requested;
 	uint32_t clip_reads, clip_writes; // completed reads and sets, including clears
 	bool clip_last_read;
+	enum qoo_doing doing;      // what the agent says it is doing,
+	char does[128];            // in its own words,
+	time_t does_since;         // and since when
 };
 
 /* What an agent is lent: as is usual, or as was chosen for one loan. */
@@ -1712,6 +1719,10 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 
 void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_output_gone(struct qoo_output *output);
+bool qoo_grant_says(struct qoo_server *server, struct qoo_grant *grant, const char *doing,
+	const char *text);
+void qoo_grant_write_doing(FILE *out, struct qoo_grant *grant);
+bool qoo_grant_doing_words(struct qoo_grant *grant, struct qoo_cursor *by, char *text, size_t size);
 void qoo_grant_write(struct qoo_server *server, FILE *out,
 	struct qoo_grant *grant, bool with_token);
 const char *qoo_grant_check(struct qoo_server *server, uint32_t grant_id,
@@ -2053,6 +2064,8 @@ void qoo_widget_chosen(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 	const char *what);
 bool qoo_widgets_there(struct qoo_server *server);
 void qoo_widgets_open(struct qoo_cursor *cursor, struct qoo_output *output, int desktop);
+const char *qoo_widgets_path(void);
+void qoo_widgets_run(struct qoo_server *server);
 
 /* cseat.c */
 void qoo_cseat_init(struct qoo_server *server);

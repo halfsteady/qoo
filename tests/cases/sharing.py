@@ -15,7 +15,7 @@ import threading
 import time
 
 from support import (
-    ROOT, qooctl, wait_for, Vnc, read, expect_file, answer, panel_item, sheet, person, desktops_of,
+    ROOT, qooctl, wait_for, Vnc, read, expect_file, answer, panel_item, sheet, person, qooers, screen_name, desktops_of,
     shot_pixel, shot_image, ask_as, take, lend, Browser, Own, tailscale, certificate, Serving,
 )
 
@@ -1151,6 +1151,60 @@ asyncio.run(door["run"](door["options"](["--listen", "127.0.0.1:0"])))
         text = log.read()
     assert re.search(r"qoo-door:\d+ come_in\n<string>:\d+ interrupted\nRuntimeError", text), text
     assert "dummy-" not in text
+
+
+def test_agents_say_what_they_do(s):
+    """What an agent says of itself is read in Qooers, over its name in the bar and in `people`;
+    but not by somebody who may not see the desktop it is on."""
+    share, agent = lend(s, "windows=all", "Robin @ there")
+    cid = share["cursor"]
+    def robin():
+        return next(p for p in s.cmd("people")["people"] if p.get("cursor") == cid)
+    row = lambda cursor=1: qooers(s, robin()["id"], cursor)["about"]["label"]
+
+    def tip():
+        s.cmd("move", 1, 700, 500)
+        s.cmd("move", 1, *panel_item(s, "cursor", cid))
+        note = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == 1)
+        return wait_for(lambda: note()["showing"] and note()["text"], "the note over its name")
+
+    assert robin()["doing"] is None and robin()["paused"] is False
+    assert "It says" not in tip()
+    assert agent.cmd("doing", cid, "working", text="Running the tests")["ok"]
+    since = robin()["doing"]["since"]
+    assert robin()["doing"] == {"state": "working", "text": "Running the tests", "since": since} and abs(since - time.time()) < 20
+    assert "It says: Running the tests" in tip()
+    assert "Running the tests" in row()
+    # The same again is nothing new; the state alone will do, and words are one line, of so many characters.
+    time.sleep(1.1)
+    assert agent.cmd("doing", cid, "working", text="Running the tests")["ok"] and robin()["doing"]["since"] == since
+    assert agent.cmd("doing", cid, "waiting", text="May I\nmerge\tit?")["ok"]
+    assert robin()["doing"]["text"] == "May I merge it?" and robin()["doing"]["since"] > since
+    assert "waits: May I merge it?" in row()
+    assert agent.cmd("doing", cid, "idle")["ok"] and "nothing to do now" in row()
+    assert agent.cmd("doing", cid, "working", text="ä" * 400)["ok"] and robin()["doing"]["text"] == "ä" * 63
+    # Each speaks for itself, and in these words only.
+    for words in ((cid, "sleeping"), (1, "working"), (cid + 7, "idle"), ("", "idle")):
+        assert not agent.cmd("doing", *words)["ok"], words
+    assert not s.q.cmd("doing", 1, "working")["ok"], "a person's own cursor is no agent's"
+    # Paused, and with the screen locked, it can still say that it has stopped.
+    s.cmd("share-pause", share["id"], "on")
+    assert agent.cmd("doing", cid, "idle")["ok"] and robin()["doing"]["state"] == "idle" and robin()["paused"]
+    assert "paused" in row()
+    s.cmd("share-pause", share["id"], "off")
+    # Somebody who may not go there does not read it. (An admin reads everything.)
+    alex = Own(s, "Alex")
+    s.cmd("desktop", cid, 2)
+    agent.cmd("doing", cid, "working", text="On the secret plans")
+    def theirs():
+        s.cmd("sheet", alex.cursor, "qooers")
+        return next(r for r in sheet(s, alex.cursor)["rows"] if r["id"] == f"person-{robin()['id']}")["value"]
+    assert "On the secret plans" in theirs()
+    s.cmd("person", alex.who, "desktop", screen_name(s), 2, "nothing")
+    assert "secret" not in theirs() and "On the secret plans" in row()
+    # Nothing any more; and it goes with the loan.
+    assert agent.cmd("doing", cid)["ok"] and robin()["doing"] is None
+    s.alive()
 
 
 def test_share_logs(s):
