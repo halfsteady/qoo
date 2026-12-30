@@ -239,14 +239,15 @@ at that moment:
 | `read` | what is in it. With `changes` from the answer before and `wait` (60 s at most) it answers when somebody has done something there: that is how a question gets its answer. It says `unchanged` when the time is over, and ends within about a second when the share is paused, changed or ended or the screen is locked. `keys` names the values that are wanted |
 | `source`, `remove` | its file; take it away (for a week it can be brought back) |
 
-It may change and remove what it made, also in a later share of the same name, and with the
-right to do everything with a widget that of others. With `most` an answer has no more bytes
-than that: what was only asked for is refused then, with `"code": "too_large"` and how long it
-is, and of what was done the longer parts are left out (`"cut": true`). `put` and `read` need
-the right to type there. There are eight widgets of one agent at most, and they stay when its
-share ends. What an agent wrote, or put something in, asks before it reads from an address or
-is told what is open here, and a yes to that counts only from a person. `QOO_SHARE=<token>
-qoo-widgets add todo` does the same from a shell.
+What it may do with a widget is what it may do with its window: `put` and `read` need the right
+to type there, `source`, `change` and `remove` the right to do everything. It has that for what
+it made itself, until its share ends or somebody says otherwise. A later share does not have
+it, whatever its name. With `most` an answer has no more bytes than that: what was only asked
+for is refused then, with `"code": "too_large"` and how long it is, and of what was done the
+longer parts are left out (`"cut": true`). There are eight widgets of one agent at most, and
+they stay when its share ends. What an agent wrote, or put something in, asks before it reads
+from an address or is told what is open here, and a yes to that counts only from a person.
+`QOO_SHARE=<token> qoo-widgets add todo` does the same from a shell.
 
 An agent that may not do something with a window can ask for it, instead of sending its
 person elsewhere to change that: `ask-window 41 use To fill in the address`. Whoever is at

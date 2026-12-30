@@ -2823,7 +2823,7 @@ def an_agent(q, *how):
 
 def test_agents_add():
     """An agent puts a widget on the desktop, fills it in, and hears what a person does in it. Its
-    own it may change and take away, also in a later share of the same name."""
+    own it may change and take away, as long as its loan lasts."""
     with Session("agents-add") as q:
         share, well, no, raw = an_agent(q, "windows=all", "Robin @ there")
         way = raw(f"widget-way {share['cursor']}")
@@ -2872,25 +2872,30 @@ def test_agents_add():
         assert changed["version"] == 2 and q.data(id)["answer"]["yes"], changed
         wait_for(lambda: q.window(id)["title"] == "Ship it now?", "its new name")
         assert "now?" in well("source", id=id)["source"]
-        # Its share ends, and the widgets stay. The next one of that name goes on with them; another does not.
+        # The program that runs the widgets starts anew: they are still its own.
+        q.hub.terminate()
+        q.hub.wait(10)
+        q.serve()
+        wait_for(lambda: [(x["yours"], sorted(x["can"])) for x in well("list")["widgets"]] == [(True, ["close", "move", "see", "type"])] * 2, lambda: f"to know its own: {well('list')}")
+        # Its share ends, and the widgets stay. The next has the same name, and may do with them what qoo says, no more.
         q.cmd("unshare", share["id"])
         no("ended", "list")
         assert {x["id"] for x in q.run("list")["widgets"]} == {todo["id"], id}
-        share, well, no, raw = an_agent(q, "windows=use", "Robin @ there")
-        assert all(x["yours"] for x in well("list")["widgets"]) and len(well("list")["widgets"]) == 2
-        other, well2, no2, _ = an_agent(q, "windows=use", "Kim")
-        assert not any(x["yours"] for x in well2("list")["widgets"])
-        well2("put", id=todo["id"], store={"items": []}) # (it may type there, so it may do that)
-        for op, more in (("change", {"source": ASKS}), ("remove", {}), ("source", {})):
-            assert "did not make" in no2("denied", op, id=id, **more)
+        for how, may in (("own", ()), ("use", ("read", "put"))):
+            later, well2, no2, _ = an_agent(q, f"windows={how}", "Robin @ there")
+            assert [x["yours"] for x in well2("list")["widgets"]] == [False, False]
+            for op, more in (("read", {}), ("put", {"store": {"items": []}}), ("change", {"source": ASKS}), ("remove", {}), ("source", {})):
+                well2(op, id=todo["id"], **more) if op in may else no2("denied", op, id=todo["id"], **more)
+            q.cmd("unshare", later["id"])
+        share, well, no, raw = an_agent(q, "windows=all", "Kim")
         well("remove", id=id)
         assert {x["id"] for x in q.run("list")["widgets"]} == {todo["id"]}
         assert q.run("back", id)["ok"], "what it took away can be brought back"
-        # And after everything has been started anew.
+        # And after everything has been started anew they are there, and nobody's in particular.
         q.again()
         wait_for(lambda: len(q.run("list")["widgets"]) == 2, "them to be back")
-        share, well, no, raw = an_agent(q, "windows=use", "Robin @ there")
-        wait_for(lambda: [x["yours"] for x in well("list")["widgets"]] == [True, True], "to know its own")
+        share, well, no, raw = an_agent(q, "windows=own", "Robin @ there")
+        wait_for(lambda: [(x["yours"], x["can"]) for x in well("list")["widgets"]] == [(False, ["see"])] * 2, lambda: f"them to be there: {well('list')}")
         assert q.run("history")["history"], "what was done is in the history"
 
 
@@ -2998,6 +3003,14 @@ def test_agents_kept_out():
         assert q.call(**{"as": view["token"], "op": "list"})["ok"] is False
         q.cmd("unshare", view["id"])
         q.cmd("person", person, "level", "see+open")
+        # Somebody says what it may do with one that it made: then that counts.
+        its = well("add", id="note")["widget"]
+        well("put", id=its["id"], store={"text": "mine"})
+        q.cmd("person", person, "window", its["window"], "see")
+        for op, more in (("read", {}), ("put", {"store": {"text": "x"}}), ("change", {"source": ASKS}), ("remove", {}), ("source", {})):
+            no("denied", op, id=its["id"], **more)
+        wait_for(lambda: q.data(its["id"]).get("text") == "mine", "what it had put there")
+        q.run("remove", its["id"])
         # What it does not see is not there for it.
         q.cmd("person", person, "window", q.window(mine)["id"], "box")
         assert not [x for x in well("list")["widgets"] if x["id"] == mine]

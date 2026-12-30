@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made. Widgets like that ask before they read from an address, and only a person can allow it.
+- **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.
 - Lending one desktop to a task in Controlplaine works, and a loan that fails to start says so in *Qooers*, with *Clear*.
 - **Apps are sharp on a sharp screen.** While only screens of people's own show a window, its app is asked to draw as many points as the sharpest of them has, up to three for each one. Before, a phone or a laptop with a dense display got a picture for an ordinary monitor, made larger. When a monitor shows the window it is drawn for that again. Size and place stay as they are. GTK 3 apps cannot do it, and the *foot* terminal keeps its grid.

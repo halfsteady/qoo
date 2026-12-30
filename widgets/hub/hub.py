@@ -2058,22 +2058,23 @@ class Hub:
         way = await q.cmd("widget-way", q.share["cursor"])
         if not way.get("ok"):
             raise No(way.get("error") or "not now", way.get("code") or "denied")
-        return {"by": q.share["cursor"], "label": q.share["label"], "adds": way["adds"], "place": way.get("place"),
+        return {"by": q.share["cursor"], "label": q.share["label"], "loan": hashlib.sha256(q.secret.encode()).hexdigest()[:16], "adds": way["adds"], "place": way.get("place"),
                 "sees": {w["id"]: w for w in seen["windows"] if w.get("widget") and not w.get("box")}}
 
     def is_its(self, w, who):
-        """One that came of the same agent: also in a later share, as that has the same name then."""
-        return (w.about.get("agent") or {}).get("label") == who["label"]
+        """One that came of the same loan. (Not of another with the same name: anybody can be called that.)"""
+        return (w.about.get("agent") or {}).get("loan") == who["loan"]
 
     async def agents(self, m, who, right):
-        """The one it means, if it sees it, and may do that. Its own it may always change."""
+        """The one it means, if it sees it, and may do that: as qoo says, which counts it among what
+        the agent opened if it did, unless somebody has said otherwise about it."""
         w = self.widgets.get(str(m.get("id")))
         window = await w.window() if isinstance(w, Widget) else None
         seen = who["sees"].get((window or {}).get("id"))
         if not seen:
             raise No(f"there is no widget {str(m.get('id'))[:20]} that this share can see", "none")
-        if not set(right) <= set(seen["can"]) and not (self.is_its(w, who) and "see" in seen["can"]):
-            raise No("that is not this share's to do with a widget it did not make", "denied")
+        if not set(right) <= set(seen["can"]):
+            raise No("this share may not do that with this widget", "denied")
         return w
 
     def may_add(self, who):
@@ -2240,7 +2241,7 @@ class Hub:
 
     @staticmethod
     def maker_of(who):
-        return {"label": who["label"], "at": int(time.time())}
+        return {"label": who["label"], "loan": who["loan"], "at": int(time.time())}
 
     async def client(self, come, to):
         try:
