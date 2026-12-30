@@ -1163,6 +1163,7 @@ def test_agents_say_what_they_do(s):
     row = lambda cursor=1: qooers(s, robin()["id"], cursor)["about"]["label"]
 
     def tip():
+        s.cmd("sheet", 1, "close") # (no notes over the bar while Qooers is open)
         s.cmd("move", 1, 700, 500)
         s.cmd("move", 1, *panel_item(s, "cursor", cid))
         note = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == 1)
@@ -1180,7 +1181,7 @@ def test_agents_say_what_they_do(s):
     assert agent.cmd("doing", cid, "working", text="Running the tests")["ok"] and robin()["doing"]["since"] == since
     assert agent.cmd("doing", cid, "waiting", text="May I\nmerge\tit?")["ok"]
     assert robin()["doing"]["text"] == "May I merge it?" and robin()["doing"]["since"] > since
-    assert "waits: May I merge it?" in row()
+    assert "waits: May I merge it?" in row() and "\nIt waits: May I merge it?" in tip()
     assert agent.cmd("doing", cid, "idle")["ok"] and "nothing to do now" in row()
     assert agent.cmd("doing", cid, "working", text="ä" * 400)["ok"] and robin()["doing"]["text"] == "ä" * 63
     # Each speaks for itself, and in these words only.
