@@ -258,7 +258,7 @@ def library(built_in):
             about = read_json(os.path.join(mine, name, "about.json"), {})
             found.append({"id": "mine/" + name, "mine": True, "file": os.path.join(mine, name, "widget.jsx"),
                           "settings": about.get("settings", {}), "hosts": about.get("hosts", []), "home": about.get("home", []), "agreed": about.get("agreed", []),
-                          "qoo": about.get("qoo"), "shared": bool(about.get("shared")), **meta(source)})
+                          "qoo": about.get("qoo"), "shared": bool(about.get("shared")), "told": bool(about.get("told")), **meta(source)})
     return found
 
 
@@ -270,5 +270,5 @@ def save_mine(source, about):
         at, n = f"{slug(name)}-{n}", n + 1
     folder = os.path.join(home(), "mine", at)
     write(os.path.join(folder, "widget.jsx"), source)
-    write(os.path.join(folder, "about.json"), json.dumps({**{k: about[k] for k in ("settings", "hosts", "home", "agreed", "qoo", "shared", "link") if about.get(k)}, "saved": int(time.time())}))
+    write(os.path.join(folder, "about.json"), json.dumps({**{k: about[k] for k in ("settings", "hosts", "home", "agreed", "qoo", "shared", "told", "link") if about.get(k)}, "saved": int(time.time())}))
     return "mine/" + at

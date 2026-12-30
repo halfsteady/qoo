@@ -1446,6 +1446,10 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			SAY("\nAn agent, lent to %s\nIt may %s%s", grant->label, grant->view ?
 				"look, not touch" : own ?
 				"look, and use what it opens" : does, grant->paused ? " (paused now)" : "");
+			char says[160];
+			if (qoo_grant_doing_words(grant, cursor, says, sizeof(says))) {
+				SAY("\nIt says: %s", says);
+			}
 		} else if (about != cursor) {
 			SAY("\nThey may %s", does);
 		}

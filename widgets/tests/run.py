@@ -12,6 +12,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2667,6 +2668,277 @@ def test_agents():
         agent.raw(f"click {share['cursor']} 450 236")
         time.sleep(1.2)
         assert len(q.heard(id)) == before, q.heard(id)[before:]
+
+
+ASKS = """
+export const widget = {name: "Ship it?", about: "Asks something.", icon: "rocket", size: [300, 200], settings: {what: {label: "What", value: "the page"}}};
+export default function Ask({ settings }) {
+  const [answer, setAnswer] = useStore("answer", null);
+  const [steps] = useStore("steps", []);
+  return <Col p={16} gap={8}>
+    <Text>{"Ship " + settings.what + "?"}</Text>
+    <Box h={40} bg="fill" r={8} onClick={(e) => setAnswer({ yes: true, by: e.by.name, agent: e.by.agent })}><Text>Yes</Text></Box>
+    {steps.map((s, i) => <Text key={i}>{s.text}</Text>)}
+    <Text>{answer ? "Answered by " + answer.by : "Nobody has said yet"}</Text>
+  </Col>;
+}
+"""
+
+
+def an_agent(q, *how):
+    """Lent a cursor; what it says to the program that runs the widgets, and to qoo."""
+    share = q.cmd("share", "new", *how)["share"]
+
+    def ask(op, **m):
+        return q.call(**{"as": share["token"], "op": op, **m})
+
+    def well(op, **m):
+        r = ask(op, **m)
+        assert r["ok"], r
+        return r
+
+    def no(code, op, **m):
+        r = ask(op, **m)
+        assert not r["ok"] and r["code"] == code, (code, r)
+        return r["error"]
+
+    def raw(line):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(q.env["QOO_SOCKET"])
+            f = s.makefile("rw")
+            for one in ("as " + share["token"], line):
+                f.write(one + "\n")
+                f.flush()
+                said = json.loads(f.readline())
+            return said
+    return share, well, no, raw
+
+
+def test_agents_add():
+    """An agent puts a widget on the desktop, fills it in, and hears what a person does in it. Its
+    own it may change and take away, also in a later share of the same name."""
+    with Session("agents-add") as q:
+        share, well, no, raw = an_agent(q, "windows=all", "Robin @ there")
+        way = raw(f"widget-way {share['cursor']}")
+        assert way["adds"] and way["path"].endswith(f"/qoo-widgets/{q.env['WAYLAND_DISPLAY']}.sock") and way["place"] == {"output": "HEADLESS-1", "desktop": 1}, way
+        names = {w["id"]: w for w in well("library")["widgets"]}
+        assert names["todo"]["about"] and "file" not in names["todo"], names["todo"]
+        assert "settings" in well("library", id="clock")["widget"]
+        assert "useStore" in well("api")["text"]
+        # One from the library.
+        todo = well("add", id="todo")["widget"]
+        w = q.window(todo["id"])
+        assert todo["window"] == w["id"] and todo["yours"] and todo["from"] == "todo" and not todo["error"] and w["desktop"] == 1, (todo, w)
+        well("put", id=todo["id"], store={"items": [{"id": "a", "text": "Water the plants", "done": False}]})
+        wait_for(lambda: q.data(todo["id"]).get("items", [{}])[0].get("text") == "Water the plants", "it to be kept")
+        # One of its own. What does not run is not shown.
+        assert "nothing" in no("broken", "new", source=ASKS.replace('"Ship "', "nothing.at.all")), "it says why"
+        assert len(q.run("list")["widgets"]) == 1
+        assert not well("check", source="export default 1")["well"] and well("check", source=ASKS)["well"]
+        one = well("new", source=ASKS, settings={"what": "it"}, store={"steps": [{"text": "Tests pass"}]})["widget"]
+        id, w = one["id"], q.window(one["id"])
+        assert one["name"] == w["title"] == "Ship it?", (one, w)
+        assert {x["id"] for x in well("list")["widgets"]} == {todo["id"], id}
+        q.shot("agents-add")
+        # A person answers: it hears that, and does not have to ask all the time.
+        now = well("read", id=id)
+        assert now["store"]["steps"] and "answer" not in now["store"] and now["settings"] == {"what": "it"}, now
+        begun = time.monotonic()
+        assert well("read", id=id, changes=now["changes"], wait=0.5)["changes"] == now["changes"] and time.monotonic() - begun >= 0.5
+        heard = {}
+        waits = threading.Thread(target=lambda: heard.update(well("read", id=id, changes=now["changes"], wait=20)))
+        waits.start()
+        time.sleep(0.3)
+        q.cmd("click", 1, *q.at(q.window(id), 100, 60))
+        waits.join(6)
+        assert heard.get("store", {}).get("answer", {}).get("yes") and heard["store"]["answer"]["agent"] is False, heard
+        # Two at the same thing: whoever looked before that is told.
+        no("stale", "put", id=id, store={"answer": None}, was={"answer": None})
+        well("put", id=id, store={"answer": None}, was={"answer": heard["store"]["answer"]})
+        wait_for(lambda: "answer" not in q.data(id), "it to be taken out")
+        wait_for(lambda: well("list")["widgets"] and not next(x for x in well("list")["widgets"] if x["id"] == id)["error"], "it to go on")
+        q.cmd("click", 1, *q.at(q.window(id), 100, 60))
+        wait_for(lambda: q.data(id).get("answer"), "an answer after that")
+        # Another version of it; the one before is kept.
+        no("broken", "change", id=id, source=ASKS + "\nthrow new Error('no')")
+        changed = well("change", id=id, source=ASKS.replace("Ship it?", "Ship it now?"), what="A clearer name")["widget"]
+        assert changed["version"] == 2 and q.data(id)["answer"]["yes"], changed
+        wait_for(lambda: q.window(id)["title"] == "Ship it now?", "its new name")
+        assert "now?" in well("source", id=id)["source"]
+        # Its share ends, and the widgets stay. The next one of that name goes on with them; another does not.
+        q.cmd("unshare", share["id"])
+        no("ended", "list")
+        assert {x["id"] for x in q.run("list")["widgets"]} == {todo["id"], id}
+        share, well, no, raw = an_agent(q, "windows=use", "Robin @ there")
+        assert all(x["yours"] for x in well("list")["widgets"]) and len(well("list")["widgets"]) == 2
+        other, well2, no2, _ = an_agent(q, "windows=use", "Kim")
+        assert not any(x["yours"] for x in well2("list")["widgets"])
+        well2("put", id=todo["id"], store={"items": []}) # (it may type there, so it may do that)
+        for op, more in (("change", {"source": ASKS}), ("remove", {}), ("source", {})):
+            assert "did not make" in no2("denied", op, id=id, **more)
+        well("remove", id=id)
+        assert {x["id"] for x in q.run("list")["widgets"]} == {todo["id"]}
+        assert q.run("back", id)["ok"], "what it took away can be brought back"
+        # And after everything has been started anew.
+        q.again()
+        wait_for(lambda: len(q.run("list")["widgets"]) == 2, "them to be back")
+        share, well, no, raw = an_agent(q, "windows=use", "Robin @ there")
+        wait_for(lambda: [x["yours"] for x in well("list")["widgets"]] == [True, True], "to know its own")
+        assert q.run("history")["history"], "what was done is in the history"
+
+
+def test_agents_kept_out():
+    """What an agent may not do in qoo it does not get done with widgets either, and what a widget
+    of its own may have is for a person to say."""
+    with Session("agents-out", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        mine = q.source(HEARS)
+        q.kept(mine)
+        share, well, no, raw = an_agent(q, "windows=own", "Robin")
+        # One that may only see: it adds its own (as it opens apps), and leaves the others alone.
+        for op, more in (("read", {}), ("put", {"store": {"text": "x"}}), ("change", {"source": ASKS}), ("remove", {}), ("source", {})):
+            no("denied", op, id=mine, **more)
+        for op in ("ask", "do", "quit", "settings", "history", "try", "open", "back", "command", "for_agent", "", None):
+            no("unknown", op, id=mine)
+        no("none", "read", id="nothere"), no("none", "add", id="../../etc/passwd"), no("none", "add", id="mine/x")
+        no("bad", "new"), no("bad", "new", source=7), no("bad", "new", source="x" * (300 << 10)), no("bad", "add", id="todo", store=[1])
+        # Not while it is paused, or the screen is locked; and not with a secret that is none.
+        q.cmd("share-pause", share["id"], "on")
+        no("paused", "add", id="clock"), no("paused", "list")
+        q.cmd("share-pause", share["id"], "off")
+        q.cmd("lock")
+        no("locked", "add", id="clock")
+        q.cmd("type", 1, text="open sesame")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: not q.cmd("locked")["locked"], "unlock")
+        for secret in ("0" * 40, "x", None, 5, share["token"] + "\nquit"):
+            assert q.call(**{"as": secret, "op": "list"})["code"] == "ended"
+        q.s.alive()
+        # Where it may not open anything, it adds nothing.
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["name"] == "Robin")
+        q.cmd("person", person, "level", "see")
+        assert not raw(f"widget-way {share['cursor']}")["adds"]
+        no("denied", "add", id="clock"), no("denied", "new", source=ASKS)
+        view = q.cmd("share", "new-view", "Looks")["share"]
+        assert q.call(**{"as": view["token"], "op": "list"})["ok"] is False
+        q.cmd("unshare", view["id"])
+        q.cmd("person", person, "level", "see+open")
+        # What it does not see is not there for it.
+        q.cmd("person", person, "window", q.window(mine)["id"], "box")
+        assert not [x for x in well("list")["widgets"] if x["id"] == mine]
+        no("none", "read", id=mine)
+        # An address: a person is asked, and its own yes does not count.
+        reads = ASKS.replace("const [steps]", 'const got = useFetch("https://example.com/x"); const [steps]')
+        one = well("new", source=reads)["widget"]
+        asked = wait_for(lambda: next(x for x in q.run("list")["widgets"] if x["id"] == one["id"])["asks"], "it to ask")
+        assert asked[0]["hosts"] == ["example.com"], asked
+        question = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["title"] == "A question"), None), "the question")
+        time.sleep(1)
+        q.shot("agents-question")
+        at = (question["x"] + question["width"] - 60, question["y"] + question["height"] - 34)
+        q.cmd("person", person, "level", "all")
+        assert raw(f"click {share['cursor']} {at[0]} {at[1]}")["ok"]
+        time.sleep(0.8)
+        still = next(x for x in q.run("list")["widgets"] if x["id"] == one["id"])
+        assert still["asks"] and "example.com" not in still["hosts"], still
+        q.cmd("click", 1, *at)
+        wait_for(lambda: not next(x for x in q.run("list")["widgets"] if x["id"] == one["id"])["asks"], "a person's yes to count")
+        # Eight of its own, and no more.
+        for _ in range(7):
+            well("add", id="note")
+        assert len(q.run("list")["widgets"]) == 9 and "8 widgets" in no("full", "add", id="note")
+        q.s.alive()
+
+
+def test_agents_led_astray():
+    """A widget that an agent wrote is no way for it to where it may not go, or to what it may not use.
+    (What it presses there is done by us, who may do everything.)"""
+    with Session("agents-astray") as q:
+        term = q.s.terminal(1, f"{q.dir}/typed")
+        q.cmd("place", term["id"], 60, 80)
+        share, well, no, raw = an_agent(q, "windows=own", "Robin")
+        cid, me = share["cursor"], lambda: next(p for p in q.cmd("people")["people"] if p.get("cursor") == share["cursor"])
+        q.cmd("person", me()["id"], "desktop", "HEADLESS-1", 2, "nothing")
+        goes = """
+export const widget = {name: "Goes", size: [300, 200], settings: {}};
+export default function Goes() {
+  const [did, setDid] = useStore("did", 0);
+  return <Col p={16} gap={8}>
+    <Box h={40} bg="fill" onClick={() => { goTo({ window: %d }); setDid((n) => n + 1); }}><Text>Window</Text></Box>
+    <Box h={40} bg="fill" onClick={() => { goTo({ desktop: 2 }); setDid((n) => n + 1); }}><Text>Desktop</Text></Box>
+    <Box h={40} bg="fill" onClick={() => { goTo({ desktop: 3 }); setDid((n) => n + 1); }}><Text>Open to it</Text></Box>
+  </Col>;
+}
+""" % term["id"]
+        one = well("new", source=goes)["widget"]
+        q.cmd("place", one["window"], 900, 600)
+        for n, y in enumerate((36, 84), 1):
+            said = raw(f"click {cid} {900 + 100} {600 + y}")
+            assert said["ok"], said
+            wait_for(lambda: q.data(one["id"]).get("did") == n, "the press")
+        time.sleep(0.5)
+        assert me()["desktop"] == 1 and q.s.cursors()[cid]["focus"] != term["id"], me()
+        raw(f"type {cid} rm\\n")
+        time.sleep(0.3)
+        assert not qoo_tests.read(f"{q.dir}/typed").strip(), "it typed in what is not its own"
+        assert raw(f"click {cid} 1000 732")["ok"]
+        wait_for(lambda: me()["desktop"] == 3, "it to go where it may")
+
+
+def test_agents_at_home():
+    """Lent on a desktop of somebody's own, an agent adds its widgets there and sees no others; lent
+    elsewhere, it sees none of those."""
+    with Session("agents-home") as q:
+        alex = qoo_tests.Own(q.s, "Alex", "1600x900", home=True)
+        out = q.run("add", "clock")["id"]
+        share, well, no, raw = an_agent(q, f"screen=home:{alex.who}", "windows=all", "Robin")
+        assert raw(f"widget-way {share['cursor']}")["place"] == {"home": f"person:{alex.who}"}
+        note = well("add", id="note", store={"text": "At home"})["widget"]
+        w = q.window(note["id"])
+        assert w.get("home") == alex.who and w["output"] is None, w
+        assert [x["id"] for x in well("list")["widgets"]] == [note["id"]]
+        no("none", "read", id=out)
+        wait_for(lambda: q.files(note["id"]) == ["home.json"], "it to be kept as one that is private")
+        _, well2, no2, _ = an_agent(q, "windows=all", "Kim")
+        assert [x["id"] for x in well2("list")["widgets"]] == [out]
+        no2("none", "read", id=note["id"])
+
+
+def test_agents_seen():
+    """A widget knows what an agent says it is doing, where that is for whoever reads it there."""
+    with Session("agents-seen") as q:
+        share, well, no, raw = an_agent(q, "windows=all", "Robin @ there")
+        source = """
+export const widget = {name: "Sees", size: [300, 200], settings: {}};
+export default function Sees() {
+  const { people } = useQoo();
+  const [seen, setSeen] = useStore("seen", null);
+  const now = JSON.stringify(people.filter((p) => p.agent));
+  useEffect(() => setSeen(now), [now]);
+  return <Text>{now}</Text>;
+}
+"""
+        id = q.source(source)
+        q.kept(id)
+        seen = lambda: (json.loads(q.data(id).get("seen") or "[]") or [{}])[0]
+        wait_for(lambda: seen().get("name") == "Robin", seen)
+        assert seen()["doing"] is None and seen()["paused"] is False
+        assert raw(f"doing {share['cursor']} waiting May I ship it?")["ok"]
+        wait_for(lambda: (seen().get("doing") or {}).get("state") == "waiting", seen)
+        doing = seen()["doing"]
+        assert doing["text"] == "May I ship it?" and abs(doing["since"] / 1000 - time.time()) < 20, doing
+        q.cmd("share-pause", share["id"], "on")
+        assert raw(f"doing {share['cursor']} idle")["ok"], "it can say that also when it is paused"
+        wait_for(lambda: seen().get("paused") and seen()["doing"] == {**seen()["doing"], "state": "idle", "text": ""}, seen)
+        q.cmd("share-pause", share["id"], "off")
+        # It goes where not everybody may go: what it does there is not told here.
+        q.cmd("desktop", share["cursor"], 2)
+        raw(f"doing {share['cursor']} working On something quiet")
+        wait_for(lambda: (seen().get("doing") or {}).get("text") == "On something quiet", seen)
+        alex = q.cmd("cursor-new", "Alex")["cursor"]["id"]
+        alex = next(p["id"] for p in q.cmd("people")["people"] if p.get("cursor") == alex)
+        q.cmd("person", alex, "admin", "off")
+        q.cmd("person", alex, "desktop", "HEADLESS-1", 2, "nothing")
+        wait_for(lambda: seen().get("name") == "Robin" and seen()["doing"] is None, seen)
 
 
 def test_own_screens():

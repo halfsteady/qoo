@@ -983,12 +983,16 @@ void sheet_about_words(struct qoo_person *who, struct qoo_cursor *by, const char
 	}
 	const char *screen = at && !at->home && wl_list_length(&who->server->outputs) > 1 ?
 		at->wlr_output->name : NULL;
+	char does[160] = "";
+	if (grant && who->agent) {
+		qoo_grant_doing_words(grant, by, does, sizeof(does));
+	}
 	const char *how = grant && grant->paused ? "paused" :
 		!cursor && qoo_audience_of(who) ? "Look only" :
 		who->owner ? (brief ? "owner" : "owner of this machine") :
 		qoo_person_head(who) ? "the admin screen" :
 		who->admin ? (brief ? "admin" : "admin: can change permissions") :
-		who->agent ? grant && grant->view ? "looks only" : "" :
+		does[0] ? does : who->agent ? grant && grant->view ? "looks only" : "" :
 		!qoo_audience_of(who) && cursor && !qoo_cursor_has_devices(cursor) ?
 		"no mouse or keyboard" : "";
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;

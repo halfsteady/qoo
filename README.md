@@ -216,6 +216,36 @@ the middle of an answer. Who may only look, or has been lent a person's own curs
 part in this. How often an agent did it is in the menu of its name, for an admin; what the
 text was is written down nowhere.
 
+An agent can say what it is doing: `doing 3 working Running the tests`, `doing 3 waiting May
+I merge it?` when it waits for a person, or `doing 3 idle`; `doing 3` takes it back. That is
+read in *Qooers*, over its name in the bar and in widgets, by whoever may see the desktop it is
+on. Nobody checks it, and nothing depends on it. It works while the share is paused, too.
+
+It can also put **widgets** on the desktop where it may open apps. `widget-way 3` says where the
+program that runs them is found (and starts it if need be). That one takes a line of JSON and
+answers with one; `as` is the secret of the share, and what may be done is what qoo says of it
+at that moment:
+
+    {"as": "9f2c…", "op": "add", "id": "todo", "store": {"items": [{"id": "1", "text": "Read the plan"}]}}
+    {"as": "9f2c…", "op": "new", "source": "export const widget = …"}
+
+| | |
+|---|---|
+| `library`, with an `id` more about that one; `api` | what there is, and how a widget is written |
+| `list` | those it can see: which are its own, what it may do with each, what went wrong in one |
+| `check`, `new`, `change` with a `source` | run one out of sight, show it, show another version of it |
+| `add` with an `id` | one from the library. `new` and `add` take `settings` and a `store`, too |
+| `put` with `store` or `settings` | put values in. With `was`, only if they are still as they were |
+| `read` | what is in it. With `changes` from the answer before and `wait` (60 s at most) it answers when somebody has done something there: that is how a question gets its answer |
+| `source`, `remove` | its file; take it away (for a week it can be brought back) |
+
+It may change and remove what it made, also in a later share of the same name, and with the
+right to do everything with a widget that of others. `put` and `read` need the right to type
+there. There are eight widgets of one agent at most, and they stay when its share ends. What an
+agent wrote, or put something in, asks before it reads from an address or is told what is open
+here, and a yes to that counts only from a person. `QOO_SHARE=<token> qoo-widgets add todo` does
+the same from a shell.
+
 An agent that may not do something with a window can ask for it, instead of sending its
 person elsewhere to change that: `ask-window 41 use To fill in the address`. Whoever is at
 the main screen, and may decide that, is asked on the desktop, with what the window is

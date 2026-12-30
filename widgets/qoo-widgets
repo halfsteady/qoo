@@ -17,11 +17,17 @@
     qoo-widgets settings [model=NAME] [effort=low|medium|high|xhigh|max]
                          [account=claude|key]    what makes them. key=- reads an API key from
                                                  the standard input, key= forgets it
+    qoo-widgets read ID                          what is in it
+    qoo-widgets put ID NAME JSON                 put something in it, by the name it has there
     qoo-widgets api                              how a widget is written
     qoo-widgets serve [--kept]                   what runs them all (--kept: it ends at once
                                                  if there are none)
     qoo-widgets start [--kept]                   the same, and again if something stops it or
                                                  it fails: that is how qoo starts it
+
+An agent that was lent a cursor says so with QOO_SHARE=SECRET before these: library [NAME], api,
+list, check, add, try (a new one, or a change to its own), read, put, source and remove. They do
+what that share may do where its cursor is, and no more.
 """
 import json
 import os
@@ -79,8 +85,29 @@ def call(m, start=True):
     return json.loads(f.readline() or '{"ok": false, "error": "it stopped"}')
 
 
+def lent(secret, what, rest):
+    """What an agent asks for: under its own name, with the rights it has in qoo."""
+    m = {"op": what}
+    if what == "try" and rest:
+        m = {"op": "change" if len(rest) > 1 else "new", "source": open(rest[0]).read(), **({"id": rest[1]} if len(rest) > 1 else {})}
+    elif what == "check" and rest:
+        m["source"] = open(rest[0]).read()
+    elif what == "put" and len(rest) == 3:
+        m.update(id=rest[0], store={rest[1]: json.loads(rest[2])})
+    elif what in ("add", "read", "source", "remove", "library") and rest:
+        m["id"] = rest[0]
+    elif what not in ("library", "api", "list"):
+        print("not something an agent can ask for like that (see: qoo-widgets help)", file=sys.stderr)
+        return 2
+    r = call({"as": secret, **m})
+    print(r[{"source": "source", "api": "text"}[what]] if r.get("ok") and what in ("source", "api") else json.dumps(r, ensure_ascii=False))
+    return 0 if r.get("ok") else 1
+
+
 def main(argv):
     what, rest = (argv[0] if argv else "help"), argv[1:]
+    if os.environ.get("QOO_SHARE") and what not in ("help", "-h", "--help", "start", "serve"):
+        return lent(os.environ["QOO_SHARE"], what, rest)
     place = None
     by = int(os.environ.get("QOO_CURSOR") or 1) # (what qoo starts for somebody knows who that is)
     if what == "start":
@@ -111,7 +138,9 @@ def main(argv):
         r = call({"op": "do", "id": rest[0], "what": what})
     elif what == "do" and len(rest) > 1: # ID WHAT [JSON]: any of the chrome's
         r = call({"op": "do", "id": rest[0], "what": rest[1], "args": json.loads(rest[2]) if len(rest) > 2 else {}})
-    elif what in ("add", "back", "source") and rest:
+    elif what == "put" and len(rest) == 3:
+        r = call({"op": what, "id": rest[0], "store": {rest[1]: json.loads(rest[2])}})
+    elif what in ("add", "back", "source", "read") and rest:
         r = call({"op": what, "id": rest[0], "by": by})
         if what == "source" and r.get("ok"):
             print(r["source"])
