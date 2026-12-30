@@ -7,6 +7,14 @@ export const widget = {
   accent: "#6ea8ff",
   look: "clear",
   settings: {},
+  keeps: {
+    shape: { example: "bubble", about: "Choose box, round, bubble, diamond, hexagon, arrow or line." },
+    text: { example: "Start here", about: "The words inside a shape. Arrows and lines have no words." },
+    color: { example: 4, about: "Palette index from 0 (white) to 6 (purple)." },
+    solid: { example: true, about: "Fill the shape with its colour." },
+    turn: { example: 0, about: "Arrow or line direction in eighth turns clockwise from right, 0 to 7." },
+    big: { example: 1, about: "Text size from 0 (smallest) to 3 (largest)." },
+  },
   sample: { store: { shape: "bubble", text: "Start here!", color: 4, solid: true } },
 };
 
@@ -62,7 +70,7 @@ export default function Shape({ width, height }) {
   const [big, setBig] = useStore("big", 1);
   const [over, setOver] = useState(false);
   const color = COLORS[at] ?? COLORS[5], flat = shape === "arrow" || shape === "line";
-  const dark = solid && at !== 1 && at !== 5 && at !== 6, size = [14, 19, 28, 42][big];
+  const dark = solid && at !== 1 && at !== 5 && at !== 6, size = [14, 19, 28, 42][big] ?? 19;
   const side = shape === "diamond" ? width * 0.22 : shape === "hexagon" || shape === "round" ? width * 0.15 : 18;
 
   const draw = (c, { w, h }) => {
@@ -86,7 +94,7 @@ export default function Shape({ width, height }) {
       <Canvas draw={draw} />
       {!flat && (
         <Col px={side} pt={8} pb={shape === "bubble" ? Math.min(26, height * 0.2) + 8 : 8} justify="center">
-          <TextArea plain hug align="center" size={size} weight="semibold" color={dark ? "#14171f" : "white"} placeholder={over ? "Write here" : ""} value={text} onChange={setText} />
+          <TextArea plain hug align="center" size={size} weight="semibold" color={dark ? "#14171f" : "white"} placeholder={over ? "Write here" : ""} value={String(text ?? "")} onChange={setText} />
         </Col>
       )}
       {over && (

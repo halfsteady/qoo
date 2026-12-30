@@ -6,6 +6,13 @@ export const widget = {
   size: [310, 300],
   accent: "#9a8cff",
   settings: { many: { label: "More than one choice each", value: false } },
+  keeps: {
+    question: { example: "What should we cook?", about: "The question above the choices." },
+    options: {
+      example: [{ id: 1, text: "Tacos", votes: { Mia: "#ff8a5c" } }, { id: 2, text: "Noodles", votes: {} }],
+      about: "Give each choice a unique id and text, with votes mapping voter names to colours or {} for none.",
+    },
+  },
   sample: {
     store: {
       question: "Where shall we eat on Friday?",
@@ -16,22 +23,27 @@ export const widget = {
 
 export default function Poll({ settings }) {
   const [question, setQuestion] = useStore("question", "");
-  const [options, setOptions] = useStore("options", []);
+  const [saved, setOptions] = useStore("options", []);
+  const options = (Array.isArray(saved) ? saved : []).filter((x) => x != null).map((x, i) => {
+    const o = typeof x === "object" ? x : { text: x };
+    const votes = o.votes && typeof o.votes === "object" && !Array.isArray(o.votes) ? o.votes : {};
+    return { ...o, id: o.id ?? "option-" + i, text: String(o.text ?? ""), votes };
+  });
   const all = options.reduce((n, o) => n + Object.keys(o.votes).length, 0), most = Math.max(1, ...options.map((o) => Object.keys(o.votes).length));
-  const vote = (id) => ({ by }) => setOptions(options.map((o) => {
+  const vote = (choice) => ({ by }) => setOptions(options.map((o) => {
     const { [by.name]: had, ...others } = o.votes;
-    if (o.id === id) return { ...o, votes: had ? others : { ...o.votes, [by.name]: by.color } };
+    if (o === choice) return { ...o, votes: had ? others : { ...o.votes, [by.name]: by.color } };
     return settings.many ? o : { ...o, votes: others };
   }));
   const add = (t) => { if (t.trim()) { setOptions([...options, { id: Date.now(), text: t.trim(), votes: {} }]); } };
   return (
     <Col p={18} gap={11}>
-      <TextArea plain hug size={17} weight="semibold" value={question} onChange={setQuestion} placeholder="What do you want to know?" />
+      <TextArea plain hug size={17} weight="semibold" value={String(question ?? "")} onChange={setQuestion} placeholder="What do you want to know?" />
       <Scroll flex={1} gap={7}>
         {options.map((o) => {
           const who = Object.entries(o.votes), n = who.length;
           return (
-            <Box key={o.id} minH={42} radius={11} bg="text/7" clip onClick={vote(o.id)}>
+            <Box key={o.id} minH={42} radius={11} bg="text/7" clip onClick={vote(o)}>
               <Bar share={n / most} strong={n === most && all > 0} />
               <Row px={12} align="center" gap={8}>
                 <Text flex={1} weight="medium" lines={2}>{o.text}</Text>

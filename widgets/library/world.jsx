@@ -6,6 +6,9 @@ export const widget = {
   size: [320, 260],
   accent: "#7fd1ff",
   settings: { twelve: { label: "12-hour clock", value: false } },
+  keeps: {
+    places: { example: [["Lisbon", "Europe/Lisbon"], ["Kyoto", "Asia/Tokyo"]], about: "Each clock pairs a place name with its IANA time zone." },
+  },
   sample: { store: { places: [["Lisbon", "Europe/Lisbon"], ["Toronto", "America/Toronto"], ["Tokyo", "Asia/Tokyo"], ["Nairobi", "Africa/Nairobi"]] } },
 };
 
@@ -18,7 +21,9 @@ Auckland Fiji Honolulu Wellington=Auckland`.split(";").flatMap((all, i) => all.t
 
 export default function World({ settings, height }) {
   const now = useNow("minute");
-  const [places, setPlaces] = useStore("places", [["London", "Europe/London"], ["New York", "America/New_York"], ["Tokyo", "Asia/Tokyo"]]);
+  const [saved, setPlaces] = useStore("places", [["London", "Europe/London"], ["New York", "America/New_York"], ["Tokyo", "Asia/Tokyo"]]);
+  const places = (Array.isArray(saved) ? saved : []).filter((p) => Array.isArray(p) && typeof p[1] === "string" && p[1])
+    .map(([name, zone]) => [String(name ?? "") || zone, zone]);
   const [adding, setAdding] = useState(false), [text, setText] = useState("");
   const found = text.trim() ? ZONES.filter(([n]) => n.toLowerCase().startsWith(text.trim().toLowerCase())).slice(0, 5) : [];
   const add = (p) => { if (p) setPlaces([...places.filter((x) => x[0] !== p[0]), p]); setText(""); setAdding(false); };

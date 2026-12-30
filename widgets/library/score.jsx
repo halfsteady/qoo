@@ -6,11 +6,17 @@ export const widget = {
   size: [280, 280],
   accent: "#ffd05c",
   settings: { title: { label: "Of what", value: "Score" }, low: { label: "The fewest points win", value: false } },
+  keeps: {
+    players: { example: [{ name: "Lina", color: "#678bea", n: 7 }, { name: "Teo", color: "#ff8a5c", n: 6 }], about: "Each player has a name, a dot colour and a score in n." },
+  },
   sample: { settings: { title: "Table tennis" }, store: { players: [{ name: "Mia", color: "#ff8a5c", n: 11 }, { name: "Theo", color: "#5cc8ff", n: 9 }, { name: "Ada", color: "#8be08b", n: 6 }] } },
 };
 
 export default function Score({ settings }) {
-  const [players, setPlayers] = useStore("players", []);
+  const [saved, setPlayers] = useStore("players", []);
+  const players = (Array.isArray(saved) ? saved : []).filter((p) => p?.name != null).map((p) => ({
+    ...p, name: String(p.name), color: typeof p.color === "string" ? p.color : "accent", n: Number.isFinite(+p.n) ? +p.n : 0,
+  }));
   const best = players.length > 1 && players.some((p) => p.n !== players[0].n) ? (settings.low ? Math.min : Math.max)(...players.map((p) => p.n)) : null;
   const set = (p, n) => setPlayers(players.map((x) => (x === p ? { ...p, n } : x)));
   const join = ({ by }) => { if (!players.some((p) => p.name === by.name)) setPlayers([...players, { name: by.name, color: by.color, n: 0 }]); };

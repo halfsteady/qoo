@@ -99,11 +99,14 @@ do not draw another card around everything. `look: "clear"` in `widget` leaves t
 - `useSystem(2)` → `{ cpu, cores: [], memory: { used, total }, disk: { used, total }, net: { down, up },
   load, battery: { level, charging } | null, temperature, uptime, host }`, every so many seconds. Shares are 0
   to 1, sizes are bytes, net is bytes a second. Null until the first is there.
-- `useQoo()` → `{ people: [{ name, color, agent, desktop }], desktops: [{ name, index, windows,
+- `useQoo()` → `{ people: [{ name, color, here, agent, desktop }], desktops: [{ name, index, windows,
   showing, here }], windows: [{ id, title, app, desktop }] }`: who is here, the desktops of its screen (on
   somebody's own desktop: that one), and
   the windows on its own. Only if that is what it is about: from then on they are asked about every
-  address it fetches.
+  address it fetches. Only offer to go to a desktop in `desktops`.
+  Agents also have `paused` (boolean) and `doing`, either null (nothing said or visible here)
+  or `{ state: "working" | "waiting" | "idle", text, since }`. Waiting means waiting for a person.
+  Show the agent’s words as plain text (up to 120 characters). `since` is milliseconds since 1970.
 - `useSmooth(value, ms)`: the value, going to a new one little by little. `useKeys((key, e) => )`: keys, for games
   ("ArrowLeft", "a", "Enter"), while somebody has clicked in the widget.
 - `useSize()` → `{ width, height }`; show less when small, more when large.
@@ -111,7 +114,8 @@ do not draw another card around everything. `look: "clear"` in `widget` leaves t
 Functions: `open(url)`, `copy(text)`, `notify(title, text)`, `goTo({ desktop } | { window })`,
 `format.date(d, "HH:mm")` (yyyy MM MMM MMMM dd d EEE EEEE HH H hh h mm ss a), `format.ago(d)`,
 `format.bytes(n)`, `format.number(n, digits)`. An event has `by`: `onClick={(e) => e.by.name}`,
-`{ id, name, color }` of whoever did it; every other event has it too, also `onChange={(v, e) => }`.
+`{ id, name, color, agent }` of whoever did it. `e.by.agent` is true for an agent. Other events
+have it too, including `onChange={(v, e) => }`.
 `inZone(date, "Asia/Tokyo")`: that Date with its hours as they are there; `format.date(d, how, zone)` too.
 `asPage(url or html)`, only when pressed (one press is good for one of `open`, `goTo` and `asPage`): the widget gives its place to that web page in a real browser.
 Such HTML reaches only the hosts that are written in it, and links in it lead nowhere. `notify` is one at a time, every ten seconds.
@@ -122,6 +126,16 @@ what can be made of it, and do not pretend.
 Free sources without a key: open-meteo.com (weather, air, geocoding), hn.algolia.com,
 hacker-news.firebaseio.com, api.github.com, en.wikipedia.org/api/rest_v1, api.frankfurter.dev (exchange
 rates), api.coingecko.com, any RSS or Atom feed.
+
+## For agents
+
+Show a status, a short list or one question with buttons. Keep the answer and who pressed
+it in `useStore` so you can read it back. When only a person should answer, check each press,
+for example `onClick={({ by }) => { if (!by.agent) setAnswer({ choice: "Yes", by: by.name }); }}`.
+
+For each store key you want others to fill in, give a JSON example and one line in
+`widget.keeps`, e.g. `keeps: { text: { example: "Ready", about: "The status line." } }`.
+These are examples only. Values can arrive while the widget is open, one key at a time.
 
 ## What makes it good
 

@@ -6,6 +6,9 @@ export const widget = {
   size: [320, 244],
   accent: "#ffb45c",
   settings: { title: { label: "What they are for", value: "Links" } },
+  keeps: {
+    links: { example: [{ name: "Trail map", url: "https://example.org/map" }, { name: "Campsites", url: "https://example.org/camps" }], about: "Bookmarks in display order, each with a name and a full web address." },
+  },
   sample: { store: { links: [["Mail", "https://mail.example"], ["Calendar", "https://calendar.example"], ["Repository", "https://code.example"], ["Radio", "https://radio.example"], ["Maps", "https://maps.example"], ["Recipes", "https://cook.example"], ["Library", "https://library.example"]].map(([name, url]) => ({ name, url })) } },
 };
 
@@ -14,7 +17,12 @@ const host = (url) => url.replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0];
 const hue = (s) => HUES[[...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length];
 
 export default function Links({ settings, width }) {
-  const [links, setLinks] = useStore("links", []);
+  const [saved, setLinks] = useStore("links", []);
+  const links = (Array.isArray(saved) ? saved : []).flatMap((link) => {
+    const url = typeof link === "string" ? link : link?.url;
+    if (typeof url !== "string" || !url.trim()) return [];
+    return [{ url, name: String(link.name ?? "").trim() || host(url) || url }];
+  });
   const [editing, setEditing] = useState(false);
   const add = (t) => { // "Name https://…", or only the address
     const m = /^(.*?)\s*((?:https?:\/\/|(?=[\w-]+(?:\.[\w-]+)+))\S+)\s*$/.exec(t.trim());

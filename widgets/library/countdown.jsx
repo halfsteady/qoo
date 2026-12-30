@@ -9,6 +9,9 @@ export const widget = {
     title: { label: "What for", value: "New Year" },
     date: { label: "When (2027-06-30 18:00)", value: "" },
   },
+  keeps: {
+    event: { example: { title: "Opening night", date: "2027-06-30 18:00" }, about: "A title and local YYYY-MM-DD date with optional HH:mm. A date in settings takes precedence." },
+  },
   sample: {},
 };
 
@@ -18,14 +21,16 @@ function when(text, now) {
 }
 
 export default function Countdown({ settings, width, height }) {
-  const now = useNow("second"), to = when(settings.date, now), gone = to <= now;
+  const [event] = useStore("event", null);
+  const target = settings.date || !event?.date ? settings : event;
+  const now = useNow("second"), to = when(target.date, now), gone = to <= now;
   let s = Math.floor(Math.abs(to - now) / 1000);
   const parts = [["days", Math.floor(s / 86400)], ["hours", Math.floor(s / 3600) % 24], ["min", Math.floor(s / 60) % 60], ["sec", s % 60]];
   const shown = parts[0][1] > 999 || width < 230 ? parts.slice(0, 2) : parts[0][1] ? parts : parts.slice(1);
   const size = Math.max(20, Math.min((width - 36) / shown.length / 2.1, height * 0.3));
   return (
     <Col p={18} gap={10} justify="between" bg={["accent/20", "accent/3"]} angle={145}>
-      <Row gap={8} align="center"><Icon name="hourglass" size={17} color="accent" /><Text weight="semibold" flex={1} lines={1}>{settings.title}</Text></Row>
+      <Row gap={8} align="center"><Icon name="hourglass" size={17} color="accent" /><Text weight="semibold" flex={1} lines={1}>{String(target.title ?? settings.title)}</Text></Row>
       <Row gap={8}>
         {shown.map(([name, n]) => (
           <Col key={name} flex={1} align="center" gap={1} py={8} radius={12} bg="text/7">

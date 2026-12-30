@@ -6,6 +6,12 @@ export const widget = {
   size: [600, 380],
   accent: "#5cc8ff",
   settings: { columns: { label: "Columns", value: "To do, Doing, Done" } },
+  keeps: {
+    cards: {
+      example: [{ id: 1, col: 0, text: "Buy paint", by: "Mia", color: "#ff8a5c" }, { id: 2, col: 1, text: "Sand the bench", by: "Theo", color: "#5cc8ff" }],
+      about: "Give each card a unique id, text and a column number (col) starting at 0 on the left.",
+    },
+  },
   sample: {
     store: {
       cards: [
@@ -20,7 +26,11 @@ export const widget = {
 const DOTS = ["text/45", "accent", "good", "warn", "purple"];
 
 export default function Board({ settings, width }) {
-  const [cards, setCards] = useStore("cards", []);
+  const [saved, setCards] = useStore("cards", []);
+  const cards = (Array.isArray(saved) ? saved : []).filter((x) => x != null).map((x, i) => {
+    const card = typeof x === "object" ? x : { text: x };
+    return { ...card, id: card.id ?? "card-" + i, text: String(card.text ?? ""), col: Math.max(0, Math.trunc(card.col) || 0) };
+  });
   const [adding, setAdding] = useState(null);
   const [held, setHeld] = useState({}); // by card: where it was taken up
   const names = settings.columns.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6);
@@ -46,7 +56,7 @@ export default function Board({ settings, width }) {
       if (from.target !== col) setHeld({ ...held, [card.id]: { ...from, target: col } });
       if (col !== from.col) return;
     }
-    const rest = cards.filter((c) => c.id !== card.id), there = rest.filter((c) => c.col === col);
+    const rest = cards.filter((c) => c !== card), there = rest.filter((c) => c.col === col);
     const row = Math.max(0, Math.min(there.length, from.row + Math.round(e.dy / 58)));
     const next = [...rest], before = there[row];
     next.splice(before ? next.indexOf(before) : next.length, 0, { ...card, col });
@@ -70,7 +80,7 @@ export default function Board({ settings, width }) {
               <Button size="sm" h={22} w={22} kind="quiet" icon="plus" tip="Another card" onClick={() => setAdding(adding === col ? null : col)} />
             </Row>
             <Scroll flex={1} gap={6}>
-              {own.map((c) => <Card key={c.id} c={c} held={held[c.id]} drag={drag(c)} remove={() => setCards(cards.filter((x) => x.id !== c.id))} />)}
+              {own.map((c) => <Card key={c.id} c={c} held={held[c.id]} drag={drag(c)} remove={() => setCards(cards.filter((x) => x !== c))} />)}
               {adding === col && <Input focus onSubmit={add(col)} placeholder="Say what, then Enter" />}
             </Scroll>
           </Col>
@@ -84,7 +94,7 @@ function Card({ c, held, drag, remove }) {
   const [over, setOver] = useState(false);
   return (
     <Row p={10} gap={8} minH={42} radius={10} bg={held ? "accent/20" : "text/8"} border={held ? held.color : "text/6"} align="center" cursor="grab" onHover={setOver} onDrag={drag} shadow={!!held}>
-      <Box w={3} self="stretch" radius={2} bg={c.color} tip={"From " + c.by} />
+      <Box w={3} self="stretch" radius={2} bg={c.color ?? "accent"} tip={c.by && "From " + c.by} />
       <Text size={13.5} flex={1} lines={4} lineHeight={1.3}>{c.text}</Text>
       {over && !held && <Button size="sm" h={20} w={20} kind="quiet" icon="x" onClick={remove} />}
     </Row>
