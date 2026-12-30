@@ -33,7 +33,16 @@ export default function Question({ settings }) {
           <Text size="sm" color="dim" lines={2}>{more + (now.what === "page" && home.length ? (places.length === 1 ? " It is in your own network." : " The house: in your own network.") : "")}</Text>
         </Col>
       </Row>
-      <Row gap={8} align="center"><Spacer /><Button size="sm" kind="quiet" onClick={() => answer(false)}>No</Button><Button size="sm" kind={ready ? "primary" : "plain"} color={ready ? undefined : "dim"} opacity={ready ? 1 : 0.55} onClick={() => answer(true)}>Allow</Button></Row>
+      <Row gap={8} align="center">
+        {now.agent ? (
+          <Row flex={1} gap={6} align="center" tip={"Made by agent " + now.agent}>
+            <Icon name="bot" size={16} color="warn" />
+            <Text size="sm" lines={1} flex={1}>Made by agent {now.agent}</Text>
+          </Row>
+        ) : <Spacer />}
+        <Button size="sm" kind="quiet" onClick={() => answer(false)}>No</Button>
+        <Button size="sm" kind={ready ? "primary" : "plain"} color={ready ? undefined : "dim"} opacity={ready ? 1 : 0.55} onClick={() => answer(true)}>Allow</Button>
+      </Row>
     </Col>
   );
 }

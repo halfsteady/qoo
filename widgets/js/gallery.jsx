@@ -111,7 +111,11 @@ function There({ w, width }) {
         {over && <Row top={48} left={(width - 92) / 2} w={92} h={34} radius={17} bg="accent" gap={6} align="center" justify="center"><Icon name="arrow-up-right" size={15} color="#10131a" /><Text size="sm" weight="semibold" color="#10131a">Go to it</Text></Row>}
       </Box>
       <Row pl={12} pr={6} h={40} gap={7} align="center">
-        <Icon name={w.icon} size={15} color="accent" /><Text weight="medium" lines={1} flex={1}>{w.name}</Text>
+        <Icon name={w.icon} size={15} color="accent" />
+        <Col flex={1}>
+          <Text weight="medium" lines={1}>{w.name}</Text>
+          {w.agent && <Text size="xs" color="dim" lines={1} tip={"Made by agent " + w.agent}>by {w.agent}</Text>}
+        </Col>
         {state && <Text size="xs" color={state[1]} lines={1}>{state[0]}</Text>}
         {w.all && !w.here && <Button size="sm" kind="quiet" icon="log-in" tip="Bring it here" onClick={() => hub({ op: "bring", window: w.window })} />}
         {w.all && w.id && <Button size="sm" kind="quiet" icon="trash-2" tip="Take it away. It can be put back for a week" onClick={() => hub({ op: "take", window: w.window, id: w.id })} />}
