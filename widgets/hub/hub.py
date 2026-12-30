@@ -498,6 +498,12 @@ class Widget(Runner):
     def about(self):
         return self.kept.about
 
+    @property
+    def agent(self):
+        """What the agent is called that added it, if one did."""
+        label = (self.about.get("agent") or {}).get("label")
+        return label and library.plain(label.partition(" @ ")[0])
+
     async def run(self):
         while not self.gone and await self.hub.fits(self):
             size = self.about.get("size")
@@ -1095,7 +1101,7 @@ class Question(Runner):
             return self.send("Q")
         asked, about = self.widget.asks_for[name], self.widget.about
         home = [net.shown(h) for h in asked.get("home", [])]
-        now = {"name": name, "widget": library.plain(about.get("name", "A widget")), "what": asked["what"], "knows": bool(about.get("qoo")), "address": bool(asked.get("address")), "home": home,
+        now = {"name": name, "widget": library.plain(about.get("name", "A widget")), "what": asked["what"], "knows": bool(about.get("qoo")), "address": bool(asked.get("address")), "home": home, "agent": self.widget.agent,
                "places": [net.shown(h) for h in sorted(asked.get("hosts") or (about.get("agreed", []) if asked["what"] == "qoo" else []), key=lambda h: net.shown(h) not in home)]}
         if not self.height:
             self.height = self.high(now)
@@ -1134,7 +1140,7 @@ class Question(Runner):
 class Page:
     """One that is a page in a browser. It has nothing to say to us, and we nothing to it:
     we start it, lay it where it goes, and write down where it is."""
-    busy = chrome = process = None
+    busy = chrome = process = agent = None
     soon_gone = False
 
     def __init__(self, hub, kept):
@@ -1350,7 +1356,7 @@ class Gallery(Runner):
             w = pages.get(f["window"]) or ours.get(f["pid"])
             state = (getattr(w, "chrome", None) or {}).get("state")
             found.append({"window": f["window"], "id": w and w.id, "name": library.plain(w.about.get("name") or f["title"]) if w else library.plain(f["title"]), "icon": w.about.get("icon", "square") if isinstance(w, Widget) else "globe",
-                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "agent": w and (w.about.get("agent") or {}).get("label", "").partition(" @ ")[0] or None, "picture": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
+                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "agent": w and w.agent, "picture": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
                           "state": "making" if state in ("making", "changing") else "trial" if w and w.about.get("trial") else "broken" if state in ("broken", "failed") else None})
         found.sort(key=lambda f: (not f["here"], f["desktop"], f["name"].lower()))
         self.on = {f["window"]: f for f in found}
