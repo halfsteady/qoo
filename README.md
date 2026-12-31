@@ -1180,7 +1180,7 @@ which counts where nobody has chosen; `./dev host` proposes Alt that way.
 
 `Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
 A shortcut acts for the cursor whose keyboard pressed it. While that writes another
-alphabet, its letters are where the keyboard's other layout has them, or an American one.
+alphabet, its letters are where the keyboard's other layout has them, or an American one. With a Mac in your hands, choose [a Mac's shortcuts](#a-macs-shortcuts).
 
 **Finding a window.** Type part of what it or its app is called into *Apps*: up to
 five open windows are among what is found, each with its app and its desktop, and
