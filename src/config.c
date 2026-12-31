@@ -19,6 +19,8 @@
  *   output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
  *   output * scale 2             # every screen
  *   autostart = waybar
+ *   autostart_apps = on          # or off: what is in ~/.config/autostart and
+ *                                # /etc/xdg/autostart is left alone
  *
  * Most settings are also environment variables (see `qoo -h`); the
  * environment wins, so a one-off `QOO_MOD=alt qoo` behaves as expected.
@@ -57,6 +59,7 @@ static const struct {
 	{"cursor_theme", "XCURSOR_THEME"},
 	{"cursor_size", "XCURSOR_SIZE"},
 	{"fullscreen", "QOO_FULLSCREEN"},
+	{"autostart_apps", "QOO_AUTOSTART_APPS"},
 };
 
 static char *trim(char *text) {
@@ -323,7 +326,7 @@ bool qoo_setting_known(const char *key) {
 		return true;
 	}
 	if (qoo_desktop_setting_screen(key)) return true;
-	static const char *const families[] = {"agent.", "desktop_use.",
+	static const char *const families[] = {"agent.", "autostart.", "desktop_use.",
 		"people.", "person.", "installs", "kept"};
 	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
 		if (!strncmp(key, families[i], strlen(families[i]))) {

@@ -24,6 +24,27 @@ const char *sheet_mod_name(struct qoo_server *server) {
 
 static const int sleep_steps[] = {0, 5, 10, 30};
 
+/* What the machine starts with a desktop, and what they have added to that. */
+static void build_starters(struct qoo_sheet *sheet, struct qoo_server *server) {
+	struct qoo_starter *starters;
+	int n = qoo_starters(server, &starters);
+	const char *all = sheet_setting_or_env(server, "autostart_apps", "QOO_AUTOSTART_APPS");
+	if (n && strcmp(all, "off")) {
+		sheet_add_header(sheet, "Start with qoo");
+		for (int i = 0; i < n && i < 40; i++) {
+			char id[48];
+			snprintf(id, sizeof(id), "start-%d", i + 1);
+			struct sheet_row *row = sheet_add_item(sheet, id, starters[i].name, ACT_SET_FLAG);
+			snprintf(row->ref, sizeof(row->ref), "autostart.%s", starters[i].id);
+			row->b = 1; // (on, unless it says off)
+			row->check = !starters[i].off;
+			row->disabled = strlen(starters[i].id) + strlen("autostart.") >= sizeof(row->ref);
+		}
+		sheet_add_text(sheet, "A change here counts the next time qoo starts.");
+	}
+	qoo_starters_free(starters, n);
+}
+
 static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *row = sheet_add_item(sheet, "mod", "Shortcut key", ACT_SET_MOD);
 	snprintf(row->value, sizeof(row->value), "%s", sheet_mod_name(server));
@@ -64,6 +85,7 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		"Ask which apps to reopen after a restart");
 	row = sheet_add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
+	build_starters(sheet, server);
 	sheet_add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
 		"~/.config/qoo/settings. You can still use ~/.config/qoo/config. "
 		"Environment variables set at startup override both files.");

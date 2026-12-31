@@ -668,7 +668,8 @@ def test_a_session_that_dies(s):
     run = os.path.join(s.dir, "there")
     for d in (top + "/scripts", top + "/dist/bin", run):
         os.makedirs(d)
-    shutil.copy(os.path.join(ROOT, "scripts", "hw.sh"), top + "/scripts/hw.sh")
+    for name in ("hw.sh", "session.sh"):
+        shutil.copy(os.path.join(ROOT, "scripts", name), f"{top}/scripts/{name}")
     told = os.path.join(s.dir, "docker.txt")
     for name, text in (("qoo", 'WAYLAND_DISPLAY=wayland-7 sh -c "$QOO_STARTUP"\nkill -9 $$\n'),
                        ("docker", f'echo "$@" >>{told}\n'),

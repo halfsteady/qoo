@@ -1751,6 +1751,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "settings")) {
 		qoo_settings_describe(server, out);
+	} else if (!strcmp(cmd, "autostart")) {
+		/* What starts with qoo. (One is switched off with "set autostart.ID off".) */
+		qoo_autostart_write(server, out);
 	} else if (!strcmp(cmd, "cursor-name") || !strcmp(cmd, "cursor-color")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;

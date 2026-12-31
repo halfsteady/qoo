@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **What is meant to start with a desktop starts with qoo**: the programs in `~/.config/autostart` and `/etc/xdg/autostart`, such as the one that asks for your password. *Settings*, *General* has a switch for each.
+- Apps are told that they run in qoo, on Wayland. Before, a login at the console told them it was a plain terminal. The session bus and systemd know it too, and forget it when qoo ends.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.
 - Lending one desktop to a task in Controlplaine works, and a loan that fails to start says so in *Qooers*, with *Clear*.

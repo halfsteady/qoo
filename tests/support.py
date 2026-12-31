@@ -171,8 +171,8 @@ class Session:
     def __init__(self, name, env=None, dbus=False, config=None, settings=None):
         self.name = name
         self.dir = tempfile.mkdtemp(prefix=f"qoo-{name}-")
-        self.runtime = os.path.join(self.dir, "run")
-        os.makedirs(self.runtime, mode=0o700)
+        self.runtime = (env or {}).get("XDG_RUNTIME_DIR") or os.path.join(self.dir, "run")
+        os.makedirs(self.runtime, mode=0o700, exist_ok=True)
         self.helpers = []
         self.env = dict(os.environ)
         self.env.update({

@@ -1079,13 +1079,30 @@ that clicked. To use a third-party bar instead of the built-in panel:
     panel = off
     autostart = waybar
 
+### What starts with qoo
+
+qoo starts what the machine and its apps have in `/etc/xdg/autostart`, and what you put
+in `~/.config/autostart`, as other desktops do: an agent that asks for your password, a
+program that keeps files in step. A file of yours stands in for the system's of the same
+name. What is only for another desktop is left out, and so is `spice-vdagent`, which in a
+virtual machine would add a pointer of its own. They belong to cursor 1, like what
+`autostart =` in the config file starts. After *Restart qoo* they start again, unless one
+is still running.
+
+*Settings → General* lists them, with a switch for each. `autostart_apps = off` in the
+config file leaves all of them alone.
+
+Programs see `XDG_CURRENT_DESKTOP=qoo:wlroots`, so `OnlyShowIn=qoo;` in a desktop file
+means this desktop. `scripts/hw.sh` gives the same to the session bus and to systemd, which
+start some programs by themselves, and takes it back when qoo ends.
+
 ### Settings
 
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
 - *General* has the shortcut key, terminal, screenshot command, *Lock when
-  nobody is here*, *Monitor sleep* and *Reopen apps*.
+  nobody is here*, *Monitor sleep*, *Reopen apps* and what starts with qoo.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1162,6 +1179,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
     output * scale 2             # every screen
     autostart = waybar           # one line per program
+    autostart_apps = on          # or off: nothing from ~/.config/autostart
+                                 # and /etc/xdg/autostart
 
 `qoo -h` lists common environment variables. The environment
 wins over what Settings kept, which wins over the config file, so

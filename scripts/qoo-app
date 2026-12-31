@@ -38,6 +38,7 @@ start() {
 		-e XCURSOR_THEME="${XCURSOR_THEME:-qoo}" \
 		-e XCURSOR_PATH=/usr/local/share/icons:/usr/share/icons \
 		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
+		-e XDG_CURRENT_DESKTOP=qoo:wlroots -e XDG_SESSION_TYPE=wayland \
 		"$IMAGE" dbus-daemon --session --nofork --address=unix:path=/tmp/run/bus \
 		>/dev/null || { echo "qoo-app: could not start the $IMAGE container" >&2; exit 1; }
 }

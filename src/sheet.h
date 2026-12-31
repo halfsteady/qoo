@@ -65,7 +65,7 @@ struct sheet_row {
 	enum qoo_notice_action press;
 	uint32_t a;       // the window or cursor it is about
 	int b;            // a desktop, a tile, a page
-	char ref[40];     // a screen's name, or a setting's
+	char ref[96];     // a screen's name, or a setting's
 	int check;        // -1: not a switch
 	bool danger, disabled, dirty, stay, swatch;
 	bool button;      // drawn as something to press

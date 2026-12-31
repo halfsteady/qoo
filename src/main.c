@@ -64,6 +64,7 @@ static void usage(const char *argv0) {
 		"  QOO_VIRTUAL_SCREENS=LIST  screens with no monitor, e.g. \"1920x1080 1280x720\"\n"
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
 		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
+		"  QOO_AUTOSTART_APPS=off    leave ~/.config/autostart and /etc/xdg/autostart alone\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
 		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
@@ -204,6 +205,13 @@ int main(int argc, char *argv[]) {
 	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, NULL, true);
 
 	setenv("WAYLAND_DISPLAY", socket, true);
+	/* What apps go by: which desktop this is (the second name is for what knows
+	 * this kind of compositor, and not qoo), and that it is no X11. A login at the
+	 * console says "tty" of itself, or another desktop's name. */
+	setenv("XDG_CURRENT_DESKTOP", "qoo:wlroots", true);
+	setenv("XDG_SESSION_DESKTOP", "qoo", true);
+	setenv("XDG_SESSION_TYPE", "wayland", true);
+	unsetenv("DISPLAY");
 	if (!qoo_ipc_init(&server, socket)) {
 		wlr_log(WLR_ERROR, "control socket unavailable");
 	}
@@ -226,11 +234,13 @@ int main(int argc, char *argv[]) {
 		qoo_spawn(&server, first, entry->command);
 	}
 	const char *startups[] = {getenv("QOO_STARTUP"), startup_cmd};
+	pid_t startup[2] = {0};
 	for (int i = 0; i < 2; i++) {
 		if (startups[i] && startups[i][0]) {
-			qoo_spawn(&server, first, startups[i]);
+			startup[i] = qoo_spawn(&server, first, startups[i]);
 		}
 	}
+	qoo_autostart_begin(&server, first, startup[0]);
 	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
 	unsetenv("QOO_BY"); // (and these are about a qoo that this one may run in)
 	unsetenv("QOO_LOAN");

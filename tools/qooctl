@@ -89,6 +89,9 @@ Every command prints one line of JSON. Examples:
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way
+    qooctl autostart                    what starts with qoo, from ~/.config/autostart
+                                        and /etc/xdg/autostart (one of them not:
+                                        set autostart.ID off)
     qooctl cursor-name 2 Ann            what a cursor is called
     qooctl cursor-color 2 '#ff8800'     and its colour
     qooctl sheet 2 settings [page]      open Settings for cursor 2; also: qooers

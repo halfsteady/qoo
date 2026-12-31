@@ -120,6 +120,18 @@ void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
 	int *out, int max, int *best_score);
 bool qoo_program_exists(const char *name);
+
+/* autostart.c: what is to start with the desktop, from ~/.config/autostart and
+ * /etc/xdg/autostart */
+struct qoo_starter {
+	char *id; // its file's name, without the .desktop
+	char *name;
+	char *exec;
+	bool terminal;
+	bool off; // switched off in Settings
+};
+int qoo_starters(struct qoo_server *server, struct qoo_starter **starters);
+void qoo_starters_free(struct qoo_starter *starters, int n);
 const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);
 cairo_surface_t *qoo_icon(const char *name);

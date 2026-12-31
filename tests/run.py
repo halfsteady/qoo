@@ -327,6 +327,10 @@ from cases.home import (
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again, test_homes_reopen_namesake,
     test_tab_at_home,
 )
+from cases.session import (
+    test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
+    test_what_is_still_running_is_not_started_again, test_the_login_is_told,
+)
 from cases.own import (
     test_a_screen_of_ones_own, test_a_screen_just_larger_than_the_desktop,
     test_windows_on_a_screen_of_ones_own, test_why_a_click_does_nothing,
@@ -735,6 +739,8 @@ TESTS = [
     test_one_address, test_a_smaller_picture_by_the_door, test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
+    test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
+    test_what_is_still_running_is_not_started_again, test_the_login_is_told,
 ]
 
 
