@@ -78,9 +78,10 @@ static bool inside(unsigned bus) {
 
 /* The makers of devices that are not there: they come from the window that shows a virtual
  * machine. (QEMU, VirtualBox, VMware, Parallels; and what runs in it for SPICE makes one
- * more tablet.) */
+ * more tablet, as tools/qoo-spice does.) */
 static bool imagined(unsigned vendor, const char *name) {
 	return vendor == 0x0627 || vendor == 0x80ee || vendor == 0x0e0f || vendor == 0x203a ||
+		vendor == 0x716f ||
 		strcasestr(name, "virtual") || strcasestr(name, "spice vdagent");
 }
 
@@ -208,6 +209,37 @@ static bool is_mouse(const struct qoo_device *device) {
 /* A person's cursor at this machine's own screen: no guest's, and no program's. */
 bool qoo_cursor_local(struct qoo_cursor *cursor) {
 	return !cursor->guest && !cursor->own && !qoo_grant_dedicated(cursor->server, cursor);
+}
+
+/* Is there anything here that is part of the machine? (Not where qoo is a program among
+ * others, without a screen, or in a window of another desktop.) */
+bool qoo_machine_shown(struct qoo_server *server) {
+	struct qoo_plug *plug;
+	wl_list_for_each(plug, &server->plugs, link) {
+		if (plug->part) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Is it the cursor of whoever sits at the machine itself: the one that has what is part of
+ * it? While all of that is away, because another terminal is in front, it is the one that
+ * had it. A cursor that is on loan is the program's meanwhile. */
+bool qoo_cursor_at_machine(struct qoo_cursor *cursor) {
+	struct qoo_plug *plug;
+	bool here = false, its = false, was = false;
+	wl_list_for_each(plug, &cursor->server->plugs, link) {
+		if (!plug->part) {
+			continue;
+		} else if (!plug->device) {
+			was = was || plug->serial == cursor->serial;
+		} else if (plug->device->cursor) {
+			here = true;
+			its = its || plug->device->cursor == cursor;
+		}
+	}
+	return (here ? its : was) && qoo_cursor_local(cursor) && !qoo_lent(cursor);
 }
 
 /* Does somebody who is known to be another person have a mouse on that cursor now? */

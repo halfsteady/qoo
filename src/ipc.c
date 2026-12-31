@@ -70,6 +70,7 @@ struct ipc_client {
 	char *type_text;
 	size_t type_at;
 	bool type_ok;
+	bool handed; // it is a line between two clipboards now (cliplink.c)
 	/* A drag on its way: the button is down, the pointer travels a step at
 	 * a time, and the answer is owed when the button comes up. */
 	struct wl_event_source *drag_timer;
@@ -1365,6 +1366,18 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, error);
 			return;
 		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "clip-link")) {
+		/* What this connection is from now on: see cliplink.c. Everybody's copies go
+		 * through there, so it is for nobody who has a share. */
+		struct ipc_client *client = server->ipc_current;
+		const char *why = !client || client->grant ? "not for a shared cursor" :
+			qoo_cliplink_refuses(server);
+		if (why) {
+			reply_error(out, why);
+			return;
+		}
+		client->handed = true;
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "type")) {
 		uint32_t theirs;
@@ -2873,6 +2886,14 @@ static bool ipc_client_run(struct ipc_client *client) {
 		}
 		ipc_run_line(client, start);
 		start = nl + 1;
+		if (client->handed) {
+			if (!client->unsent) {
+				qoo_cliplink_open(client->server, client->fd, start,
+					client->len - (size_t)(start - client->buf));
+			}
+			ipc_client_close(client);
+			return false;
+		}
 	}
 	size_t remaining = client->len - (size_t)(start - client->buf);
 	memmove(client->buf, start, remaining);
@@ -3256,6 +3277,7 @@ bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 }
 
 void qoo_ipc_finish(struct qoo_server *server) {
+	qoo_cliplink_finish(server);
 	/* The last change of home or sharing may still be on its way. Give the hub the
 	 * final places on its own connection, never via the widgets themselves. */
 	struct ipc_client *client;

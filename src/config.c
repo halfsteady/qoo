@@ -23,6 +23,8 @@
  *   autostart = waybar
  *   autostart_apps = on          # or off: what is in ~/.config/autostart and
  *                                # /etc/xdg/autostart is left alone
+ *   share_clipboard = on         # in a virtual machine, with the computer that shows it;
+ *                                # or off
  *
  * Most settings are also environment variables (see `qoo -h`); the
  * environment wins, so a one-off `QOO_MOD=alt qoo` behaves as expected.
@@ -67,6 +69,7 @@ static const struct {
 	{"cursor_size", "XCURSOR_SIZE"},
 	{"fullscreen", "QOO_FULLSCREEN"},
 	{"autostart_apps", "QOO_AUTOSTART_APPS"},
+	{"share_clipboard", "QOO_SHARE_CLIPBOARD"},
 };
 
 static char *trim(char *text) {
@@ -431,6 +434,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_layouts_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
+	} else if (!strcmp(key, "share_clipboard")) {
+		qoo_cliplink_changed(server);
 	}
 }
 

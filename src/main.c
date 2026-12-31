@@ -74,6 +74,8 @@ static void usage(const char *argv0) {
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
 		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
 		"  QOO_AUTOSTART_APPS=off    leave ~/.config/autostart and /etc/xdg/autostart alone\n"
+		"  QOO_SHARE_CLIPBOARD=off   in a virtual machine: a clipboard apart from the computer's\n"
+		"                            that shows it\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
 		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
