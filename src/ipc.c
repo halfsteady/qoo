@@ -720,7 +720,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			fprintf(out, "{\"id\":%u,\"kind\":\"%s\",\"name\":", device->id,
 				device->kind == QOO_DEVICE_KEYBOARD ? "keyboard" : "pointer");
 			qoo_json_string(out, device->wlr_device->name);
+			fputs(",\"called\":", out);
+			qoo_json_string(out, qoo_device_called(device));
 			fprintf(out, ",\"virtual\":%s", device->virtual_device ? "true" : "false");
+			if (device->kind == QOO_DEVICE_POINTER) {
+				qoo_mouse_write(device, out);
+			}
 			if (device->cursor) {
 				fprintf(out, ",\"cursor\":%u}", device->cursor->id);
 			} else {
@@ -728,6 +733,21 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 		}
 		fputs("]}", out);
+	} else if (!strcmp(cmd, "device")) {
+		/* device ID [KEY VALUE…]: how a mouse is from now on ("natural on speed 0.5"). */
+		uint32_t id = (uint32_t)strtoul(qoo_next_word(&rest), NULL, 10);
+		struct qoo_device *device, *that = NULL;
+		wl_list_for_each(device, &server->devices, link) {
+			that = device->id == id && !device->synthetic ? device : that;
+		}
+		const char *wrong = !that ? "there is no such device" : !rest[0] ?
+			"usage: device ID KEY VALUE [KEY VALUE…]" : that->kind == QOO_DEVICE_POINTER ?
+			qoo_mouse_set(that, rest) : "that is no mouse";
+		if (wrong) {
+			reply_error(out, wrong);
+			return;
+		}
+		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "share")) {
 		/* share new|CURSOR [LABEL]: lend a cursor (a new one, or this one)
 		 * to a program, which gets the secret in the reply. */

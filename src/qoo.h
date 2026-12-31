@@ -1200,6 +1200,8 @@ enum qoo_device_kind {
 };
 
 #define QOO_GUEST_HEARS 5 // the events of a guest's pointer
+#define QOO_KNOBS 9 // what there is to set about a mouse (mice.c)
+
 struct qoo_device {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -1238,6 +1240,9 @@ struct qoo_device {
 	int nsent;
 	uint32_t held[WLR_KEYBOARD_KEYS_CAP]; // on a guest's: the keys that are down
 	int nheld;
+
+	double scroll; // a mouse: how far what is under it goes, against what it says (0: as far)
+	double pretends[QOO_KNOBS]; // and how one that a test pretends to have is set (mice.c)
 
 	/* An unassigned pointer listens for its first event ("waking"). */
 	bool waking;
@@ -2467,6 +2472,19 @@ void qoo_devices_give(struct qoo_cursor *from, struct qoo_cursor *to, bool windo
 struct qoo_cursor *qoo_device_alone(struct qoo_device *device);
 void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
 const char *qoo_device_called(struct qoo_device *device);
+bool qoo_device_pretended(const struct qoo_device *device);
+bool qoo_device_imagined(const struct qoo_device *device);
+const char *qoo_device_words(const struct qoo_device *device);
+void qoo_device_say(struct qoo_device *device, const char *words);
+
+/* mice.c: how a mouse or a touchpad moves, scrolls and clicks */
+void qoo_mouse_came(struct qoo_device *device);
+bool qoo_mouse_settable(const struct qoo_device *device);
+bool qoo_mouse_touchpad(const struct qoo_device *device);
+bool qoo_mouse_get(struct qoo_device *device, const char *what, char *value, size_t size);
+const char *qoo_mouse_set(struct qoo_device *device, const char *words);
+double qoo_mouse_scroll(const struct wlr_pointer *pointer);
+void qoo_mouse_write(struct qoo_device *device, FILE *out);
 
 /* showout.c: showing somebody out, whoever they are */
 enum qoo_out {

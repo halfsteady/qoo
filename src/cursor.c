@@ -2022,8 +2022,9 @@ static void cursor_handle_axis(struct wl_listener *listener, void *data) {
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
-	qoo_cursor_axis(cursor, event->time_msec, event->orientation, event->delta,
-		event->delta_discrete, event->source, event->relative_direction);
+	double far = qoo_mouse_scroll(event->pointer); // (mice.c)
+	qoo_cursor_axis(cursor, event->time_msec, event->orientation, event->delta * far,
+		(int32_t)lround(event->delta_discrete * far), event->source, event->relative_direction);
 }
 
 static void cursor_handle_frame(struct wl_listener *listener, void *data) {

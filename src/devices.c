@@ -11,8 +11,9 @@
  *   - A shortcut sends a mouse or a keyboard to a cursor that was not there before.
  * So what is part of the machine shares one cursor, whatever comes back goes to the cursor
  * it had, and for a mouse that is plugged in besides another one it is asked, once, whether
- * that is one more person. What is said is kept ("mouse.N" in the settings). No cursor
- * comes without a word about where it is from, and a way to undo that.
+ * that is one more person. What is said is kept ("mouse.N" in the settings), and with it
+ * how that mouse is set (mice.c). No cursor comes without a word about where it is from,
+ * and a way to undo that.
  */
 #include <limits.h>
 #include <stdio.h>
@@ -44,6 +45,7 @@ struct qoo_plug {
 	bool part;      // of the machine itself: nobody has plugged it in
 	uint32_t hand;  // mice with the same number are one person's (0: nobody has said)
 	uint32_t serial; // of the cursor it had when it went
+	char words[160]; // how it was set by somebody (mice.c), or ""
 	struct qoo_device *device; // while it is here
 };
 
@@ -150,12 +152,13 @@ static bool found_out(struct qoo_device *device, struct qoo_plug *plug) {
 
 static void hands_save(struct qoo_server *server) {
 	int n = 0;
-	char key[16], value[200];
+	char key[16], value[340];
 	struct qoo_plug *plug;
 	wl_list_for_each(plug, &server->plugs, link) {
-		if (plug->hand && n < KEPT_MOST) {
+		if ((plug->hand || plug->words[0]) && n < KEPT_MOST) {
 			snprintf(key, sizeof(key), "mouse.%d", ++n);
-			snprintf(value, sizeof(value), "%u|%s|%s", plug->hand, plug->model, plug->at);
+			snprintf(value, sizeof(value), "%u|%s|%s%s%s", plug->hand, plug->model, plug->at,
+				plug->words[0] ? "|" : "", plug->words);
 			qoo_setting_put(server, key, value);
 		}
 	}
@@ -177,7 +180,18 @@ void qoo_devices_init(struct qoo_server *server) {
 			continue;
 		}
 		plug->kind = QOO_DEVICE_POINTER;
-		if (sscanf(value, "%u|%79[^|]|%63[^|]", &plug->hand, plug->model, plug->at) < 2) {
+		/* (Where it is plugged in may be nothing, so this is no work for sscanf.) */
+		char *copy = strdup(value), *rest = copy;
+		const char *part[4] = {"", "", "", ""};
+		for (int p = 0; p < 4 && rest; p++) {
+			part[p] = strsep(&rest, "|");
+		}
+		plug->hand = (uint32_t)strtoul(part[0], NULL, 10);
+		qoo_text_copy(plug->model, sizeof(plug->model), part[1]);
+		qoo_text_copy(plug->at, sizeof(plug->at), part[2]);
+		qoo_text_copy(plug->words, sizeof(plug->words), part[3]);
+		free(copy);
+		if (!plug->model[0]) {
 			free(plug);
 			continue;
 		}
@@ -228,6 +242,7 @@ void qoo_device_came(struct qoo_device *device) {
 		wl_list_remove(&same->link);
 		is.hand = same->hand;
 		is.serial = same->serial;
+		snprintf(is.words, sizeof(is.words), "%s", same->words);
 	} else if (!(same = calloc(1, sizeof(*same)))) {
 		return;
 	}
@@ -235,6 +250,7 @@ void qoo_device_came(struct qoo_device *device) {
 	same->device = device;
 	device->plug = same;
 	wl_list_insert(&server->plugs, &same->link);
+	qoo_mouse_came(device);
 
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
@@ -422,6 +438,29 @@ const char *qoo_device_called(struct qoo_device *device) {
 		name += maker + 1; // ("QEMU QEMU USB Mouse")
 	}
 	return name && name[0] ? name : device->kind == QOO_DEVICE_KEYBOARD ? "A keyboard" : "A mouse";
+}
+
+/* Is that one of a test's? */
+bool qoo_device_pretended(const struct qoo_device *device) {
+	return device->plug && device->virtual_device;
+}
+
+/* Does it come from the window that shows this machine on another? */
+bool qoo_device_imagined(const struct qoo_device *device) {
+	return device->plug && imagined((unsigned)strtoul(device->plug->model, NULL, 16),
+		device->plug->model + 10);
+}
+
+const char *qoo_device_words(const struct qoo_device *device) {
+	return device->plug ? device->plug->words : "";
+}
+
+/* From now on, and the next time that it comes. */
+void qoo_device_say(struct qoo_device *device, const char *words) {
+	if (device->plug) {
+		qoo_text_copy(device->plug->words, sizeof(device->plug->words), words);
+		hands_save(device->server);
+	}
 }
 
 /* ---- one more person? ---------------------------------------------------- */
