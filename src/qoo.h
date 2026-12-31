@@ -708,6 +708,9 @@ struct qoo_server {
 	uint64_t clip_order; // counts copies, everybody's
 };
 
+#define QOO_LATES 5 // (how many steps there are in what stats.c counts)
+#define QOO_ASKED 7
+
 struct qoo_output {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -761,6 +764,12 @@ struct qoo_output {
 		/* What was waited for, by enum qoo_waiting: how often and how long (us) until a picture
 		 * with it was on its way, and until the monitor showed that. */
 		uint64_t waits[2], waited[2], sent[2], shows[2], shown[2];
+		/* A card can refuse a picture, being busy still. How often; the first of those in a row
+		 * that is waiting now (us); how many were taken after that, and how long it was (us, and
+		 * by lates[]). And how long after the monitor had said that the one before is on it
+		 * the card was asked: [0] for those that it took, [1] for those that it refused. */
+		uint64_t refused, refused_at, taken, late, late_least, late_most, flipped;
+		uint32_t lates[QOO_LATES + 1], asked[2][QOO_ASKED + 1];
 	} cost;
 	/* The one pointer that the monitor draws itself, over the picture (hwcursor.c). */
 	bool hw_can;
@@ -2218,6 +2227,7 @@ void qoo_stats_since(enum qoo_waiting what);
 void qoo_stats_seen(struct qoo_output *output);
 uint32_t qoo_output_period(const struct qoo_output *output);
 void qoo_stats_shown(struct qoo_output *output, uint64_t when);
+void qoo_stats_asked(struct qoo_output *output, uint64_t when, bool taken);
 void qoo_stats_drawn(struct qoo_output *output, uint64_t began, uint64_t points);
 bool qoo_output_slow(const struct qoo_output *output);
 bool qoo_stats_leaks(void);

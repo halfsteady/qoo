@@ -21,6 +21,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <wlr/backend/session.h>
+
 #include "audience.h"
 #include "qoo.h"
 
@@ -30,6 +32,10 @@ int __lsan_do_recoverable_leak_check(void);
 #endif
 
 #define SLOW_MS 10000 // a screen that could not keep up is left in peace for so long
+
+/* Up to so long (us) each of them counts, and in one more what took longer. */
+static const uint32_t lates[QOO_LATES] = {2500, 5000, 10000, 17000, 34000};
+static const uint32_t asked[QOO_ASKED] = {100, 200, 400, 1000, 2000, 5000, 10000};
 
 uint64_t qoo_now_usec(void) {
 	struct timespec now;
@@ -85,8 +91,46 @@ void qoo_stats_seen(struct qoo_output *output) {
 	}
 }
 
+static void count_in(uint32_t *counts, const uint32_t *up_to, int n, uint64_t us) {
+	int i = 0;
+	while (i < n && us > up_to[i]) {
+		i++;
+	}
+	counts[i]++;
+}
+
+/* The card was asked then to show a picture, and has taken it, or not. (On another console it
+ * refuses all of them, for as long as that takes: this is not about that.) */
+void qoo_stats_asked(struct qoo_output *output, uint64_t when, bool taken) {
+	struct qoo_cost *cost = &output->cost;
+	const struct wlr_session *session = output->server->session;
+	if (session && !session->active) {
+		cost->refused_at = 0;
+		return;
+	}
+	if (cost->flipped) {
+		count_in(cost->asked[!taken], asked, QOO_ASKED, when - cost->flipped);
+	}
+	if (!taken) {
+		cost->refused++;
+		cost->refused_at = cost->refused_at ? cost->refused_at : when;
+		return;
+	}
+	cost->flipped = 0;
+	if (cost->refused_at) {
+		uint64_t late = when - cost->refused_at;
+		cost->late += late;
+		cost->late_least = !cost->taken || late < cost->late_least ? late : cost->late_least;
+		cost->late_most = late > cost->late_most ? late : cost->late_most;
+		count_in(cost->lates, lates, QOO_LATES, late);
+		cost->taken++;
+		cost->refused_at = 0;
+	}
+}
+
 /* The monitor began to show it then, if it says so. */
 void qoo_stats_shown(struct qoo_output *output, uint64_t when) {
+	output->cost.flipped = qoo_now_usec();
 	for (int i = 0; i < 2; i++) {
 		if (output->cost.sent[i] && when > output->cost.sent[i]) {
 			output->cost.shows[i]++;
@@ -200,6 +244,14 @@ bool qoo_stats_leaks(void) {
 #endif
 }
 
+/* "2.5":3,"5":0,...,"more":1 (up to so many ms: so often) */
+static void write_counts(FILE *out, const uint32_t *counts, const uint32_t *up_to, int n) {
+	for (int i = 0; i < n; i++) {
+		fprintf(out, "\"%g\":%u,", up_to[i] / 1e3, counts[i]);
+	}
+	fprintf(out, "\"more\":%u", counts[n]);
+}
+
 void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out) {
 	struct objects objects = {0};
 	int clients = 0, scene = nodes(&server->scene->tree.node), own = 0;
@@ -248,7 +300,16 @@ void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out) {
 				(double)cost->waited[i] / 1e3, (unsigned long long)cost->shows[i],
 				(double)cost->shown[i] / 1e3);
 		}
-		fputc('}', out);
+		fprintf(out, ",\"refused\":{\"n\":%llu,\"taken\":%llu,\"ms\":%.3f,\"least_ms\":%.3f,"
+			"\"most_ms\":%.3f,\"up_to_ms\":{", (unsigned long long)cost->refused,
+			(unsigned long long)cost->taken, (double)cost->late / 1e3,
+			(double)cost->late_least / 1e3, (double)cost->late_most / 1e3);
+		write_counts(out, cost->lates, lates, QOO_LATES);
+		fputs("}},\"after_flip\":{\"taken\":{", out);
+		write_counts(out, cost->asked[0], asked, QOO_ASKED);
+		fputs("},\"refused\":{", out);
+		write_counts(out, cost->asked[1], asked, QOO_ASKED);
+		fputs("}}}", out);
 	}
 	fputc(']', out);
 	if (leaks) {

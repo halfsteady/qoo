@@ -148,6 +148,37 @@ def test_the_last_background_is_not_kept(s):
     wait_for(lambda: held() < before + 1600 * 900 * 4 / 2, f"the others to go: {held()} and {before}")
 
 
+def test_refused_pictures_are_counted(s):
+    """How often a monitor would not have a picture, how long it was until it had the next, and how
+    soon after the one before it was asked."""
+    from cases.lock import refusing_monitor
+    busy, _, env = refusing_monitor(s.dir)
+    q = Session(f"{s.name}-q", env=env)
+    try:
+        window = q.spawn_window(1, "foot -o cursor.blink=no -w 300x200 -e cat")["id"]
+        settled(q)
+        first = of_screen(q)
+        assert first["refused"]["n"] == first["refused"]["taken"] == 0, first
+        for i in range(2):
+            open(busy, "w").close()
+            q.cmd("place", window, 100 + i * 50, 100)
+            wait_for(lambda: of_screen(q)["refused"]["n"] >= 3 * (i + 1), "it to refuse some")
+            time.sleep(0.05)
+            os.unlink(busy)
+            wait_for(lambda: of_screen(q)["refused"]["taken"] == i + 1, "it to have the next")
+            settled(q)
+        last = of_screen(q)
+        told = last["refused"]
+        assert 0 < told["least_ms"] <= told["most_ms"] < 2000, told
+        assert abs(told["least_ms"] + told["most_ms"] - told["ms"]) < 0.01, told
+        assert sum(told["up_to_ms"].values()) == 2 and not told["up_to_ms"]["2.5"], told
+        asked = last["after_flip"]
+        assert sum(asked["refused"].values()) == told["n"], last
+        assert 0 < sum(asked["taken"].values()) <= last["pictures"], last
+    finally:
+        q.close()
+
+
 def test_without_a_graphics_card(s):
     """Told to draw with a graphics card where there is none, qoo draws with the processor, and
     does not leave the screen dark."""

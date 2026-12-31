@@ -65,7 +65,11 @@ bool qoo_output_draw(struct qoo_output *output) {
 		points = ok ? qoo_region_points(&state.damage) : 0;
 		output->cost.copied += qoo_given_add(output->given, ok ? &state : NULL);
 	}
-	ok = ok && wlr_output_commit_state(output->wlr_output, &state);
+	if (ok) {
+		uint64_t asked = qoo_now_usec();
+		ok = wlr_output_commit_state(output->wlr_output, &state);
+		qoo_stats_asked(output, asked, ok);
+	}
 	wlr_output_state_finish(&state);
 	if (ok) {
 		qoo_stats_drawn(output, began, points);

@@ -1839,6 +1839,12 @@ Before and after a change to how something is drawn, or to what is kept:
 All three go by `qooctl stats`. Whoever sets something in motion can ask
 `qoo_output_slow()` whether that screen keeps up.
 
+A graphics card can refuse a picture, being busy still, and is asked again soon. For each
+screen, `refused` says how often, and for those `taken` later how many milliseconds that
+was. `after_flip` says how soon after the monitor had the picture before the card was
+asked, for the pictures that it took and those that it refused. If only the soonest were
+refused, it was not done yet with the one before.
+
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards

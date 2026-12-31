@@ -2,12 +2,6 @@
 
 ## Unreleased
 
-- **Large screens are drawn faster.** A picture that is new all over, as when a page scrolls, takes a tenth less work, and two cores share the largest: on a sharp display the view of all desktops comes in with a third more pictures, and an infinite desktop from further away is drawn in half the time. It looks the same, point for point. `QOO_CORES` says how many cores there are to be.
-- **An infinite desktop moves with less work**: its map is drawn once for each picture, and not for each step of the hand.
-- **Turning from desktop to desktop in a virtual machine takes half the work.** While the host shows the pointer of your own mouse, what stood still for a moment at the end of a movement was drawn anew thousands of times a second, and an app that waits for its turn to draw had it at once each time.
-- **Less memory after the screen has changed its size**: the backgrounds of earlier sizes were kept, up to three of them, each as large as the screen (some 25 MB on a sharp display).
-- Told to draw with a graphics card that does not work, qoo draws with the processor. It used to end, and leave the screen dark.
-- `qooctl stats` says how much there is of everything qoo keeps, and for each screen what drawing costs. Three programs in `tests/` go by it: `speed.py` (what each kind of movement costs), `growth.py` (is anything left of what comes and goes?) and `scenes.py` (do two versions draw the same?).
 ### In the bar and in Apps
 
 - **The bell opens Notifications.** It counts unread messages in your colour. The clock still opens the same list.
@@ -74,6 +68,11 @@
 
 ### Screens, performance and commands
 
+- **Large screens are drawn faster.** A picture that is new all over takes a tenth less work, and two cores share the largest. On a sharp display the view of all desktops opens with a third more pictures, and a zoomed-out infinite desktop is drawn in half the time. Set `QOO_CORES` to use another number of cores.
+- **Turning between desktops takes half the work in a virtual machine.** While its window drew the pointer, the end of every movement was drawn anew thousands of times a second.
+- An infinite desktop draws its map once per picture instead of with every step of your hand.
+- **Less memory after a screen changes size.** qoo kept the backgrounds of up to three earlier sizes, about 25 MB each on a sharp display.
+- `qooctl stats` shows how much there is of everything qoo keeps, what drawing costs on each screen, and how often the graphics card refused a picture. `tests/speed.py`, `tests/growth.py` and `tests/scenes.py` use it to compare versions.
 - In *Settings → Screens*, preview how much room a scale gives before choosing it. On a screen of your own, the page explains that the size follows your browser.
 - **A virtual machine’s screen follows its window.** Resize the window for a desktop of that many points, with the bar and windows in place. Choose a fixed resolution instead in *Settings → Screens*.
 - **Copy on the Mac, paste in qoo, and the other way round.** In a virtual machine, text and pictures go between qoo and the computer that shows it. Only the person with that window’s keyboard and mouse shares this clipboard, never an agent or anyone elsewhere. Passwords marked by a password manager stay in qoo. Turn it off in *Settings → General*. It needs `tools/qoo-spice` in the machine (`sudo scripts/install-spice`). A notification tells you when an update brings a newer one.
@@ -88,6 +87,7 @@
 
 ### Fixes in this update
 
+- When the graphics card chosen with `WLR_RENDERER` doesn't work, qoo draws with the processor. It used to exit and leave the screen dark.
 - When a monitor is still busy with the picture before, qoo tries again after 2 milliseconds instead of 16. On some graphics cards that happens now and then while the pointer moves, and cost a whole frame each time.
 - A volume key no longer undoes a balance that someone else has just changed.
 - **Menus stay on screen** as they grow or move, including while you type. For windows spanning screens, menus open where you click and use the space on that screen. This also works at Home. Menus reach the edge even when the app draws a shadow.
