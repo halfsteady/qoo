@@ -128,6 +128,7 @@ from cases.spice import (
 )
 from cases.look import (
     test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
+    test_no_line_between_a_window_and_its_shadow,
     test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
     test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
     test_the_look_from_the_start,
@@ -538,6 +539,7 @@ TESTS = [
     test_a_long_title_keeps_both_ends, test_take_hold_beside_the_frame,
     test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
     test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
+    test_no_line_between_a_window_and_its_shadow,
     test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
     test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
     test_the_look_from_the_start,

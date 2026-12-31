@@ -7,7 +7,7 @@ from support import (
     same,
 )
 
-BLUE, ORANGE = (66, 153, 255), (255, 150, 64)
+BLUE, ORANGE, GREY = (66, 153, 255), (255, 150, 64), (128, 128, 128)
 LINE = (79, 82, 94)  # (around a window that nobody is in)
 
 
@@ -85,6 +85,43 @@ def test_a_shadow_around_a_window(s):
     s.cmd("tile", window, "none")
     wait_for(lambda: frame_of(s.windows()[window]) == (x, y, width, height), "it as it was")
     assert same(picture(s, "again"), seen)
+    s.alive()
+
+
+def screen(s, output):
+    """All of one screen, point for point."""
+    settled(s)
+    return shot_image(s.cmd("shot", "screen", output)).convert("RGB")
+
+
+def colours(image, box):
+    return {c for _, c in image.crop(box).getcolors(99999)}
+
+
+def test_no_line_between_a_window_and_its_shadow(s):
+    """From the line around a window outwards its shadow only gets lighter, whatever the scale
+    of the screen and wherever the window is: what is behind does not show between the two."""
+    plain_desktop(s)
+    window = Told(s, 1).new("SSD-one")
+    s.cmd("focus", 1, window)
+    s.cmd("move", 1, 5, 330)
+    for scale in (1, 1.1, 1.25, 1.33, 1.5, 1.67, 1.75, 1.8, 2, 2.25, 2.5):
+        s.cmd("output", "HEADLESS-1", "scale", scale)
+        real = s.outputs()["HEADLESS-1"]["scale"]
+        for i in range(12):
+            s.cmd("place", window, 120 + i * 3 % 13, 100 + i * 5 % 11)
+            left, top, width, height = frame_of(s.windows()[window])
+            image = screen(s, "HEADLESS-1")
+            x, y, right, bottom = (int(v * real + 0.5) for v in (left, top, left + width, top + height))
+            r = int(14 * real)
+            for side, near_it, next_to_that in (
+                    ("left", (x - 1, y + r, x, bottom - r), (x - 2, y + r, x - 1, bottom - r)),
+                    ("right", (right, y + r, right + 1, bottom - r), (right + 1, y + r, right + 2, bottom - r)),
+                    ("top", (x + r, y - 1, right - r, y), (x + r, y - 2, right - r, y - 1)),
+                    ("bottom", (x + r, bottom, right - r, bottom + 1), (x + r, bottom + 1, right - r, bottom + 2))):
+                a, b = (list(image.crop(box).getdata(1)) for box in (near_it, next_to_that))
+                lighter = [k for k in range(len(a)) if a[k] > b[k] + 3]
+                assert not lighter, (scale, (left, top), side, len(lighter), len(a), a[lighter[0]], b[lighter[0]])
     s.alive()
 
 

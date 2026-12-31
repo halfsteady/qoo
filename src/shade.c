@@ -68,27 +68,6 @@ static int inwards(const struct piece *piece, bool down) {
 	return piece->round + (int)(!down ? far : piece->bottom ? far - lower : far + lower);
 }
 
-/* How dark it is at a point that is so far in from both edges (negative: outside). */
-static double dark_at(const struct piece *piece, double x, double y) {
-	double light = 1;
-	for (int i = 0; i < 2; i++) {
-		double reach = kinds[piece->kind].of[i].reach, down = kinds[piece->kind].of[i].down;
-		double v = piece->bottom ? y + down : y - down, r = piece->round, sum;
-		if (piece->strip) {
-			sum = piece->upright ? soft(x, reach) : soft(v, reach);
-		} else {
-			sum = soft(v - r, reach) * soft(x, reach);
-			for (double at = 0.5; at < r; at++) { // (each row of the round part by itself)
-				double in = r - sqrt(r * r - (r - at) * (r - at));
-				double share = soft(v - at + 0.5, reach) - soft(v - at - 0.5, reach);
-				sum += share > 0 ? share * soft(x - in, reach) : 0;
-			}
-		}
-		light *= 1 - kinds[piece->kind].of[i].dark * sum;
-	}
-	return 1 - light;
-}
-
 /* Where its picture is, from that corner or side. */
 static struct wlr_box piece_box(const struct piece *piece) {
 	int side, top, bottom, r = piece->round;
@@ -104,6 +83,11 @@ static struct wlr_box piece_box(const struct piece *piece) {
 	return box;
 }
 
+/* How dark it is at a point is how much of what casts it is around there. That is as if it
+ * were blurred: of a rectangle, how much there is across times how much there is down. Of the
+ * round part of a corner each row is a rectangle by itself. What each of those has across is
+ * the same for all rows of the picture, and how much of it counts for all points of one: so
+ * neither is worked out for each point. */
 static void piece_draw(cairo_t *cr, const void *with) {
 	const struct piece *piece = with;
 	struct wlr_box box = piece_box(piece);
@@ -117,27 +101,67 @@ static void piece_draw(cairo_t *cr, const void *with) {
 	cairo_surface_flush(on);
 	unsigned char *data = cairo_image_surface_get_data(on);
 	int w = cairo_image_surface_get_width(on), h = cairo_image_surface_get_height(on);
-	int stride = cairo_image_surface_get_stride(on);
+	int stride = cairo_image_surface_get_stride(on), rows = piece->strip ? 0 : piece->round;
 	double r = piece->round;
-	for (int j = 0; data && j < h; j++) {
-		uint32_t *line = (uint32_t *)(data + j * (ptrdiff_t)stride);
-		for (int i = 0; i < w; i++) {
-			if (piece->strip && (piece->upright ? j : i) > 0) {
-				line[i] = piece->upright ? *(uint32_t *)((unsigned char *)(line + i) - stride) :
-					line[i - 1];
-				continue;
+	float *across = data ? malloc((size_t)w * (size_t)(2 * rows + 4) * sizeof(*across)) : NULL;
+	if (!across) {
+		return;
+	}
+	float *light = across + (size_t)w * (size_t)(2 * rows + 2), *sum = light + w;
+	for (int k = 0; k < 2; k++) {
+		for (int at = 0; at <= rows; at++) { // (the last one is all that is not round)
+			float *of = across + (size_t)w * (size_t)(k * (rows + 1) + at);
+			double in = at < rows ? r - sqrt(r * r - (r - at - 0.5) * (r - at - 0.5)) : 0;
+			for (int i = 0; i < w; i++) {
+				double x = (i + 0.5) / sx;
+				x = piece->right ? box.width - x + box.x : x + box.x;
+				of[i] = piece->strip && !piece->upright ? 1 :
+					(float)soft(x - in, kinds[piece->kind].of[k].reach);
 			}
-			double x = (i + 0.5) / sx, y = (j + 0.5) / sy;
-			x = piece->right ? box.width - x + box.x : x + box.x;
-			y = piece->bottom ? box.height - y + box.y : y + box.y;
-			double alpha = dark_at(piece, x, y);
-			if (!piece->strip && x > 0 && y > 0) { // (nothing within: but up to under its rim)
-				double off = x < r && y < r ? hypot(r - x, r - y) - (r - 1.5) : -1;
-				alpha *= off < 0 ? 0 : off > 1 ? 1 : off;
-			}
-			line[i] = (uint32_t)lround(alpha * 255) << 24;
 		}
 	}
+	/* (On a scale between two whole ones a row of points can be on the edge of what casts it,
+	 * partly outside. It goes to there, as something of what is behind would show otherwise.) */
+	double rim_x = sx == floor(sx) ? 0 : 1 / sx, rim_y = sy == floor(sy) ? 0 : 1 / sy;
+	for (int j = 0; j < h; j++) {
+		double y = (j + 0.5) / sy;
+		y = piece->bottom ? box.height - y + box.y : y + box.y;
+		for (int i = 0; i < w; i++) {
+			light[i] = 1;
+		}
+		for (int k = 0; k < 2; k++) {
+			double reach = kinds[piece->kind].of[k].reach, down = kinds[piece->kind].of[k].down;
+			double v = piece->bottom ? y + down : y - down;
+			memset(sum, 0, (size_t)w * sizeof(*sum));
+			for (int at = 0; at <= rows; at++) {
+				const float *of = across + (size_t)w * (size_t)(k * (rows + 1) + at);
+				float share = piece->strip && piece->upright ? 1 : (float)(at == rows ?
+					soft(v - r, reach) : soft(v - at, reach) - soft(v - at - 1, reach));
+				if (share <= 0) {
+					continue;
+				}
+				for (int i = 0; i < w; i++) {
+					sum[i] += share * of[i];
+				}
+			}
+			for (int i = 0; i < w; i++) {
+				light[i] *= 1 - (float)kinds[piece->kind].of[k].dark * sum[i];
+			}
+		}
+		uint32_t *line = (uint32_t *)(data + j * (ptrdiff_t)stride);
+		for (int i = 0; i < w; i++) {
+			float alpha = 1 - light[i];
+			double x = (i + 0.5) / sx;
+			x = piece->right ? box.width - x + box.x : x + box.x;
+			if (!piece->strip && x > 0 && y > 0) { // (nothing within: but up to under its rim)
+				double off = x < r && y < r ? hypot(r - x, r - y) - (r - 1.5) :
+					x < rim_x || y < rim_y ? 1 : 0;
+				alpha *= (float)(off < 0 ? 0 : off > 1 ? 1 : off);
+			}
+			line[i] = (uint32_t)(alpha * 255 + 0.5f) << 24;
+		}
+	}
+	free(across);
 	cairo_surface_mark_dirty(on);
 }
 
