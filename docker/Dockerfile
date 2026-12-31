@@ -44,6 +44,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # (curl: Settings asks a Controlplaine install who it is with it.)
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
+# (rsvg-convert: the icons of apps that have them as drawings only.)
+RUN apt-get update && apt-get install -y --no-install-recommends librsvg2-bin \
+    && rm -rf /var/lib/apt/lists/*
 # (libjpeg: a photograph as the desktop background.)
 RUN apt-get update && apt-get install -y --no-install-recommends libjpeg-dev \
     && rm -rf /var/lib/apt/lists/*

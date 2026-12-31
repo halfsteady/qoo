@@ -240,6 +240,7 @@ int main(int argc, char *argv[]) {
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
 	qoo_sleep_init(&server);
+	qoo_svg_init(&server);
 	struct popup_fonts fonts = {0};
 	fonts.timer = wl_event_loop_add_timer(server.loop, prepare_font, &fonts);
 	if (fonts.timer) {
@@ -250,6 +251,7 @@ int main(int argc, char *argv[]) {
 		wl_event_source_remove(fonts.timer);
 	}
 	qoo_sleep_finish(&server);
+	qoo_svg_finish();
 	qoo_reopen_finish(&server);
 	qoo_homes_finish(&server);
 

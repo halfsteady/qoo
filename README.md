@@ -1349,7 +1349,9 @@ for tests, screen capture and synthetic input. For more background, see
   Use [a screen of your own](#5-everybody-with-a-screen-of-their-own) for
   separate views. Those screens have their own notifications and panel but
   lack third-party bars and drag-and-drop between desktops.
-- **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
+- **Icons** that are only there as SVG are drawn by `rsvg-convert` (`librsvg2-bin`),
+  once each, into `~/.cache/qoo/icons`. Without that program, those apps
+  get a lettered tile.
 - **Software rendering** is the default for `./dev hw`. It uses Pixman
   unless you set `WLR_RENDERER`. With `gles2` on an Intel card, opening the
   overview took less than half the processor time. But people watching a
@@ -1415,6 +1417,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/foreign.c    window list for taskbars, focus requests, idle inhibition
     src/config.c     the config file
     src/apps.c       installed apps (.desktop files), search, icons
+    src/svg.c        icons that are drawings, made into pictures by another program
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there

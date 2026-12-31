@@ -128,6 +128,11 @@ void qoo_window_icon(cairo_t *cr, struct qoo_toplevel *w, double x, double y, do
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 	double x, double y, double size);
 
+/* svg.c: icons that are drawings */
+cairo_surface_t *qoo_svg_read(const char *name, const char *path);
+cairo_surface_t *qoo_icon_file(const char *path);
+void qoo_icon_arrived(const char *name);
+
 /* terminal.c: the terminal that qoo opens, and what runs in it */
 struct qoo_terminal {
 	const char *program, *name; // as it is started, and as people call it

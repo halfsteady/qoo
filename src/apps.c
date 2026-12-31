@@ -529,7 +529,7 @@ static cairo_surface_t *icon_kept(cairo_surface_t *surface) {
 /* (Any app can name a file here, as its icon or its notification's, and it
  * is read while everyone waits. So: an ordinary file, not a pipe that never
  * says anything, and a picture of a size an icon could be.) */
-static cairo_surface_t *icon_read(const char *path) {
+cairo_surface_t *qoo_icon_file(const char *path) {
 	struct stat about;
 	if (stat(path, &about) != 0 || !S_ISREG(about.st_mode) ||
 			about.st_size > ICON_FILE_MOST) {
@@ -587,13 +587,37 @@ static bool each_data_dir(bool (*fn)(const char *dir, void *data), void *data) {
 	return done;
 }
 
+/* An icon of one colour, for a theme to give it one. Black would not be seen here. */
+static cairo_surface_t *lighten(cairo_surface_t *surface) {
+	if (surface) {
+		cairo_t *cr = cairo_create(surface);
+		cairo_set_operator(cr, CAIRO_OPERATOR_IN);
+		cairo_set_source_rgb(cr, 0.86, 0.88, 0.92);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+	}
+	return surface;
+}
+
+/* From the file that somebody named, or that a theme has. */
+static cairo_surface_t *icon_read(const char *name, const char *path) {
+	size_t len = strlen(path);
+	if (len < 4 || strcasecmp(path + len - 4, ".svg")) {
+		return qoo_icon_file(path);
+	}
+	cairo_surface_t *surface = qoo_svg_read(name, path);
+	return len > 13 && !strcasecmp(path + len - 13, "-symbolic.svg") ? lighten(surface) : surface;
+}
+
 struct icon_search {
 	const char *name;
+	int pass;
 	cairo_surface_t *surface;
 };
 
 static bool icon_search_dir(const char *dir, void *data) {
-	static const char *patterns[] = {
+	/* (A drawing if there is no picture, and one of those that have no colours last.) */
+	static const char *const patterns[] = {
 		"%s/icons/hicolor/48x48/apps/%s.png",
 		"%s/icons/hicolor/64x64/apps/%s.png",
 		"%s/icons/hicolor/128x128/apps/%s.png",
@@ -602,14 +626,27 @@ static bool icon_search_dir(const char *dir, void *data) {
 		"%s/icons/Adwaita/48x48/apps/%s.png",
 		"%s/icons/Adwaita/48x48/legacy/%s.png",
 		"%s/pixmaps/%s.png",
+		NULL,
+		"%s/icons/hicolor/scalable/apps/%s.svg",
+		"%s/icons/Adwaita/scalable/apps/%s.svg",
+		"%s/pixmaps/%s.svg",
+		NULL,
+		"%s/icons/hicolor/symbolic/apps/%s-symbolic.svg",
+		"%s/icons/Adwaita/symbolic/apps/%s-symbolic.svg",
+		"%s/icons/Adwaita/symbolic/legacy/%s-symbolic.svg",
 	};
 	struct icon_search *search = data;
 	char path[1280];
+	int pass = 0;
 	for (size_t i = 0; i < sizeof(patterns) / sizeof(patterns[0]); i++) {
-		snprintf(path, sizeof(path), patterns[i], dir, search->name);
-		search->surface = icon_read(path);
-		if (search->surface) {
-			return true;
+		if (!patterns[i]) {
+			pass++;
+		} else if (pass == search->pass) {
+			snprintf(path, sizeof(path), patterns[i], dir, search->name);
+			search->surface = icon_read(search->name, path);
+			if (search->surface || (pass && access(path, R_OK) == 0)) {
+				return true; // (or it is on its way)
+			}
 		}
 	}
 	return false;
@@ -620,15 +657,17 @@ static cairo_surface_t *icon_load(const char *name) {
 		name += 7;
 	}
 	if (strchr(name, '/')) {
-		return name[0] == '/' ? icon_read(name) : NULL;
+		return name[0] == '/' ? icon_read(name, name) : NULL;
 	}
 	struct icon_search search = {.name = name};
-	each_data_dir(icon_search_dir, &search);
+	while (search.pass < 3 && !each_data_dir(icon_search_dir, &search)) {
+		search.pass++;
+	}
 	return search.surface;
 }
 
-/* An icon by name (as in a .desktop file) or by path. Only PNG icons are
- * supported; NULL means the caller should draw a lettered tile instead.
+/* An icon by name (as in a .desktop file) or by path, a PNG or (svg.c) an
+ * SVG; NULL means the caller should draw a lettered tile instead.
  * Results are cached (use it at once: the oldest make room for new ones). */
 cairo_surface_t *qoo_icon(const char *name) {
 	if (!name || !name[0]) {
@@ -652,6 +691,23 @@ cairo_surface_t *qoo_icon(const char *name) {
 	return icon_cache[icon_count++].surface;
 }
 
+static void known_icon(const char *name);
+
+/* A drawing has been made into a picture: look for it again. */
+void qoo_icon_arrived(const char *name) {
+	for (int i = 0; i < icon_count; i++) {
+		if (!strcmp(icon_cache[i].name, name)) {
+			free(icon_cache[i].name);
+			if (icon_cache[i].surface) {
+				cairo_surface_destroy(icon_cache[i].surface);
+			}
+			memmove(icon_cache + i, icon_cache + i + 1, (size_t)(--icon_count - i) * sizeof(*icon_cache));
+			break;
+		}
+	}
+	known_icon(name);
+}
+
 /*
  * The icon name for a window, from its app id. An app id is normally the
  * name of the app's .desktop file; some apps use their program name or
@@ -665,6 +721,15 @@ struct known {
 
 static struct known *known;
 static int nknown;
+
+/* (An app without an entry can still have an icon of its name.) */
+static void known_icon(const char *name) {
+	for (int i = 0; i < nknown; i++) {
+		if (!known[i].icon && !strcmp(known[i].app_id, name)) {
+			known[i].icon = strdup(name);
+		}
+	}
+}
 
 static void look_up(struct known *entry, struct qoo_app_list *list) {
 	const char *app_id = entry->app_id;

@@ -1182,6 +1182,10 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
 void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
+/* svg.c */
+void qoo_svg_init(struct qoo_server *server);
+void qoo_svg_finish(void);
+
 /* terminal.c */
 const char *qoo_terminal_now(struct qoo_server *server);
 char *qoo_terminal_alone(const char *command);

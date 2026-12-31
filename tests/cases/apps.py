@@ -172,3 +172,87 @@ def test_a_terminal_of_two_people(s):
         s.type(cursor, "env -u XDG_ACTIVATION_TOKEN foot -T typed &\n")
         new = wait_for(lambda: set(s.windows()) - before, "what they typed").pop()
         assert owner(new) == person(s, cursor), (cursor, s.windows()[new])
+
+
+# ---- icons -------------------------------------------------------------------
+
+DRAWING = ('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">'
+           '<rect width="48" height="48" fill="#ff0000"/></svg>')
+STAND_IN = """#!/usr/bin/python3
+import sys, time
+from PIL import Image
+a = sys.argv
+open(a[0] + ".log", "a").write(a[-1] + "\\n")
+if "slow" in a[-1]:
+    time.sleep(60)
+if "broken" not in a[-1]:
+    Image.new("RGBA", (128, 128), (255, 0, 0, 255)).save(a[a.index("-o") + 1], "PNG")
+"""
+
+
+def drawings(s, *names):
+    icons = os.path.join(s.dir, ".local", "share", "icons", "hicolor", "scalable", "apps")
+    os.makedirs(icons, exist_ok=True)
+    for name in names:
+        with open(os.path.join(icons, name + ".svg"), "w") as f:
+            f.write(DRAWING)
+        entry(s, name, name.capitalize(), "Network;", f"Icon={name}\n")
+
+
+def is_red(s, name, cursor=1):
+    told = menu(s, cursor)
+    row = told["results"].index(name)
+    x = next((c["x"] + c["width"] + 4 for c in told.get("categories", [])), told["x"]) + 32
+    y = told["first_row_y"] + row * told["row_height"] + 10
+    s.cmd("move", cursor, told["x"] + told["width"] - 40, told["y"] + 20)
+    r, g, b = s.pixel("icon", x, y)[:3]
+    return r > 230 and g < 40 and b < 40
+
+
+def test_icons_that_are_drawings(s):
+    """An app whose icon is an SVG has it in Apps. Something else draws it, once, and nobody waits for that."""
+    tools = tempfile.mkdtemp(prefix="qoo-tools-")
+    tool = os.path.join(tools, "rsvg-convert")
+    with open(tool, "w") as f:
+        f.write(STAND_IN)
+    os.chmod(tool, 0o755)
+    env = {**ONLY_OURS, "PATH": tools + ":" + os.environ["PATH"], "XDG_CACHE_HOME": tools + "/cache"}
+    try:
+        for again in (False, True):
+            q = Session("drawn", env=env)
+            try:
+                drawings(q, "aaa", "broken", "slow")
+                menu(q, 1, "open")
+                if again:  # (HOME is another one: that is another file)
+                    assert len(read(tool + ".log").splitlines()) >= 3
+                wait_for(lambda: is_red(q, "Aaa"), "the icon")
+                assert not is_red(q, "Broken") and not is_red(q, "Slow")
+                asked = len(read(tool + ".log").splitlines())
+                q.cmd("key", 1, "Escape")
+                menu(q, 1, "open")
+                assert is_red(q, "Aaa") and len(read(tool + ".log").splitlines()) == asked, "drawn again"
+                q.alive()
+            finally:
+                q.close()
+        made = os.listdir(tools + "/cache/qoo/icons")
+        assert len([m for m in made if m.endswith(".png")]) == 2 and len(made) == 2, made  # (nothing half done)
+    finally:
+        shutil.rmtree(tools)
+
+
+def test_icons_without_the_tool(s):
+    """Where nothing can draw them, the app has a letter, as one without an icon does."""
+    tools = tempfile.mkdtemp(prefix="qoo-tools-")
+    os.symlink(shutil.which("grim"), tools + "/grim")
+    with contextlib.closing(Session("letters", env={**ONLY_OURS, "PATH": tools})) as q:
+        drawings(q, "aaa")
+        menu(q, 1, "open")
+        time.sleep(0.3)
+        assert not is_red(q, "Aaa")
+        q.alive()
+    if not shutil.which("rsvg-convert"):
+        return  # (the rest is with the real one)
+    with contextlib.closing(Session("really", env=ONLY_OURS)) as q:
+        drawings(q, "aaa")
+        menu(q, 1, "open")
+        wait_for(lambda: is_red(q, "Aaa"), "the icon, by the real one")
