@@ -20,7 +20,13 @@ Without this, qoo has nothing of it: no menu shows a widget. To switch them off 
 Asking for a widget, or for a change to one, uses the `claude` command, signed in as whoever
 runs qoo. Everybody who may do everything with a widget can have it changed, agents too, and
 that counts on that account. `widgets_ask = admins` in the config file leaves it to admins.
-Without the command the library works all the same.
+
+Without the command, or while nobody is signed in to it, the library works all the same: only what
+needs a model is not offered. Where you would describe a widget or a change to one, it says what is
+missing and, to an admin, what to do about that: get [Claude Code](https://claude.com/claude-code),
+then run `claude` in a terminal in qoo and sign in. It looks again when you open the Widgets app or
+have something changed, and with *Check again*, so nothing has to be started anew. `claude` is
+found in the `PATH` that qoo was started with, and where its installers put it.
 
 Admins have *Settings* in the Widgets app for this: with which account widgets are made (the one
 `claude` is signed in to, or an API key), which model writes them, how long it thinks, who may
@@ -117,6 +123,11 @@ Each is one file in [`library/`](library), and a good place to start your own fr
   good for one thing.
 - **qoo decides who may use one**, with the rights of the desktop and of that widget, for each
   press and each key. It says nothing to a widget of somebody who may not use it.
+- **It is known beforehand whether a model can be asked**: is `claude` there, and what does `claude
+  auth status` say, which takes a tenth of a second and asks no model anything. A sign-in or a key
+  that turns out not to be accepted is remembered until it is another one, for a quarter of an hour
+  at most, so that nobody writes down a wish only to be sent away. What may come right the next time
+  (the line, a busy model, an answer that does not work) keeps its *Try again*.
 - **What is made is checked** before it is shown: it is run out of sight, and what goes wrong is
   put right first. A version that does not run never replaces one that does.
 - **Sharing gives the file**, never what is in it.
@@ -127,7 +138,7 @@ its data, what was set for making them, and the history.
 | Variable | |
 |---|---|
 | `QOO_WIDGETS_MODEL`, `QOO_WIDGETS_EFFORT` | which model writes them, and how long it thinks, until that is chosen in the settings |
-| `QOO_WIDGETS_MAKER` | another program in place of `claude` |
+| `QOO_WIDGETS_MAKER` | another program in place of `claude`. If it answers to `auth status` as that does, it is known beforehand whether it is signed in |
 | `QOO_WIDGETS_BROWSER` | the browser for pages, if it is not one of the usual ones |
 | `QOO_WIDGETS_DATA` | where things are saved |
 | `QOO_WIDGETS_MOST` | how many widgets there can be, if not 60 |
