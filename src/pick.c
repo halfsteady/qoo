@@ -360,9 +360,21 @@ static void picture_done(void *data, bool ok, const char *png, size_t size) {
 	}
 	if (cursor && !app && (path || copied)) {
 		char *file = path ? g_path_get_basename(path) : NULL;
+		/* Without a file opener, say where to find it instead of offering a click. */
+		bool opens = path && qoo_program_exists("xdg-open");
+		if (path && !opens) {
+			char *dir = g_path_get_dirname(path);
+			char *folder = g_path_get_basename(dir);
+			char *where = g_build_filename(folder, file, NULL);
+			g_free(folder);
+			g_free(dir);
+			g_free(file);
+			file = where;
+		}
 		qoo_notify_picture(server, cursor, !path ? "Screenshot copied" :
 			copied ? "Screenshot saved and copied" : "Screenshot saved",
-			file ? file : taken->path ? "There was no room to save it." : "", path, small, w, h);
+			file ? file : taken->path ? "There was no room to save it." : "",
+			opens ? path : NULL, small, w, h);
 		g_free(file);
 	} else if (cursor && !app) {
 		qoo_notify_show(server, cursor, "No screenshot", "The picture could not be taken.");

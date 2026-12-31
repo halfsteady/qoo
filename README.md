@@ -1218,7 +1218,8 @@ that clicked. To use a third-party bar instead of the built-in panel:
 
 `Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
 click a window, or press Enter for all of it; Esc cancels. The picture goes on your own
-clipboard and into `~/Pictures`, and a notification shows it: a click opens it. `Shift+Print`
+clipboard and into `~/Pictures`. Click the notification to open the file. On a machine
+without `xdg-open`, the notification shows the folder and file name instead. `Shift+Print`
 takes the whole screen at once. An open menu stays open and can be in it.
 
 Everybody chooses for themselves, two at one monitor included, and on a screen of your own
