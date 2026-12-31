@@ -976,9 +976,10 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Pointers** are qoo's own drawings, in each cursor's colour, with its
   name on a tag beside it: the arrow, and also the text beam, the hand, the
   resize arrows and the rest, whichever an app asks for. They are vectors,
-  sharp at any screen scale or size (`cursor_size`). Every pointer is part
-  of the picture, so a remote viewer or a screenshot shows them all, and a
-  viewer is not handed a second pointer of its own to draw. Apps that paint
+  sharp at any screen scale or size (`cursor_size`). A remote viewer and
+  `qooctl shot screen` show the pointers. A viewer draws no extra pointer
+  of its own. [Screenshots taken with Print](#pictures-of-the-screen)
+  leave the pointers out. Apps that paint
   their own pointer rather than asking for one by name get the same
   drawings as a theme, in a neutral dark ink.
 
@@ -987,7 +988,7 @@ each panel lists only what is on the desktop its screen is showing.*
   does not wait for a picture, and moving it costs next to nothing. Its
   name goes while it moves and is back when it rests. While somebody
   watches that screen from elsewhere, or records it, it is part of the
-  picture like all the others, and screenshots always have it.
+  picture like all the others.
   `hardware_pointer = off` puts it back in the picture for good. `on` tries
   the same on a real graphics card.
 
@@ -1032,9 +1033,10 @@ each panel lists only what is on the desktop its screen is showing.*
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
-  quarters, and pressed again **all of the top or bottom**. On a wide screen
-  (twice as wide as high, and at least 1800 pixels) the key that gave a half
-  makes that **a third**, and `Mod+Left/Right` then go from third to third. The
+  quarters, and pressed again **all of the top or bottom**. If the usable
+  area is at least 1800 pixels wide and at least twice as wide as it is high,
+  the key that gave a half makes that **a third**, and `Mod+Left/Right`
+  then go from third to third. The
   menu of a window has all of them as one click. Double-click a title bar to
   maximize. An app that asks to open maximized, as a browser does that was
   closed like that, opens so (on an infinite desktop at its own size), and one
@@ -1224,8 +1226,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
 ### Pictures of the screen
 
 `Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
-click a window, or press Enter for all of it; Esc cancels. The picture goes on your own
-clipboard and into `~/Pictures`. Click the notification to open the file. On a machine
+click a window, or press Enter for all of it. Esc cancels. The picture goes on your own
+clipboard. If you can open apps, it also goes into `~/Pictures`. Click the notification
+to open the file. On a machine
 without `xdg-open`, the notification shows the folder and file name instead. `Shift+Print`
 takes the whole screen at once. An open menu stays open and can be in it.
 
@@ -1234,13 +1237,13 @@ it works the same. On a phone, tap the desktop name in the bar and choose *Take 
 On a wider screen of your own, right-click an empty part of the bar for the same choice.
 Drag with a finger or a mouse to select an area.
 There are no pointers in the picture, and a window you may not see is a
-grey box. A window is as it shows, with whatever is over it. Who may not open apps gets the
-picture on the clipboard only, since the files are yours.
+grey box. A window is as it shows, with whatever is over it.
 
     qooctl screenshot 1                  # what Print does, for cursor 1: says the file
     qooctl screenshot 1 whole            # at once; or: window 5 | area X Y WIDTH HEIGHT
 
-`screenshot =` in the config file (or *Settings → General*) names a command to run instead.
+To run a command instead, enter it in *Settings → General → Screenshot* or set
+`screenshot =` in the config file.
 
 ### What apps may ask for
 
@@ -1298,8 +1301,8 @@ the cursor that opened it.
   [below](#mouse-and-keyboard).
 - *Desktops*: every screen's desktops, to name, colour, add and remove, and
   which of them are infinite.
-- *Windows*: whether a full-screen app gets a desktop of its own, and the
-  keys for snapping and pinning.
+- *Windows* has *Apps open at the size they last had*, the choice of a
+  separate desktop for full-screen apps and the keys for snapping and pinning.
 - *Qooers* offers *Open Qooers* and *Lend a cursor to an agent…*.
   Non-admins have just *Who is here* and *About*, *Screens* on a screen of
   their own, and *Mouse and keyboard* if they type on another computer, to say
@@ -1494,8 +1497,8 @@ count all rows from zero.
 
 **Going from window to window.** Hold `Mod` or `Alt` and press `Tab`: after a moment
 the windows come up as small live pictures, in the order you last used them. `Tab`
-goes on, `Shift+Tab` and `` ` `` go back, and so do the arrows, the wheel and the
-pointer. Let go, and you are in the one that is lit; until then nothing has moved.
+goes forward. `Shift+Tab` and `` ` `` go back. You can also choose a window with
+the arrows, the wheel or the pointer. Release the modifier to switch to it.
 `Escape` leaves things as they were. Minimized windows are among them and come back,
 and those on other desktops of the screen come last, under a line of their own. A
 quick tap shows nothing and takes you to the window before this one, and back.
@@ -1523,7 +1526,7 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+0` | see everything; again for 100% |
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
-| `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
+| `Mod+Left`, `Mod+Right` | fill the left / right half. Repeat to restore unless there is room for thirds |
 | `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side, then all of the top / bottom; back the other way |
 | `Mod+Left`, `Mod+Right` again, on a wide screen | a third instead of the half, then the next one |
 | `Mod+P` | keep my window on top of the others; again to stop |
@@ -1536,8 +1539,8 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | drag a window edge, or `Mod`+right-drag | resize |
 | `Mod+1` … `Mod+9` | send **this keyboard** to cursor N. With no such cursor here the app gets the key |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
-| `Ctrl+Alt+Super+1` … `9` | the same, and if there is no cursor N, to a new one. (With `Shift`: the mouse) |
-| `Print` or `Mod+Shift+S` | a picture of an area, a window or the screen, copied and in `~/Pictures` |
+| `Ctrl+Alt+Super+1` … `9` | send this keyboard to cursor N, creating one if needed. Add `Shift` to send the mouse instead |
+| `Print` or `Mod+Shift+S` | [take a screenshot](#pictures-of-the-screen) of an area, a window or the screen |
 | `Shift+Print` | the same of the whole screen, at once |
 | the keys for volume, mute, brightness and play | [the machine's](#sound-and-brightness), whoever presses them |
 | `Mod+L` | lock the screen |
