@@ -36,8 +36,8 @@ BYTES = 24
 AT_LEAST = 6000
 # What has gone is let go of after so many seconds. (A program that was started may say for half a
 # minute which start it comes of.)
-LATER = {**dict.fromkeys(("screens", "people", "own", "guests", "mice", "desktops", "plugging"), 5.2),
-         "spawning": 31}
+LATER = {**dict.fromkeys(("windows", "clipboard", "screens", "people", "own", "guests", "mice", "desktops",
+                          "plugging"), 5.2), "spawning": 31}
 
 
 def tell(app, *words):
@@ -163,6 +163,7 @@ def activities(s, sound):
         s.cmd("desktop", 1, d)
         s.cmd("desktop-infinite", out, d, "on")
         with window("far"):
+            soak.until(lambda: s.q.cmd("view", 1, "zoom", 1).get("ok"))  # (it may be on its way still)
             for z in (.75, .4, 1.5):
                 s.cmd("view", 1, "zoom", z)
                 s.cmd("view", 1, "pan", 120, 80)
