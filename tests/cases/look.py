@@ -4,7 +4,7 @@ import os
 
 from support import (
     wait_for, near, shot_image, settled, put, Told, Own, frame_of, titled, right_click, sheet,
-    same,
+    same, stopped,
 )
 
 BLUE, ORANGE, GREY = (66, 153, 255), (255, 150, 64), (128, 128, 128)
@@ -364,6 +364,63 @@ def test_how_strong_a_colour_is(s):
     s.cmd("focus", 1, "none")
     nobody = picture(s, "nobody")
     assert near(nobody.getpixel((x, y + 100)), LINE, 6) and not near(nobody.getpixel((x + 1, y + 100)), LINE, 6)
+    s.alive()
+
+
+def test_a_window_that_hangs_is_dimmed_evenly(s):
+    """What a window shows is dimmed while its app hangs, and the line around it is not: not at
+    the corners either, whoever has been in it since. If the app has round corners of its own,
+    it is as round as those."""
+    plain_desktop(s)
+    s.cmd("set", "shadows", "off")
+    two = s.new_cursor("Ann")
+    s.cmd("cursor-color", two, "#ff9640")
+    s.cmd("move", two, 1500, 850)
+    app = Told(s, 1)
+    app.new("SSD-one")
+    app.new("SSD-OWN-bar")
+    app.do("round", "SSD-OWN-bar", 15)
+    app.do("hide", "SSD-OWN-bar")
+    app.do("show", "SSD-OWN-bar")
+    app.do("round", "SSD-OWN-bar", 15)
+    for name, x in (("SSD-one", 200), ("SSD-OWN-bar", 700)):
+        s.cmd("place", titled(s, name)["id"], x, 300)
+
+    def corners(image, frame):
+        """At each: how much of it is all line, and how much is all desktop."""
+        x, y, width, height = frame
+        found = []
+        for at in ((x, y), (x + width - 20, y), (x, y + height - 20), (x + width - 20, y + height - 20)):
+            inside = list(image.crop((*at, at[0] + 20, at[1] + 20)).getdata())
+            found.append((sum(near(c, BLUE, 3) for c in inside), inside.count(GREY)))
+        return found
+
+    for name in ("SSD-one", "SSD-OWN-bar"):
+        window = titled(s, name)["id"]
+        s.cmd("focus", 1, window)
+        frame, inside = frame_of(s.windows()[window]), s.windows()[window]["content"]
+        middle = inside["x"] + 40, inside["y"] + 40
+        image = picture(s, f"{name}-before")
+        whole, clear = corners(image, frame), image.getpixel(middle)
+        assert all(line > 20 for line, _ in whole[2:]), whole
+        with stopped(s.windows()[window]["pid"]):
+            s.cmd("focus", 1, "none")
+            s.cmd("focus", 1, window)
+            wait_for(lambda: not s.windows()[window]["responding"], "it to be missed")
+            image = picture(s, f"{name}-hangs")
+            assert sum(image.getpixel(middle)) < sum(clear) - 60, (name, clear, image.getpixel(middle))
+            assert corners(image, frame)[2:] == whole[2:], name
+            for corner in ((0, 0), (0, 1), (1, 0), (1, 1)):  # (all of what the app shows)
+                at = [inside[k] + (inside[size] - 1 - 7 if far else 7)
+                      for k, size, far in zip("xy", ("width", "height"), corner)]
+                assert image.getpixel(tuple(at)) == image.getpixel(middle), (name, corner)
+            s.cmd("focus", 1, "none")
+            s.cmd("focus", two, window)
+            s.cmd("focus", two, "none")
+            s.cmd("focus", 1, window)
+            assert corners(picture(s, f"{name}-again"), frame)[2:] == whole[2:], f"{name}: dimmed there"
+        wait_for(lambda: s.windows()[window]["responding"], "it to be back")
+        assert corners(picture(s, f"{name}-back"), frame)[2:] == whole[2:], name
     s.alive()
 
 

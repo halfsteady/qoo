@@ -869,11 +869,13 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 			show_kept(node, &toplevel->held.corner[i], qoo_drawn(corner.size, corner.size,
 				corner_draw, &corner, sizeof(corner)));
 			wlr_scene_buffer_set_opacity(node, toplevel->hidden ? 0 : 1);
-			/* (Of one that lies over it only as much is in front as is not the app's.) */
+			/* (Of one that lies over it only as much is in front as is not the app's. And
+			 * the line is as clear there as elsewhere if what is in it is dimmed.) */
 			if (corner.under) {
 				wlr_scene_node_place_below(&node->node, &toplevel->content_tree->node);
 			} else {
-				wlr_scene_node_place_above(&node->node, &toplevel->content_tree->node);
+				wlr_scene_node_place_above(&node->node, toplevel->veil ? &toplevel->veil->node :
+					&toplevel->content_tree->node);
 			}
 		}
 	}

@@ -47,30 +47,81 @@ static struct wlr_scene_buffer *lay(struct wlr_scene_tree *over, struct wlr_buff
 	return node;
 }
 
-/* A veil over what the app has drawn, and the words if there is no title bar to say it.
- * (It does not draw, so the size it has now it keeps.) */
-static void dim(struct qoo_toplevel *toplevel) {
-	int w = toplevel->content_w, h = toplevel->content_h;
-	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(8, 8, &buffer);
-	if (!cr) {
+/* A part of the veil: a corner that is so round, or (0) what is laid out over all the rest. */
+struct veil {
+	int round;
+	bool right, bottom;
+};
+
+static void veil_draw(cairo_t *cr, const void *with) {
+	const struct veil *veil = with;
+	double r = veil->round;
+	cairo_set_source_rgba(cr, 0.07, 0.08, 0.10, 0.55);
+	if (veil->round) {
+		cairo_translate(cr, veil->right ? r : 0, veil->bottom ? r : 0);
+		cairo_scale(cr, veil->right ? -1 : 1, veil->bottom ? -1 : 1);
+		qoo_rounded_rect(cr, 0, 0, 4 * r, 4 * r, r);
+		cairo_fill(cr);
+	} else {
+		cairo_paint(cr);
+	}
+}
+
+static void veil_lay(struct wlr_scene_tree *over, int round, bool right, bool bottom,
+		struct wlr_box at) {
+	if (at.width <= 0 || at.height <= 0) {
 		return;
 	}
-	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_rgba(cr, 0.07, 0.08, 0.10, 0.55);
-	cairo_paint(cr);
-	qoo_canvas_end(cr);
-	toplevel->veil = wlr_scene_tree_create(toplevel->surface_tree);
-	/* (Over the window, and within its corners.) */
-	wlr_scene_node_place_above(&toplevel->veil->node, &toplevel->content_tree->node);
-	struct wlr_scene_buffer *all = lay(toplevel->veil, buffer);
-	if (all) {
+	struct veil veil;
+	memset(&veil, 0, sizeof(veil)); // (they are compared as they are in memory)
+	veil.round = round;
+	veil.right = right;
+	veil.bottom = bottom;
+	int size = round ? round : 8;
+	struct wlr_buffer *buffer = qoo_drawn(size, size, veil_draw, &veil, sizeof(veil));
+	struct wlr_scene_buffer *node = buffer ? wlr_scene_buffer_create(over, NULL) : NULL;
+	if (!node) {
+		return;
+	}
+	node->point_accepts_input = lets_through;
+	qoo_scene_set_buffer(node, buffer);
+	if (!round) {
 		/* (Made larger, its edges would fade: what is shown is the middle of it.) */
 		struct wlr_fbox middle = {buffer->width / 4.0, buffer->height / 4.0,
 			buffer->width / 2.0, buffer->height / 2.0};
-		wlr_scene_buffer_set_source_box(all, &middle);
-		wlr_scene_buffer_set_dest_size(all, w, h);
+		wlr_scene_buffer_set_source_box(node, &middle);
+		wlr_scene_buffer_set_dest_size(node, at.width, at.height);
 	}
+	wlr_scene_node_set_position(&node->node, at.x, at.y);
+}
+
+/* A veil over what the app has drawn, as round as that is, and the words if there is no title
+ * bar to say it. (It does not draw, so the size it has now it keeps.) */
+static void dim(struct qoo_toplevel *toplevel) {
+	int w = toplevel->content_w, h = toplevel->content_h;
+	toplevel->veil = wlr_scene_tree_create(toplevel->surface_tree);
+	if (!toplevel->veil) {
+		return;
+	}
+	wlr_scene_node_place_above(&toplevel->veil->node, &toplevel->content_tree->node);
+	int high[2]; // so much of it is beside a round corner, at the top and at the bottom
+	for (int k = 0; k < 2; k++) {
+		int r[2];
+		for (int i = 0; i < 2; i++) {
+			const struct qoo_edges *e = &toplevel->edges;
+			r[i] = e->under[2 * k + i] ? e->round[2 * k + i] - QOO_BORDER : 0;
+		}
+		high[k] = r[0] > r[1] ? r[0] : r[1];
+		int y = k ? h - high[k] : 0;
+		for (int i = 0; i < 2; i++) {
+			int x = i ? w - r[1] : 0;
+			veil_lay(toplevel->veil, r[i], i, k, (struct wlr_box){x, k ? h - r[i] : 0, r[i], r[i]});
+			veil_lay(toplevel->veil, 0, false, false,
+				(struct wlr_box){x, k ? y : r[i], r[i], high[k] - r[i]});
+		}
+		veil_lay(toplevel->veil, 0, false, false, (struct wlr_box){r[0], y, w - r[0] - r[1], high[k]});
+	}
+	veil_lay(toplevel->veil, 0, false, false, (struct wlr_box){0, high[0], w, h - high[0] - high[1]});
 	if (qoo_toplevel_titlebar(toplevel) == 0) {
 		static const float white[4] = {0.93f, 0.94f, 0.96f, 1.0f};
 		struct wlr_buffer *words = qoo_draw_text("Not responding", "Sans Bold 12", white, NULL,
