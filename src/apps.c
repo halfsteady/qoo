@@ -317,6 +317,12 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 
 	if (session) {
 		app = list_add(list);
+		app->name = strdup("Notifications");
+		app->detail = strdup("The recent ones, and Do not disturb");
+		app->exec = strdup("");
+		app->icon = strdup("qoo-notices");
+		app->builtin = QOO_APP_NOTICES;
+		app = list_add(list);
 		app->name = strdup("Settings");
 		app->detail = strdup(ends ? "Desktops, qooers, agents and the rest of qoo" :
 			"Who is here, and about qoo") /* (which is all there is of it for others) */;
@@ -429,6 +435,12 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	return strlen(query) >= 3 && is_subsequence(app->name, query) ? 10 : 0;
 }
 
+/* Is it only there to be looked at? Those are for everybody, and found by searching: they
+ * have no picture among the apps. */
+bool qoo_app_looks(const struct qoo_app *app) {
+	return app->builtin == QOO_APP_SHORTCUTS || app->builtin == QOO_APP_NOTICES;
+}
+
 /* Fill out[] with indices of the apps matching query, best first. *best_score
  * says how good the first one is: 60 and up, the query is in its name. */
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
@@ -437,7 +449,7 @@ int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only
 	*best_score = 0;
 	for (int i = 0; i < list->count; i++) {
 		struct qoo_app *app = &list->apps[i];
-		if (find_only && (!query[0] || app->builtin != QOO_APP_SHORTCUTS)) {
+		if (find_only && (!query[0] || !qoo_app_looks(app))) {
 			app->score = 0;
 		} else {
 			app->score = query[0] ? score_app(app, query) : 1;
@@ -902,6 +914,17 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		cairo_set_line_width(cr, 5);
 		cairo_arc(cr, 0, 0, 5.7, 0, 2 * M_PI);
 		cairo_stroke(cr);
+	} else if (!strcmp(icon, "qoo-notices")) {
+		ink(cr, 0xffb85c);
+		cairo_move_to(cr, 2.6, 17.6);
+		cairo_curve_to(cr, 5, 15.4, 4.8, 13, 4.8, 9.8);
+		cairo_curve_to(cr, 4.8, 5.4, 7.8, 2.4, 12, 2.4);
+		cairo_curve_to(cr, 16.2, 2.4, 19.2, 5.4, 19.2, 9.8);
+		cairo_curve_to(cr, 19.2, 13, 19, 15.4, 21.4, 17.6);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		cairo_arc(cr, 12, 19.2, 2.8, 0, M_PI);
+		cairo_fill(cr);
 	} else if (!strcmp(icon, "qoo-shortcuts")) {
 		ink(cr, 0x6b9eff);
 		qoo_rounded_rect(cr, 1, 4, 22, 16, 3);

@@ -1794,7 +1794,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		qoo_json_string(out, server->address);
 		fprintf(out, ",\"signin\":%s}", server->address_signs ? "true" : "false");
 	} else if (!strcmp(cmd, "sheet")) {
-		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | desktop OUTPUT N |
+		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] |
+		 * notifications | desktop OUTPUT N |
 		 * window ID | qooer ID | person ID | panel OUTPUT | close: what a right click or the
 		 * launcher would open for that cursor. */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1809,6 +1810,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else if (!strcmp(what, "mine")) {
 			char *page = qoo_next_word(&rest);
 			qoo_mine_open(cursor, page, (uint32_t)strtoul(page, NULL, 10));
+		} else if (!strcmp(what, "notifications")) {
+			double x, y;
+			qoo_cursor_glass(cursor, &x, &y);
+			qoo_menu_notices(cursor, (int)x, (int)y);
 		} else if (!strcmp(what, "desktop") || !strcmp(what, "panel")) {
 			struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
 			if (!output) {
@@ -1966,7 +1971,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		uint32_t id = from.pid > 0 ? qoo_notify_self(server, from.pid,
 				word[4] ? word + 5 : NULL, rest, body) :
 			window ? qoo_notify_from(window, rest, body) :
-			qoo_notify_show(server, cursor, rest, body);
+			qoo_notify_tell(server, cursor, rest, body);
 		fprintf(out, "{\"ok\":true,\"id\":%u}", id);
 	} else if (!strcmp(cmd, "notify-bus")) {
 		/* notify-bus /path/to/a/bus/socket: be the notification service

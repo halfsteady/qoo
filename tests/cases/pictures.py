@@ -138,7 +138,8 @@ test_pictures_at_scale.config = "output * scale 2\n"
 def test_names_in_somebody_elses_picture(s):
     """What a desktop that is closed to an agent is called is nowhere in its pictures: not
     in the bar, beside a pointer, or in a menu that somebody has open. Nor is what a
-    window on it is called. With nothing closed, nothing is covered."""
+    window on it is called. With nothing closed, nothing is covered but the bell: how many
+    messages somebody has is not for an agent, nor whether there are any."""
     from PIL import ImageChops
     out = screen_name(s)
     s.cmd("move", 1, 700, 500)
@@ -179,7 +180,12 @@ def test_names_in_somebody_elses_picture(s):
     called("NONO")
     s.cmd("move", 1, 700, 500)
     time.sleep(0.4)
-    assert same(shot_image(agent.cmd("shot", "cursor", c)), whole())  # (all of it is theirs to see)
+    theirs, all_of_it = shot_image(agent.cmd("shot", "cursor", c)), whole()
+    bell = next(i for i in s.cmd("panel")["items"] if i["kind"] == "bell")
+    at = (bell["x"], bell["y"], bell["x"] + bell["width"], bell["y"] + bell["height"])
+    assert len(set(theirs.crop(at).getdata())) == 1 < len(set(all_of_it.crop(at).getdata()))
+    all_of_it.paste(theirs.crop(at), at)
+    assert same(theirs, all_of_it)  # (the rest of it is theirs to see)
     s.cmd("desktop-open", out, 2, c, "off")
     assert told("the bar", lambda: None)
     assert told("a menu", lambda: s.cmd("sheet", 1, "desktop", out, 2), closed)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A bell in the bar** says how many notifications you have not read, in your colour, and opens the list that was behind the clock (which still opens it). Each entry has its app's picture, a mark if it is new and a cross to put it away; *Clear all* takes the rest.
+- **Do not disturb**, at the top of that list: your messages wait there without a banner. What is critical, questions, and what qoo has to say about something you did still show.
+- Fixed: notifications from system services, and those that came while the screen was locked, were in no list once their banner had gone.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.
 - Lending one desktop to a task in Controlplaine works, and a loan that fails to start says so in *Qooers*, with *Clear*.

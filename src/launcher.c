@@ -674,7 +674,7 @@ static int tiles_take(struct qoo_launcher *launcher, int n) {
 	if (n > room) n = room;
 	if (launcher->rows <= 2 * TILE_ROWS) {
 		for (int i = first; i < count; i++) {
-			if (apps[i].builtin != QOO_APP_SHORTCUTS) launcher->results[n++] = i;
+			if (!qoo_app_looks(&apps[i])) launcher->results[n++] = i;
 		}
 		return n;
 	}
@@ -826,6 +826,9 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 	if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_SHORTCUTS) {
 		shortcuts_toggle(launcher);
 		return true;
+	} else if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_NOTICES) {
+		qoo_menu_notices(cursor, launcher->x, launcher->y);
+		return false;
 	}
 	if (launcher->find_only || !qoo_may_open(cursor)) {
 		return true;

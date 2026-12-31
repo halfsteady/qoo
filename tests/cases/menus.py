@@ -251,8 +251,8 @@ def test_desktop_menu(s):
 
     # The bar has a menu of its own, and a lent cursor gets none of these.
     assert s.cmd("sheet", 1, "panel", out)["open"]
-    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:4] == \
-        ["apps", "mine", "add", "settings"]
+    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:5] == \
+        ["apps", "mine", "notices", "add", "settings"]
     click_row(s, "add")
     wait_for(lambda: len(desktop_names(s)) == 2, "a desktop from the bar's menu")
     lent = s.cmd("share", "new", "bot")["share"]["cursor"]
@@ -1419,7 +1419,8 @@ def test_a_bar_with_little_room(s):
     s.cmd("person", alex.who, "window", ids[1], "nothing")
     s.cmd("person", alex.who, "window", ids[2], "see")
     s.cmd("person", alex.who, "desktop", out, 4, "nothing")
-    assert items(s, alex.cursor) == [("apps", 0), ("desktops", 1), ("clock", 0), ("windows", 0)]
+    assert items(s, alex.cursor) == [("apps", 0), ("desktops", 1), ("clock", 0), ("bell", 0),
+        ("windows", 0)]
 
     def inside(told, w=390, h=750):
         assert told["x"] >= 0 and told["x"] + told["width"] <= w and told["y"] >= 34 and \
@@ -1488,7 +1489,7 @@ def test_a_bar_with_little_room(s):
     s.cmd("key", alex.cursor, "Down")
     s.cmd("key", alex.cursor, "Return")
     assert alex.desktop() == 2 and not sheet(s, alex.cursor)
-    assert items(s, alex.cursor) == [("apps", 0), ("desktops", 2), ("clock", 0)]
+    assert items(s, alex.cursor) == [("apps", 0), ("desktops", 2), ("clock", 0), ("bell", 0)]
     alex.cmd("click", *alex.item("desktops", 2))
     click("this")
     assert "Workshop" in sheet(s, alex.cursor)["title"]
@@ -1618,7 +1619,7 @@ def test_a_main_screen_with_little_room(s):
     a = s.spawn_window(1, "foot -T letter")["id"]
     b = s.spawn_window(1, "foot -T salaries")["id"]
     s.cmd("output", out, "mode", "500x900")
-    assert [k for k, _ in items(s)] == ["apps", "desktops", "clock", "windows"], items(s)
+    assert [k for k, _ in items(s)] == ["apps", "desktops", "clock", "bell", "windows"], items(s)
 
     def press(kind):
         i = next(i for i in s.cmd("panel")["items"] if i["kind"] == kind)
@@ -1691,7 +1692,7 @@ def test_a_bar_has_a_way_to_everything(s):
             assert ("menu" in kinds) == ("near" in kinds) == (cursor == alex.cursor), (what, width, boxes)
             assert "clock" not in kinds or "near" not in kinds, (what, width, boxes)
         else:
-            assert "clock" in kinds and "cursor" in kinds, (what, width, boxes)
+            assert "clock" in kinds and "cursor" in kinds and "bell" in kinds, (what, width, boxes)
         return kinds
     timed = {}
     for clock in ("24", "12"):

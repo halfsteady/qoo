@@ -83,7 +83,8 @@ void sheet_add_sep(struct qoo_sheet *sheet) {
 
 bool sheet_row_selectable(const struct sheet_row *row) {
 	return (row->kind == ROW_ITEM || row->kind == ROW_FIELD ||
-		row->kind == ROW_SNAP || row->kind == ROW_CHOICE) && !row->disabled;
+		row->kind == ROW_SNAP || row->kind == ROW_CHOICE) &&
+		(!row->disabled || row->notice); // (one that leads nowhere can still be put away)
 }
 
 /* Make the rows again from how things are now. False: what it was about
@@ -523,7 +524,13 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 	double x = lx - launcher->x, y = ly - launcher->y;
 	int index = sheet_row_at(launcher, x, y);
-	if (index >= 0 && !sheet_row_selectable(&sheet->rows[index])) {
+	/* (Nor does a message that has been answered, under a pointer that is still there, take
+	 * the keys from the one that is next.) */
+	bool still = lx == sheet->px && ly == sheet->py;
+	sheet->px = lx;
+	sheet->py = ly;
+	if (index >= 0 && (!sheet_row_selectable(&sheet->rows[index]) ||
+			(still && sheet->rows[index].disabled))) {
 		index = -1;
 	}
 	/* The pointer picks the row, except while a box is being typed in. */
@@ -713,8 +720,6 @@ static void notices_follow(struct qoo_launcher *launcher) {
 		if (press != row->press) {
 			row->press = press;
 			row->disabled = press != NOTICE_CLICK && press != NOTICE_VISIT;
-			if (row->disabled && sheet->selected == i) sheet->selected = -1;
-			if (row->disabled && sheet->hover == i) sheet->hover = -1;
 			changed = true;
 		}
 	}
@@ -901,22 +906,29 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	}
 }
 
+/* It hangs from its button in the bar, or beside the notifications that are up there: those
+ * have priority in drawing and hit testing. */
+static void hang(struct qoo_sheet *sheet, struct qoo_cursor *cursor, int x, int y) {
+	sheet->ax = x;
+	sheet->ay = y;
+	if ((cursor->visits || (!cursor->glass && !qoo_cursor_view(cursor))) &&
+			qoo_notify_up(cursor->server, qoo_cursor_output(cursor))) {
+		struct wlr_box area = sheet->launcher->area;
+		int right = area.x + area.width - TOAST_WIDTH - 24 - MENU_WIDE;
+		if (right >= area.x + 8) {
+			if (x > right) sheet->ax = right;
+		} else {
+			sheet->ay = area.y + area.height - 1;
+		}
+	}
+}
+
 void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y) {
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
 	if (sheet) {
 		sheet->menu = MENU_NOTICES;
-		sheet->ax = x;
-		sheet->ay = y;
-		if (cursor->visits || (!cursor->glass && !qoo_cursor_view(cursor))) {
-			/* Live notifications have priority in drawing and hit testing. */
-			struct wlr_box area = sheet->launcher->area;
-			int right = area.x + area.width - TOAST_WIDTH - 24 - MENU_WIDTH;
-			if (right >= area.x + 8) {
-				if (x > right) sheet->ax = right;
-			} else {
-				sheet->ay = area.y + area.height - 1;
-			}
-		}
+		sheet->news = qoo_notices_opened(cursor);
+		hang(sheet, cursor, x, y);
 		sheet_finish(cursor, sheet);
 	}
 }
@@ -1178,6 +1190,9 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		}
 		if (row->agent) {
 			fputs(",\"agent\":true", out);
+		}
+		if (row->notice) {
+			fprintf(out, ",\"new\":%s", row->fresh ? "true" : "false");
 		}
 		if (row->mark) {
 			fprintf(out, ",\"on\":%s", row->mark == 2 ? "true" : "false");

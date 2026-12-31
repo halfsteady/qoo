@@ -91,6 +91,7 @@ enum qoo_app_builtin {
 	QOO_APP_DESKTOPS,
 	QOO_APP_MINE,
 	QOO_APP_SHORTCUTS,
+	QOO_APP_NOTICES,
 };
 
 struct qoo_app {
@@ -117,6 +118,7 @@ struct qoo_app_list {
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 	bool locks, bool ends, bool overview, bool contained);
 void qoo_apps_free(struct qoo_app_list *list);
+bool qoo_app_looks(const struct qoo_app *app);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
 	int *out, int max, int *best_score);
 bool qoo_program_exists(const char *name);
@@ -242,7 +244,10 @@ bool qoo_share_window(struct qoo_person *by, struct qoo_toplevel *window, uint32
 	enum qoo_level level, bool reset);
 const char *qoo_share_desktop(struct qoo_cursor *by, struct qoo_output *output, int desktop,
 	struct qoo_person *who, enum qoo_level level);
-bool qoo_notice_dot(struct qoo_cursor *by);
+int qoo_notices_new(struct qoo_cursor *by);
+uint64_t qoo_notices_opened(struct qoo_cursor *by);
+bool qoo_notice_fresh(struct qoo_cursor *by, uint64_t version, uint64_t since);
+bool qoo_notify_up(struct qoo_server *server, struct qoo_output *output);
 void qoo_panel_notices(struct qoo_cursor *by);
 int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop,
 	char *text, size_t size);
@@ -253,10 +258,13 @@ const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
 void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
 	enum qoo_notice_action expected);
 void qoo_notices_clear(struct qoo_cursor *by, uint64_t through);
+void qoo_notice_remove(struct qoo_cursor *by, uint64_t version);
+void qoo_notice_icon(cairo_t *cr, struct qoo_cursor *by, uint64_t version, double x, double y,
+	double size);
+void qoo_quiet_set(struct qoo_cursor *by, bool on);
 void qoo_notices_renumber(struct qoo_output *output, int index, int by);
 
 /* sheet.c */
-void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned);
 bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);

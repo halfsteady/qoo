@@ -94,7 +94,8 @@ Every command prints one line of JSON. Examples:
     qooctl sheet 2 settings [page]      open Settings for cursor 2; also: qooers
                                         [people | table | new | ID] | desktop
                                         OUTPUT N | window ID | qooer ID | panel OUTPUT
-                                        (their right-click menus) | close
+                                        (their right-click menus) | notifications |
+                                        close
     qooctl send 5 screen HDMI-A-1       move window 5 to another screen
     qooctl share new claude             lend a new cursor to a program: prints its
                                         secret (QOO_SHARE=secret qooctl ... then

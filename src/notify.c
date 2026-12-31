@@ -63,6 +63,8 @@ struct toast {
 	struct wlr_box box;
 	bool shown;
 	bool off_monitor; // never fall back to a monitor, even after the sender goes
+	bool urgent; // it cannot wait: its app says so, or qoo answers somebody
+	bool quiet;  // whoever it is for does not want to be disturbed: only in their list
 	bool banner_expired; // the card went away, but the app asked us to keep the action
 	pid_t self; // the program that said it of itself (qoo_notify_self), or 0
 	struct notify_bus *bus; // where it came from; NULL: the control socket
@@ -99,6 +101,7 @@ enum close_reason {
 };
 
 static void notify_layout(struct qoo_notify *notify);
+static struct qoo_cursor *at_the_desk(struct qoo_server *server);
 static void banners_changed(struct qoo_server *server, struct toast *arrival);
 
 /* ---- drawing ----------------------------------------------------------- */
@@ -336,7 +339,7 @@ static void notify_layout(struct qoo_notify *notify) {
 				toast_render(toast); // (it is on another screen, or that has another size)
 			}
 			bool was = toast->node->node.enabled;
-			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
+			bool fits = !toast->quiet && area.width > 0 && shown < TOAST_VISIBLE &&
 				(!toast->question || area.width >= toast->box.width + 2 * TOAST_MARGIN) &&
 				y + toast->box.height <= area.y + area.height;
 			/* Absence alone buys no extra time. A lock or lack of room still does.
@@ -453,7 +456,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 
 static int toast_expire(void *data) {
 	struct toast *t = data;
-	if (t->off_monitor && !t->timeout_ms) {
+	if ((t->off_monitor || t->quiet) && !t->timeout_ms) {
 		t->banner_expired = true;
 		banners_changed(t->notify->server, NULL);
 	} else {
@@ -540,6 +543,9 @@ struct notice {
 	time_t when;
 	struct notice_place *places;
 	int nplaces;
+	bool seen; // they have pressed its card, or put it away
+	char icon[256]; // as its card had, and what it goes by without one:
+	char name[64];
 	char text[2416]; // clamped app, summary and body, with separators
 };
 
@@ -549,10 +555,15 @@ struct qoo_history {
 	struct notice recent[QOO_RECENT]; // newest first
 };
 
-static bool personal(struct qoo_cursor *by) {
+/* Is there a history of theirs? What comes while the screen is locked is kept in it. */
+static bool keeps(struct qoo_cursor *by) {
 	/* Lending an existing cursor does not lend its person's history. */
-	return by && !by->server->locked && (!by->guest || by->own) &&
-		(!qoo_lent(by) || by->who->agent);
+	return by && (!by->guest || by->own) && (!qoo_lent(by) || by->who->agent);
+}
+
+/* And may anything of it be read or changed now? */
+static bool personal(struct qoo_cursor *by) {
+	return keeps(by) && !by->server->locked;
 }
 
 void qoo_history_free(struct qoo_history *h) {
@@ -639,9 +650,10 @@ static bool client_visible(struct qoo_cursor *by, uint64_t client, uint32_t last
 	return original != NULL;
 }
 
-static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
+/* Is it for them, whether or not the screen is locked at the moment? */
+static bool is_for(struct qoo_cursor *by, const struct notice *n, bool act,
 		struct notice_target *target) {
-	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
+	if (!keeps(by) || n->agent != (by->who->agent ? by->serial : 0)) {
 		return false;
 	} else if (n->ended) {
 		return by->own;
@@ -660,17 +672,25 @@ static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
 	return client_visible(by, n->client, n->last_opening, act, target);
 }
 
+static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
+		struct notice_target *target) {
+	return personal(by) && is_for(by, n, act, target);
+}
+
+static void drop_notice(struct qoo_history *h, int i) {
+	free(h->recent[i].places);
+	h->count--;
+	memmove(h->recent + i, h->recent + i + 1, (size_t)(h->count - i) * sizeof(*h->recent));
+	h->recent[h->count] = (struct notice){0};
+}
+
 static void forget_version(struct qoo_server *server, uint64_t version) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		struct qoo_history *h = who->history;
 		for (int i = 0; h && i < h->count; i++) {
 			if (h->recent[i].version == version) {
-				free(h->recent[i].places);
-				h->count--;
-				memmove(h->recent + i, h->recent + i + 1,
-					(size_t)(h->count - i) * sizeof(*h->recent));
-				h->recent[h->count] = (struct notice){0};
+				drop_notice(h, i);
 				qoo_panel_notices(qoo_person_cursor(who));
 				break;
 			}
@@ -696,6 +716,13 @@ static void keep(struct qoo_person *who, const struct notice *n) {
 	memmove(h->recent + 1, h->recent, (size_t)(h->count - 1) * sizeof(*n));
 	h->recent[0] = *n;
 	qoo_panel_notices(qoo_person_cursor(who));
+}
+
+/* What is before it in the list. (A picture whose name is longer than anybody's is left out:
+ * it has a letter then.) */
+static void picture_of(struct notice *n, const struct toast *toast) {
+	if (strlen(toast->icon) < sizeof(n->icon)) strcpy(n->icon, toast->icon);
+	qoo_text_copy(n->name, sizeof(n->name), toast->app[0] ? toast->app : toast->summary);
 }
 
 static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
@@ -744,11 +771,14 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
 	if (client && !client->notice_client) client->notice_client = toast->version;
 	toast->client = client ? client->notice_client : 0;
 	toast->last_opening = server->openings;
-	if (!personal(from) || !known || (toast->off_monitor && !private)) return;
+	/* Of what nobody here has started there is a card on the monitor, for whoever is at
+	 * it. The admins there can read it again. */
+	bool stray = !from && !toast->off_monitor;
+	if (stray ? client && !known : !keeps(from) || !known || (toast->off_monitor && !private)) return;
 	struct notice n = {.version = toast->version, .id = toast->id, .client = toast->client,
 		.when = time(NULL), .last_opening = toast->last_opening,
-		.agent = from->who->agent ? from->serial : 0};
-	if (!client && !out) return;
+		.agent = from && from->who->agent ? from->serial : 0};
+	if (!client && !out && !stray) return;
 	size_t limit = client ? (size_t)wl_list_length(&server->toplevels) + 1 : 1;
 	n.places = calloc(limit, sizeof(*n.places));
 	if (!n.places) return;
@@ -759,15 +789,17 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
 				w->output ? w->output->serial : 0, w->desktop, w->output && w->output->home};
 		}
 	}
-	if (!client || (out && out->home)) {
+	if (out && (!client || out->home)) {
 		n.places[n.nplaces++] = (struct notice_place){out->serial, d, out->home != 0};
 	}
 	snprintf(n.text, sizeof(n.text), "%s%s%s%s%s", toast->app,
 		toast->app[0] ? " · " : "", toast->summary, toast->body[0] ? "\n" : "", toast->body);
+	picture_of(&n, toast);
 	struct qoo_cursor *by;
 	wl_list_for_each(by, &server->cursors, link) {
-		if ((by != from && (!client || n.agent || by->who->agent)) ||
-				!readable(by, &n, false, NULL)) {
+		bool theirs = by == from || (client && !n.agent && !by->who->agent) ||
+			(stray && !client && !by->own && !by->who->agent && qoo_cursor_admin(by));
+		if (!theirs || !is_for(by, &n, false, NULL)) {
 			continue;
 		}
 		struct qoo_history *h = by->who->history;
@@ -807,6 +839,7 @@ void qoo_notice_home(struct qoo_cursor *by, struct qoo_output *home, const char 
 	}
 	n.places[0] = (struct notice_place){home->serial, 0, true};
 	snprintf(n.text, sizeof(n.text), "%s\n%s", summary, body);
+	qoo_text_copy(n.name, sizeof(n.name), summary);
 	keep(by->who, &n);
 	qoo_notices_changed(by->server);
 }
@@ -827,16 +860,17 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
 	}
 }
 
-/* Live banners are on the shared screen. On a private screen the
- * mark lasts until the person opens the list. */
-bool qoo_notice_dot(struct qoo_cursor *by) {
-	struct qoo_history *h = by && by->own && personal(by) ? by->who->history : NULL;
+/* How many there are that they have not had before them: since they last opened the list,
+ * and without those whose card they have pressed. */
+int qoo_notices_new(struct qoo_cursor *by) {
+	struct qoo_history *h = personal(by) ? by->who->history : NULL;
+	int count = 0;
 	for (int i = 0; h && i < h->count; i++) {
 		const struct notice *n = &h->recent[i];
 		if (n->version <= h->opened) break;
-		if (readable(by, n, false, NULL)) return true;
+		count += !n->seen && readable(by, n, false, NULL);
 	}
-	return false;
+	return count;
 }
 
 int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]) {
@@ -863,6 +897,24 @@ static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
 		}
 	}
 	return NULL;
+}
+
+/* Up to where they had read, to say which ones are new in the list that is about to open. */
+uint64_t qoo_notices_opened(struct qoo_cursor *by) {
+	return personal(by) && by->who->history ? by->who->history->opened : 0;
+}
+
+bool qoo_notice_fresh(struct qoo_cursor *by, uint64_t version, uint64_t since) {
+	struct notice *n = notice_of(by, version);
+	return n && !n->seen && version > since;
+}
+
+static void notice_seen(struct qoo_cursor *by, uint64_t version) {
+	struct notice *n = notice_of(by, version);
+	if (n && !n->seen) {
+		n->seen = true;
+		qoo_panel_notices(by);
+	}
 }
 
 /* The scene node belongs to this picture. Dropping it leaves any entry
@@ -969,7 +1021,7 @@ void qoo_banners_layout(struct qoo_audience *a) {
 		struct notice *n = t ? notice_of(a->cursor, b->version) : NULL;
 		bool visible = t && !t->banner_expired && t->version == b->version &&
 			(t->signin ? sees_signin(a->cursor) : n && n->version > a->cursor->who->history->opened &&
-			readable(a->cursor, n, false, NULL));
+			(t->urgent || !a->cursor->who->quiet) && readable(a->cursor, n, false, NULL));
 		if (!w && !visible) {
 			banner_drop(a, i);
 			continue;
@@ -1020,7 +1072,8 @@ static void banners_changed(struct qoo_server *server, struct toast *arrival) {
 	wl_list_for_each(a, &server->audiences, link) {
 		if (!a->own || a->visiting || !a->cursor || !a->people) continue;
 		if (arrival && (arrival->signin ? sees_signin(a->cursor) :
-				arrival->off_monitor && notice_of(a->cursor, arrival->version))) {
+				arrival->off_monitor && (arrival->urgent || !a->cursor->who->quiet) &&
+				notice_of(a->cursor, arrival->version))) {
 			int i = 0;
 			for (; i < a->nbanners; i++) {
 				struct toast *old = toast_by_id(server->notify, a->banners[i].id);
@@ -1084,6 +1137,7 @@ void qoo_banner_press(struct qoo_cursor *by, uint32_t id, uint32_t button) {
 			return;
 		}
 		uint64_t version = b->version;
+		notice_seen(by, version);
 		banner_drop(a, i);
 		qoo_banners_layout(a);
 		struct notice_target target = {0};
@@ -1192,6 +1246,54 @@ void qoo_notices_clear(struct qoo_cursor *by, uint64_t through) {
 	}
 }
 
+/* Or only that one. */
+void qoo_notice_remove(struct qoo_cursor *by, uint64_t version) {
+	struct qoo_history *h = personal(by) ? by->who->history : NULL;
+	for (int i = 0; h && i < h->count; i++) {
+		if (h->recent[i].version == version) {
+			drop_notice(h, i);
+			if (by->own) banners_changed(by->server, NULL);
+			qoo_panel_notices(by);
+			return;
+		}
+	}
+}
+
+/* Its picture, as on its card, if there is anything of it to read. */
+void qoo_notice_icon(cairo_t *cr, struct qoo_cursor *by, uint64_t version, double x, double y,
+		double size) {
+	const struct notice *n = notice_of(by, version);
+	bool told = n && readable(by, n, false, NULL);
+	qoo_icon_draw(cr, told ? n->icon : NULL, told ? n->name : "–", x, y, size);
+}
+
+/* No card for this one: it is in the list, and what a click on it does can wait there for as
+ * long as it would have. (A question is for whoever can answer, and is not put off.) */
+static void hush(struct toast *toast) {
+	if (toast->question || toast->urgent || toast->quiet) return;
+	toast->quiet = true;
+	if (!toast->off_monitor) {
+		wl_event_source_timer_update(toast->timer, toast->timeout_ms > 0 ? toast->timeout_ms :
+			TOAST_DEFAULT_MS);
+	}
+}
+
+/* Do not disturb, or do again. What has come until then stays in the list only. */
+void qoo_quiet_set(struct qoo_cursor *by, bool on) {
+	struct qoo_server *server = by->server;
+	if (by->who->quiet == on) return;
+	by->who->quiet = on;
+	struct toast *toast;
+	if (on && server->notify) {
+		wl_list_for_each(toast, &server->notify->toasts, link) {
+			if (toast->source ? toast->source == by->serial : at_the_desk(server) == by) hush(toast);
+		}
+		notify_layout(server->notify);
+		banners_changed(server, NULL);
+	}
+	qoo_panel_notices(by);
+}
+
 /* At the limit, a sender makes room in its own messages first, oldest
  * waiting one first. For a new sender prefer one already seen. */
 static void notify_make_room(struct qoo_notify *notify, struct notify_bus *bus,
@@ -1243,7 +1345,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		struct qoo_cursor *cursor, uint32_t replaces, const char *app,
 		const char *icon, const char *summary, const char *body, int timeout_ms,
 		bool default_action, bool question, pid_t pid, const struct qoo_toplevel *of, pid_t self,
-		struct notice *direct) {
+		struct notice *direct, bool urgent) {
 	struct qoo_server *server = notify->server;
 	struct toast *toast = replaces ? toast_by_id(notify, replaces) : NULL;
 	if (toast && (toast->bus != bus || toast->question)) {
@@ -1291,6 +1393,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	free(full);
 	toast->default_action = default_action;
 	toast->question = question;
+	toast->urgent = urgent;
 	toast->bus = bus;
 	toast->timeout_ms = timeout_ms < 0 ? TOAST_DEFAULT_MS : timeout_ms;
 	if (question) {
@@ -1307,6 +1410,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 			direct->version = toast->version = ++notify->version;
 			direct->when = time(NULL);
 			snprintf(direct->text, sizeof(direct->text), "%s\n%s", toast->summary, toast->body);
+			picture_of(direct, toast);
 			keep(cursor->who, direct);
 		} else {
 			remember(toast, cursor, pid, of);
@@ -1331,6 +1435,8 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	struct wlr_output *wlr_output = cursor ? wlr_output_layout_output_at(
 		server->output_layout, cursor->wlr_cursor->x, cursor->wlr_cursor->y) : NULL;
 	toast->output = wlr_output ? wlr_output->data : NULL;
+	toast->quiet = false;
+	if (cursor && cursor->who->quiet) hush(toast);
 	toast_render(toast);
 	notify_layout(notify);
 	if (!question) banners_changed(server, toast);
@@ -1414,7 +1520,7 @@ static void sharing(struct qoo_person *by, struct qoo_toplevel *window,
 			share_words(body, sizeof(body), c->before_share, level, window != NULL);
 		}
 		notify_show(server->notify, NULL, c, 0, "Sharing", "", title, body, -1,
-			false, false, 0, NULL, 0, &n);
+			false, false, 0, NULL, 0, &n, false);
 	}
 }
 
@@ -1450,7 +1556,7 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 		return 0;
 	}
 	uint32_t id = notify_show(server->notify, NULL, NULL, 0, "", "",
-		summary, body, timeout_ms, false, true, 0, NULL, 0, NULL);
+		summary, body, timeout_ms, false, true, 0, NULL, 0, NULL, false);
 	struct toast *toast = toast_by_id(server->notify, id);
 	if (toast) {
 		toast->about = about ? strdup(about) : NULL;
@@ -1508,13 +1614,23 @@ uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	struct qoo_server *server = toplevel->server;
 	struct qoo_person *owner = qoo_person_by_id(server, toplevel->opened_by);
 	return server->notify ? notify_show(server->notify, NULL, owner ? qoo_person_cursor(owner) :
-		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid, toplevel, 0, NULL) : 0;
+		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid, toplevel, 0, NULL,
+		false) : 0;
 }
 
+/* What qoo itself has to say: mostly why something was not done that they asked for just
+ * now. That has a card also for who does not want to be disturbed. */
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *summary, const char *body) {
 	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
-		summary, body, -1, false, false, 0, NULL, 0, NULL) : 0;
+		summary, body, -1, false, false, 0, NULL, 0, NULL, true) : 0;
+}
+
+/* And what a program says through the control socket. */
+uint32_t qoo_notify_tell(struct qoo_server *server, struct qoo_cursor *cursor,
+		const char *summary, const char *body) {
+	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
+		summary, body, -1, false, false, 0, NULL, 0, NULL, false) : 0;
 }
 
 /* What a program says of itself through the control socket, as if it had come on
@@ -1550,7 +1666,7 @@ uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about
 	}
 	/* (With nothing of its own on any desktop it is a message to whoever started it.) */
 	return notify_show(server->notify, NULL, cursor, before, "", icon ? icon : "",
-		summary, body, -1, false, false, cursor && !of ? 0 : pid, of, pid, NULL);
+		summary, body, -1, false, false, cursor && !of ? 0 : pid, of, pid, NULL, false);
 }
 
 /* Put a notification away. */
@@ -1604,6 +1720,7 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		 * Let the card go without asking that program to act. */
 		notify_emit_action(toast->bus, id);
 	}
+	notice_seen(cursor, toast->version);
 	toast_destroy(toast, CLOSE_DISMISSED);
 }
 
@@ -1631,6 +1748,16 @@ bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id) {
 	struct notice_target target = {0};
 	return toast && (!qoo_held(cursor) || toast->cursor_id == cursor->id) &&
 		(client_visible(cursor, toast->client, toast->last_opening, true, &target) || target.gone);
+}
+
+/* Is there one up on that monitor? */
+bool qoo_notify_up(struct qoo_server *server, struct qoo_output *output) {
+	struct toast *toast;
+	if (!server->notify) return false;
+	wl_list_for_each(toast, &server->notify->toasts, link) {
+		if (toast->node->node.enabled && toast_output(toast) == output) return true;
+	}
+	return false;
 }
 
 /* The id of the notification under a point, or 0. */
@@ -1800,7 +1927,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		sd_bus_creds_unref(creds);
 	}
 	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
-		body, timeout, default_action, false, pid, NULL, 0, NULL);
+		body, timeout, default_action, false, pid, NULL, 0, NULL, urgency >= 2);
 	return sd_bus_reply_method_return(m, "u", id);
 }
 

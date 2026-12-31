@@ -105,6 +105,29 @@ bool sheet_cancel_forget(struct qoo_launcher *launcher) {
 	return true;
 }
 
+/* In the notifications: put one of them away, or all of them quiet, with the list still
+ * there. Whatever comes to where it was is not what a second press was for. */
+enum { NEXT_ONE_MS = 400 };
+static bool run_listed(struct qoo_launcher *launcher, int action, const struct sheet_row *row) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct qoo_cursor *cursor = launcher->cursor;
+	if (action == ACT_QUIET) {
+		qoo_quiet_set(cursor, !row->check);
+	} else {
+		uint32_t now = qoo_now_msec();
+		if (sheet->since && now - sheet->since < NEXT_ONE_MS) return true;
+		sheet->since = now;
+		qoo_notice_remove(cursor, row->notice);
+	}
+	if (cursor->launcher != launcher) return false;
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(cursor);
+		return false;
+	}
+	qoo_sheet_render(launcher);
+	return true;
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -138,6 +161,10 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_menu_notices(cursor, sheet->ax, sheet->ay);
 		return false;
 	}
+	if (action == ACT_NOTICE_REMOVE || action == ACT_QUIET) {
+		return run_listed(launcher, action, &row);
+	}
+	if (action == ACT_NOTICE && row.disabled) return true; // (it leads nowhere)
 	if (action == ACT_NOTICE || action == ACT_CLEAR_NOTICES) {
 		uint64_t through = sheet->through;
 		bool valid = !row.disabled && qoo_sheet_shows(sheet, cursor);

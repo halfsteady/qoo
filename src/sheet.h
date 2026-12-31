@@ -6,6 +6,7 @@
 
 #define SHEET_MAX_ROWS 160
 #define MENU_WIDTH 272
+#define MENU_WIDE 352 // (one that says who may do what)
 #define ITEM_H 32
 #define CHOICES 6
 
@@ -45,6 +46,7 @@ enum action {
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
 	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
+	ACT_NOTICE_REMOVE, ACT_QUIET,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -71,6 +73,8 @@ struct sheet_row {
 	bool button;      // drawn as something to press
 	bool agent;       // whose name it is, is an agent's
 	bool plain_tail;  // the small button takes nothing away
+	bool cross;       // or it is only a cross, which does
+	bool fresh;       // a message they have not had before them until now
 	int mark;         // one of several to choose from: 1, or 2 if it is this one
 	/* What a ROW_CHOICE offers, which of that it is (-1: none), and which one
 	 * the pointer or the keys are at. */
@@ -117,6 +121,7 @@ struct qoo_sheet {
 	bool touch;         // a narrow screen, or a phone held sideways
 	int page_h;
 	int ax, ay;         // where a menu was asked for
+	double px, py;      // where the pointer was last in it
 	bool placed;
 	uint32_t permissions; // whose defaults are open in the list
 	char permission_row[48];
@@ -131,6 +136,7 @@ struct qoo_sheet {
 	int here;       // which row of a list is the one they are at
 	uint64_t drawn; // stands for what the rows said when last made
 	uint64_t through; // Clear stops here
+	uint64_t news;    // and what came after this was new when the list opened
 	bool answered;
 	uint32_t answer_focus; // a program may open a window after a notification click
 	struct wl_event_source *timer;
