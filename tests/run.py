@@ -64,7 +64,8 @@ from cases.input import (
     test_a_pointer_that_an_app_hides, test_the_keys_go_to_what_is_in_front,
 )
 from cases.windows import (
-    test_new_windows_at_an_edge, test_move_window_with_two_cursors, test_gtk_app, test_window_controls,
+    test_new_windows_at_an_edge, test_opens_as_it_asks, test_move_window_with_two_cursors,
+    test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
     test_windows_in_turn, test_windows_in_turn_on_a_phone, test_fit_then_go_back,
     test_full_screen_desktop, test_resize_keeps_the_other_sides, test_in_front_over_the_edge,
@@ -385,6 +386,7 @@ TESTS = [
     test_two_cursors_one_window,
     test_close_returns_focus,
     test_new_windows_at_an_edge,
+    test_opens_as_it_asks,
     test_move_window_with_two_cursors,
     test_vnc_viewers_get_their_own_cursor,
     test_one_vnc_server_many_viewers,

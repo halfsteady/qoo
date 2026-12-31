@@ -2011,14 +2011,26 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_home_used(toplevel->output);
 	qoo_toplevel_refresh_focus(toplevel);
-	if (owner && !toplevel->widget && !(start && start->orphan && placed)) {
+	/* What it has asked for before it was there: to fill the screen (as an app does that
+	 * did so when it was closed), or to begin in the panel. Where it was put back, that
+	 * says how it is; and one that came by the widgets' door does not ask for that. */
+	const struct wlr_xdg_toplevel_requested *asks = &toplevel->xdg_toplevel->requested;
+	bool heard = !placed && !users_doing(toplevel) && !toplevel->hands;
+	if (heard && asks->minimized && !toplevel->xdg_toplevel->parent) {
+		qoo_toplevel_set_minimized(toplevel, true);
+		qoo_effect_drop(toplevel);
+	}
+	if (owner && !toplevel->widget && !(start && start->orphan && placed) &&
+			(!toplevel->minimized || placed)) {
 		focus_opened(owner, toplevel, placed || restore);
 		if (start && start->cursor_id == owner->id && !start->orphan && !placed) {
 			qoo_own_opened(owner, toplevel);
 		}
 	}
-	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel) &&
-			!toplevel->hands) { // (one that came by the widgets' door does not ask for that)
+	if (heard && asks->maximized && !qoo_toplevel_on_plane(toplevel)) {
+		qoo_toplevel_set_tile(toplevel, QOO_TILE_MAXIMIZED);
+	}
+	if (heard && asks->fullscreen) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
 	}

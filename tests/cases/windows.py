@@ -33,6 +33,48 @@ def test_new_windows_at_an_edge(s):
     s.alive()
 
 
+def test_opens_as_it_asks(s):
+    """An app that was maximized when it was closed asks for that before its window is
+    there. It gets it, and has its own size when it is restored. One that is to start in
+    the panel is there, and nobody's keys go to it. An infinite desktop has nothing to
+    fill, so what opens there is as large as it is."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    s.cmd("move", 1, 800, 450)
+    app = Told(s, 1)
+    box = lambda i: {k: s.windows()[i][k] for k in ("x", "y", "width", "height")}
+
+    window = app.new("SSD-large", "first=max", "size=640x400")
+    wait_for(lambda: box(window) == {k: area[k] for k in box(window)}, "it to fill the screen")
+    w = s.windows()[window]
+    assert w["tile"] == "maximized" and w["focused_by"] == [1], w
+    s.cmd("tile", window, "none")
+    wait_for(lambda: s.windows()[window]["content"]["width"] == 640 and
+             s.windows()[window]["content"]["height"] == 400, "its own size")
+    assert s.windows()[window]["tile"] == "none"
+
+    # In the panel, and the keys are where they were.
+    small = app.new("SSD-small", "first=min")
+    w = s.windows()[small]
+    assert w["minimized"] and not w["visible"] and not w["focused_by"], w
+    assert s.cursors()[1]["focus"] == window
+    s.cmd("move", 1, *panel_item(s, "window", small))
+    s.cmd("button", 1, "left")
+    assert s.cursors()[1]["focus"] == small and not s.windows()[small]["minimized"]
+
+    # (A real one.)
+    foot = s.spawn_window(1, "foot --maximized sh -c 'sleep 1000'")["id"]
+    wait_for(lambda: s.windows()[foot]["tile"] == "maximized" and
+             box(foot)["width"] == area["width"], "a terminal to open maximized")
+
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    s.cmd("desktop", 1, 2)
+    free = app.new("SSD-free", "first=max", "size=640x400")
+    time.sleep(0.3)
+    w = s.windows()[free]
+    assert w["tile"] == "none" and (w["content"]["width"], w["content"]["height"]) == (640, 400), w
+    s.alive()
+
+
 def test_move_window_with_two_cursors(s):
     """Two cursors drag two different windows at the same time."""
     two = s.new_cursor()

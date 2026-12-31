@@ -7,10 +7,12 @@
  *
  * It reads commands from FIFO, one to a line, and says in LOG what it hears.
  *
- *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...]
+ *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...] [first=WHAT] [size=WxH]
  *                                  open a window (for the launch with TOKEN)
  *                                  SSD- asks for a frame, FULL for full screen,
- *                                  MAX- to maximize as soon as it maps
+ *                                  MAX- to maximize as soon as it maps; first=max
+ *                                  asks for that before it is there, first=min to
+ *                                  be minimized; size= is what it takes by itself
  *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
@@ -409,9 +411,24 @@ static const struct xdg_toplevel_listener toplevel_listener = {
 	.configure = toplevel_configure, .close = toplevel_close,
 };
 
+/* What is said of a window with KEY=, or NULL. */
+static const char *said_of(char **more, int count, const char *key) {
+	for (int i = 0; i < count; i++) {
+		if (!strncmp(more[i], key, strlen(key))) {
+			return more[i] + strlen(key);
+		}
+	}
+	return NULL;
+}
+
 static void window_new(const char *name, const char *parent, const char *token,
-		char **tag, int count) {
-	struct surface *surface = surface_new(name, 300, 200), *of = by_name(parent);
+		char **more, int count) {
+	int width = 300, height = 200;
+	const char *size = said_of(more, count, "size="), *first = said_of(more, count, "first=");
+	if (size) {
+		sscanf(size, "%dx%d", &width, &height);
+	}
+	struct surface *surface = surface_new(name, width, height), *of = by_name(parent);
 	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
 	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
 	surface->toplevel = xdg_surface_get_toplevel(surface->xdg);
@@ -419,7 +436,9 @@ static void window_new(const char *name, const char *parent, const char *token,
 	xdg_toplevel_set_title(surface->toplevel, name);
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
 	for (int i = 0; tags && i < count; i++) {
-		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
+		if (!strncmp(more[i], "tag=", 4)) {
+			xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, more[i] + 4);
+		}
 	}
 	if (decorations && !strncmp(name, "SSD-", 4)) {
 		zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, surface->toplevel);
@@ -427,6 +446,11 @@ static void window_new(const char *name, const char *parent, const char *token,
 	surface->maximize = !strncmp(name, "MAX-", 4);
 	if (!strncmp(name, "FULL", 4)) {
 		xdg_toplevel_set_fullscreen(surface->toplevel, NULL);
+	}
+	if (first && !strcmp(first, "max")) {
+		xdg_toplevel_set_maximized(surface->toplevel);
+	} else if (first && !strcmp(first, "min")) {
+		xdg_toplevel_set_minimized(surface->toplevel);
 	}
 	if (of) {
 		xdg_toplevel_set_parent(surface->toplevel, of->toplevel);
@@ -899,7 +923,7 @@ static void obey(struct wl_display *display, char *line) {
 	struct surface *it = by_name(word[1]);
 	if (!strcmp(word[0], "new")) {
 		int first = count;
-		while (first > 2 && !strncmp(word[first - 1], "tag=", 4)) first--;
+		while (first > 2 && strchr(word[first - 1], '=')) first--;
 		window_new(word[1], first > 2 ? word[2] : "", first > 3 ? word[3] : "",
 			word + first, count - first);
 	} else if (!strcmp(word[0], "env")) {

@@ -979,7 +979,10 @@ each panel lists only what is on the desktop its screen is showing.*
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
-  quarters. Double-click a title bar to maximize.
+  quarters. Double-click a title bar to maximize. An app that asks to open
+  maximized, as a browser does that was closed like that, opens so (on an
+  infinite desktop at its own size), and one that asks to start minimized
+  waits in the panel.
 - **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
   toggle whether it stays above other windows. To show window 5 on every desktop
   of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or
