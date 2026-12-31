@@ -237,6 +237,24 @@ def test_two_people():
         wait_for(lambda: q.heard(id, "drag")[-1][1:] == ["Alex", "end", 20, True], lambda: f"what was taken away: {q.heard(id)[-3:]}")
 
 
+def test_a_macs_shortcuts():
+    """Somebody with a Mac's shortcuts has them in a widget too: Command is no letter there."""
+    with Session("mac") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        me = qoo_tests.Typist(q.s, *q.at(w, 40, 162))
+        q.cmd("person", me.cursor, "shortcuts", "mac")
+        q.cmd("button", me.cursor, "left")
+        is_now = lambda text: wait_for(lambda: q.data(id).get("text", "") == text, lambda: f"{text!r}: {q.data(id)}")
+        for keys, text in (("a b space c d", "ab cd"), ("super+left x", "xab cd"), ("super+right y", "xab cdy"),
+                           ("alt+backspace z", "xab z"), ("alt+left alt+left w", "wxab z"), ("super+a super+c", "wxab z"),
+                           ("super+right super+v", "wxab zwxab z"), ("super+backspace", ""), ("super+v", "wxab z"),
+                           ("super+shift+left super+x", ""), ("super+k super+d e", "e")):
+            for key in keys.split():
+                me.tap(key)
+            is_now(text)
+
+
 def test_carried():
     """Taken hold of where nothing else is, it is moved; at its corner it is made larger; and
     it is there again another time."""

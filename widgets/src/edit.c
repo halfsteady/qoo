@@ -241,7 +241,11 @@ bool edit_key(struct scene *scene, struct person *who, struct node *n, uint32_t 
 		for (to = ctrl || !n->many ? (int)strlen(text) : e->caret; text[to] && text[to] != '\n';) to++;
 		break;
 	case XKB_KEY_BackSpace:
-		if (a == b) a = ctrl ? prev_word(text, a) : prev_char(text, a);
+		if (a == b && ctrl && shift) { // (the line up to here, as elsewhere)
+			while (a > 0 && text[a - 1] != '\n') a--;
+		} else if (a == b) {
+			a = ctrl ? prev_word(text, a) : prev_char(text, a);
+		}
 		if (a != b) replace(scene, who, n, a, b, "");
 		return true;
 	case XKB_KEY_Delete:
