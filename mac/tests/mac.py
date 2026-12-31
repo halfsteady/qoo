@@ -1935,6 +1935,32 @@ def test_mac_windows_again(s):
     assert said[0]["body"].startswith("None of the apps that the Mac shares has a window open"), said
 
 
+def test_mac_windows_again_after_much_at_once(s):
+    """The window typed in last is that also if the keys went to and fro between two apps
+    while qoo-mac was busy: each app has its own line, and they are read one by one."""
+    mac = mac_with_apps(s)
+    for i, app in ((11, 1), (12, 2)):
+        mac.windows[i] = fakemac.Window(mac, i, app, f"W{i}", w=300, h=200, color=GREEN)
+    command = f"{BIN} --notify --stay --socket {mac.path}"
+    s.cmd("spawn", 1, text=f"echo $$ >{s.dir}/pid; exec {command}")
+    wait_for(lambda: len(s.windows()) == 2, "both windows")
+    here = {w["title"]: i for i, w in s.windows().items()}
+    pid = int(run.read(f"{s.dir}/pid"))
+    for title in "W11", "W12", "W11", "W12":
+        other = "W12" if title == "W11" else "W11"
+        time.sleep(0.2)
+        os.kill(pid, signal.SIGSTOP)
+        for t in title, other, title:
+            s.cmd("focus", 1, here[t])
+        time.sleep(0.1)
+        os.kill(pid, signal.SIGCONT)
+        time.sleep(0.2)
+        s.cmd("desktop", 1, 2)
+        s.cmd("spawn", 1, text=command)
+        focus = wait_for(lambda: s.cursors()[1]["focus"], "to be back in one of them")
+        assert focus == here[title], f"{title} was the last"
+
+
 def test_mac_one_connection(s):
     """Who starts another app of the same Mac gets it through the qoo-mac that
     is running, and the window is theirs: on their desktop, with their keys."""

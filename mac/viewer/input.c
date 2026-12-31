@@ -450,7 +450,7 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
 		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
 		if (window) {
-			window->typed = ++input->instance->viewer->typed;
+			window->typed = serial;
 			caret_update(window);
 		}
 	}

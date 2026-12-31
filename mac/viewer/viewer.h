@@ -68,7 +68,6 @@ struct viewer {
 	bool quiet;        // it shows no windows: it was only asked for a list
 	bool all;          // every app is shown
 	time_t all_since;
-	uint32_t typed;    // how often a window has been given the keys
 	struct wanted *wanted; // or these
 	int wanted_count;
 	struct door *door;
@@ -211,7 +210,9 @@ struct window {
 	int failures;               // to get a picture, one after another
 	struct wl_event_source *retry;
 	uint8_t said;               // what we told people of it, once
-	uint32_t typed;             // when it had the keys last, by a count
+	uint32_t typed;             // when it had the keys last: qoo's number for that. (Each app
+	                            // has its own line to qoo, and what comes by one can be
+	                            // read before what was sent earlier by another.)
 	struct caret *caret;        // NULL: the Mac has never said where it is
 };
 
