@@ -325,6 +325,58 @@ def test_move_a_keyboard_between_cursors(s):
     s.alive()
 
 
+def test_a_digit_makes_no_cursor(s):
+    """Alt+<number> is for sending a keyboard to somebody who is there. With nobody of that
+    number the app has the key, and only a chord that nobody presses by accident makes one."""
+    typist = Typist(s)
+    said = lambda: [(n["summary"], n["body"]) for n in s.notifications()]
+    has = lambda kind: [d["cursor"] for d in s.cmd("devices")["devices"] if d["kind"] == kind][0]
+    app = Told(s, 1)
+    app.new("app")
+    app.do("keys", "-")
+    app.listen()
+    typist.tap("alt+2")
+    typist.tap("alt+shift+2")
+    typist.tap("alt+1")  # (nor is there anything to send to where it is)
+    wait_for(lambda: len([l for l in app.heard("struck") if l.split()[2] == "3"]) == 4, "the app to have Alt+2")
+    wait_for(lambda: "struck app 2 up 8" in app.heard("struck"), "the app to have Alt+1")
+    assert list(s.cursors()) == [1] and not said(), (s.cursors(), said())
+
+    def listed():
+        """Which of the shortcuts in Apps are about that."""
+        cursor = has("keyboard")
+        typist.tap("alt+space")
+        for key in (*"short", "enter"):
+            typist.tap(key)
+        rows = s.cmd("launcher", cursor)["launcher"]["shortcuts"]
+        s.cmd("launcher", cursor, "close")
+        return [(row["action"], row["keys"]) for row in rows if "another cursor" in row["action"]]
+
+    assert not listed()
+
+    # Meant: a cursor of its own for this keyboard, and a word on how to undo it.
+    typist.tap("ctrl+alt+super+2")
+    assert list(s.cursors()) == [1, 2] and (has("keyboard"), has("pointer")) == (2, 1)
+    assert said() == [("This keyboard now types for cursor 2", "Press Alt+1 to send it back.")], said()
+    assert listed() == [("Move keyboard to another cursor", "Alt+1…9")]
+    typist.tap("alt+1")
+    wait_for(lambda: list(s.cursors()) == [1], "the cursor that nobody has any more to go")
+    assert has("keyboard") == 1
+    assert said()[-1] == ("This keyboard now types for cursor 1", "Press Ctrl+Alt+Super+2 to send it back."), said()
+
+    # With Shift it is the mouse.
+    typist.tap("ctrl+alt+super+shift+2")
+    assert (has("keyboard"), has("pointer")) == (1, 2)
+    assert said()[-1][0] == "This mouse now moves cursor 2", said()
+    s.screenshot("told")
+
+    # Somebody who looks on from elsewhere has a cursor as well, and it stays theirs.
+    guest = Own(s, "Alex", "800x600")
+    typist.tap(f"alt+{guest.cursor}")
+    typist.tap(f"ctrl+alt+super+{guest.cursor}")
+    assert has("keyboard") == 1
+
+
 def test_title_press(s):
     """A title press is not a drag, even on a window that would come free."""
     for own in (False, True):

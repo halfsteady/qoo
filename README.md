@@ -67,7 +67,8 @@ display and input devices from your login, without root.
 With two mice and keyboards, **move your mouse, then type**. Repeat with
 the other pair. Each mouse gets a cursor when it first moves. A keyboard
 joins the most recently moved cursor without a keyboard. If the pairings
-are crossed, `Super+2` sends that keyboard to cursor 2. See
+are crossed, `Super+2` sends that keyboard to cursor 2, and
+`Ctrl+Alt+Super+2` does so even if there is no cursor 2 yet. See
 [Keys and mouse](#keys-and-mouse).
 
 **Save your work first.** Quitting or restarting closes everyone's windows.
@@ -1222,8 +1223,9 @@ none); it, `selected` and `run_row` count all rows from zero.
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
 | drag a window edge, or `Mod`+right-drag | resize |
-| `Mod+1` … `Mod+9` | send **this keyboard** to cursor N (created if needed) |
+| `Mod+1` … `Mod+9` | send **this keyboard** to cursor N. With no such cursor here the app gets the key |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
+| `Ctrl+Alt+Super+1` … `9` | the same, and if there is no cursor N, to a new one. (With `Shift`: the mouse) |
 | `Print` or `Mod+Shift+S` | screenshot into `~/Pictures` |
 | `Mod+L` | lock the screen |
 | `Mod+Shift+E` | quit qoo (with windows open, it asks first) |

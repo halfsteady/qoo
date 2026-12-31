@@ -36,6 +36,8 @@
  *     gone NAME                    take it away, and draw nothing after that
  *     carry NAME                   drag a text out of it, from the next press on
  *     env NAME                     say what is in the environment
+ *     keys -                       from now on say which keys, by their numbers, and
+ *                                  with what held: "struck NAME 46 down 4"
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -504,10 +506,16 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 		uint32_t format, int32_t fd, uint32_t size) {
 	close(fd);
 }
+static bool say_keys;
+static uint32_t held_now;
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, struct wl_surface *wl, struct wl_array *keys) {
 	typing = by_wl(wl);
 	say("typing %s", name_of(typing));
+	uint32_t *key;
+	wl_array_for_each(key, keys) {
+		if (say_keys) say("struck %s %u already", name_of(typing), *key);
+	}
 }
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, struct wl_surface *wl) {
@@ -518,6 +526,9 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
 	last_serial = serial;
 	say("key %s %s", name_of(typing), state ? "down" : "up");
+	if (say_keys) {
+		say("struck %s %u %s %u", name_of(typing), key, state ? "down" : "up", held_now);
+	}
 	if (state && key == KEY_N && typing) {
 		open_next(typing->opens_by_key);
 	}
@@ -525,6 +536,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
 static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked,
 		uint32_t group) {
+	held_now = depressed | latched;
 	say("held %u", depressed);
 }
 static void keyboard_repeat(void *data, struct wl_keyboard *keyboard,
@@ -917,6 +929,8 @@ static void obey(struct wl_display *display, char *line) {
 			say("told");
 		}
 		if (fd >= 0) close(fd);
+	} else if (!strcmp(word[0], "keys")) {
+		say_keys = true;
 	} else if (!strcmp(word[0], "panel") && layers) {
 		panel_new(word[1], word[2]);
 	} else if (!strcmp(word[0], "part") && parts && by_name(word[2])) {

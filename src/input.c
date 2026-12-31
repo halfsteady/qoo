@@ -391,14 +391,49 @@ static struct qoo_toplevel *cycle_target(struct qoo_cursor *cursor) {
 	return fallback;
 }
 
-static struct qoo_cursor *cursor_for_slot(struct qoo_server *server, uint32_t n) {
-	struct qoo_cursor *cursor = qoo_cursor_by_id(server, n);
-	return cursor ? cursor : qoo_cursor_create(server, NULL, NULL, false);
+/* A cursor made to be lent to a program is the program's alone. So is one of somebody who
+ * is elsewhere: what is typed here is not for the screen in front of them. */
+static bool takes_devices(struct qoo_cursor *cursor) {
+	return !qoo_grant_dedicated(cursor->server, cursor) && !cursor->guest && !cursor->own &&
+		!cursor->visits;
 }
 
-/* A cursor made to be lent to a program is the program's alone. */
-static bool takes_devices(struct qoo_cursor *cursor) {
-	return !qoo_grant_dedicated(cursor->server, cursor);
+/* Is there another cursor here that a keyboard or a mouse could be sent to? */
+static bool has_company(struct qoo_cursor *cursor) {
+	struct qoo_cursor *other;
+	wl_list_for_each(other, &cursor->server->cursors, link) {
+		if (other != cursor && takes_devices(other)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Send this keyboard, or the mouse that was used last, to cursor `n`. With `make` to a new
+ * one if there is none: that takes keys nobody presses by accident, for whoever ends up on
+ * a cursor they did not ask for wonders where the other one came from. False: there is
+ * nothing to send, or nobody to send it to. */
+static bool send_device(struct qoo_device *keyboard, uint32_t n, bool mouse, bool make) {
+	struct qoo_server *server = keyboard->server;
+	struct qoo_cursor *from = keyboard->cursor, *to = qoo_cursor_by_id(server, n);
+	struct qoo_device *device = mouse ? from->last_pointer : keyboard;
+	if (!device || to == from || (to ? !takes_devices(to) : !make)) {
+		return false;
+	}
+	uint32_t was = from->id;
+	to = to ? to : qoo_cursor_create(server, NULL, NULL, false);
+	qoo_device_assign(device, to);
+	/* Whoever that was is told how to undo it. (Where it came from may have gone, if there
+	 * was nothing else to it: then it takes the keys that make one.) */
+	const char *mod = !qoo_cursor_by_id(server, was) ? "Ctrl+Alt+Super" :
+		server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
+	const char *name = to->who->name;
+	char summary[96], body[96];
+	snprintf(summary, sizeof(summary), mouse ? "This mouse now moves %s%s" :
+		"This keyboard now types for %s%s", name[strspn(name, "0123456789")] ? "" : "cursor ", name);
+	snprintf(body, sizeof(body), "Press %s+%s%u to send it back.", mod, mouse ? "Shift+" : "", was);
+	qoo_notify_show(server, to, summary, body);
+	return true;
 }
 
 /* The window it is in, if that is its to move about (or to close). */
@@ -513,8 +548,9 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{window, "Toggle always on top", "P"},
 		{window && w->sticky, "Stop showing on every desktop", "Shift+P"},
 		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q"},
-		{live && keyboard, "Move keyboard to cursor", "1…9"},
-		{live && keyboard && cursor->last_pointer, "Move mouse to cursor", "Shift+1…9"},
+		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9"},
+		{live && keyboard && has_company(cursor) && cursor->last_pointer,
+			"Move mouse to another cursor", "Shift+1…9"},
 		{live && !qoo_lent(cursor), "Open Settings", ","},
 		{live && !lent, "Take a screenshot", "Shift+S"},
 		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L"},
@@ -580,6 +616,16 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		qoo_overview_toggle(cursor);
 		return true;
 	}
+	/* All three, and a digit: a cursor of its own for this keyboard, or with Shift for the
+	 * mouse. (Alt and Super together: it is the same whichever of them is Mod.) */
+	if (relevant == (WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL) && here &&
+			!here->own && !device->synthetic && !lent) {
+		int digit = qoo_key_digit(kb, keycode);
+		if (digit > 0) {
+			send_device(device, (uint32_t)digit, mods & WLR_MODIFIER_SHIFT, true);
+			return true;
+		}
+	}
 	/* Mod+Ctrl is for desktops. */
 	bool desktop_keys = server->mod != WLR_MODIFIER_CTRL &&
 		relevant == (server->mod | WLR_MODIFIER_CTRL);
@@ -639,27 +685,12 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		return true; // not on the desktop that is showing: its keys do nothing
 	}
 
-	if (cursor && cursor->own && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
-		return false; // (what they have in their hands stays theirs)
-	}
 	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
-		if (device->synthetic) {
-			return true; // a control-socket keyboard belongs to its cursor
-		}
-		struct qoo_cursor *target = cursor_for_slot(server, sym - XKB_KEY_0);
-		if (!takes_devices(target)) {
-			return true;
-		}
-		if (shift) {
-			/* Send the mouse I last used to cursor N. */
-			if (cursor->last_pointer) {
-				qoo_device_assign(cursor->last_pointer, target);
-			}
-		} else {
-			/* Send this keyboard to cursor N. */
-			qoo_device_assign(device, target);
-		}
-		return true;
+		/* With Shift the mouse. (What somebody has in their hands who is not here stays
+		 * theirs, and a control-socket keyboard belongs to its cursor.) With nobody to
+		 * send it to it is the app's. */
+		return here && !here->own && !device->synthetic &&
+			send_device(device, sym - XKB_KEY_0, shift, false);
 	}
 	if (shift) {
 		if (sym == XKB_KEY_e) {
