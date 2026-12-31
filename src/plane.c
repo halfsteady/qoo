@@ -98,6 +98,7 @@ struct qoo_plane {
 	uint32_t map_until;
 	int map_hot;
 	bool map_held;
+	bool map_stale; // it is to be drawn, before the next picture
 	struct wl_event_source *map_timer;
 };
 
@@ -715,8 +716,17 @@ static void glyph(cairo_t *cr, const struct wlr_box *box, enum map_part part) {
 	cairo_stroke(cr);
 }
 
-static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
+/* (Once for each picture, however often the view has moved since the last.) */
+static void map_draw(struct qoo_plane *plane) {
 	struct qoo_output *output = plane->output;
+	if (!plane->map_stale || !plane->map) {
+		return;
+	}
+	plane->map_stale = false;
+	struct wlr_box usable = output->usable, *view = &usable;
+	struct qoo_map map;
+	qoo_plane_map(output, output->desktop, &map);
+	qoo_map_back(&map, view);
 	struct wlr_box *box = &plane->map_box;
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin(box->width, box->height, &buffer);
@@ -858,7 +868,8 @@ static void map_update(struct qoo_plane *plane) {
 		plane->part[MAP_RESET] = (struct wlr_box){x + 42, y, 62, h};
 		plane->part[MAP_IN] = (struct wlr_box){x + 106, y, 40, h};
 		plane->part[MAP_FIT] = (struct wlr_box){box.x + box.width - 6 - 44, y, 44, h};
-		map_draw(plane, &view);
+		plane->map_stale = true;
+		wlr_output_schedule_frame(output->wlr_output);
 		wlr_scene_node_set_position(&plane->map->node, box.x, box.y);
 	}
 	if (fresh) {
@@ -955,6 +966,9 @@ void qoo_plane_tick(struct qoo_output *output) {
 	push_apply(output);
 	if (output->plane && output->plane->dirty) {
 		qoo_plane_sync(output);
+	}
+	if (output->plane) {
+		map_draw(output->plane);
 	}
 }
 

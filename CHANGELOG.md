@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An infinite desktop moves with less work**: its map is drawn once for each picture, and not for each step of the hand.
 ### In the bar and in Apps
 
 - **The bell opens Notifications.** It counts unread messages in your colour. The clock still opens the same list.
