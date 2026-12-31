@@ -117,7 +117,13 @@ from cases.notices import (
     test_a_question_that_moves_under_a_click, test_an_agent_presses_no_notification_of_a_persons,
     test_window_sharing_notice, test_notify_self, test_dismiss_after_last_window,
     test_card_of_an_app_that_has_closed, test_banner_on_a_shared_desktop, test_signin_banner,
-    test_three_banners, test_own_app_banner, test_shared_home_app_banner,
+    test_three_banners, test_own_app_banner, test_shared_home_app_banner, test_the_bell,
+    test_do_not_disturb, test_put_one_message_away, test_messages_of_nobody_here,
+)
+from cases.running import (
+    test_what_is_running, test_running_is_for_who_asks, test_running_with_many_windows,
+    test_ways_to_what_is_running, test_the_machine_is_left_alone, test_what_runs_without_a_window,
+    test_a_battery_in_the_bar,
 )
 from cases.menus import (
     test_panel, test_launcher_belongs_to_one_cursor, test_desktop_menu, test_taskbar_window_actions,
@@ -449,6 +455,10 @@ TESTS = [
     test_layer_shell_clients,
     test_notifications,
     test_recent_notifications,
+    test_the_bell, test_do_not_disturb, test_put_one_message_away, test_messages_of_nobody_here,
+    test_what_is_running, test_running_is_for_who_asks, test_running_with_many_windows,
+    test_ways_to_what_is_running, test_the_machine_is_left_alone, test_what_runs_without_a_window,
+    test_a_battery_in_the_bar,
     test_two_notice_actions, test_recent_from_apps,
     test_recent_window_access,
     test_recent_desktop_access,

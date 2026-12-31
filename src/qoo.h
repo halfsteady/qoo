@@ -126,6 +126,7 @@ struct qoo_kv {
 struct qoo_autostart {
 	struct wl_list link;
 	char *command;
+	pid_t pid; // what it was started as
 };
 
 /* Scene nodes point back at the window or layer surface they belong to;
@@ -275,6 +276,7 @@ struct qoo_person {
 	bool sends_open;         // and what goes from their Home to a shared desktop keeps that there
 	struct qoo_had *had; // what they may do, before something was said (access.c)
 	struct qoo_history *history; // recent notifications, only while known here
+	bool quiet; // and no cards for them: they do not want to be disturbed
 	char was_on[32];     // the screen whose desktop their own screen was at
 	int was_at;          // last, and which one that was: where they come back to
 	bool back_asked;     // whether to open again what was open: once in a session
@@ -1184,6 +1186,7 @@ int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool all);
 void qoo_reopen_forget(struct qoo_cursor *cursor);
 bool qoo_launch_process(struct qoo_launch *launch, pid_t pid);
+pid_t qoo_parent_pid(pid_t pid);
 void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id);
 void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
 
@@ -1244,6 +1247,8 @@ uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about,
 	const char *summary, const char *body);
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
+	const char *summary, const char *body);
+uint32_t qoo_notify_tell(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *summary, const char *body);
 const char *qoo_notify_add_bus(struct qoo_server *server, const char *path);
 void qoo_notify_dismiss(struct qoo_server *server, uint32_t id);
@@ -2327,6 +2332,9 @@ void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, enum qo
 	int x, int y);
 #define QOO_LISTED_MAX 160 // as many windows as a list has room for
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
+void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
+void qoo_menu_running(struct qoo_cursor *cursor, int x, int y);
+void qoo_running_describe(struct qoo_cursor *by, FILE *out);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
 void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant);
 void qoo_loan_failed(struct qoo_server *server, uint32_t loan);

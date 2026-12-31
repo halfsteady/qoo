@@ -83,7 +83,8 @@ void sheet_add_sep(struct qoo_sheet *sheet) {
 
 bool sheet_row_selectable(const struct sheet_row *row) {
 	return (row->kind == ROW_ITEM || row->kind == ROW_FIELD ||
-		row->kind == ROW_SNAP || row->kind == ROW_CHOICE) && !row->disabled;
+		row->kind == ROW_SNAP || row->kind == ROW_CHOICE) &&
+		(!row->disabled || row->notice); // (one that leads nowhere can still be put away)
 }
 
 /* Make the rows again from how things are now. False: what it was about
@@ -137,7 +138,7 @@ uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
 	const int at[] = {sheet->kind, sheet->menu, sheet->page, sheet->cx, sheet->cy,
 		sheet->cw, sheet->ch};
 	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_WINDOWS ||
-		sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES);
+		sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES || sheet->menu == MENU_RUNNING);
 	uint64_t does = mixed(0xcbf29ce484222325u, at, sizeof(at));
 	for (int i = 0; i < sheet->nrows; i++) {
 		row = sheet->rows[i];
@@ -149,6 +150,7 @@ uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
 		if (list) {
 			memset(row.label, 0, sizeof(row.label));
 			memset(row.app, 0, sizeof(row.app));
+			if (sheet->menu == MENU_RUNNING) memset(row.value, 0, sizeof(row.value));
 		}
 		does = mixed(does, &row, sizeof(row));
 	}
@@ -523,7 +525,13 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 	double x = lx - launcher->x, y = ly - launcher->y;
 	int index = sheet_row_at(launcher, x, y);
-	if (index >= 0 && !sheet_row_selectable(&sheet->rows[index])) {
+	/* (Nor does a message that has been answered, under a pointer that is still there, take
+	 * the keys from the one that is next.) */
+	bool still = lx == sheet->px && ly == sheet->py;
+	sheet->px = lx;
+	sheet->py = ly;
+	if (index >= 0 && (!sheet_row_selectable(&sheet->rows[index]) ||
+			(still && sheet->rows[index].disabled))) {
 		index = -1;
 	}
 	/* The pointer picks the row, except while a box is being typed in. */
@@ -559,7 +567,7 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
  * scroll in Settings should leave the field being edited alone. */
 static void sheet_keep_in_sight(struct qoo_sheet *sheet, bool keys) {
 	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_DESKTOPS ||
-		sheet->menu == MENU_WINDOWS || sheet->menu == MENU_HOMES);
+		sheet->menu == MENU_WINDOWS || sheet->menu == MENU_HOMES || sheet->menu == MENU_RUNNING);
 	int top = sheet->scroll, bottom = top + sheet->ch - sheet_foot_height(sheet), best = -1;
 	struct sheet_row *was = sheet->selected >= 0 && sheet->selected < sheet->nrows ?
 		&sheet->rows[sheet->selected] : NULL;
@@ -636,7 +644,8 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	}
 	if (sheet->kind == SHEET_PROMPT || sheet->kind == SHEET_SETTINGS ||
 			(sheet->kind == SHEET_MENU && (sheet->menu == MENU_BACK ||
-			sheet->menu == MENU_HOMES || sheet->menu == MENU_QOOER))) {
+			sheet->menu == MENU_HOMES || sheet->menu == MENU_QOOER ||
+			sheet->menu == MENU_RUNNING))) {
 		return sheet->launcher->cursor == reader || qoo_cursor_admin(reader);
 	}
 	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
@@ -713,8 +722,6 @@ static void notices_follow(struct qoo_launcher *launcher) {
 		if (press != row->press) {
 			row->press = press;
 			row->disabled = press != NOTICE_CLICK && press != NOTICE_VISIT;
-			if (row->disabled && sheet->selected == i) sheet->selected = -1;
-			if (row->disabled && sheet->hover == i) sheet->hover = -1;
 			changed = true;
 		}
 	}
@@ -763,7 +770,8 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 				(qoo_home_owner(output) && qoo_desktop_open_to(output, row->b, launcher->cursor));
 		}
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS ||
-			sheet->menu == MENU_HOMES || sheet->menu == MENU_ZOOM || sheet->menu == MENU_BACK) {
+			sheet->menu == MENU_HOMES || sheet->menu == MENU_ZOOM || sheet->menu == MENU_BACK ||
+			sheet->menu == MENU_RUNNING) {
 		uint64_t drawn = sheet->drawn;
 		int selected = sheet->selected, scroll = sheet->scroll;
 		there = sheet_rebuild(launcher);
@@ -817,11 +825,11 @@ void qoo_sheet_free(struct qoo_sheet *sheet) {
 	free(sheet);
 }
 
-/* The settings page keeps up with what changes under it. */
+/* The settings page keeps up with what changes under it, and so does what is running. */
 static int sheet_handle_timer(void *data) {
 	struct qoo_sheet *sheet = data;
 	struct qoo_launcher *launcher = sheet->launcher;
-	wl_event_source_timer_update(sheet->timer, 1500);
+	wl_event_source_timer_update(sheet->timer, sheet->kind == SHEET_MENU ? 2000 : 1500);
 	bool typing = sheet->selected >= 0 && sheet->selected < sheet->nrows &&
 		sheet->rows[sheet->selected].dirty;
 	if (!typing) {
@@ -901,22 +909,42 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	}
 }
 
+/* It hangs from its button in the bar, or beside the notifications that are up there: those
+ * have priority in drawing and hit testing. */
+static void hang(struct qoo_sheet *sheet, struct qoo_cursor *cursor, int x, int y) {
+	sheet->ax = x;
+	sheet->ay = y;
+	if ((cursor->visits || (!cursor->glass && !qoo_cursor_view(cursor))) &&
+			qoo_notify_up(cursor->server, qoo_cursor_output(cursor))) {
+		struct wlr_box area = sheet->launcher->area;
+		int right = area.x + area.width - TOAST_WIDTH - 24 - MENU_WIDE;
+		if (right >= area.x + 8) {
+			if (x > right) sheet->ax = right;
+		} else {
+			sheet->ay = area.y + area.height - 1;
+		}
+	}
+}
+
 void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y) {
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
 	if (sheet) {
 		sheet->menu = MENU_NOTICES;
-		sheet->ax = x;
-		sheet->ay = y;
-		if (cursor->visits || (!cursor->glass && !qoo_cursor_view(cursor))) {
-			/* Live notifications have priority in drawing and hit testing. */
-			struct wlr_box area = sheet->launcher->area;
-			int right = area.x + area.width - TOAST_WIDTH - 24 - MENU_WIDTH;
-			if (right >= area.x + 8) {
-				if (x > right) sheet->ax = right;
-			} else {
-				sheet->ay = area.y + area.height - 1;
-			}
-		}
+		sheet->news = qoo_notices_opened(cursor);
+		hang(sheet, cursor, x, y);
+		sheet_finish(cursor, sheet);
+	}
+}
+
+/* What is running here, for whoever asks. How the machine is doing is looked at only for as
+ * long as this is open: first when there is something to compare with, and then seldom. */
+void qoo_menu_running(struct qoo_cursor *cursor, int x, int y) {
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (sheet) {
+		sheet->menu = MENU_RUNNING;
+		hang(sheet, cursor, x, y);
+		sheet->timer = wl_event_loop_add_timer(cursor->server->loop, sheet_handle_timer, sheet);
+		if (sheet->timer) wl_event_source_timer_update(sheet->timer, 700);
 		sheet_finish(cursor, sheet);
 	}
 }
@@ -1142,7 +1170,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 	}
 	static const char *const kinds[] = {"menu", "prompt", "settings"};
 	static const char *const rows[] = {"header", "text", "separator", "item",
-		"field", "snap", "choice"};
+		"field", "snap", "choice", "meters"};
 	fprintf(out, "{\"cursor\":%u,\"kind\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
 		"\"height\":%d,\"selected\":%d,\"title\":", launcher->cursor->id,
 		kinds[sheet->kind], launcher->x, launcher->y, launcher->width,
@@ -1197,6 +1225,9 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		}
 		if (row->agent) {
 			fputs(",\"agent\":true", out);
+		}
+		if (row->notice) {
+			fprintf(out, ",\"new\":%s", row->fresh ? "true" : "false");
 		}
 		if (row->mark) {
 			fprintf(out, ",\"on\":%s", row->mark == 2 ? "true" : "false");

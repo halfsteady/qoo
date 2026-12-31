@@ -1,7 +1,7 @@
 /*
  * The panel: a bar along the top of each screen.
  *
- *   [Apps] 1 2 3 4  [window] [window] ...    (1) (2) (agent)   Sun 20 Dec 14:05
+ *   [Apps] 1 2 3 4  [window] [window] ...  (1) (2) (agent)  ~ bell  Sun 20 Dec 14:05
  *
  * It is shared by every cursor but acts for the one that clicks it: "Apps"
  * opens that cursor's launcher, a window button focuses that window for that
@@ -40,6 +40,9 @@
 #define PANEL_NAME_W 96  // the most that is said of a desktop's name,
 #define PANEL_NAME_LEAST 48 // and what it has before there is a clock
 #define PANEL_PILL_LEAST 60 // somebody's pill, with a little of their name
+#define PANEL_SIGN_W 30  // a sign before the clock: see signs[]
+#define PANEL_SIGNS 800  // less, and of those there is only the bell
+#define PANEL_BATTERY_W 60
 
 enum panel_item_kind {
 	PANEL_APPS,
@@ -56,7 +59,18 @@ enum panel_item_kind {
 	PANEL_ADMIN,    // on the main screen: it is an admin's, and all qooers
 	PANEL_HOME,     // a desktop of somebody's own: its number there, from 1
 	PANEL_HOMES,    // the list of those that others have
+	PANEL_BELL,     // the notifications, and how many there are that nobody has read
+	PANEL_RUNNING,  // what is running here
+	PANEL_BATTERY,  // on a machine that has one
 };
+
+static const char *const kinds[] = {"apps", "window", "cursor", "clock", "desktop",
+	"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes",
+	"bell", "running", "battery"};
+
+/* How full it is in percent, as last looked at: with every minute of the clock. */
+static int battery = -1;
+static bool charging;
 
 struct panel_item {
 	enum panel_item_kind kind;
@@ -516,6 +530,182 @@ static void windows_narrow(cairo_t *cr, struct qoo_panel *panel,
 	list_button(cr, panel, in, count, right - width, width, ty);
 }
 
+/* Whose notifications the bell of this bar counts: theirs on a screen of somebody's own,
+ * and on a monitor those of everybody who is at the monitors. (An agent reads its own, and
+ * goes by no bell.) Returns how many people have new ones, `all` how many those are. */
+static int bell_for(struct qoo_panel *panel, struct qoo_cursor **who, int most, int *all,
+		bool *quiet) {
+	int people = 0, there = 0, hushed = 0;
+	struct qoo_cursor *cursor;
+	*all = 0;
+	wl_list_for_each(cursor, &panel->server->cursors, link) {
+		if (panel->own ? cursor != panel->own : panel->view || cursor->own || cursor->guest ||
+				cursor->who->agent || qoo_lent(cursor)) {
+			continue;
+		}
+		int n = qoo_notices_new(cursor);
+		there++;
+		hushed += cursor->who->quiet;
+		*all += n;
+		if (n && people < most) who[people] = cursor;
+		people += n > 0;
+	}
+	*quiet = there && hushed == there;
+	return people < most ? people : most;
+}
+
+/* What is under a sign, and where it is pressed. */
+static void sign_ground(cairo_t *cr, struct qoo_panel *panel, enum panel_item_kind kind, int x,
+		int w) {
+	if (panel_hot(panel, kind, 0)) {
+		qoo_rounded_rect(cr, x, (panel->box.height - PANEL_BUTTON_H) / 2, w,
+			PANEL_BUTTON_H, 7);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+		cairo_fill(cr);
+	}
+	panel_add_item(panel, kind, 0, x, 0, w, panel->box.height);
+}
+
+/* A bell, and what is new: how many in the colour of who they are for, or a dot for each
+ * of several people. With a line through it for who does not want to be disturbed. */
+static void draw_bell(cairo_t *cr, struct qoo_panel *panel, int x) {
+	struct qoo_cursor *who[4];
+	int all;
+	bool quiet;
+	int people = bell_for(panel, who, 4, &all, &quiet);
+	double cx = x + 13, cy = panel->box.height / 2.0 + 0.5;
+	bool lit = people || panel_hot(panel, PANEL_BELL, 0);
+	cairo_save(cr);
+	cairo_push_group(cr);
+	cairo_set_source_rgba(cr, color_text[0], color_text[1], color_text[2], quiet ? 0.55 :
+		lit ? 0.95 : 0.70);
+	cairo_set_line_width(cr, 1.3);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_new_path(cr);
+	cairo_move_to(cr, cx - 5.6, cy + 3);
+	cairo_curve_to(cr, cx - 4, cy + 1.4, cx - 4.1, cy, cx - 4.1, cy - 1.8);
+	cairo_curve_to(cr, cx - 4.1, cy - 4.4, cx - 2.3, cy - 6, cx, cy - 6);
+	cairo_curve_to(cr, cx + 2.3, cy - 6, cx + 4.1, cy - 4.4, cx + 4.1, cy - 1.8);
+	cairo_curve_to(cr, cx + 4.1, cy, cx + 4, cy + 1.4, cx + 5.6, cy + 3);
+	cairo_close_path(cr);
+	cairo_stroke(cr);
+	cairo_arc(cr, cx, cy + 4.6, 1.7, 0, M_PI);
+	cairo_fill(cr);
+	if (quiet) {
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+		for (int cut = 1; cut >= 0; cut--) { // (with some room about it)
+			cairo_move_to(cr, cx - 5.5, cy - 5.5);
+			cairo_line_to(cr, cx + 5.5, cy + 5.5);
+			cairo_set_operator(cr, cut ? CAIRO_OPERATOR_DEST_OUT : CAIRO_OPERATOR_OVER);
+			cairo_set_line_width(cr, cut ? 4 : 1.4);
+			cairo_stroke(cr);
+		}
+	}
+	cairo_pop_group_to_source(cr);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	if (people == 1) {
+		char count[12];
+		int tw, th;
+		snprintf(count, sizeof(count), "%d", all);
+		qoo_text_size("Sans Bold 7", count, 0, &tw, &th);
+		int w = tw + 7 < 13 ? 13 : tw + 7;
+		double left = x + PANEL_SIGN_W - w, top = 4;
+		qoo_rounded_rect(cr, left, top, w, 13, 6.5);
+		cairo_set_source_rgb(cr, who[0]->color[0], who[0]->color[1], who[0]->color[2]);
+		cairo_fill(cr);
+		qoo_text_draw(cr, "Sans Bold 7", count, left + (w - tw) / 2.0, top + (13 - th) / 2.0, 0,
+			(const float[]){0.06f, 0.07f, 0.09f, 1});
+	}
+	for (int i = 0; i < people && people > 1; i++) {
+		cairo_new_path(cr);
+		cairo_arc(cr, x + PANEL_SIGN_W - 5 - i * 6, 8, 2.6, 0, 2 * M_PI);
+		cairo_set_source_rgb(cr, who[i]->color[0], who[i]->color[1], who[i]->color[2]);
+		cairo_fill(cr);
+	}
+}
+
+/* What is running: a beat. */
+static void draw_running(cairo_t *cr, struct qoo_panel *panel, int x) {
+	double cx = x + PANEL_SIGN_W / 2.0, cy = panel->box.height / 2.0;
+	cairo_save(cr);
+	cairo_new_path(cr);
+	cairo_move_to(cr, cx - 7.5, cy + 1);
+	cairo_line_to(cr, cx - 4, cy + 1);
+	cairo_line_to(cr, cx - 1.6, cy - 5);
+	cairo_line_to(cr, cx + 1.8, cy + 5);
+	cairo_line_to(cr, cx + 4, cy + 1);
+	cairo_line_to(cr, cx + 7.5, cy + 1);
+	cairo_set_source_rgba(cr, color_text[0], color_text[1], color_text[2],
+		panel_hot(panel, PANEL_RUNNING, 0) ? 0.95 : 0.70);
+	cairo_set_line_width(cr, 1.4);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
+/* As full as it is, and red when that is little. */
+static void draw_battery(cairo_t *cr, struct qoo_panel *panel, int x) {
+	double left = x + 6, top = panel->box.height / 2.0 - 4.5;
+	bool low = battery <= 10 && !charging;
+	char level[8];
+	cairo_save(cr);
+	cairo_set_source_rgba(cr, color_text[0], color_text[1], color_text[2], 0.70);
+	cairo_set_line_width(cr, 1.1);
+	qoo_rounded_rect(cr, left + 0.5, top, 15, 9, 2.2);
+	cairo_stroke(cr);
+	cairo_rectangle(cr, left + 16.6, top + 3, 1.6, 3);
+	cairo_fill(cr);
+	if (low) {
+		cairo_set_source_rgb(cr, 0.95, 0.42, 0.40);
+	} else if (charging) {
+		cairo_set_source_rgb(cr, 0.45, 0.80, 0.52);
+	}
+	double full = 11.4 * battery / 100;
+	cairo_rectangle(cr, left + 2.3, top + 1.8, full < 2.4 ? 2.4 : full, 5.4);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	snprintf(level, sizeof(level), "%d%%", battery);
+	int tw, th;
+	qoo_text_size("Sans 8", level, 0, &tw, &th);
+	qoo_text_draw(cr, "Sans 8", level, left + 22, (panel->box.height - th) / 2.0, 0, color_text);
+}
+
+/* (The machine is where the monitors are. Who looks from elsewhere has their own.) */
+static bool battery_there(struct qoo_panel *panel) {
+	return battery >= 0 && !panel->own && !panel->view;
+}
+
+/*
+ * The signs: small things before the clock that say how something is, and open what there is
+ * to say about it. They are listed from the clock inwards, which is also what matters most:
+ *
+ *   (people)  battery  running  bell  clock
+ *
+ * One more is one more line here, with a kind of its own (enum panel_item_kind and kinds[]),
+ * what it says to who rests on it (tip_text, panel_point) and what a click does
+ * (qoo_panel_click). Its width is the same whatever it says, as nothing in the bar moves
+ * by itself. Where the bar is less wide than `least` a sign is not there, and what it opens
+ * is in the bar's own menu and in the list of desktops (build_panel_menu,
+ * build_desktop_list). A narrow bar, as on a phone, has only the first of them, and that if
+ * there is room.
+ */
+static const struct sign {
+	enum panel_item_kind kind;
+	int width, least;
+	void (*draw)(cairo_t *cr, struct qoo_panel *panel, int x);
+	bool (*there)(struct qoo_panel *panel); // NULL: always
+} signs[] = {
+	{PANEL_BELL, PANEL_SIGN_W, 0, draw_bell, NULL},
+	{PANEL_RUNNING, PANEL_SIGN_W, PANEL_SIGNS, draw_running, NULL},
+	{PANEL_BATTERY, PANEL_BATTERY_W, PANEL_SIGNS, draw_battery, battery_there},
+};
+
+static bool sign_there(struct qoo_panel *panel, const struct sign *sign) {
+	return panel->box.width >= sign->least && (!sign->there || sign->there(panel));
+}
+
 static const char *zoom_key(struct qoo_server *server) {
 	return server->mod == WLR_MODIFIER_ALT ? "Alt+0" : "Super+0";
 }
@@ -651,6 +841,12 @@ static void panel_render(struct qoo_panel *panel) {
 	qoo_text_size(PANEL_FONT, clock, 0, &clock_w, NULL);
 	int name_w = PANEL_NAME_W;
 	bool listed = narrow, timed = true;
+	/* So many of the signs, and what they take. (Without the bell, its list is behind the
+	 * clock, with a dot.) */
+	int nsigns = narrow ? 0 : (int)(sizeof(signs) / sizeof(signs[0])), signs_w = narrow ? 0 : 6;
+	for (int i = 0; i < nsigns; i++) {
+		signs_w += sign_there(panel, &signs[i]) ? signs[i].width : 0;
+	}
 	if (fit) {
 		snprintf(clock, sizeof(clock), "%s", fit);
 		qoo_text_size(PANEL_FONT, near ? fit : "Back", 0, &clock_w, NULL); // (as wide, both)
@@ -664,13 +860,14 @@ static void panel_render(struct qoo_panel *panel) {
 			&tw) + 16;
 		int has = tw < name_w ? tw : name_w; // (what there is to take from)
 		int least = full - has + PANEL_NAME_LEAST;
+		nsigns = !fit && room - signs[0].width >= full ? 1 : 0;
 		if (room < full && room < least && !fit) {
 			timed = false; // (a phone has a clock of its own)
 			room += clock_w + edge;
 		}
 		name_w = room >= full ? name_w : has - (full - room) > 8 ? has - (full - room) : 8;
 	} else {
-		int room = w - x - after - need - 2 * edge - clock_w - PANEL_PILL_LEAST - 12;
+		int room = w - x - after - need - 2 * edge - signs_w - clock_w - PANEL_PILL_LEAST - 12;
 		listed = desktops_crowd(panel, home, others, room < w / 2 ? room : w / 2);
 	}
 
@@ -747,7 +944,7 @@ zoom:
 		int some = (n < 3 ? n : 3) * (PANEL_WINDOW_MIN + PANEL_GAP);
 		clock_text(server, dated, sizeof(dated), false);
 		qoo_text_size(PANEL_FONT, dated, 0, &tw, NULL);
-		if (right - tw - edge - PANEL_PILL_LEAST - 12 - (some > need ? some : need) >= x) {
+		if (right - tw - edge - signs_w - PANEL_PILL_LEAST - 12 - (some > need ? some : need) >= x) {
 			snprintf(clock, sizeof(clock), "%s", dated);
 			clock_w = tw;
 		}
@@ -771,8 +968,15 @@ zoom:
 		right -= clock_w;
 		qoo_text_draw(cr, PANEL_FONT, clock, right, ty, 0, color_text);
 		panel_add_item(panel, PANEL_CLOCK, 0, right, 0, clock_w, h);
-		right -= edge;
+		right -= nsigns ? 4 : edge;
 	}
+	for (int i = 0; i < nsigns; i++) {
+		if (!sign_there(panel, &signs[i])) continue;
+		right -= signs[i].width;
+		sign_ground(cr, panel, signs[i].kind, right, signs[i].width);
+		signs[i].draw(cr, panel, right);
+	}
+	right -= nsigns ? 6 : 0;
 
 	struct qoo_cursor *cursor;
 	if (narrow) {
@@ -1004,9 +1208,9 @@ zoom:
 	}
 
 done:
-	/* Only the private overlay. Leave all hit boxes unchanged. When
-	 * Fit or Back takes the clock's place, mark the list instead. */
-	if (panel->own && qoo_notice_dot(panel->own)) {
+	/* Where there was no room for the bell: a dot at the clock. Leave all hit boxes
+	 * unchanged. When Fit or Back takes the clock's place, mark the list instead. */
+	if (!nsigns && panel->own && qoo_notices_new(panel->own)) {
 		enum panel_item_kind where = timed && !fit ? PANEL_CLOCK : PANEL_DESKTOPS;
 		for (int i = 0; i < panel->nitems; i++) {
 			if (panel->items[i].kind == where) {
@@ -1128,8 +1332,13 @@ static void panel_touch(struct qoo_panel *panel) {
 }
 
 void qoo_panel_notices(struct qoo_cursor *by) {
-	if (by && by->own) {
-		panel_touch(by->panel);
+	if (!by || by->own) {
+		if (by) panel_touch(by->panel);
+		return;
+	}
+	struct qoo_output *output;
+	wl_list_for_each(output, &by->server->outputs, link) {
+		panel_touch(output->panel); // (all of them have the same bell)
 	}
 }
 
@@ -1395,6 +1604,18 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY("You cannot open apps here\nAn admin can let you");
 	} else if (cursor->hover_kind == PANEL_CLOCK) {
 		SAY("Recent notifications");
+	} else if (cursor->hover_kind == PANEL_BELL) {
+		int fresh = qoo_notices_new(cursor);
+		if (fresh) {
+			SAY("%d new notification%s", fresh, fresh == 1 ? "" : "s");
+		} else {
+			SAY("Notifications");
+		}
+		if (cursor->who->quiet) SAY("\nDo not disturb is on");
+	} else if (cursor->hover_kind == PANEL_RUNNING) {
+		SAY("What is running");
+	} else if (cursor->hover_kind == PANEL_BATTERY) {
+		SAY("Battery %d%%%s", battery, charging ? ", charging" : "");
 	} else if (cursor->hover_kind == PANEL_ADMIN) {
 		if (qoo_cursor_admin(cursor)) {
 			SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
@@ -1618,7 +1839,9 @@ void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_panel *panel = view ? view->panel : output->panel;
 	for (int i = 0; panel && i < panel->nitems; i++) {
 		struct panel_item *item = &panel->items[i];
-		if (item->kind != PANEL_CURSOR && names_hidden(cursor, output, item->kind, item->id)) {
+		/* (Nor is it for them how many messages others have: not even that there are any.) */
+		if (item->kind == PANEL_BELL ? !qoo_cursor_admin(cursor) : item->kind != PANEL_CURSOR &&
+				names_hidden(cursor, output, item->kind, item->id)) {
 			pixman_region32_union_rect(hidden, hidden, item->box.x, item->box.y,
 				(unsigned)item->box.width, (unsigned)item->box.height);
 		}
@@ -1630,6 +1853,7 @@ void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 		}
 		bool hidden_tip = other->hover_kind == PANEL_DESKTOP ?
 			!qoo_desktop_count_for(output, (int)other->hover_id - 1, other, cursor) :
+			other->hover_kind == PANEL_BELL ? !qoo_cursor_admin(cursor) :
 			names_hidden(cursor, output, other->hover_kind, other->hover_id);
 		if (!hidden_tip) {
 			continue;
@@ -2042,7 +2266,8 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	if (!dragging && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
 			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN ||
-			kind == PANEL_HOME || kind == PANEL_HOMES)) {
+			kind == PANEL_HOME || kind == PANEL_HOMES || kind == PANEL_BELL ||
+			kind == PANEL_RUNNING || kind == PANEL_BATTERY)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -2082,8 +2307,6 @@ void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {
 /* For the control socket and tests: what each pointer is on, and whether
  * a ring is round it. */
 void qoo_panel_tips(struct qoo_server *server, FILE *out) {
-	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes"};
 	fputs("{\"ok\":true,\"cursors\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -2209,7 +2432,12 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			} else {
 				qoo_launcher_toggle(cursor);
 			}
-		} else if (item->kind == PANEL_CLOCK && button == BTN_LEFT) {
+		} else if (item->kind == PANEL_RUNNING || item->kind == PANEL_BATTERY) {
+			tip_hide(cursor);
+			qoo_menu_running(cursor, item->box.x, item->box.y + item->box.height + 4);
+			return;
+		} else if ((item->kind == PANEL_CLOCK && button == BTN_LEFT) || item->kind == PANEL_BELL) {
+			tip_hide(cursor);
 			qoo_menu_notices(cursor, item->box.x, item->box.y + item->box.height + 4);
 			return;
 		} else if (item->kind == PANEL_WINDOWS || (item->kind == PANEL_DESKTOPS &&
@@ -2336,11 +2564,18 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	}
 }
 
+/* What its bell says. */
+static void write_new(FILE *out, struct qoo_panel *panel) {
+	struct qoo_cursor *who[1];
+	int all;
+	bool quiet;
+	bell_for(panel, who, 1, &all, &quiet);
+	fprintf(out, ",\"new\":%d,\"quiet\":%s", all, quiet ? "true" : "false");
+}
+
 /* For the control socket and tests: of the screens, or the one of their own that
  * somebody has. */
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out) {
-	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes"};
 	if (own) {
 		struct qoo_panel *panel = own->panel;
 		fprintf(out, "{\"ok\":true,\"height\":%d,\"items\":[", server->panel_height);
@@ -2353,6 +2588,8 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 					item->kind == PANEL_HOMES || item->kind == PANEL_DESKTOPS)) {
 				struct qoo_person *owner = qoo_home_owner(item->output);
 				fprintf(out, ",\"person\":%u", owner ? owner->id : 0);
+			} else if (item->kind == PANEL_BELL) {
+				write_new(out, panel);
 			}
 			fputc('}', out);
 		}
@@ -2382,9 +2619,11 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 				continue; // (it is not there for this one)
 			}
 			fprintf(out, "%s{\"kind\":\"%s\",\"id\":%u,\"x\":%d,\"y\":%d,"
-				"\"width\":%d,\"height\":%d,\"output\":\"%s\"}", first ? "" : ",",
+				"\"width\":%d,\"height\":%d,\"output\":\"%s\"", first ? "" : ",",
 				kinds[item->kind], item->id, item->box.x, item->box.y,
 				item->box.width, item->box.height, output->wlr_output->name);
+			if (item->kind == PANEL_BELL && !server->ipc_cursor) write_new(out, panel);
+			fputc('}', out);
 			first = false;
 		}
 	}
@@ -2393,6 +2632,7 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 
 static int clock_tick(void *data) {
 	struct qoo_server *server = data;
+	battery = qoo_battery(&charging);
 	qoo_panel_update(server);
 	time_t now = time(NULL);
 	wl_event_source_timer_update(server->clock_timer,

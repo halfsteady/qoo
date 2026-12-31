@@ -1378,7 +1378,7 @@ void qoo_toplevel_set_minimized(struct qoo_toplevel *toplevel, bool minimized) {
 
 /* ---- who does a new window belong to? ---------------------------------- */
 
-static pid_t parent_pid(pid_t pid) {
+pid_t qoo_parent_pid(pid_t pid) {
 	char path[64], buf[512];
 	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
 	FILE *f = fopen(path, "r");
@@ -1399,7 +1399,7 @@ static pid_t parent_pid(pid_t pid) {
 /* qoo_spawn_app runs the command through a shell. It can exec the
  * program, or wait for it as its immediate child. */
 bool qoo_launch_process(struct qoo_launch *launch, pid_t pid) {
-	return pid > 1 && launch->pid > 1 && (launch->pid == pid || parent_pid(pid) == launch->pid);
+	return pid > 1 && launch->pid > 1 && (launch->pid == pid || qoo_parent_pid(pid) == launch->pid);
 }
 
 /* What a program was started with, or "". `key` ends in "=". */
@@ -1442,7 +1442,7 @@ static bool shared_by_several(struct qoo_server *server, pid_t pid, struct qoo_c
 static struct qoo_cursor *cursor_behind(struct qoo_server *server, pid_t pid,
 		struct qoo_cseat *self) {
 	int depth = 0;
-	for (pid_t p = pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
+	for (pid_t p = pid; p > 1 && depth < 32; p = qoo_parent_pid(p), depth++) {
 		/* (One process can have windows of several people, as some terminals do. Whoever
 		 * started it says nothing about those: who is in it does.) */
 		bool several = shared_by_several(server, p, self);
@@ -1483,7 +1483,7 @@ bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
 		struct qoo_cseat **client, struct qoo_output **home) {
 	*client = NULL;
 	*home = NULL;
-	for (int depth = 0; pid > 1 && depth < 32; pid = parent_pid(pid), depth++) {
+	for (int depth = 0; pid > 1 && depth < 32; pid = qoo_parent_pid(pid), depth++) {
 		struct qoo_toplevel *w;
 		wl_list_for_each(w, &server->toplevels, link) {
 			if (w->mapped && w->cseat && w->cseat->pid == pid) {
@@ -1515,7 +1515,7 @@ bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
 /* Was it started by a cursor that is no longer there? */
 bool qoo_pid_orphan(struct qoo_server *server, pid_t pid) {
 	int depth = 0;
-	for (pid_t p = pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
+	for (pid_t p = pid; p > 1 && depth < 32; p = qoo_parent_pid(p), depth++) {
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			if (server->spawns[i].pid == p) {
 				return server->spawns[i].orphan;
@@ -1590,7 +1590,7 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 	/* A launch whose own program opened this is spent. */
 	int depth = 0;
 	int matches = 0;
-	for (pid_t p = toplevel->cseat->pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
+	for (pid_t p = toplevel->cseat->pid; p > 1 && depth < 32; p = qoo_parent_pid(p), depth++) {
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			if (server->spawns[i].pid == p) {
 				struct qoo_launch *l = &server->spawns[i];

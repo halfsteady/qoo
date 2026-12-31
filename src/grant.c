@@ -976,6 +976,10 @@ static const char *check_words(struct qoo_server *server,
 	if (why) {
 		return why;
 	}
+	if (!strcmp(word[0], "running")) { // (what it would find there, and no other's)
+		return !word[1][0] || (uint32_t)atoi(word[1]) == grant->cursor ? NULL :
+			"a shared cursor can only act as itself";
+	}
 	if (grant->view) {
 		/* Only looking: what there is, and pictures of it. */
 		static const char *const looking[] = {"windows", "desktops", "outputs",

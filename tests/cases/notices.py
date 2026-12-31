@@ -165,13 +165,218 @@ def test_recent_notifications(s):
     assert not sheet(s)
     s.cmd("dismiss", s.cmd("notify", 1, text="While locked")["id"])
     s.type(1, "open sesame\n")
-    assert recent() == expected
+    assert recent() == ["While locked", *expected[:-1]]
     click_row(s, "clear")
     assert not recent()
     s.alive()
 
 
 test_recent_notifications.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def bell(s, cursor=None):
+    """What the bell says: how many new ones, and whether it has a line through it."""
+    told = s.cmd("panel", *([cursor] if cursor else []))["items"]
+    return next((i["new"], i["quiet"]) for i in told if i["kind"] == "bell")
+
+
+def said(s, cursor=1):
+    rows = (sheet(s, cursor) or {}).get("rows", [])
+    return [r["label"].split("\n")[0].removeprefix("notify-send · ") for r in rows
+            if r["id"].startswith("notice-")]
+
+
+def test_the_bell(s):
+    """The bar says how many there are that nobody has read, in the colour of who they are
+    for. Its list is the clock's. No agent learns from it that there are any."""
+    two = s.new_cursor("Robin")
+    share, watcher = lend(s, "windows=all", "watcher", how="new-view")
+    s.cmd("move", 1, 400, 300)
+    s.cmd("move", two, 500, 300)
+    colors = [[int(s.cursors()[c]["color"][i:i + 2], 16) for i in (1, 3, 5)] for c in (1, two)]
+    at = next(i for i in s.cmd("panel")["items"] if i["kind"] == "bell")
+    clock = next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
+    assert at["x"] < clock["x"] and at["x"] + at["width"] <= clock["x"], (at, clock)
+
+    def badge(name):
+        return s.pixel(name, at["x"] + at["width"] - 6, 5)
+
+    def seen():
+        shot = shot_image(watcher.cmd("shot", "cursor", share["cursor"])).convert("RGB")
+        return shot.crop((at["x"], 0, at["x"] + at["width"], 34)).tobytes()
+    assert bell(s) == (0, False) and not near(badge("none"), colors[0])
+    before = seen()
+    ids = [s.cmd("notify", 1, text=f"Build {i}")["id"] for i in range(3)]
+    assert bell(s) == (3, False)
+    wait_for(lambda: near(badge("three"), colors[0], 12), "how many, in their colour")
+    assert next(i for i in s.cmd("panel")["items"] if i["kind"] == "bell")["width"] == at["width"]
+    # Somebody else's as well: a dot for each of them.
+    s.cmd("notify", two, text="For Robin")
+    assert bell(s) == (4, False)
+    wait_for(lambda: near(s.pixel("both", at["x"] + at["width"] - 5, 8), colors[0], 12) and
+             near(s.pixel("both", at["x"] + at["width"] - 11, 8), colors[1], 12), "a dot for each")
+    told = next(i for i in watcher.cmd("panel")["items"] if i["kind"] == "bell")
+    assert "new" not in told and "quiet" not in told, told
+    assert seen() == before
+    s.cmd("unshare", share["id"])
+    # Whoever has pressed a card has read it; and an old one is not new for being dismissed.
+    card = next(n for n in s.notifications() if n["id"] == ids[0])
+    s.cmd("click", 1, card["x"] + 60, card["y"] + 20)
+    assert bell(s) == (3, False)
+    s.cmd("dismiss", ids[1])
+    assert bell(s) == (3, False)
+    # On resting there it says so, and the list has a mark at those that are new.
+    s.cmd("move", 1, *panel_item(s, "bell"))
+    tip = next(c["text"] for c in s.cmd("tips")["cursors"] if c["id"] == 1)
+    assert tip.startswith("2 new notifications"), tip
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert said(s) == ["Build 2", "Build 1", "Build 0"]
+    rows = [r["new"] for r in sheet(s)["rows"] if r["id"].startswith("notice-")]
+    assert rows == [True, True, False], rows
+    assert bell(s) == (1, False)  # (Robin's)
+    s.cmd("click", two, *panel_item(s, "bell"))
+    assert said(s, two) == ["For Robin"] and said(s) and bell(s) == (0, False)
+    s.cmd("sheet", 1, "close")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    assert said(s) == ["Build 2", "Build 1", "Build 0"]
+    assert not any(r["new"] for r in sheet(s)["rows"] if r["id"].startswith("notice-"))
+    s.cmd("sheet", 1, "close")
+    # On a screen of my own it is about me.
+    alex = Own(s, "Alex", "1200x760")
+    s.cmd("notify", 1, text="On the desk")
+    assert bell(s) == (1, False) and bell(s, alex.cursor) == (0, False)
+    s.cmd("notify", alex.cursor, text="For Alex")
+    assert bell(s) == (1, False) and bell(s, alex.cursor) == (1, False)
+    wait_for(lambda: recent_dot(s, alex), "it to be in the picture")
+    alex.cmd("click", *alex.item("bell"))
+    assert said(s, alex.cursor) == ["For Alex"] and bell(s, alex.cursor) == (0, False)
+    s.alive()
+
+
+def test_do_not_disturb(s):
+    """No cards for who does not want them. They are in the list, and what cannot wait and
+    what is asked is still there to see."""
+    two = s.new_cursor("Robin")
+    s.cmd("move", 1, 400, 300)
+    s.cmd("move", two, 500, 300)
+    waits = os.path.join(s.dir, "waits.txt")
+    shown = lambda: [n["summary"] for n in s.notifications() if n["visible"]]
+    s.cmd("notify", 1, text="Before")
+    assert shown() == ["Before"]
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert not sheet_row(s, "quiet")["on"]
+    click_row(s, "quiet")
+    assert sheet_row(s, "quiet")["on"] and sheet(s)["title"] == "Notifications"
+    assert not shown()
+    assert bell(s) == (0, False)  # (not for everybody who is here)
+    s.cmd("sheet", 1, "close")
+    s.cmd("notify", 1, text="Later")
+    s.cmd("notify", two, text="For Robin")
+    assert shown() == ["For Robin"] and bell(s) == (2, False)
+    s.cmd("spawn", 1, text=f"sh -c 'notify-send -t 700 -A default=Open Quiet; echo over > {waits}'")
+    wait_for(lambda: bell(s) == (3, False), "the app's message")
+    assert shown() == ["For Robin"]
+    expect_file(waits, "over\n")  # (its app is told in time, as when there is a card)
+    s.cmd("spawn", 1, text="notify-send -u critical 'Battery empty'")
+    wait_for(lambda: shown() == ["For Robin", "Battery empty"], "what cannot wait")
+    [s.cmd("dismiss", n["id"]) for n in s.notifications()]
+    # Nor is what qoo answers to something they have just done.
+    s.cmd("sheet", 1, "desktop", "HEADLESS-1", 4)
+    click_row(s, "infinite")
+    assert shown() == ["This desktop has no edges now"], shown()
+    [s.cmd("dismiss", n["id"]) for n in s.notifications()]
+    # A question is no message.
+    s.cmd("share", "ask", "helper")
+    wait_for(lambda: len(shown()) == 1, "the question")
+    [s.cmd("dismiss", n["id"]) for n in s.notifications()]
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert said(s) == ["This desktop has no edges now", "Battery empty", "Quiet", "Later", "Before"]
+    s.cmd("sheet", 1, "close")
+    s.cmd("cursor-remove", two)
+    assert bell(s)[1]
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    click_row(s, "quiet")
+    s.cmd("sheet", 1, "close")
+    assert not bell(s)[1]
+    s.cmd("notify", 1, text="Again")
+    assert shown() == ["Again"]
+    # And on a screen of my own.
+    alex = Own(s, "Alex", "390x844")
+    alex.cmd("move", 30, 750)
+    top = lambda: alex.picture().crop((0, 36, 390, 340)).tobytes()
+    empty = top()
+    s.cmd("notify", alex.cursor, text="First")
+    wait_for(lambda: top() != empty, "a card there")
+    s.cmd("sheet", alex.cursor, "notifications")
+    click_row(s, "quiet", alex.cursor)
+    s.cmd("sheet", alex.cursor, "close")
+    alex.cmd("move", 30, 750)
+    wait_for(lambda: top() == empty, "it to go", timeout=1)
+    s.cmd("notify", alex.cursor, text="Second")
+    time.sleep(0.3)
+    assert top() == empty and bell(s, alex.cursor) == (1, True)
+    s.alive()
+
+
+test_do_not_disturb.dbus = True
+
+
+def test_put_one_message_away(s):
+    """One of them, and not all: with its cross or the Delete key. Two quick presses at one
+    place are for one of them."""
+    s.cmd("move", 1, 400, 300)
+    for i in range(5):
+        s.cmd("dismiss", s.cmd("notify", 1, text=f"Build {i}\nAll is well")["id"])
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert said(s) == [f"Build {i}" for i in (4, 3, 2, 1, 0)]
+    row = sheet_row(s, "notice-2")
+    assert row["label"].startswith("Build 3") and not row["enabled"], row
+    s.cmd("click", 1, *middle(row))  # (there is nothing to open)
+    assert len(said(s)) == 5
+    x, y = middle(row["tail"])
+    s.cmd("click", 1, x, y)
+    s.cmd("click", 1, x, y)
+    assert said(s) == [f"Build {i}" for i in (4, 2, 1, 0)]
+    time.sleep(0.5)
+    s.cmd("click", 1, x, y)
+    assert said(s) == [f"Build {i}" for i in (4, 1, 0)]
+    time.sleep(0.5)
+    s.cmd("key", 1, "Down")
+    told = sheet(s)
+    assert told["rows"][told["selected"]]["label"].startswith("Build 0"), told
+    s.cmd("key", 1, "Delete")
+    assert said(s) == ["Build 4", "Build 1"]
+    s.cmd("sheet", 1, "close")
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert said(s) == ["Build 4", "Build 1"]
+    click_row(s, "clear")
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert not said(s) and sheet_row(s, "quiet")["enabled"]
+    s.alive()
+
+
+def test_messages_of_nobody_here(s):
+    """What a service sends has a card on the monitor. An admin there can read it again, and
+    nobody else learns of it."""
+    alex, share = Own(s, "Alex", "1200x760"), lend(s, "helper")
+    s.cmd("person", alex.who, "admin", "on")
+    robin = s.new_cursor("Robin")
+    s.cmd("person", person(s, robin), "admin", "off")
+    subprocess.run(["notify-send", "-a", "Disks", "Almost full"], check=True, timeout=10, env=s.env)
+    note = wait_for(s.notifications, "the card")[0]
+    assert note["cursor"] is None
+    s.cmd("dismiss", note["id"])
+    s.cmd("click", 1, *panel_item(s, "bell"))
+    assert said(s) == ["Disks · Almost full"]
+    assert bell(s, alex.cursor) == (0, False)
+    for other in (robin, alex.cursor, share[0]["cursor"]):
+        s.cmd("sheet", other, "notifications")
+        assert not said(s, other), other
+        s.cmd("sheet", other, "close")
+    s.alive()
+
+
+test_messages_of_nobody_here.dbus = True
 
 
 def test_two_notice_actions(s):
@@ -927,7 +1132,7 @@ def test_banner_on_a_shared_desktop(s):
     alex.cmd("click", 160, 36 + (box[1] + box[3]) // 2)
     alex.cmd("move", 30, 750)
     wait_for(lambda: top().tobytes() == empty.tobytes(), "the banner to go", timeout=1)
-    assert recent_dot(s, alex)
+    assert not recent_dot(s, alex)  # whoever has put it away has read it
     alex.cmd("click", *alex.item("clock"))
     assert "Draft saved" in sheet_row(s, "notice-1", alex.cursor)["label"]
 

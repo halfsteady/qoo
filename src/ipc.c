@@ -585,6 +585,24 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 		}
 		fputs("]}", out);
+	} else if (!strcmp(cmd, "running")) {
+		/* running [CURSOR]: what is in the list of that name for them; or for an agent
+		 * itself, and else for who is at the main screen. */
+		char *which = qoo_next_word(&rest);
+		struct qoo_cursor *by = which[0] ? qoo_cursor_by_id(server, (uint32_t)atoi(which)) :
+			server->ipc_cursor;
+		struct qoo_cursor *cursor;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			if (!by && !which[0] && !cursor->own && !cursor->guest && !cursor->who->agent &&
+					qoo_cursor_admin(cursor)) {
+				by = cursor;
+			}
+		}
+		if (!by) {
+			reply_error(out, "no such cursor");
+			return;
+		}
+		qoo_running_describe(by, out);
 	} else if (!strcmp(cmd, "devices")) {
 		fputs("{\"ok\":true,\"devices\":[", out);
 		struct qoo_device *device;
@@ -1798,7 +1816,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		qoo_json_string(out, server->address);
 		fprintf(out, ",\"signin\":%s}", server->address_signs ? "true" : "false");
 	} else if (!strcmp(cmd, "sheet")) {
-		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | desktop OUTPUT N |
+		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | running |
+		 * notifications | desktop OUTPUT N |
 		 * window ID | qooer ID | person ID | panel OUTPUT | close: what a right click or the
 		 * launcher would open for that cursor. */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1813,6 +1832,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else if (!strcmp(what, "mine")) {
 			char *page = qoo_next_word(&rest);
 			qoo_mine_open(cursor, page, (uint32_t)strtoul(page, NULL, 10));
+		} else if (!strcmp(what, "running") || !strcmp(what, "notifications")) {
+			double x, y;
+			qoo_cursor_glass(cursor, &x, &y);
+			if (what[0] == 'r') {
+				qoo_menu_running(cursor, (int)x, (int)y);
+			} else {
+				qoo_menu_notices(cursor, (int)x, (int)y);
+			}
 		} else if (!strcmp(what, "desktop") || !strcmp(what, "panel")) {
 			struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
 			if (!output) {
@@ -1970,7 +1997,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		uint32_t id = from.pid > 0 ? qoo_notify_self(server, from.pid,
 				word[4] ? word + 5 : NULL, rest, body) :
 			window ? qoo_notify_from(window, rest, body) :
-			qoo_notify_show(server, cursor, rest, body);
+			qoo_notify_tell(server, cursor, rest, body);
 		fprintf(out, "{\"ok\":true,\"id\":%u}", id);
 	} else if (!strcmp(cmd, "notify-bus")) {
 		/* notify-bus /path/to/a/bus/socket: be the notification service
@@ -2573,7 +2600,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		if (!why && cursor && (!qoo_cursor_live(cursor) || qoo_overview_at(cursor))) {
 			size_t len = strcspn(line, " ");
 			static const char *const still[] = {"me", "bind", "windows",
-				"desktops", "outputs", "panel", "desktop", "doing", "widget-way", NULL};
+				"desktops", "outputs", "panel", "running", "desktop", "doing", "widget-way", NULL};
 			bool allowed = false;
 			for (int i = 0; still[i]; i++) {
 				allowed = allowed || (strlen(still[i]) == len &&

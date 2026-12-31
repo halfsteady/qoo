@@ -561,7 +561,14 @@ def drawing_and_palette(q, home):
 
 
 def recent_dot(s, who):
+    """Does their bar say that there is something new: how much, at the bell; or where there
+    is no room for that a dot at the clock?"""
     items = s.cmd("panel", who.cursor)["items"]
+    bell = next((i for i in items if i["kind"] == "bell"), None)
+    if bell:
+        color = [int(s.cursors()[who.cursor]["color"][i:i + 2], 16) for i in (1, 3, 5)]
+        lit = near(who.pixel(bell["x"] + bell["width"] - 6, 5), color, 12)
+        return lit and bell["new"] > 0
     mark = next((i for i in items if i["kind"] == "clock"), None)
     mark = mark or next(i for i in items if i["kind"] == "desktops")
     x = mark["x"] + (4 if mark["kind"] == "desktops" else mark["width"] - 5)

@@ -326,12 +326,16 @@ static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	uint64_t versions[QOO_RECENT];
 	int count = qoo_notice_open(by, versions);
 	snprintf(sheet->title, sizeof(sheet->title), "Notifications");
+	if (!by->who->agent && !sheet_is_lent(by)) {
+		struct sheet_row *quiet = sheet_add_item(sheet, "quiet", "Do not disturb", ACT_QUIET);
+		quiet->check = by->who->quiet;
+	}
 	if (!count) {
 		sheet_add_text(sheet, "No recent notifications");
 		return true;
 	}
 	sheet->through = versions[0];
-	sheet_add_item(sheet, "clear", "Clear", ACT_CLEAR_NOTICES);
+	sheet_add_item(sheet, "clear", "Clear all", ACT_CLEAR_NOTICES);
 	for (int i = 0; i < count; i++) {
 		char id[32];
 		snprintf(id, sizeof(id), "notice-%d", i + 1);
@@ -341,6 +345,10 @@ static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 		qoo_notice_read(by, row->notice, &row->press);
 		qoo_notice_time(by, row->notice, row->value, sizeof(row->value));
 		row->disabled = row->press != NOTICE_CLICK && row->press != NOTICE_VISIT;
+		row->fresh = qoo_notice_fresh(by, row->notice, sheet->news);
+		row->cross = true;
+		snprintf(row->tail, sizeof(row->tail), "×");
+		row->tail_action = ACT_NOTICE_REMOVE;
 	}
 	return true;
 }
@@ -603,6 +611,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 		}
 	}
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
+	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	if (qoo_cursor_admin(by) && !sheet_is_lent(by)) {
 		row = sheet_add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
@@ -1240,6 +1249,8 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct sheet_row *row = sheet_add_item(sheet, "apps", "Apps…", ACT_LAUNCHER);
 	row->disabled = !qoo_may_open(by);
 	sheet_add_item(sheet, "mine", "Mine…", ACT_OPEN_MINE);
+	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
+	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	if (!qoo_cursor_admin(by)) {
 		sheet_add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;
@@ -1509,6 +1520,8 @@ bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		return build_home_list(sheet, cursor);
 	} else if (sheet->menu == MENU_WINDOWS) {
 		return build_window_list(sheet, cursor);
+	} else if (sheet->menu == MENU_RUNNING) {
+		return sheet_build_running(sheet, cursor);
 	} else {
 		return build_panel_menu(sheet, server, cursor);
 	}
