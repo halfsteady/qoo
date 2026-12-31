@@ -11,6 +11,7 @@
  * keyboard of one remote-desktop client) start out on the same cursor.
  * Bindings and the control socket can reassign any device afterwards.
  */
+#include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -128,6 +129,9 @@ static void pointer_remove_wake(struct qoo_device *device) {
  * that its keys are held. */
 static void keys_leave(struct qoo_device *device, struct qoo_cursor *old) {
 	old->last_keyboard = NULL;
+	if (qoo_switcher_of(device) == old) {
+		qoo_switcher_drop(old); // (nobody will let go of that key)
+	}
 	struct qoo_cseat *typing = qoo_cursor_typing_target(old, NULL);
 	if (typing && typing->keyboard_owner == old) {
 		wlr_seat_keyboard_notify_clear_focus(typing->seat);
@@ -368,29 +372,6 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 
 /* ---- compositor key bindings ------------------------------------------- */
 
-static struct qoo_toplevel *cycle_target(struct qoo_cursor *cursor) {
-	struct qoo_server *server = cursor->server;
-	struct qoo_toplevel *toplevel, *fallback = NULL;
-	struct qoo_output *output;
-	qoo_cursor_desktop(cursor, &output);
-	/* Windows on the screen this cursor is at. Walk from the bottom of the
-	 * stack; prefer windows nobody is using. */
-	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus || toplevel->widget ||
-				toplevel->output != output ||
-				!qoo_toplevel_in_reach(toplevel, cursor)) {
-			continue;
-		}
-		if (qoo_toplevel_focus_count(toplevel) == 0) {
-			return toplevel;
-		}
-		if (!fallback) {
-			fallback = toplevel;
-		}
-	}
-	return fallback;
-}
-
 /* A cursor made to be lent to a program is the program's alone. So is one of somebody who
  * is elsewhere: what is typed here is not for the screen in front of them. */
 static bool takes_devices(struct qoo_cursor *cursor) {
@@ -529,7 +510,8 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	} rows[] = {
 		{live, "Search windows and apps", "Space"},
 		{live && qoo_may_open(cursor), "Open a terminal", "Enter"},
-		{live && cycle_target(cursor), "Switch windows", "Tab"},
+		{live && qoo_switcher_has(cursor, false), "Switch windows", "Tab"},
+		{live && qoo_switcher_has(cursor, true), "Switch windows of this app", "`"},
 		{overview, "Show all desktops", "W"},
 		{other, "Go to a numbered desktop", "Ctrl+1…9"},
 		{other || visit, "Switch desktops", "Ctrl+Left / Right"},
@@ -596,6 +578,13 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 	}
 
+	/* While they go from window to window their keys are for that. */
+	struct qoo_cursor *switching = qoo_switcher_of(device);
+	if (switching || (cursor && cursor->switcher)) {
+		qoo_switcher_key(switching ? switching : cursor, kb, keycode);
+		return true;
+	}
+
 	if (nsyms > 0 && syms[0] == XKB_KEY_Escape && cursor && cursor->pointer_cseat &&
 			cursor->pointer_cseat->seat->drag) {
 		qoo_cursor_leave_cseat(cursor);
@@ -626,6 +615,17 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 	}
+	xkb_keysym_t sym = qoo_key_sym(kb, keycode);
+	/* From window to window. (With Alt as well where that is not Mod: that is where most
+	 * people have it. The key over Tab stays in one app.) */
+	bool tab = sym == XKB_KEY_Tab, tick = sym == XKB_KEY_grave || keycode == KEY_GRAVE;
+	if (cursor && ((relevant == server->mod && (tab || tick)) ||
+			(relevant == WLR_MODIFIER_ALT && tab))) {
+		if (qoo_cursor_live(cursor) && !qoo_overview_at(cursor)) {
+			qoo_switcher_open(cursor, device, relevant, mods & WLR_MODIFIER_SHIFT, !tab, keycode);
+		}
+		return true;
+	}
 	/* Mod+Ctrl is for desktops. */
 	bool desktop_keys = server->mod != WLR_MODIFIER_CTRL &&
 		relevant == (server->mod | WLR_MODIFIER_CTRL);
@@ -638,7 +638,6 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	struct qoo_toplevel *window = in_hand(cursor, QOO_MOVE);
 	bool plane = window && qoo_toplevel_on_plane(window);
 
-	xkb_keysym_t sym = qoo_key_sym(kb, keycode);
 	int digit = qoo_key_digit(kb, keycode);
 	if (sym == XKB_KEY_NoSymbol) {
 		return false;
@@ -783,10 +782,6 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		if (window && !window->widget) { // (that is taken away by its menu)
 			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
 		}
-		return true;
-	case XKB_KEY_Tab:
-		window = cycle_target(cursor);
-		if (window) qoo_cursor_set_focus(cursor, window);
 		return true;
 	case XKB_KEY_l:
 		if (!lent || (cursor->own && qoo_cursor_admin(cursor))) {
@@ -969,6 +964,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	keys_of(device);
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		qoo_switcher_key_up(device, event->keycode);
 		/* Consume the release of any key kept by qoo. */
 		if (unswallow(device, event->keycode)) {
 			return;
@@ -1057,6 +1053,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, modifiers);
+	qoo_switcher_held(device, wlr_keyboard_get_modifiers(device->keyboard));
 	struct qoo_cursor *cursor = qoo_visit_typing(device->cursor);
 	if (!cursor || cursor->last_keyboard != device) {
 		return;

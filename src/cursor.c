@@ -342,6 +342,9 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	cursor->focus = toplevel;
 	cursor->focus_gen++;
 	cursor->focus_seq = ++server->seq;
+	if (toplevel) {
+		qoo_switcher_used(cursor, toplevel);
+	}
 	qoo_own_focused(cursor);
 	if (old) {
 		qoo_toplevel_refresh_focus(old);
@@ -481,7 +484,7 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 		struct wlr_surface **surface) {
 	struct wlr_surface *target = NULL;
 	struct qoo_cseat *cs = NULL;
-	if (cursor->launcher || cursor->server->locked) {
+	if (cursor->launcher || cursor->switcher || cursor->server->locked) {
 		/* keys are going to the launcher or the lock screen */
 	} else if (cursor->layer_focus && qoo_may_use_layer(cursor, cursor->layer_focus)) {
 		target = cursor->layer_focus->layer_surface->surface;

@@ -155,6 +155,7 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out);
 
 struct qoo_sheet;
 struct qoo_qooers;
+struct qoo_switcher;
 struct qoo_launcher {
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
@@ -164,6 +165,7 @@ struct qoo_launcher {
 	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;
 	struct qoo_qooers *qooers;
+	struct qoo_switcher *switcher;
 	bool pressed, sliding; // a choice is made on release, unless the list moved
 	double slide_y;
 	bool drag_list; // opened by resting a drag on the bar
@@ -210,6 +212,18 @@ void qoo_popup_changed(struct qoo_launcher *launcher);
 void qoo_popup_frame(cairo_t *cr, int w, int h, const float *owner);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	int height);
+
+/* switcher.c: the windows to go to, while a key is held */
+void qoo_switcher_free(struct qoo_switcher *sw);
+void qoo_switcher_render(struct qoo_launcher *launcher);
+void qoo_switcher_motion(struct qoo_launcher *launcher, double lx, double ly);
+void qoo_switcher_click(struct qoo_launcher *launcher, double lx, double ly);
+void qoo_switcher_scroll(struct qoo_launcher *launcher, int by);
+void qoo_switcher_follow(struct qoo_launcher *launcher);
+void qoo_switcher_refit(struct qoo_launcher *launcher);
+void qoo_switcher_placed(struct qoo_launcher *launcher);
+uint64_t qoo_switcher_does(struct qoo_launcher *launcher);
+void qoo_switcher_describe(struct qoo_launcher *launcher, FILE *out);
 
 /* reopen.c, back.c: a window that was open before a restart, and could be again */
 struct qoo_back {

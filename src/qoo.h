@@ -60,6 +60,7 @@
 #define QOO_SCROLL_MS 350 // how long two steps can be part of one gesture
 #define QOO_PANEL_NARROW 640 // less than this, and there are lists only
 #define QOO_MAX_FORWARDED_BUTTONS 8
+#define QOO_RECENT_WINDOWS 64
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
 #define QOO_MAX_DESKTOPS 12
@@ -766,6 +767,9 @@ struct qoo_cursor {
 	struct qoo_overview *scroll_overview;
 	double overview_scroll;
 	uint32_t focus_gen; // counts changes to where this cursor's keys go
+	uint32_t recent[QOO_RECENT_WINDOWS]; // what it has been in, the last one first
+	int nrecent;
+	struct qoo_switcher *switcher; // while it goes through them (switcher.c)
 	uint32_t menu_gen;  // and to what a click in its launcher or menu does
 	uint32_t unheard;   // ... and those an app did not get, for a menu in another window
 	/* A lent cursor may be kept to one screen: it cannot leave it, and the
@@ -1516,6 +1520,17 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly);
 void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly);
 void qoo_launcher_scroll(struct qoo_cursor *owner, int rows);
 void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out);
+
+/* switcher.c: from window to window, for as long as a key is held */
+void qoo_switcher_used(struct qoo_cursor *cursor, struct qoo_toplevel *w);
+void qoo_switcher_open(struct qoo_cursor *cursor, struct qoo_device *device, uint32_t held,
+	bool back, bool same, uint32_t keycode);
+struct qoo_cursor *qoo_switcher_of(struct qoo_device *device);
+void qoo_switcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb, uint32_t keycode);
+void qoo_switcher_key_up(struct qoo_device *device, uint32_t keycode);
+void qoo_switcher_held(struct qoo_device *device, uint32_t mods);
+void qoo_switcher_drop(struct qoo_cursor *cursor);
+bool qoo_switcher_has(struct qoo_cursor *cursor, bool same);
 
 /* draw.c */
 struct wlr_buffer *qoo_draw_text(const char *text, const char *font,

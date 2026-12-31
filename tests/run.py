@@ -63,6 +63,10 @@ from cases.input import (
     test_keys_stay_out_of_another_windows_menu, test_keys_to_a_panel, test_no_key_goes_out_of_sight,
     test_a_pointer_that_an_app_hides, test_the_keys_go_to_what_is_in_front,
 )
+from cases.keys import (
+    test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
+    test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
+)
 from cases.windows import (
     test_new_windows_at_an_edge, test_move_window_with_two_cursors, test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
@@ -441,6 +445,8 @@ TESTS = [
     test_display_settings,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_shortcuts_on_other_alphabets,
+    test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
+    test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
     test_config_file,
     test_two_screens,
     test_desktops,

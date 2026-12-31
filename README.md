@@ -1195,12 +1195,24 @@ In `qooctl launcher CURSOR`, `windows` has them (`gone` for a closed window) and
 `results` the apps. `first_window` is the row of the first of them (−1: there is
 none); it, `selected` and `run_row` count all rows from zero.
 
+**Going from window to window.** Hold `Mod` or `Alt` and press `Tab`: after a moment
+the windows come up as small live pictures, in the order you last used them. `Tab`
+goes on, `Shift+Tab` and `` ` `` go back, and so do the arrows, the wheel and the
+pointer. Let go, and you are in the one that is lit; until then nothing has moved.
+`Escape` leaves things as they were. Minimized windows are among them and come back,
+and those on other desktops of the screen come last, under a line of their own. A
+quick tap shows nothing and takes you to the window before this one, and back.
+Each cursor has an order of its own, and two people can both have theirs open. On a
+screen of your own it has the windows at Home and those on the shared desktops.
+`qooctl launcher CURSOR` says what is in it (`"kind":"switcher"`).
+
 | | |
 |---|---|
 | `Mod+Space` or `Mod+D`, or right-click the desktop | my launcher |
 | `Mod+Enter`, or double-click the desktop | open a terminal |
 | `Mod+Q` | close my focused window |
-| `Mod+Tab` | move my focus to another window on this screen |
+| `Mod+Tab`, or `Alt+Tab` | the window I was in before. Held: all my windows, the last used first |
+| ``Mod+` `` | the same among the windows of the app I am in |
 | `Mod+Ctrl+Left`, `Mod+Ctrl+Right` | the desktop before / after, on the screen my cursor is on |
 | `Mod+Ctrl+1` … `9` | go to that desktop |
 | `Mod+Ctrl+0` | on a screen of my own: home. (`Left` from the first desktop leads there, too) |
@@ -1381,6 +1393,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
     src/keys.c       what a key means
+    src/switcher.c   from window to window with Tab
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/clipboard.c  per-cursor clipboards
     src/pointer.c    the pointer images, and the theme written from them

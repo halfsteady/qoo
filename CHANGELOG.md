@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A window switcher you can see.** Hold *Super* or *Alt* and press *Tab*: your windows come up as small live pictures, the last used first, and letting go takes you to the one that is lit. *Shift+Tab*, the arrows, the wheel and the pointer work too, *Escape* leaves things as they were, and minimized windows and those on other desktops are among them. A quick tap goes to the window before this one and back. *Super* and the key over *Tab* stays within one app. Each cursor has an order and a switcher of its own.
 - **No more second cursor by accident.** *Super* and a digit used to make a cursor of that number if there was none, and took the keyboard along. Now it only sends a keyboard to somebody who is there; otherwise the app gets the key. *Ctrl+Alt+Super* and a digit makes one on purpose, and a card says what happened and how to undo it.
 - Fixed: qoo's shortcuts did nothing while a keyboard was writing Greek, Russian or another alphabet, and those with a digit nothing on a French one. They go by the key now, as the keyboard's other layout has it or an American one.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
