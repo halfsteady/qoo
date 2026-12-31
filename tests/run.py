@@ -265,7 +265,8 @@ from cases.inputs import (
     test_settings_have_room_for_all_pages,
 )
 from cases.settings import (
-    test_settings_remove_keys, test_settings_paging, test_settings_page, test_appearance,
+    test_settings_remove_keys, test_settings_paging, test_settings_page, test_all_changes_in_about,
+    test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
     test_settings_page_is_careful, test_lending_is_an_admin_page, test_lending_says_yes_once,
     test_settings_unread, test_mac_choice, test_broken_mac_choice, test_two_active_installs,
@@ -394,7 +395,8 @@ from cases.home import (
     test_tab_at_home,
 )
 from cases.pick import (
-    test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen, test_choosing_no_picture,
+    test_screenshot_from_apps, test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen,
+    test_choosing_no_picture,
     test_a_picture_without_a_viewer,
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
@@ -525,7 +527,7 @@ TESTS = [
     test_hanging_is_seen_in_copies,
     test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
-    test_settings_paging, test_desktop_directions, test_settings_page,
+    test_settings_paging, test_desktop_directions, test_settings_page, test_all_changes_in_about,
     test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
@@ -870,7 +872,8 @@ TESTS = [
     test_one_address, test_a_smaller_picture_by_the_door, test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
-    test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen, test_choosing_no_picture,
+    test_screenshot_from_apps, test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen,
+    test_choosing_no_picture,
     test_a_picture_without_a_viewer,
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,

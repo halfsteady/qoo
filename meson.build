@@ -109,7 +109,7 @@ endforeach
 changelog_h = custom_target('changelog-h',
   input: 'CHANGELOG.md',
   output: 'changelog.h',
-  command: [find_program('python3'), files('tools/embed.py'), 'qoo_changelog',
+  command: [find_program('python3'), files('tools/changelog.py'),
     '@INPUT@', '@OUTPUT@'],
 )
 

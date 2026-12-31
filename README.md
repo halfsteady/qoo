@@ -1021,8 +1021,9 @@ each panel lists only what is on the desktop its screen is showing.*
   full names *Lock screen* and *Quit qoo*. Click *Shortcuts* beside the
   search field to see your keys. Type `running`, `do not disturb` or `volume`
   to find *Running*, *Notifications* or *Sound* (if there is a sound output).
-  The pages of Settings are found the same way: *resolution*, *trackpad* or
-  *wallpaper* goes straight to the one that has it.
+  Find a Settings page by typing what you want to change, such as
+  `resolution`, `mouse speed`, `keyboard layout`, `default terminal`, `startup`,
+  `window size` or `wallpaper`. Choose the page to open it.
   Beside the list are **categories** (Internet, Utilities, Office and so on), if there
   are more apps than fit. Click one, or press Left or Right. *All apps* has them one
   after the other, and first the four you start most: each person has their
@@ -1234,7 +1235,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
 
 ### Pictures of the screen
 
-To look up the keys, open *Apps → Shortcuts* and type `screenshot` there.
+In *Apps*, type `screenshot` and choose *Take a screenshot…* to do the same as
+`Print`. Apps closes before you take the picture. To look up the keys, type
+`screenshot` in *Apps → Shortcuts*.
 
 `Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
 click a window, or press Enter for all of it. Esc cancels. The picture goes on your own
@@ -1318,9 +1321,10 @@ the cursor that opened it.
   Non-admins have just *Who is here* and *About*, *Screens* on a screen of
   their own, and *Mouse and keyboard* if they type on another computer, to say
   what is on its keys.
-- *About* shows the version and up to twelve changes. *Earlier releases…*
-  shows highlights from older versions. For all the changes in the current
-  version, see [CHANGELOG.md](CHANGELOG.md).
+- *About* starts with what’s new. Choose *All changes by section…* for
+  the rest of this version, or *Earlier releases…* for older ones. Type
+  `what's new` in Apps to get here. The same notes are in
+  [CHANGELOG.md](CHANGELOG.md).
 
 ![The Appearance page in an earlier build](docs/appearance.png)
 

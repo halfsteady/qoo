@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from support import (
-    ROOT, answer, wait_for, Session, Own, Told, Image_open, expect_file, in_picture,
+    ROOT, answer, wait_for, find_rows, Session, Own, Told, Image_open, expect_file, in_picture,
     lend, near, person, put, qooctl, red_terminal, screen_name, settled, titled, RED, tap, sheet, click_row,
 )
 
@@ -39,6 +39,42 @@ def drag(s, cursor, a, b, look=None):
     if look:
         look()
     s.cmd("button", cursor, "left", "up")
+
+
+def test_screenshot_from_apps(s):
+    """Search, choose and capture the place where Apps was. Even someone who may
+    open no apps can copy a picture, but an agent cannot take one."""
+    action = "Take a screenshot…"
+    put(s, red_terminal(s, 1, "600x400"), 200, 100)
+    s.cmd("move", 1, 500, 250)
+    menu = s.cmd("launcher", 1, "open")["launcher"]
+    assert action not in menu["results"] and action not in [t["name"] for t in menu["tiles"]]
+    s.type(1, "screenshot")
+    menu = sheet(s)
+    assert menu["results"][0] == action, menu
+    at = (menu["x"] + menu["width"] // 2, menu["first_row_y"] + menu["row_height"] // 2)
+    s.cmd("click", 1, *at)
+    assert sheet(s) is None and s.cursors()[1]["shape"] == "crosshair"
+    s.cmd("key", 1, "Return")
+    note(s, "Screenshot saved and copied")
+    path, = files(s)
+    assert near(Image_open(path).getpixel(at), RED), "Apps is in the picture"
+
+    ann = s.new_cursor("Ann")
+    s.cmd("person", person(s, ann), "admin", "off")
+    s.cmd("person", person(s, ann), "opens", "off")
+    assert action in find_rows(s, ann, "screenshot")["results"]
+    s.cmd("key", ann, "Return")
+    assert sheet(s, ann) is None
+    s.cmd("key", ann, "Return")
+    assert note(s, "Screenshot copied")["cursor"] == ann and files(s) == [path]
+
+    share, agent = lend(s, "apart=off", "helper")
+    assert action not in find_rows(s, share["cursor"], "screenshot", agent)["results"]
+    s.alive()
+
+
+test_screenshot_from_apps.env = {"XDG_DATA_DIRS": "/nowhere"}
 
 
 def test_a_picture_of_an_area(s):

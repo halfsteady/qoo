@@ -146,7 +146,17 @@ def test_pages_of_settings_in_apps(s):
              ("natural scrolling", "Mouse and keyboard", "input"),
              ("wallpaper", "Appearance", "appearance"), ("background", "Appearance", "appearance"),
              ("general", "General", "general"), ("snapping", "Windows", "windows"),
-             ("version", "About qoo", "about"))
+             ("default terminal", "General", "general"), ("startup", "General", "general"),
+             ("start with qoo", "General", "general"), ("mac", "General", "general"),
+             ("keyboard layout", "Mouse and keyboard", "input"), ("layout", "Mouse and keyboard", "input"),
+             ("mouse speed", "Mouse and keyboard", "input"), ("repeat", "Mouse and keyboard", "input"),
+             ("input", "Mouse and keyboard", "input"), ("window size", "Windows", "windows"),
+             ("infinite desktops", "Desktops", "desktops"))
+    pages += tuple((words, "About qoo", "about") for words in
+                   ("about", "new", "what's new", "what’s new", "changes", "changelog", "version"))
+    # Qooers has its own app. Every other tab needs at least one search that opens it.
+    s.cmd("sheet", 1, "settings", "general")
+    assert {p["id"] for p in sheet(s)["pages"]} == {page for _, _, page in pages} | {"qooers"}
     for words, name, page in pages:
         s.cmd("sheet", 1, "close")
         menu(s, 1, "open")
@@ -183,6 +193,15 @@ def test_pages_of_settings_in_apps(s):
     s.cmd("key", 1, "Return")
     assert sheet(s)["page"] == "general"
     s.cmd("sheet", 1, "close")
+
+    # A real app with the same name or prefix stays in front of a matching page.
+    entry(s, "mousepad", "Mousepad")
+    entry(s, "layout", "Layout")
+    for words, first in (("mouse", "Mousepad"), ("layout", "Layout")):
+        menu(s, 1, "open")
+        s.type(1, words)
+        assert menu(s)["results"][:2] == [first, "Mouse and keyboard"], menu(s)
+        s.cmd("launcher", 1, "close")
 
     # On a phone it opens there, and at the machine nothing does. Who is no admin is offered what is for them.
     phone = Own(s, "Alex", "360x640")

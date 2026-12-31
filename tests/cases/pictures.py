@@ -24,6 +24,10 @@ def test_screenshot_shortcuts(s):
     expect_file(path, "1\n")
     s.cmd("key", two, "alt+shift+s")
     expect_file(path, f"1\n{two}\n")
+    s.cmd("launcher", two, "open")
+    s.type(two, "screen capture")
+    s.cmd("key", two, "Return")
+    expect_file(path, f"1\n{two}\n{two}\n")
     s.alive()
 
 

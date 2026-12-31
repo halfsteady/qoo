@@ -10,7 +10,7 @@
 - **The speaker shows the volume.** Scroll over it to adjust the level. Click for the slider, sound output, microphone and playback controls.
 - **Battery level** appears in the bar on the machine’s monitors if it has a battery.
 - **Apps has categories.** Click *Internet*, *Utilities* or *Office*, or press Left or Right. Typing still searches everything. Turn off *Often used apps first* in *Settings → General* if you prefer.
-- **Settings by what you look for.** Type *resolution*, *trackpad*, *wallpaper* or the name of a page in Apps. Enter goes straight to that page.
+- **Settings by what you look for.** Type *resolution*, *trackpad*, *wallpaper* or the name of a page in Apps. Choose the matching page to open it. Type *what’s new* for all the changes by section.
 - **One title bar per window.** Terminals, Ghostty and GTK apps such as Galculator, Mousepad and Thunar use qoo’s bar. GNOME apps and VS Code can keep their own without a second bar.
 
 ### Everyday shortcuts
@@ -35,6 +35,7 @@
 - **Keys repeat sooner and faster.** The new default is 30 times a second after 0.4 seconds, up from 25 after 0.6. Change both in *Mouse and keyboard* and try them in the test field.
 - **Typing from another computer?** If the letters come out as on an American keyboard, choose the layout printed on your keys under *Your keyboard*. This works on a screen of your own too.
 - **Mouse and touchpad settings** apply immediately and are remembered per device. Change pointer speed, acceleration, natural scrolling, scroll speed, left-handed use and middle click. Touchpads also offer *Tap to click*, right-click options and *Off while typing*. Only supported options appear. Touchpads now follow your fingers and accept a tap as a click by default, as on a Mac.
+- **Take a screenshot…** in Apps does the same as *Print*. Type *screenshot* to find it. Apps closes before the picture is taken.
 - Each person chooses their own screenshot, even on a screen of their own. The picture leaves out pointers, goes to the clipboard and appears in a notification. If you can open apps, it also goes into *Pictures*.
 - **No Print key?** On a screen of your own, choose *Take a screenshot…* from the desktop name on a phone, or right-click an empty part of the bar.
 
