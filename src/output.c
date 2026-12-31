@@ -75,6 +75,7 @@ static void output_unplace(struct qoo_output *output);
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, destroy);
 	struct qoo_server *server = output->server;
+	qoo_picks_drop(server, output);
 	output->going = true; // (nothing starts to move on it from here)
 	qoo_anim_output_gone(output);
 	/* Out of the desktop first: while it is part of it, a window being
@@ -667,6 +668,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	wl_list_for_each(moved, &server->outputs, link) {
 		qoo_anim_output_gone(moved); // (what is moving is for the screens as they were)
 	}
+	qoo_picks_drop(server, NULL);
 	wlr_scene_node_set_position(&server->bg_rect->node, box.x, box.y);
 	wlr_scene_rect_set_size(server->bg_rect, box.width, box.height);
 	output_update_draw_scale(server);

@@ -130,6 +130,12 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	qoo_cseat_told(cs, owner, before, QOO_COPY_OTHER);
 }
 
+/* The pointer over the app is not for it just now: they choose what to take a picture of. */
+static bool picking(struct qoo_cseat *cs) {
+	struct qoo_cursor *driver = qoo_visit_driver(cs->pointer_owner);
+	return cs->pointer_owner->pick || (driver && driver->pick);
+}
+
 static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, request_set_cursor);
 	struct wlr_seat_pointer_request_set_cursor_event *event = data;
@@ -141,6 +147,9 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		return;
 	}
 	struct qoo_cursor *driver = qoo_visit_driver(cs->pointer_owner);
+	if (picking(cs)) {
+		return;
+	}
 	if (qoo_cursor_roams(cs->pointer_owner) && !driver) {
 		/* A program's pointer is always one of qoo's own drawings, in its
 		 * colour: people need to see where it is and whose it is, and an
@@ -346,7 +355,7 @@ static void server_request_set_shape(struct wl_listener *listener, void *data) {
 	}
 	struct qoo_cseat *cs = event->seat_client->seat->data;
 	if (!cs || !cs->pointer_owner ||
-			cs->seat->pointer_state.focused_client != event->seat_client) {
+			cs->seat->pointer_state.focused_client != event->seat_client || picking(cs)) {
 		return;
 	}
 	/* The app names a shape; the image is qoo's, in the cursor's colour. */

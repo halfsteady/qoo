@@ -804,6 +804,11 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
+/* What it has under its hand. */
+void qoo_cursor_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
+	cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, hit);
+}
+
 /* What it takes to do what that button does there, on a window's frame, if they may not. */
 static enum qoo_level frame_needs(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		uint32_t button) {
@@ -928,6 +933,12 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		cursor_set_shown(cursor, live || away);
 	}
 	cursor_update_tag(cursor);
+	if (cursor->pick) {
+		qoo_pick_move(cursor);
+		if (cursor->pick) {
+			return;
+		}
+	}
 	if (cursor->launcher && cursor->launcher->pressed) {
 		qoo_launcher_slide(cursor->launcher);
 		return;
@@ -1428,6 +1439,10 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		uint32_t button, enum wl_pointer_button_state state) {
 	struct qoo_server *server = cursor->server;
 	cursor->pointer_seq = ++server->seq;
+	if (cursor->pick && qoo_pick_button(cursor, button,
+			state != WL_POINTER_BUTTON_STATE_RELEASED)) {
+		return;
+	}
 	struct qoo_cursor *whose = cursor->guest ? cursor :
 		qoo_visit_button(cursor, state != WL_POINTER_BUTTON_STATE_RELEASED, time);
 	if (whose != cursor) {
@@ -1695,6 +1710,9 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
+	if (cursor->pick) {
+		return;
+	}
 	struct qoo_cursor *in = qoo_visit_under(cursor);
 	if (in) {
 		qoo_visit_point(cursor, in, time);
@@ -2011,6 +2029,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 
+	qoo_pick_end(cursor);
 	qoo_visit_let_go(cursor);
 	qoo_visit_leave(cursor);
 	qoo_grant_cursor_gone(server, cursor->id);

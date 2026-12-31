@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Choose what is in a screenshot.** Print or Super+Shift+S darkens your screen: drag over an area, click a window, or press Enter for all of it. The picture is on your clipboard and in *Pictures*, and a notification shows it. Shift+Print takes the whole screen at once. Everybody chooses for themselves, on a screen of their own too, and no pointers are in it.
+- **Apps can ask for a file, a picture or a screen to share**, as on other desktops, where the machine has `xdg-desktop-portal`. qoo asks you first, and you choose what they get. A call in the browser can show a whole monitor; a single window is not possible yet.
 - The desktop's file dialog belongs to the app that asked: it opens for whoever has that app, and stays with its window.
 - **What is meant to start with a desktop starts with qoo**: the programs in `~/.config/autostart` and `/etc/xdg/autostart`, such as the one that asks for your password. *Settings*, *General* has a switch for each.
 - Apps are told that they run in qoo, on Wayland. Before, a login at the console told them it was a plain terminal. The session bus and systemd know it too, and forget it when qoo ends.

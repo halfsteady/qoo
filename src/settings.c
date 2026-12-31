@@ -51,10 +51,9 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row = sheet_add_field(sheet, "terminal", "Terminal",
 		sheet_setting_or_env(server, "terminal", "QOO_TERMINAL"), "foot", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
-	char screenshot[64];
-	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s+Shift+S", sheet_mod_name(server));
 	row = sheet_add_field(sheet, "screenshot", "Screenshot",
-		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"), screenshot, ACT_SET_KEY);
+		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
+		"qoo's own, or a command to run instead", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "screenshot");
 	row = sheet_add_item(sheet, "lock_after", "Lock when nobody is here", ACT_SET_LOCK);
 	double minutes = atof(sheet_setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));

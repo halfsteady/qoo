@@ -8,7 +8,9 @@
  * Without a session bus the service is simply absent; notifications sent
  * through the control socket still work.
  */
+#include <glib.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef HAVE_SDBUS
@@ -44,6 +46,8 @@ struct toast {
 	float color[4];
 	bool has_color;
 	bool default_action;
+	char *opens; // qoo's own: a file that a click on it opens
+	cairo_surface_t *picture; // ... and that in small, in place of an icon
 	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
 	struct qoo_toplevel *move; // only while drawing or pressing a private move card
 	int button_h;
@@ -128,9 +132,30 @@ static int button_height(struct toast *toast) {
 	return output && qoo_phone_area(&output->usable) ? 40 : 30;
 }
 
+/* Twice as fine as it is there, for screens that show that. */
+static void picture_draw(cairo_t *cr, cairo_surface_t *picture, double x, double y) {
+	double w = cairo_image_surface_get_width(picture) / 2.0;
+	double h = cairo_image_surface_get_height(picture) / 2.0;
+	x += (QOO_SMALL_W / 2 - w) / 2;
+	y += (QOO_SMALL_H / 2 - h) / 2;
+	cairo_save(cr);
+	qoo_rounded_rect(cr, x, y, w, h, fmin(3, fmin(w, h) / 2));
+	cairo_clip_preserve(cr);
+	cairo_save(cr);
+	cairo_translate(cr, x, y);
+	cairo_scale(cr, 0.5, 0.5);
+	cairo_set_source_surface(cr, picture, 0, 0);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.25);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
 static void toast_draw(struct toast *toast, int wide, double scale) {
-	const int pad = 12, icon = 32;
-	int text_x = pad + 4 + icon + 10;
+	const int pad = 12, icon = toast->picture ? QOO_SMALL_H / 2 : 32;
+	int text_x = pad + 4 + (toast->picture ? QOO_SMALL_W / 2 : icon) + 10;
 	int text_w = wide - text_x - pad - (toast->move ? 32 : 0);
 	bool has_app = toast->app && toast->app[0];
 	bool has_body = toast->body && toast->body[0];
@@ -171,7 +196,8 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 	}
 	cairo_fill(cr);
 
-	if (toast->move) qoo_window_icon(cr, toast->move, pad + 4, pad, icon);
+	if (toast->picture) picture_draw(cr, toast->picture, pad + 4, pad);
+	else if (toast->move) qoo_window_icon(cr, toast->move, pad + 4, pad, icon);
 	else qoo_icon_draw(cr, toast->icon, has_app ? toast->app :
 		toast->about ? toast->about : toast->summary,
 		pad + 4, pad, icon);
@@ -435,12 +461,17 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->summary);
 	free(toast->body);
 	free(toast->about);
+	free(toast->opens);
+	if (toast->picture) {
+		cairo_surface_destroy(toast->picture);
+	}
 	free(toast);
 	if (window_request) {
 		qoo_window_answer(notify->server, id, false);
 	}
 	qoo_grant_ask_closed(notify->server, id);
 	qoo_signin_closed(notify->server, id);
+	qoo_screen_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
 	notify_layout(notify);
 	banners_changed(notify->server, NULL);
@@ -1007,6 +1038,20 @@ void qoo_banners_layout(struct qoo_audience *a) {
 	}
 }
 
+/* One of them is to look different: it is made anew where it is up. */
+static void banners_redraw(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *a;
+	wl_list_for_each(a, &server->audiences, link) {
+		for (int i = 0; i < a->nbanners; i++) {
+			if (a->banners[i].id == id) {
+				a->banners[i].dense = 0;
+				qoo_banners_layout(a);
+				break;
+			}
+		}
+	}
+}
+
 static bool same_sender(struct toast *a, struct toast *b) {
 	if (a == b) return true;
 	if (a->signin || b->signin) return false;
@@ -1219,7 +1264,7 @@ static void notify_make_room(struct qoo_notify *notify, struct notify_bus *bus,
 
 /* Who was the last to do something at the main screen: a person who can answer, if there
  * is one, and not an agent that has just clicked on another screen. */
-static struct qoo_cursor *at_the_desk(struct qoo_server *server) {
+struct qoo_cursor *qoo_at_the_desk(struct qoo_server *server) {
 	struct qoo_cursor *cursor, *best = NULL;
 	uint64_t last = 0;
 	wl_list_for_each(cursor, &server->cursors, link) {
@@ -1326,7 +1371,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	if (cursor) {
 		memcpy(toast->color, cursor->color, sizeof(toast->color));
 	} else {
-		cursor = at_the_desk(server);
+		cursor = qoo_at_the_desk(server);
 	}
 	struct wlr_output *wlr_output = cursor ? wlr_output_layout_output_at(
 		server->output_layout, cursor->wlr_cursor->x, cursor->wlr_cursor->y) : NULL;
@@ -1517,6 +1562,36 @@ uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		summary, body, -1, false, false, 0, NULL, 0, NULL) : 0;
 }
 
+/* A picture that they took: in small, and a click opens it (if there is a file). */
+void qoo_notify_picture(struct qoo_server *server, struct qoo_cursor *cursor,
+		const char *summary, const char *body, const char *path, const uint32_t *small,
+		int width, int height) {
+	uint32_t id = server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
+		summary, body, -1, path != NULL, false, 0, NULL, 0, NULL) : 0;
+	struct toast *toast = id ? toast_by_id(server->notify, id) : NULL;
+	if (!toast) {
+		return;
+	}
+	toast->opens = path ? strdup(path) : NULL;
+	cairo_surface_t *picture = small && width > 0 ?
+		cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height) : NULL;
+	if (picture && cairo_surface_status(picture) == CAIRO_STATUS_SUCCESS) {
+		cairo_surface_flush(picture);
+		for (int y = 0; y < height; y++) {
+			memcpy(cairo_image_surface_get_data(picture) +
+				y * cairo_image_surface_get_stride(picture),
+				small + y * width, (size_t)width * sizeof(*small));
+		}
+		cairo_surface_mark_dirty(picture);
+		toast->picture = picture;
+	} else if (picture) {
+		cairo_surface_destroy(picture);
+	}
+	toast_render(toast);
+	notify_layout(server->notify);
+	banners_redraw(server, id);
+}
+
 /* What a program says of itself through the control socket, as if it had come on
  * the bus: for whoever the window belongs to that it is about, or else for whoever
  * started it. `about` is what that window's program calls itself, or an icon if it
@@ -1562,6 +1637,22 @@ void qoo_notify_dismiss(struct qoo_server *server, uint32_t id) {
 	}
 }
 
+/* With what there is here for such files, or else where it is. */
+static void open_file(struct qoo_cursor *cursor, const char *path) {
+	if (!qoo_may_open(cursor)) {
+		return;
+	}
+	char *file = g_shell_quote(path), *dir = g_path_get_dirname(path);
+	char *folder = g_shell_quote(dir), *command;
+	if (asprintf(&command, "xdg-open %s || xdg-open %s", file, folder) >= 0) {
+		qoo_spawn(cursor->server, cursor, command);
+		free(command);
+	}
+	g_free(folder);
+	g_free(dir);
+	g_free(file);
+}
+
 /* A click on a notification does what it stands for, and puts it away; with
  * another button it only puts it away. */
 void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
@@ -1594,6 +1685,7 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 			qoo_window_answer(cursor->server, id, allow);
 		} else {
 			qoo_grant_ask_answer(cursor->server, id, allow);
+			qoo_screen_answer(cursor, id, allow);
 		}
 		if (pressed) { // (else it is only put away, and they go on waiting)
 			qoo_signin_answer(cursor->server, id, allow);
@@ -1602,7 +1694,11 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 			client_visible(cursor, toast->client, toast->last_opening, true, NULL)) {
 		/* A sender with no original window left may still be listening.
 		 * Let the card go without asking that program to act. */
-		notify_emit_action(toast->bus, id);
+		if (toast->opens) {
+			open_file(cursor, toast->opens);
+		} else {
+			notify_emit_action(toast->bus, id);
+		}
 	}
 	toast_destroy(toast, CLOSE_DISMISSED);
 }
@@ -1845,6 +1941,9 @@ static void notify_bus_close(struct notify_bus *bus) {
 	if (bus->source) {
 		wl_event_source_remove(bus->source);
 	}
+	if (bus->bus && !bus->path) {
+		qoo_portal_close();
+	}
 	if (bus->bus) {
 		sd_bus_close(bus->bus);
 		sd_bus_unref(bus->bus);
@@ -1913,6 +2012,9 @@ static const char *notify_bus_open(struct qoo_notify *notify, const char *path) 
 			path ? path : "the session bus", strerror(-r));
 		notify_bus_close(bus);
 		return "another notification service owns that bus";
+	}
+	if (!path) {
+		qoo_portal_open(notify->server, sdbus);
 	}
 	bus->source = wl_event_loop_add_fd(notify->server->loop, sd_bus_get_fd(sdbus),
 		WL_EVENT_READABLE, notify_bus_ready, bus);

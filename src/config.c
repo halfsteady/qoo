@@ -385,8 +385,7 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		server->terminal_cmd = terminal && terminal[0] ? terminal : "foot";
 	} else if (!strcmp(key, "screenshot")) {
 		const char *screenshot = getenv("QOO_SCREENSHOT");
-		server->screenshot_cmd = screenshot && screenshot[0] ? screenshot :
-			QOO_SCREENSHOT_DEFAULT;
+		server->screenshot_cmd = screenshot && screenshot[0] ? screenshot : NULL;
 	} else if (!strcmp(key, "wallpaper") || !strcmp(key, "backdrop")) {
 		qoo_wallpaper_update(server);
 	} else if (!strcmp(key, "clock") || !strcmp(key, "clock_date")) {

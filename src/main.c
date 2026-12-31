@@ -49,7 +49,7 @@ static void usage(const char *argv0) {
 		"environment variables overrides its setting there:\n"
 		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
 		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default foot)\n"
-		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
+		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S instead of qoo's own way\n"
 		"  QOO_WALLPAPER=FILE        desktop background: a PNG or JPEG picture\n"
 		"  QOO_BACKDROP=NAME         or a generated one: dusk (default) ocean forest ember\n"
 		"                            plum slate mist night\n"
@@ -111,8 +111,7 @@ int main(int argc, char *argv[]) {
 	const char *terminal = getenv("QOO_TERMINAL");
 	server.terminal_cmd = terminal && terminal[0] ? terminal : "foot";
 	const char *screenshot = getenv("QOO_SCREENSHOT");
-	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot :
-		QOO_SCREENSHOT_DEFAULT;
+	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot : NULL;
 	const char *fullscreen = getenv("QOO_FULLSCREEN");
 	server.fullscreen_desktop = !fullscreen || strcmp(fullscreen, "window");
 	const char *pointers = getenv("QOO_POINTERS");
