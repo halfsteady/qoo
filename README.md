@@ -70,6 +70,23 @@ joins the most recently moved cursor without a keyboard. If the pairings
 are crossed, `Super+2` sends that keyboard to cursor 2. See
 [Keys and mouse](#keys-and-mouse).
 
+With a second mouse a card asks **whether that is yours too**. *It is mine*:
+both move the same pointer. *Somebody else’s*: each keeps its own. qoo
+remembers that for those mice. It does not ask about what is part of the
+machine: a laptop's touchpad and stick are one person's, and so are the
+tablet and the mouse that a virtual machine gets from the window it is in
+(UTM changes from one to the other when it captures the mouse). A mouse or
+keyboard that comes back, after it was unplugged or you were at another
+console, moves the pointer it moved before.
+
+Everybody's page in *Qooers* names their mouse and keyboard. *Own pointer*
+there parts a mouse from the others that move the same pointer.
+
+**To remove a pointer**, right-click its name in the bar and choose
+*Remove*, or press that on its page in *Qooers*. Its mouse, keyboard and
+windows are yours from then on. An admin can do that, and the last pointer at
+the machine stays.
+
 **Save your work first.** Quitting or restarting closes everyone's windows.
 
 - To quit, press `Super+Shift+E`. If windows are open, choose **Quit**.
@@ -402,7 +419,7 @@ use, not even if it opened because of what they did. They see of it what you
 chose for all the other windows, and that is nothing unless you said otherwise.
 While somebody is connected they have a cursor with their name. Click its pill in
 the bar to pause it, which it stays if they go and come again, and right-click
-for *Show them out*. A window they may use has *Seen by Robin (may use it)* in its
+for *Show out*. A window they may use has *Seen by Robin (may use it)* in its
 title, also while they are paused: that takes nothing from what they may do, and
 nothing they do is heard until it is over.
 
@@ -729,7 +746,7 @@ the main screen, behind *Admin* in the bar:
   page says what they may do in general, has a small picture of each desktop as
   they get to see it with what they may do there under it, and lists the windows of
   which something else was said and those they have opened. From there you go to
-  where they are, change their name or colour, pause a loan, or show them out.
+  where they are, change their name or colour, pause a loan, or have them go.
 - *Permissions*: everybody and every desktop in one table. Press a square to change
   it; one with a frame was chosen for that desktop.
   With ten people or more there is a field here and above the list to find them by name.
@@ -996,7 +1013,12 @@ each panel lists only what is on the desktop its screen is showing.*
   desktop it is on instead, and the panel is back whenever another window
   comes to the front.
 - **Qooers.** Right-click a pill or open the person's page in
-  [Qooers](#who-may-do-what) to change their name or colour.
+  [Qooers](#who-may-do-what) to change their name or colour, or to have them
+  go. What that is called says what it is: *Remove* for somebody at this
+  machine, *End the loan* for an agent, and *Show out* for somebody who looks
+  from elsewhere. A line there says what comes of it: a guest's link stops
+  working, somebody who signed in stays out until you choose *Let in*, and
+  others can come back by the same address.
 - **Background**: one of eight generated styles (`backdrop = ocean`), or a
   picture, PNG or JPEG, scaled to cover each screen (`wallpaper =
   ~/Pictures/hills.jpg`). Both are in Settings → Appearance, which lists
@@ -1377,6 +1399,8 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
+    src/devices.c    which mouse is whose, and what comes back after it was unplugged
+    src/showout.c    showing somebody out, or removing them, whoever they are
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/clipboard.c  per-cursor clipboards
     src/pointer.c    the pointer images, and the theme written from them
