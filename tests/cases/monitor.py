@@ -2,7 +2,7 @@
 import os
 import time
 
-from support import wait_for, Session, read, near, shot_image, card
+from support import wait_for, Session, read, near, shot_image, card, look
 
 
 def shown(q):
@@ -219,6 +219,33 @@ def test_the_monitors_own_pointer(s):
             assert arrows(bare(q), color, 500, 500) > 60
         finally:
             q.close()
+
+
+def test_pinching_faster_than_pictures(s):
+    """A touchpad says more often how far the fingers are apart than there are pictures. It
+    comes to the same as if each time had been seen to by itself."""
+    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu"))
+    try:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        q.spawn_window(1, "foot -w 300x200")
+        hand(q, "move", 0, 0.6, 0.55)
+        began = look(q)
+        steps = [(1 - i / 60, 3, -2) for i in range(1, 31)]
+        q.cmd("pinch", 1, "begin")
+        for step in steps:
+            q.cmd("pinch", 1, "by", *step)
+        q.cmd("pinch", 1, "end")
+        one_by_one = look(q)
+        back = look(q, 1, "reset")
+        assert look(q, 1, "pan", began["x"] - back["x"], began["y"] - back["y"]) == began
+        lines = ["pinch 0 0 0 0"] + ["pinch 0 " + " ".join(map(str, step)) for step in steps]
+        hand(q, "\n".join(lines))
+        wait_for(lambda: look(q)["zoom"] == 0.5, "it to be half as big")
+        at_once = look(q)
+        assert all(abs(at_once[n] - one_by_one[n]) <= 3 for n in "xy"), (at_once, one_by_one)
+        q.alive()
+    finally:
+        q.close()
 
 
 def test_two_mice_and_one_pointer_of_the_monitors(s):

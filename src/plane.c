@@ -79,8 +79,11 @@ struct qoo_plane {
 	int ncopies;
 	bool active, copying, dirty;
 
-	/* Pushed about by hand since the last picture. */
+	/* Pushed about by hand since the last picture, and pinched: to be this big, about
+	 * that place (0: it was not). */
 	double push_x, push_y;
+	double pinch_to, pinch_x, pinch_y;
+	int pinch_desktop;
 
 	/* On its way from one view to another (the windows are there already). */
 	struct qoo_anim *glide;
@@ -1193,6 +1196,9 @@ static void view_set(struct qoo_output *output, int desktop, struct spot to, int
 	struct qoo_plane_state *p = state(output, desktop);
 	bool showing = desktop == output->desktop;
 	struct qoo_plane *plane = showing ? plane_get(output) : NULL;
+	if (plane) {
+		plane->pinch_to = 0; // (this is what is wanted now)
+	}
 	struct spot from = {p->x + p->rest_x, p->y + p->rest_y, p->zoom};
 	if (plane && plane->active) {
 		from = drawn_spot(plane);
@@ -1266,16 +1272,19 @@ static void pan(struct qoo_output *output, int desktop, double dx, double dy, in
 	view_go(output, desktop, bound(output, desktop, to), ms);
 }
 
+/* As big as that, if it can be. (Near 100% it is just that.) */
+static double can_zoom(struct qoo_output *output, int desktop, double zoom) {
+	zoom = within(zoom, least_zoom(output, desktop), ZOOM_MOST);
+	return fabs(zoom - 1) < 0.03 ? 1 : zoom;
+}
+
 /* As big as `zoom` says, the point of the screen at (sx, sy) staying put. */
 static void zoom_at(struct qoo_output *output, int desktop, double zoom, double sx,
 		double sy, int ms) {
 	struct spot now = logical(output, desktop), to = now;
 	double cx, cy;
 	middle(output, &cx, &cy);
-	zoom = within(zoom, least_zoom(output, desktop), ZOOM_MOST);
-	if (fabs(zoom - 1) < 0.03) {
-		zoom = 1;
-	}
+	zoom = can_zoom(output, desktop, zoom);
 	if (zoom == now.zoom) {
 		return;
 	}
@@ -1426,9 +1435,16 @@ void qoo_plane_reveal(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 /* ---- by hand ---------------------------------------------------------------- */
 
 /* Pushed about since the last picture: that is seen to once for each picture,
- * however often the pointer says that it has moved. */
+ * however often the pointer says that it has moved. So is a pinch. */
 static void push_apply(struct qoo_output *output) {
 	struct qoo_plane *plane = output->plane;
+	if (plane && plane->pinch_to != 0) {
+		double zoom = plane->pinch_to;
+		plane->pinch_to = 0;
+		if (plane->pinch_desktop == output->desktop && qoo_plane_on(output, output->desktop)) {
+			zoom_at(output, output->desktop, zoom, plane->pinch_x, plane->pinch_y, 0);
+		}
+	}
 	if (!plane || (plane->push_x == 0 && plane->push_y == 0)) {
 		return;
 	}
@@ -1456,8 +1472,28 @@ void qoo_plane_flush(struct qoo_server *server) {
 	}
 }
 
+/* How big it is, or is to be in the next picture. */
+static double zoom_soon(struct qoo_output *output, int desktop) {
+	struct qoo_plane *plane = output->plane;
+	return plane && plane->pinch_to != 0 && plane->pinch_desktop == desktop ?
+		plane->pinch_to : state(output, desktop)->zoom;
+}
+
+/* Fingers make the desktop that is showing so big. */
+static void pinch_to(struct qoo_output *output, double zoom, double sx, double sy) {
+	struct qoo_plane *plane = plane_get(output);
+	if (!plane) {
+		return;
+	}
+	plane->pinch_to = can_zoom(output, output->desktop, zoom);
+	plane->pinch_x = sx;
+	plane->pinch_y = sy;
+	plane->pinch_desktop = output->desktop;
+	wlr_output_schedule_frame(output->wlr_output);
+}
+
 static void push(struct qoo_output *output, int desktop, double dx, double dy) {
-	double zoom = logical(output, desktop).zoom;
+	double zoom = zoom_soon(output, desktop);
 	if (desktop != output->desktop) {
 		pan(output, desktop, dx / zoom, dy / zoom, 0);
 		return;
@@ -1592,14 +1628,19 @@ bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientatio
 		map_part_at(output->plane, lx, ly) != MAP_NONE;
 	if ((mods & (cursor->server->mod | WLR_MODIFIER_CTRL)) || on_map) {
 		if (desktop == output->desktop && orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-			double was = state(output, desktop)->zoom, zoom = was * exp(-delta * 0.012);
+			double was = wheel ? state(output, desktop)->zoom : zoom_soon(output, desktop);
+			double zoom = was * exp(-delta * 0.012);
 			if ((was < 1 && zoom > 1) || (was > 1 && zoom < 1)) {
 				zoom = 1;
 			}
 			if (on_map) {
 				middle(output, &lx, &ly);
 			}
-			zoom_at(output, desktop, zoom, lx, ly, wheel ? WHEEL_MS : 0);
+			if (wheel) {
+				zoom_at(output, desktop, zoom, lx, ly, WHEEL_MS);
+			} else {
+				pinch_to(output, zoom, lx, ly);
+			}
 		}
 		return true;
 	}
@@ -1645,11 +1686,11 @@ void qoo_plane_pinch(struct qoo_cursor *cursor, char what, double scale, double 
 		return;
 	}
 	if (what == 'b') {
-		cursor->pinch_from = state(output, desktop)->zoom;
+		cursor->pinch_from = zoom_soon(output, desktop);
 	} else if (what == 'u' && cursor->pinch_from > 0 && scale > 0) {
 		double zoom = cursor->pinch_from * scale;
-		zoom_at(output, desktop, fabs(zoom - 1) < 0.05 ? 1 : zoom, cursor->wlr_cursor->x,
-			cursor->wlr_cursor->y, 0);
+		pinch_to(output, fabs(zoom - 1) < 0.05 ? 1 : zoom, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y);
 		if (dx != 0 || dy != 0) {
 			push(output, desktop, -dx, -dy);
 		}
