@@ -592,13 +592,13 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	struct qoo_toplevel *window = in_hand(cursor, QOO_MOVE);
 	bool plane = window && qoo_toplevel_on_plane(window);
 
-	xkb_layout_index_t layout = xkb_state_key_get_layout(kb->xkb_state, xkb_code);
-	nsyms = xkb_keymap_key_get_syms_by_level(kb->keymap, xkb_code, layout, 0,
-		&syms);
-	if (nsyms < 1) {
+	xkb_keysym_t sym = qoo_key_sym(kb, keycode);
+	int digit = qoo_key_digit(kb, keycode);
+	if (sym == XKB_KEY_NoSymbol) {
 		return false;
+	} else if (digit >= 0 && (desktop_keys || (sym != XKB_KEY_minus && sym != XKB_KEY_plus))) {
+		sym = XKB_KEY_0 + digit;
 	}
-	xkb_keysym_t sym = syms[0];
 
 	if (desktop_keys) {
 		/* Left/Right: the desktop before or after; a digit: that one. With

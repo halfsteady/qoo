@@ -1172,7 +1172,8 @@ which counts where nobody has chosen; `./dev host` proposes Alt that way.
 ## Keys and mouse
 
 `Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
-A shortcut acts for the cursor whose keyboard pressed it.
+A shortcut acts for the cursor whose keyboard pressed it. While that writes another
+alphabet, its letters are where the keyboard's other layout has them, or an American one.
 
 **Finding a window.** Type part of what it or its app is called into *Apps*: up to
 five open windows are among what is found, each with its app and its desktop, and
@@ -1377,6 +1378,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
+    src/keys.c       what a key means
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/clipboard.c  per-cursor clipboards
     src/pointer.c    the pointer images, and the theme written from them

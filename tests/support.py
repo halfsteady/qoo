@@ -1026,6 +1026,54 @@ def screen_name(s):
     return s.cmd("outputs")["outputs"][0]["name"]
 
 
+class Typist(Wire):
+    """Somebody at a keyboard and a mouse of their own: keys go down and come up by where
+    they are, and what is held is said as a keyboard does."""
+    CODES = {"esc": 1, **{str(n % 10): n + 1 for n in range(1, 11)}, "minus": 12, "equal": 13,
+             "backspace": 14, "tab": 15, **{c: 16 + i for i, c in enumerate("qwertyuiop")},
+             "[": 26, "]": 27, "enter": 28, "ctrl": 29, **{c: 30 + i for i, c in enumerate("asdfghjkl")},
+             "`": 41, "shift": 42, **{c: 44 + i for i, c in enumerate("zxcvbnm")}, "comma": 51,
+             "alt": 56, "space": 57, "home": 102, "up": 103, "pageup": 104, "left": 105, "right": 106,
+             "end": 107, "down": 108, "pagedown": 109, "delete": 111, "super": 125}
+    MODS = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
+
+    def __init__(self, s, x=400, y=300, layout="us", group=0):
+        super().__init__(os.path.join(s.runtime, "wayland-0"))
+        self.mouse()
+        self.keyboard(self.KEYMAP.replace(b"pc+us", b"pc+" + layout.encode()))
+        self.held, self.group = [], group
+        self.move(x, y)
+        self.tap("shift")
+        self.cursor = next(d["cursor"] for d in reversed(s.cmd("devices")["devices"])
+                           if d["kind"] == "keyboard" and d["cursor"])
+
+    def mods(self):
+        self.say(self.keys, 2, "IIII", sum(self.MODS[k] for k in self.held if k in self.MODS),
+                 0, 0, self.group)
+
+    def down(self, *names):
+        for name in names:
+            self.key(self.CODES[name], 1)
+            self.held.append(name)
+            if name in self.MODS:
+                self.mods()
+        assert self.sync()
+
+    def up(self, *names):
+        for name in names:
+            self.key(self.CODES[name], 0)
+            self.held.remove(name)
+            if name in self.MODS:
+                self.mods()
+        assert self.sync()
+
+    def tap(self, chord):
+        """"super+shift+3": down in that order, and up again the other way round."""
+        names = chord.split("+")
+        self.down(*names)
+        self.up(*reversed(names))
+
+
 class Told:
     """A program that opens windows, menus and panels when it is told to
     (tests/client.c), and says what it hears."""

@@ -9,7 +9,7 @@ import threading
 import time
 
 from support import (
-    qooctl, wait_for, Vnc, read, expect_file, near, Wire, overview, settled, middle, look, lend, Told,
+    qooctl, wait_for, Vnc, read, expect_file, near, Wire, Typist, overview, settled, middle, look, lend, Told,
     refused, Own, wait_for_home_size, watched,
 )
 
@@ -390,6 +390,43 @@ def test_keyboard_layout_switch(s):
 
 test_keyboard_layout_switch.config = "keyboard_layout = us,de\nkeyboard_options = grp:alt_shift_toggle\n"
 test_keyboard_layout_switch.env = {"XKB_DEFAULT_LAYOUT": None, "XKB_DEFAULT_OPTIONS": None}
+
+
+def test_shortcuts_on_other_alphabets(s):
+    """A shortcut is found by its key also where that writes a letter of another alphabet:
+    as the keyboard's other layout has it, or else as an American one does."""
+    w = s.spawn_window(1, "foot")["id"]
+    here = lambda: s.windows()[w]
+    # Greek has a semicolon where the Q is, so it is not enough to look at one key.
+    for layout, group in (("ru", 0), ("gr", 0), ("il", 0), ("fr+ru:2", 1), ("us", 0)):
+        typist = Typist(s, layout=layout, group=group)
+        s.cmd("focus", typist.cursor, w)
+        typist.tap("alt+f")
+        wait_for(lambda: here()["tile"] == "maximized", f"Alt+F on {layout}")
+        typist.tap("alt+f")
+        wait_for(lambda: here()["tile"] == "none", f"Alt+F again on {layout}")
+        if layout != "us":  # (its own letters do not become shortcuts)
+            continue
+        typist.tap("alt+comma")
+        assert s.cmd("launcher", typist.cursor)["launcher"]["kind"] == "settings"
+        typist.tap("esc")
+        typist.line.close()
+    # The French layout after a Russian one: its A is where the Q is on others.
+    typist = Typist(s, layout="ru+fr:2")
+    s.cmd("focus", typist.cursor, w)
+    typist.tap("alt+q")
+    time.sleep(0.3)
+    assert w in s.windows()
+    # And its digits are there with Shift only.
+    french = Typist(s, layout="fr")
+    french.tap("alt+ctrl+2")
+    assert s.cursors()[french.cursor]["desktop"] == 2
+    french.tap("alt+ctrl+1")
+    assert s.cursors()[french.cursor]["desktop"] == 1
+    greek = Typist(s, layout="gr")
+    s.cmd("focus", greek.cursor, w)
+    greek.tap("alt+q")
+    wait_for(lambda: w not in s.windows(), "Alt+Q in Greek")
 
 
 def test_pointer_images(s):

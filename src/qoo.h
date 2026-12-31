@@ -2172,6 +2172,10 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo,
 	int action /* 0 press+release, 1 down, 2 up */, bool *unheard);
 uint32_t qoo_now_msec(void);
 
+/* keys.c */
+xkb_keysym_t qoo_key_sym(struct wlr_keyboard *kb, uint32_t keycode);
+int qoo_key_digit(struct wlr_keyboard *kb, uint32_t keycode);
+
 /* toplevel.c */
 void qoo_toplevel_init(struct qoo_server *server);
 void qoo_frame_hit(struct qoo_toplevel *toplevel, double lx, double ly,
