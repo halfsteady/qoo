@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import select
+import signal
 import tempfile
 import time
 
@@ -813,6 +814,253 @@ def test_full_screen(s):
 
 
 test_full_screen.config = "fullscreen = window\n"
+
+
+def running(pid):
+    """Is that still a process? (One that is stopped is.)"""
+    status = read(f"/proc/{pid}/status")
+    return bool(status) and "\nState:\tZ" not in status
+
+
+@contextlib.contextmanager
+def stopped(pid):
+    """It does nothing meanwhile, as an app that hangs."""
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        yield
+    finally:
+        if running(pid):
+            os.kill(pid, signal.SIGCONT)
+
+
+def responding(s):
+    return {w["title"]: w["responding"] for w in s.windows().values()}
+
+
+def test_an_app_that_hangs(s):
+    """An app that somebody is at, and that no longer answers, is seen to be like that.
+    When it does answer all of that is over, and the clicks it was given meanwhile are not
+    done after all. What closes it asks whether to force it to quit."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one = app.new("SSD-one", "size=500x300")
+    app.new("plain", "size=300x200")
+    s.cmd("move", 1, 1200, 600)
+    Told(s, 1, "other").new("SSD-other", "size=300x200")
+    pid = s.windows()[one]["pid"]
+    s.cmd("place", one, 100, 100)
+    s.cmd("place", titled(s, "plain")["id"], 100, 500)
+    fine = {"SSD-one": True, "plain": True, "SSD-other": True}
+    hangs = {**fine, "SSD-one": False, "plain": False}
+    middle = lambda: middle_of(s.windows()[one])
+    app.listen()
+    with stopped(pid):
+        time.sleep(1)
+        assert responding(s) == fine  # (nobody has wanted anything of it)
+        s.cmd("click", 1, *middle())
+        assert responding(s) == fine
+        wait_for(lambda: responding(s) == hangs, "it to be missed")
+        s.screenshot("hangs")
+        # The window can be put somewhere else, by any part of it. A click there says why
+        # nothing happens.
+        x, y = middle()
+        s.cmd("drag", 1, x, y, x + 60, y + 40)
+        assert (s.windows()[one]["x"], s.windows()[one]["y"]) == (160, 140), s.windows()[one]
+        s.cmd("move", 1, *middle())
+        assert s.q.raw("button 1 left")["code"] == "busy"  # (a program that asks for it hears that)
+        s.cmd("button", 1, "left", "down")
+        s.cmd("button", 1, "left", "up")
+        tip = s.cmd("tips")["cursors"][0]
+        assert tip["showing"] and tip["text"].startswith("This app is not responding"), tip
+        s.cmd("key", 1, "k")
+    wait_for(lambda: responding(s) == fine, "it to be back")
+    wait_for(lambda: "key SSD-one up" in app.heard("key"), "it to hear what was typed")
+    clicked = ["button SSD-one down", "button SSD-one up"]
+    assert app.heard("button") == clicked, app.heard("button")  # (the one before)
+    app.listen()
+    s.cmd("click", 1, *middle())
+    wait_for(lambda: app.heard("button") == clicked, "it to take clicks again")
+
+    # It is asked to close. If it does not hear that, the next time it is a question; and
+    # the keys start from what does no harm. That goes when the app is back.
+    app.listen()
+    with stopped(pid):
+        s.cmd("key", 1, "alt+q")
+        assert sheet(s) is None
+        wait_for(lambda: responding(s) == hangs, "it to be missed again")
+        s.cmd("key", 1, "alt+q")
+        asks = sheet(s)
+        assert asks["title"] == "Told is not responding", asks
+        assert [r["label"] for r in asks["rows"]] == [
+            "Force quit closes both windows of Told. What was not saved is lost.",
+            "Force quit", "Wait"] and asks["selected"] == 2, asks
+        s.screenshot("question")
+        time.sleep(0.6)
+        s.cmd("key", 1, "Return")
+        assert sheet(s) is None and responding(s) == hangs
+        s.cmd("key", 1, "alt+q")
+        assert sheet(s)
+    wait_for(lambda: sheet(s) is None, "the question to go with what it was about")
+    assert responding(s) == fine and app.heard("close") == ["close SSD-one"], app.heard("close")
+    s.alive()
+
+
+test_an_app_that_hangs.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_hanging_is_seen_in_copies(s):
+    """On an infinite desktop that is not at 100%, and on a screen of somebody's own, what
+    is seen are copies: they are dimmed as well, and are as before when it is back."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    w = app.new("SSD-notes", "size=500x360")
+    look(s, 1, "zoom", 0.6)
+    kim = Own(s, "Kim", "390x700")
+    screen = lambda: shot_image(s.cmd("shot", "screen", "HEADLESS-1"))
+
+    def shades():
+        """How bright what the app shows is, a little beside its middle."""
+        x, y = middle_of(s.windows()[w])
+        kx, ky, kw, kh = in_picture(kim, "SSD-notes")
+        picture = kim.picture()
+        scale = picture.width / 390
+        return (sum(screen().getpixel((int(x) - 60, int(y) - 40))),
+                sum(picture.getpixel((int((kx + kw * 0.3) * scale), int((ky + kh * 0.7) * scale)))))
+    before = wait_for(lambda: (lambda now: now if min(now) > 300 else None)(shades()), "both to show it")
+    with stopped(s.windows()[w]["pid"]):
+        s.cmd("click", 1, *middle_of(s.windows()[w]))
+        wait_for(lambda: not s.windows()[w]["responding"], "it to be missed")
+        wait_for(lambda: all(now < was * 0.7 for now, was in zip(shades(), before)), "both to be dimmed")
+        x, y, wide, high = in_picture(kim, "SSD-notes")
+        kim.cmd("move", x + wide // 2, y + high // 2)
+        assert refused(s.q.raw(f"button {kim.cursor} left"), "busy")
+    wait_for(lambda: s.windows()[w]["responding"], "it to be back")
+    wait_for(lambda: shades() == before, "both to be as before")
+    s.alive()
+
+
+test_hanging_is_seen_in_copies.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_an_app_is_forced_to_quit(s):
+    """By its close button, or its menu. All of its windows go, and nobody else's. The second
+    click of two on the button is no answer."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one = app.new("SSD-one", "size=500x300")
+    app.new("SSD-two", "size=300x200")
+    app.new("plain", "size=200x100")
+    s.cmd("move", 1, 1200, 600)
+    third = Told(s, 1, "other").new("SSD-other", "size=300x200")
+    s.cmd("focus", 1, one)
+    w = s.windows()[one]
+    with stopped(w["pid"]):
+        s.cmd("click", 1, *middle_of(w))
+        wait_for(lambda: not responding(s)["SSD-two"], "it to be missed")
+        right_click(s, 1, w["x"] + 80, w["y"] + 14)
+        assert "close" not in {r["id"] for r in sheet(s)["rows"]}
+        assert sheet_row(s, "force-quit")["label"] == "Force quit…"
+        s.screenshot("menu")
+        click_row(s, "force-quit")
+        asks = sheet(s)
+        assert asks["title"] == "Told is not responding", asks
+        assert asks["rows"][0]["label"].startswith("Force quit closes all 3 windows of Told."), asks
+        time.sleep(0.6)
+        click_row(s, "wait")
+        assert sheet(s) is None and running(w["pid"])
+
+        s.cmd("click", 1, w["x"] + w["width"] - 18, w["y"] + 14)
+        click_row(s, "force-quit")
+        assert sheet(s)["title"] == "Told is not responding" and running(w["pid"])
+        time.sleep(0.6)
+        click_row(s, "force-quit")
+        wait_for(lambda: set(s.windows()) == {third}, "its windows to go")
+        assert not running(w["pid"]) and sheet(s) is None
+    assert responding(s) == {"SSD-other": True}
+    s.alive()
+
+
+test_an_app_is_forced_to_quit.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_an_app_that_cannot_be_stopped_is_let_go(s):
+    """The program that connected is gone and a child of it has gone on: that is nobody whom
+    we can stop. Its windows go all the same."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1, "told leaves")
+    one = app.new("SSD-one", "size=500x300")
+    s.cmd("move", 1, 1200, 600)
+    other = Told(s, 1, "other").new("SSD-other", "size=300x200")
+    s.cmd("focus", 1, one)
+    child = int(next(line for line in app.said() if line.startswith("pid ")).split()[1])
+    assert child != s.windows()[one]["pid"] and running(child)
+    with stopped(child):
+        s.cmd("click", 1, *middle_of(s.windows()[one]))
+        wait_for(lambda: not responding(s)["SSD-one"], "it to be missed")
+        s.cmd("key", 1, "alt+q")
+        time.sleep(0.6)
+        click_row(s, "force-quit")
+        wait_for(lambda: set(s.windows()) == {other}, "its window to go")
+        assert running(child)
+    wait_for(lambda: not running(child), "it to see that it was let go of")
+    assert responding(s) == {"SSD-other": True}
+    s.alive()
+
+
+test_an_app_that_cannot_be_stopped_is_let_go.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_who_may_force_an_app_to_quit(s):
+    """It takes all the windows of the app: so whoever may not close one of them may not do
+    it. Nor may an agent, whatever windows it may use."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one, two = app.new("SSD-one", "size=500x300"), app.new("SSD-two", "size=300x200")
+    kim = s.new_cursor("Kim")
+    level(s, kim, "admin", "off")
+    level(s, kim, "window", two, "see")
+    share, agent = lend(s, "windows=all", "claude")
+    lent = share["cursor"]
+    w = s.windows()[one]
+    close = w["x"] + w["width"] - 18, w["y"] + 14
+    s.cmd("focus", 1, one)
+    with stopped(w["pid"]):
+        s.cmd("click", 1, *middle_of(w))
+        wait_for(lambda: not responding(s)["SSD-one"], "it to be missed")
+        s.cmd("click", kim, *close)
+        asks = sheet(s, kim)
+        assert [r["id"] for r in asks["rows"] if r["id"]] == ["wait"], asks
+        assert "cannot be forced to quit from here" in asks["rows"][0]["label"], asks
+        s.cmd("key", kim, "Escape")
+        # An agent hears why its click would do nothing, and its close is no more than that.
+        reply = agent.raw(f"click {lent} %d %d" % middle_of(w))
+        assert refused(reply, "busy") and "not responding" in reply["error"], reply
+        assert next(x for x in agent.cmd("windows")["windows"] if x["id"] == one)["responding"] is False
+        agent.cmd("close", one)
+        agent.cmd("click", lent, *close)
+        assert sheet(s, lent) is None and running(w["pid"])
+        agent.cmd("click", lent, w["x"] + 80, w["y"] + 14, "right")
+        rows = {r["id"] for r in sheet(s, lent)["rows"]}
+        assert "close" in rows and "force-quit" not in rows, rows
+        agent.cmd("key", lent, "Escape")
+        # Kim may close both now.
+        level(s, kim, "window", two, "default")
+        time.sleep(0.5)
+        s.cmd("click", kim, *close)
+        assert "force-quit" in {r["id"] for r in sheet(s, kim)["rows"]}, sheet(s, kim)
+        time.sleep(0.6)
+        # ... and while the question is there, no more.
+        level(s, kim, "window", two, "see")
+        if sheet(s, kim):
+            click_row(s, "force-quit", kim)
+        time.sleep(0.3)
+        assert running(w["pid"]) and one in s.windows()
+    wait_for(lambda: responding(s) == {"SSD-one": True, "SSD-two": True}, "it to be back")
+    s.alive()
+
+
+test_who_may_force_an_app_to_quit.env = {"QOO_NOT_RESPONDING_MS": "600"}
 
 
 def test_top_bottom_and_thirds(s):

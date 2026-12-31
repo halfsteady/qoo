@@ -669,7 +669,8 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 		return output != NULL;
 	}
 	bool list = sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOWS;
-	if (!list && (sheet->kind != SHEET_MENU || sheet->menu != MENU_WINDOW)) {
+	if (!list && (sheet->kind != SHEET_MENU || (sheet->menu != MENU_WINDOW &&
+			sheet->menu != MENU_FORCE))) {
 		return true;
 	}
 	for (int i = 0; i < (list ? sheet->nrows : 1); i++) {
@@ -747,6 +748,9 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	} else if (sheet->menu == MENU_WINDOW) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
 		there = window && window->mapped;
+	} else if (sheet->menu == MENU_FORCE) {
+		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
+		there = window && window->mapped && !qoo_responds(window);
 	} else if (sheet->menu == MENU_DESKTOP) {
 		struct qoo_output *output = sheet_screen_of(launcher->cursor->server, sheet->output);
 		struct qoo_person *owner = output ? qoo_home_owner(output) : NULL;
@@ -980,6 +984,29 @@ void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	window_menu(cursor, toplevel, false);
 }
 
+/* Its app is not responding, and they want it gone: wait for it, or force it to quit? The
+ * keys start from the first of these. False: there is nothing to ask. */
+bool qoo_menu_force(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (qoo_responds(toplevel) || sheet_is_lent(cursor) || (cursor->guest && !cursor->own) ||
+			cursor->server->locked) {
+		return false;
+	}
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (!sheet) {
+		return false;
+	}
+	sheet->menu = MENU_FORCE;
+	sheet->window = toplevel->id;
+	sheet->since = qoo_now_msec();
+	if (!sheet_rebuild(sheet->launcher)) {
+		qoo_launcher_close(cursor);
+		return false;
+	}
+	sheet->selected = sheet->nrows - 1;
+	qoo_sheet_render(sheet->launcher);
+	return true;
+}
+
 void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	window_menu(cursor, toplevel, true);
 }
@@ -1059,10 +1086,12 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 	qoo_sheet_render(launcher);
 }
 
-/* It has only just come up, by itself: a press now was meant for something else. */
+/* It has only just come up, by itself or under a second click: a press now was meant for
+ * something else. */
 bool qoo_sheet_settles(struct qoo_cursor *cursor) {
 	struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
-	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK && sheet->returned &&
+	return sheet && sheet->kind == SHEET_MENU && (sheet->menu == MENU_FORCE ||
+		(sheet->menu == MENU_BACK && sheet->returned)) &&
 		qoo_now_msec() - sheet->since < BACK_SETTLE_MS;
 }
 

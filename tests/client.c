@@ -1186,6 +1186,12 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	app_id = argc > 3 ? argv[3] : app_id;
+	if (argc > 4 && !strcmp(argv[4], "leaves")) { // (it goes, and a child of it goes on)
+		if (fork() != 0) {
+			_exit(0);
+		}
+		say("pid %d", (int)getpid());
+	}
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);

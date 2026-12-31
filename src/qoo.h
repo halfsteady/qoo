@@ -458,6 +458,9 @@ struct qoo_hit {
 struct qoo_server {
 	struct qoo_reopen *reopen;
 	struct qoo_sizes *sizes;
+	struct wl_event_source *hang_timer; // which runs while an app owes us an answer (hang.c),
+	bool hang_on;
+	int hang_ms; // a tenth of the time it has for that
 	struct wl_display *display;
 	struct wl_event_loop *loop;
 	struct wlr_backend *backend;
@@ -931,6 +934,10 @@ struct qoo_cseat {
 	uint32_t left_by, left_at; // whose that was, and when
 	uint64_t notice_client; // a notification can outlast the connection
 	uint32_t pressed_at; // when a button was last pressed in it
+	/* Does it still answer? For how many ticks it has not, and how long ago it was made to
+	 * quit; whether it is to be asked again; whether it has been too long (hang.c). */
+	int unanswered, ending;
+	bool ask_again, hung;
 	/* The cursor that last did something there that can open a window. */
 	uint32_t acted_by, acted_at;
 	uint32_t copy_grant, copy_revision, copy_locks, copy_window;
@@ -1003,6 +1010,7 @@ struct qoo_toplevel {
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
 	/* tree is the outer frame; surface_tree holds the client's content. */
+	struct wlr_scene_tree *veil; // over what it shows, while its app does not respond
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
@@ -1176,6 +1184,14 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 void qoo_settings_describe(struct qoo_server *server, FILE *out);
 
 void qoo_settings_path(char *path, size_t size);
+
+/* hang.c */
+void qoo_hang_init(struct qoo_server *server);
+void qoo_hang_finish(struct qoo_server *server);
+void qoo_hang_ask(struct qoo_cseat *cs);
+bool qoo_responds(const struct qoo_toplevel *toplevel);
+int qoo_force_count(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_force_quit(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 
 /* sizes.c */
 void qoo_sizes_init(struct qoo_server *server, const char *base);
@@ -1589,6 +1605,7 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_NOT_TO_MOVE "this qooer may not move, resize or put away that window"
 #define QOO_NOT_TO_CLOSE "this qooer may not close that window"
 #define QOO_NOT_TO_TYPE "this qooer may not click, scroll or type in that window"
+#define QOO_NOT_THERE "that app is not responding: it takes no clicks until it does"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
 bool qoo_cursor_program(struct qoo_cursor *cursor);
 const char *qoo_level_name(enum qoo_level level);
@@ -1996,7 +2013,7 @@ void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden);
 bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
 void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
-void qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
+bool qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
 struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
 enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
@@ -2283,6 +2300,7 @@ const char *qoo_window_exposure(struct qoo_toplevel *window, bool gone);
 bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window);
 void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_menu_force(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
 enum qoo_list { QOO_LIST_WINDOWS, QOO_LIST_DESKTOPS, QOO_LIST_HOMES };
 void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, enum qoo_list list,

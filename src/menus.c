@@ -27,6 +27,9 @@ bool sheet_may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 			toplevel == qoo_window_whole(toplevel) && !qoo_home_untold(cursor, toplevel)));
 	} else if (action == ACT_WIN_NEAR) { // (it is only how they look at it)
 		return qoo_own_near_can(cursor, qoo_toplevel_by_id(server, window));
+	} else if (action == ACT_WIN_KILL) {
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, window);
+		return toplevel && !qoo_responds(toplevel) && qoo_force_count(cursor, toplevel);
 	} else if (!grant) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, window);
 		struct qoo_output *to = action == ACT_WIN_SEND_SCREEN ? qoo_output_by_name(server, ref) :
@@ -36,7 +39,7 @@ bool sheet_may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		}
 		/* (Nor is anything put where they may not be themselves.) */
 		return toplevel && qoo_may(cursor, toplevel, action == ACT_WIN_CLOSE ||
-			action == ACT_WIDGET ? QOO_CLOSE : QOO_MOVE) &&
+			action == ACT_WIN_FORCE || action == ACT_WIDGET ? QOO_CLOSE : QOO_MOVE) &&
 			(action != ACT_WIN_STICKY || toplevel->sticky || !qoo_cursor_restricted(cursor)) &&
 			(action != ACT_WIN_SEND_DESK || qoo_desktop_open_to(to, b, cursor)) &&
 			(action != ACT_WIN_SEND_PLACE || (to && b >= 0 && b < to->ndesktops &&
@@ -919,7 +922,9 @@ static void add_window_actions(struct qoo_sheet *sheet, struct qoo_server *serve
 	sheet_add_sep(sheet);
 	if (!toplevel->widget) {
 		sheet_add_item(sheet, "minimize", "Minimize", ACT_WIN_MIN);
-		row = sheet_add_item(sheet, "close", "Close", ACT_WIN_CLOSE);
+		row = qoo_responds(toplevel) || sheet_is_lent(by) ?
+			sheet_add_item(sheet, "close", "Close", ACT_WIN_CLOSE) :
+			sheet_add_item(sheet, "force-quit", "Force quit…", ACT_WIN_FORCE);
 	} else {
 		row = sheet_add_item(sheet, "remove", "Remove", ACT_WIDGET);
 		snprintf(row->ref, sizeof(row->ref), "remove");
@@ -1286,6 +1291,36 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 	return true;
 }
 
+static bool build_force_menu(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by) {
+	struct qoo_toplevel *window = qoo_toplevel_by_id(server, sheet->window);
+	if (!window || !window->mapped || qoo_responds(window)) {
+		return false;
+	}
+	const char *id = window->xdg_toplevel->app_id;
+	const char *app = id ? qoo_app_name_for_id(server, id) : NULL;
+	char name[64], line[240];
+	qoo_text_copy(name, sizeof(name), app ? app : qoo_toplevel_title(window));
+	snprintf(sheet->title, sizeof(sheet->title), "%s is not responding", name);
+	int count = qoo_force_count(by, window);
+	if (count) {
+		if (count > 1) {
+			char all[24] = "both";
+			if (count > 2) snprintf(all, sizeof(all), "all %d", count);
+			snprintf(line, sizeof(line), "Force quit closes %s windows of %s. "
+				"What was not saved is lost.", all, name);
+		}
+		sheet_add_text(sheet, count > 1 ? line : "If you force it to quit, what was not saved is lost.");
+		struct sheet_row *row = sheet_add_item(sheet, "force-quit", "Force quit", ACT_WIN_KILL);
+		row->danger = true;
+		row->a = row->window = window->id;
+	} else {
+		sheet_add_text(sheet, "It cannot be forced to quit from here. It may come back by itself.");
+	}
+	sheet_add_item(sheet, "wait", "Wait", ACT_NONE);
+	return true;
+}
+
 /* A monitor is before everybody. What others had open is said there if whoever sits at it
  * may see everything anyhow. */
 static bool may_be_told(struct qoo_cursor *cursor) {
@@ -1479,6 +1514,8 @@ bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		return build_qooer_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_QUIT) {
 		return build_quit_menu(sheet, server);
+	} else if (sheet->menu == MENU_FORCE) {
+		return build_force_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_BACK) {
 		return build_back(sheet, cursor);
 	} else if (sheet->menu == MENU_DESKTOPS) {

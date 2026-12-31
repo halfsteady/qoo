@@ -353,6 +353,7 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 		if (!old || old->cseat != toplevel->cseat) {
 			qoo_cseat_sync_keyboard(toplevel->cseat, -1);
 		}
+		qoo_hang_ask(toplevel->cseat);
 	}
 }
 
@@ -757,7 +758,9 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
  * may not click in it, but move or close it, all of it is what its title is otherwise.
  * False: there is nothing they may do. */
 bool qoo_hit_settle(struct qoo_cursor *cursor, struct qoo_hit *hit) {
-	if (qoo_may_use(cursor, hit->toplevel)) {
+	/* (Nor does it for an app that has stopped responding. See hang.c.) */
+	bool there = hit->part != QOO_HIT_SURFACE || qoo_responds(hit->toplevel);
+	if (qoo_may_use(cursor, hit->toplevel) && there) {
 		return true;
 	} else if (!qoo_may_touch(cursor, hit->toplevel)) {
 		return false;
@@ -775,6 +778,9 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 		struct qoo_hit *hit) {
 	if (cursor->guest) {
 		qoo_guest_hit(cursor, hit); // (it is in their picture that they point)
+		if (!cursor->own && hit->toplevel && !qoo_responds(hit->toplevel)) {
+			*hit = (struct qoo_hit){.part = QOO_HIT_BARRED};
+		}
 		return;
 	}
 	qoo_hit_test(cursor->server, qoo_cursor_view(cursor), lx, ly, hit);
@@ -844,7 +850,7 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
 		return NULL;
 	}
 	if (hit.whole && button != BTN_RIGHT && !held) {
-		return QOO_NOT_TO_TYPE;
+		return qoo_responds(hit.toplevel) ? QOO_NOT_TO_TYPE : QOO_NOT_THERE;
 	}
 	enum qoo_level what = frame_needs(cursor, &hit, button);
 	return !what ? NULL : what == QOO_CLOSE ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
@@ -1657,7 +1663,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		cursor->title_click_toplevel = again || hit.whole ? NULL : hit.toplevel;
 		cursor->title_click_time = time;
 		if (hit.control == QOO_CONTROL_CLOSE) {
-			wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);
+			qoo_toplevel_close(hit.toplevel, cursor);
 		} else if (hit.control == QOO_CONTROL_MAXIMIZE ||
 				(again && !fills_nothing(hit.toplevel))) {
 			qoo_toplevel_toggle_maximize(hit.toplevel); // also on double-click

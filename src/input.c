@@ -750,7 +750,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	case XKB_KEY_q:
 		window = in_hand(cursor, QOO_CLOSE);
 		if (window && !window->widget) { // (that is taken away by its menu)
-			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+			qoo_toplevel_close(window, cursor);
 		}
 		return true;
 	case XKB_KEY_Tab:

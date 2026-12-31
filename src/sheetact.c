@@ -464,7 +464,13 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_mine_open(cursor, NULL, qoo_window_whole(window)->id);
 		return false;
 	case ACT_WIN_CLOSE:
-		wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+	case ACT_WIN_FORCE:
+		if (qoo_toplevel_close(window, cursor)) {
+			return false; // (it asks first)
+		}
+		break;
+	case ACT_WIN_KILL:
+		qoo_force_quit(cursor, window);
 		break;
 	case ACT_WIDGET:
 		if (!strcmp(row.ref, "window")) {

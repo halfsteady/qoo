@@ -991,6 +991,14 @@ each panel lists only what is on the desktop its screen is showing.*
   cursor that works in that window; who has gone on to something else keeps
   typing there. If the app says that it has to be answered first
   (`xdg-dialog`), a click in the window leads to it.
+- **Apps that hang.** When you go to a window, press something in it or close
+  it, qoo asks its app whether it still answers. If it has not after five seconds, its
+  windows are dimmed and say *Not responding*. You can still move them and put
+  them away. Clicks do not reach the app, so they are not all done at once
+  when it is back. Then the state ends by itself. The close button, `Mod+Q`
+  and *Force quit…* in the menu ask first, and say how many windows go along. That is for
+  whoever may close all of them, and never for an agent.
+  `qooctl windows` has `"responding":false` for these.
 - **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
   toggle whether it stays above other windows. To show window 5 on every desktop
   of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or

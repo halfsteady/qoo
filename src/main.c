@@ -167,6 +167,7 @@ int main(int argc, char *argv[]) {
 	qoo_capture_init(&server);
 
 	qoo_toplevel_init(&server);
+	qoo_hang_init(&server);
 	qoo_layer_init(&server);
 	qoo_foreign_init(&server);
 	qoo_lock_init(&server);
@@ -252,6 +253,7 @@ int main(int argc, char *argv[]) {
 	}
 	qoo_sleep_finish(&server);
 	qoo_reopen_finish(&server);
+	qoo_hang_finish(&server);
 	qoo_homes_finish(&server);
 
 	qoo_agent_stop(&server);

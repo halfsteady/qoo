@@ -490,7 +490,7 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		return;
 	}
 	const char *text = qoo_toplevel_title(toplevel);
-	char pinned[256], seen[400], opened[500], whose[600];
+	char pinned[256], seen[400], opened[500], whose[600], hung[700];
 	if (toplevel->on_top || toplevel->sticky) {
 		snprintf(pinned, sizeof(pinned), "%s  ·  %s", text,
 			toplevel->on_top && toplevel->sticky ? "on top, every desktop" :
@@ -520,6 +520,10 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		snprintf(whose, sizeof(whose), "Started by %.40s  ·  %s",
 			toplevel->started_by, text);
 		text = whose;
+	}
+	if (!qoo_responds(toplevel)) {
+		snprintf(hung, sizeof(hung), "Not responding  ·  %s", text);
+		text = hung;
 	}
 	bool active = qoo_toplevel_focus_count(toplevel) > 0;
 	struct wlr_buffer *buffer = qoo_draw_text(text, "Sans 10",
@@ -2286,13 +2290,18 @@ void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 }
 
 /* They want it closed. (It was asked whether they may.) A widget is told who takes it away:
- * they can put it back. */
-void qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
+ * they can put it back. True: its app is not responding, and they have a question about
+ * that before them. */
+bool qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
 	if (toplevel->widget) {
 		qoo_widget_chosen(toplevel, cursor, "remove");
-	} else {
-		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		return false;
+	} else if (cursor && qoo_menu_force(cursor, toplevel)) {
+		return true;
 	}
+	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+	qoo_hang_ask(toplevel->cseat);
+	return false;
 }
 
 /* A window that has just opened turns out to have been asked for by
