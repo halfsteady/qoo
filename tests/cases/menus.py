@@ -651,6 +651,14 @@ def test_shortcuts_in_apps(s):
         assert s.windows()[w][field] == value, action
         press(action)
         assert s.windows()[w][field] == before, action
+    # The steps of a snap, each with the first of its two keys. (No thirds: it is not wide.)
+    third = "From a half, snap to a third"
+    for action, tile in (("Snap to half the screen", "left"), ("From a half, snap to a quarter", "top-left"),
+                         ("From a quarter, snap to the top or bottom", "top")):
+        s.cmd("key", 1, keys[action].split(" / ")[0])
+        assert s.windows()[w]["tile"] == tile, action
+    s.cmd("tile", w, "none")
+    assert third not in keys
     s.cmd("key", 1, keys[bring].replace("1…9", "2"))
     assert s.windows()[w]["desktop"] == s.cursors()[1]["desktop"] == 2
 
@@ -660,6 +668,18 @@ def test_shortcuts_in_apps(s):
     share, agent = lend(s, "helper")
     keys = shortcut_keys(find_shortcuts(s, share["cursor"], "shortcuts", agent))
     assert not {"Open Settings", "Quit qoo", "Lock screen", "Take a screenshot"} & keys.keys()
+
+    s.cmd("output-add", "2560x1080")
+    s.cmd("send", w, "screen", "HEADLESS-2")
+    wide = s.outputs()["HEADLESS-2"]["usable"]
+    s.cmd("move", 1, wide["x"] + 900, 500)
+    s.cmd("focus", 1, w)
+    chord = shortcut_keys(find_shortcuts(s, 1, "shortcuts"))[third]
+    s.screenshot("wide")
+    s.cmd("key", 1, "Escape")
+    for tile in ("left", "left-third"):
+        s.cmd("key", 1, chord.split(" / ")[0])
+        assert s.windows()[w]["tile"] == tile, tile
 
 
 test_shortcuts_in_apps.env = {"QOO_LOCK_PASSWORD": "test"}
