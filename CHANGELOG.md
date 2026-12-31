@@ -4,10 +4,10 @@
 
 ### How it looks and moves
 
-- **Windows look better.** They have round corners and a soft shadow, and the line in your colour is finer. A window that nobody is in has a quiet grey line instead of a thick dark one. Two people in one window share its line, each with a part of it: before, it had the colour of whoever came last. Where an app draws its own title bar, qoo's line goes along that app's own corners, however round they are, and the tab above it is a part of the frame.
+- **Windows look better.** They have round corners and a soft shadow, and the line in your colour is finer. A window that nobody is in has a quiet grey line instead of a thick dark one. Two people in one window share its line, each with a part of it: before, it had the colour of whoever came last. Where an app draws its own title bar, qoo's line goes along that app's own corners, however round they are, and the tab above it is a part of the frame. Notifications, the level display and tips have a shadow too.
 - **Cleaner text.** What qoo writes itself has no coloured edges any more, and its letters are evenly spaced, also on a screen with more pixels than points. *Not responding* on a window is in amber.
 - **Rounder lines** around the window and the desktop that are chosen in the view of all of them, and around where a window goes when you let go of it at an edge of the screen.
-- **Movement is of one piece.** What appears, what goes away and what goes somewhere else each take the same time everywhere. A window that you maximize or snap keeps its letters sharp on the way, and a minimized one goes into its button without being squashed. Change your mind half-way, and a window turns around where it is.
+- **Movement is of one piece.** What appears, what goes away and what goes somewhere else each take the same time everywhere. A window that you maximize or snap keeps its letters sharp on the way, a minimized one goes into its button without being squashed, and notifications come in from the side and make room for each other. Change your mind half-way, and a window turns around where it is.
 
 ### In the bar and in Apps
 

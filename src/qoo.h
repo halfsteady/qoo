@@ -1087,6 +1087,7 @@ struct qoo_shade_around {
 	int n;
 	enum qoo_shade kind;
 	int width, height, round[4];
+	int cut, was_cut; // so much of it is left out at the top
 	double scale;
 	float opacity;
 };
@@ -2756,8 +2757,9 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity);
 void qoo_shade_forget(struct qoo_shade_around *shade);
 bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy);
-void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round);
+void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round, int from);
 void qoo_lift_follow(struct wlr_scene_buffer *node);
+void qoo_lifts_again(void);
 void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to);
 
 /* ring.c */

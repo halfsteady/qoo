@@ -24,6 +24,7 @@
  * at 100% there.
  */
 #include <linux/input-event-codes.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -725,12 +726,7 @@ static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
 		return;
 	}
 	cairo_translate(cr, -box->x, -box->y);
-	qoo_rounded_rect(cr, box->x + 0.5, box->y + 0.5, box->width - 1, box->height - 1, 9);
-	cairo_set_source_rgba(cr, 0.07, 0.075, 0.10, 0.93);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.12);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	qoo_card(cr, box->x, box->y, box->width, box->height, QOO_CARD);
 
 	struct wlr_box *area = &plane->part[MAP_AREA];
 	cairo_save(cr);
@@ -864,6 +860,7 @@ static void map_update(struct qoo_plane *plane) {
 	}
 	if (fresh) {
 		qoo_fade_in(output, plane->map);
+		qoo_lift(plane->map, QOO_SHADE_LOW, QOO_CARD, INT_MIN);
 	}
 	if (state(output, output->desktop)->zoom == 1 && !plane->glide &&
 			strcmp(map_setting(), "on")) {

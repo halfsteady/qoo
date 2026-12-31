@@ -954,7 +954,7 @@ def test_a_bar_that_is_drawn_again(s):
     """When a window is called something else, or a pointer is on a button, the bars that
     say so are drawn again, and no others: each is what it would be if all of them were."""
     from PIL import ImageChops
-    out, bar = "HEADLESS-1", 36
+    out, bar = "HEADLESS-1", 34  # (right below it is the shadow of what hangs from it)
     calls = os.path.join(s.dir, "calls")
 
     def named(cursor, by=None):

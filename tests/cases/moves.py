@@ -1,10 +1,12 @@
 """How things move: how long that takes, what is seen on the way, how somebody has less of
 it, and that it ends as it would have without."""
+import glob
 import os
 import time
 
 from support import (
-    near, settled, overview, put, Told, frame_of, same,
+    wait_for, near, settled, overview, put, Told, frame_of, sheet, sheet_row, press, click_row,
+    same,
 )
 
 GREY, PINK = (128, 128, 128), (255, 0, 170)
@@ -186,3 +188,55 @@ def test_a_screen_that_does_not_keep_up(s):
 
 
 test_a_screen_that_does_not_keep_up.env = {"QOO_ANIMATIONS": "on", "QOO_LATE_MS": "1"}
+
+
+def test_a_picture_of_what_has_come_to_rest(s):
+    """Whoever takes a picture while somebody's window goes has nothing of that in it: it is
+    closed, and only still seen to go."""
+    from PIL import Image
+    plain_desktop(s)
+    ann = s.new_cursor("Ann")
+    s.cmd("move", ann, 1590, 60)
+    window = s.spawn_window(1, "foot -W 60x20 -e cat")
+    settled(s)
+    x, y, width, height = (s.windows()[window["id"]][k] for k in ("x", "y", "width", "height"))
+    s.cmd("move", 1, 1590, 890)
+    s.cmd("close", window["id"])
+    wait_for(lambda: window["id"] not in s.windows(), "it to be closed")
+    assert overview(s)["moving"]
+    s.cmd("key", ann, "shift+Print")
+    files = lambda: glob.glob(f"{s.dir}/Pictures/*.png")
+    path, = wait_for(files, "the picture")
+    wait_for(lambda: any(n["summary"] == "Screenshot saved and copied" for n in s.notifications()), "all of it")
+    with Image.open(path) as image:
+        part = image.convert("RGB").crop((x, y, x + width, y + height))
+    assert part.getcolors(4) == [(width * height, GREY)], "there is something of it"
+    s.alive()
+
+
+test_a_picture_of_what_has_come_to_rest.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "8"}
+
+
+def test_notes_come_in_from_the_side(s):
+    """A notification comes in from the side, and one that takes its place moves up. After
+    that everything is where it would be without."""
+    plain_desktop(s)
+    notes = lambda: s.cmd("notifications")["notifications"]
+    s.cmd("notify", 1, text="One")
+    first = wait_for(lambda: [n for n in notes() if n["visible"]], "the first")[0]
+    on_its_way = picture(s, "coming")
+    settled(s)
+    there = picture(s, "there")
+    at = first["x"] + 3, first["y"] + first["height"] // 2
+    assert on_its_way.getpixel(at) != there.getpixel(at)
+    s.cmd("notify", 1, text="Two")
+    wait_for(lambda: len(notes()) == 2, "the second")
+    settled(s)
+    boxes = [(n["x"], n["y"], n["width"], n["height"]) for n in notes()]
+    both = picture(s, "both")
+    for x, y, width, height in boxes:
+        assert both.getpixel((x + width // 2, y + height - 6)) != GREY and both.getpixel((x + width // 2, y - 1)) != both.getpixel((x + width // 2, y + 3))
+    s.alive()
+
+
+test_notes_come_in_from_the_side.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "6"}

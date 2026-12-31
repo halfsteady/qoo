@@ -2064,9 +2064,7 @@ static int tip_show(void *data) {
 		if (!cr) {
 			return 0;
 		}
-		qoo_rounded_rect(cr, 0, 0, w, h, 7);
-		cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], bg[3]);
-		cairo_fill(cr);
+		qoo_card(cr, 0, 0, w, h, 7);
 		qoo_text_draw(cr, "Sans 9", text, 9, 8 + ph + 7, pw, fg);
 		qoo_canvas_end(cr);
 	} else {
@@ -2100,6 +2098,7 @@ static int tip_show(void *data) {
 	wlr_scene_node_set_position(&cursor->tip->node, x, y);
 	qoo_scene_set_buffer(cursor->tip, buffer);
 	wlr_buffer_drop(buffer);
+	qoo_lift(cursor->tip, QOO_SHADE_LOW, 7, item ? area.y + server->panel_height : area.y);
 	if (preview) {
 		cursor->tip_mini = qoo_mini_create(on, output, (int)cursor->hover_id - 1, pw);
 		qoo_mini_place(cursor->tip_mini, x + 8, y + 8, 1);

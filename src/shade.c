@@ -181,10 +181,19 @@ bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
 }
 
-/* The next piece of it, as much of its picture as `part` says, at (x, y). */
+/* The next piece of it, as much of its picture as `of` says, at (x, y). */
 static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piece, int x,
-		int y, const struct wlr_box *part) {
+		int y, const struct wlr_box *of) {
 	static const struct qoo_part is = {.kind = QOO_PART_SHADE};
+	struct wlr_box cut = *of, *part = &cut;
+	int side, top, bottom;
+	qoo_shade_reach(piece->kind, &side, &top, &bottom);
+	int above = shade->cut > 0 ? shade->cut - top - y : 0;
+	if (above > 0) {
+		part->y += above;
+		part->height -= above;
+		y += above;
+	}
 	if (part->width <= 0 || part->height <= 0) {
 		return;
 	}
@@ -234,6 +243,7 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 	}
 	if (shade->tree && shade->kind == kind && shade->width == width &&
 			shade->height == height && shade->scale == qoo_draw_scale() &&
+			shade->cut == shade->was_cut &&
 			!memcmp(shade->round, round, sizeof(shade->round))) {
 		return;
 	}
@@ -249,6 +259,7 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 	shade->width = width;
 	shade->height = height;
 	shade->scale = qoo_draw_scale();
+	shade->was_cut = shade->cut;
 	memcpy(shade->round, round, sizeof(shade->round));
 	int n = 0, across[4], along[4]; // how much of each side its corners have
 	for (int i = 0; i < 4; i++) {
@@ -307,17 +318,22 @@ void qoo_shade_forget(struct qoo_shade_around *shade) {
 
 /* ---- under a picture of qoo's own ------------------------------------------- */
 
+static struct wl_list lifts; // all there are
+
 struct lift {
 	struct wlr_addon addon;
+	struct wl_list link;
+	struct wlr_scene_buffer *node;
 	struct qoo_shade_around shade;
 	struct wl_listener gone; // the shadow is, with all that is around it
 	enum qoo_shade kind;
-	int round;
+	int round, from;
 };
 
 static void lift_destroy(struct wlr_addon *addon) {
 	struct lift *lift = wl_container_of(addon, lift, addon);
 	wlr_addon_finish(&lift->addon);
+	wl_list_remove(&lift->link);
 	if (lift->shade.tree) {
 		wlr_scene_node_destroy(&lift->shade.tree->node);
 	}
@@ -351,6 +367,10 @@ void qoo_lift_follow(struct wlr_scene_buffer *node) {
 	}
 	const int round[4] = {lift->round, lift->round, lift->round, lift->round};
 	bool first = !lift->shade.tree;
+	int side, top, bottom;
+	qoo_shade_reach(lift->kind, &side, &top, &bottom);
+	int above = node->node.y - top; // (where it begins)
+	lift->shade.cut = lift->from > above ? lift->from - above : 0;
 	qoo_shade_set(&lift->shade, in, seen ? lift->kind : QOO_SHADE_NONE, node->dst_width,
 		node->dst_height, round);
 	if (first && lift->shade.tree) {
@@ -367,8 +387,9 @@ void qoo_lift_follow(struct wlr_scene_buffer *node) {
 }
 
 /* That comes up over the rest: it has a shadow from now on, and goes with it. To be called
- * again whenever it was drawn anew or put elsewhere. */
-void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round) {
+ * again whenever it was drawn anew or put elsewhere. The shadow is on what is below `from`:
+ * what comes up right under the bar hangs from that, and leaves it as it is. */
+void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round, int from) {
 	struct lift *lift = lift_of(node);
 	if (!lift) {
 		lift = calloc(1, sizeof(*lift));
@@ -376,9 +397,15 @@ void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round) {
 			return;
 		}
 		wlr_addon_init(&lift->addon, &node->node.addons, &lift_is, &lift_is);
+		lift->node = node;
+		if (!lifts.next) {
+			wl_list_init(&lifts);
+		}
+		wl_list_insert(&lifts, &lift->link);
 	}
 	lift->kind = kind;
 	lift->round = round;
+	lift->from = from;
 	qoo_lift_follow(node);
 }
 
@@ -388,6 +415,17 @@ void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to) {
 	if (lift) {
 		wlr_addon_finish(&lift->addon);
 		wlr_addon_init(&lift->addon, &to->node.addons, &lift_is, &lift_is);
+		lift->node = to;
 		qoo_lift_follow(to);
+	}
+}
+
+/* There are to be shadows from now on, or none. */
+void qoo_lifts_again(void) {
+	struct lift *lift;
+	if (lifts.next) {
+		wl_list_for_each(lift, &lifts, link) {
+			qoo_lift_follow(lift->node);
+		}
 	}
 }

@@ -103,6 +103,7 @@ void qoo_look_changed(struct qoo_server *server) {
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		qoo_toplevel_relook(toplevel);
 	}
+	qoo_lifts_again();
 	qoo_plane_touch_all(server); // (and whoever looks at a copy of them)
 	qoo_audience_touch(server);
 }

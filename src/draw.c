@@ -138,6 +138,17 @@ void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	cairo_close_path(cr);
 }
 
+/* The ground of what comes up over windows and is nobody's in particular: a notification,
+ * the volume, the map. (A menu is somebody's: qoo_popup_frame.) */
+void qoo_card(cairo_t *cr, double x, double y, double w, double h, double r) {
+	qoo_rounded_rect(cr, x + 0.5, y + 0.5, w - 1, h - 1, r - 0.5);
+	cairo_set_source_rgba(cr, 0.12, 0.13, 0.16, 0.97);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.11);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+}
+
 static void buffer_draw(struct qoo_buffer *buffer,
 		void (*draw)(cairo_t *cr, const void *with), const void *with) {
 	cairo_t *cr = cairo_create(buffer->surface);

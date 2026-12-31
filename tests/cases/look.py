@@ -296,6 +296,35 @@ def test_where_a_window_would_go(s):
     s.alive()
 
 
+def test_no_shadow_on_the_bar(s):
+    """What comes up right under the bar hangs from that: its shadow is on the windows and the
+    desktop, and the bar is as it would be without any."""
+    from PIL import ImageChops
+    plain_desktop(s)
+    button = next(i for i in s.cmd("panel")["items"] if i["kind"] == "desktop" and i["id"] == 2)
+
+    def seen(label):
+        """All but the clock, at the right end of the bar; and that without the bar."""
+        image = picture(s, label)
+        return image.crop((0, 0, 1450, 34)), image.crop((0, 36, 1600, 900))
+
+    def as_without(name):
+        bar, rest = seen(name)
+        s.cmd("set", "shadows", "off")
+        bar_without, rest_without = seen(name + "-without")
+        s.cmd("set", "shadows", "on")
+        assert not ImageChops.difference(bar, bar_without).getbbox(), name
+        assert ImageChops.difference(rest, rest_without).getbbox(), (name, "it has none at all")
+    s.cmd("move", 1, button["x"] + 8, button["y"] + 12)
+    wait_for(lambda: s.cmd("tips")["cursors"][0]["showing"], "the tip")
+    as_without("tip")
+    s.cmd("move", 1, 800, 600)
+    s.cmd("notify", 1, text="One")
+    wait_for(lambda: any(n["visible"] for n in s.cmd("notifications")["notifications"]), "a note")
+    as_without("note")
+    s.alive()
+
+
 def test_the_look_from_the_start(s):
     """What was chosen is so from the first window on."""
     s.cmd("cursor-color", 1, "#4299ff")
