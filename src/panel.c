@@ -118,6 +118,11 @@ static void clock_text(struct qoo_server *server, char *buf, size_t size, bool b
 		(twelve ? "%-I:%M %p" : "%H:%M"), &tm);
 }
 
+/* No more than the time, as it is in the bar. */
+void qoo_clock_brief(struct qoo_server *server, char *buf, size_t size) {
+	clock_text(server, buf, size, true);
+}
+
 /* The windows on the desktop this screen is showing, in the order they
  * were opened, so buttons do not jump around. */
 static bool panel_has(struct qoo_panel *panel, struct qoo_toplevel *toplevel) {

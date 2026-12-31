@@ -1,6 +1,7 @@
 """Locking, monitor sleep, restarting and quitting."""
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -74,6 +75,26 @@ def test_lock_screen(s):
 
 
 test_lock_screen.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_the_clock_of_the_lock_screen(s):
+    """It goes by the same setting as the one in the bar, and changes with it."""
+    assert s.cmd("locked")["clock"] == ""
+    for hours, looks in (("12", r"(1[0-2]|[1-9]):[0-5]\d [AP]M"), ("24", r"([01]\d|2[0-3]):[0-5]\d")):
+        s.cmd("set", "clock", hours)
+        s.cmd("key", 1, "alt+l")
+        told = s.cmd("locked")
+        assert told["locked"] and re.fullmatch(looks, told["clock"]), told
+        s.screenshot(hours)
+        s.type(1, "open sesame\n")
+        assert s.cmd("locked")["locked"] is False
+    s.cmd("key", 1, "alt+l")
+    s.cmd("set", "clock", "12")
+    wait_for(lambda: s.cmd("locked")["clock"].endswith("M"), "the clock to follow")
+    s.alive()
+
+
+test_the_clock_of_the_lock_screen.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
 def test_apps_cannot_stop_the_desktop(s):

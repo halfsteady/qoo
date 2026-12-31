@@ -64,7 +64,8 @@ from cases.input import (
     test_a_pointer_that_an_app_hides, test_the_keys_go_to_what_is_in_front,
 )
 from cases.windows import (
-    test_new_windows_at_an_edge, test_opens_as_it_asks, test_move_window_with_two_cursors,
+    test_new_windows_at_an_edge, test_opens_as_it_asks,
+    test_move_window_with_two_cursors,
     test_a_dialog_is_on_its_window, test_a_dialog_on_an_infinite_desktop,
     test_a_question_comes_first, test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
@@ -214,7 +215,8 @@ from cases.settings import (
     test_two_lend_at_once, test_defaults_give_way_to_settings,
 )
 from cases.lock import (
-    test_lock_screen, test_apps_cannot_stop_the_desktop, test_restart_qoo, test_restart_with_windows,
+    test_lock_screen, test_the_clock_of_the_lock_screen, test_apps_cannot_stop_the_desktop,
+    test_restart_qoo, test_restart_with_windows,
     test_no_restart_without_a_launcher, test_quit_counts_what_does_not_come_back,
     test_who_locks_and_who_quits, test_monitor_sleep_is_a_choice, refusing_monitor,
     test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor, test_waking_a_monitor,
@@ -444,6 +446,7 @@ TESTS = [
     test_banner_follows_the_apps_windows, test_banner_action_needs_permission_to_use_the_app,
     test_recent_several_windows,
     test_lock_screen,
+    test_the_clock_of_the_lock_screen,
     test_display_settings,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_config_file,

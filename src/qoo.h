@@ -1499,6 +1499,7 @@ void qoo_panel_drag_end(struct qoo_cursor *cursor);
 void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_level what);
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor);
+void qoo_clock_brief(struct qoo_server *server, char *buf, size_t size);
 void qoo_panel_tips(struct qoo_server *server, FILE *out);
 #define QOO_HALO_SIZE 92 // the ring that shows where a qooer is
 
