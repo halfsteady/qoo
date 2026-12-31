@@ -36,6 +36,44 @@ def spans(image, colour, box, by=30):
     return (sorted({x + i for i, _ in at}), sorted({y + k for _, k in at}))
 
 
+def how_long(s, *words):
+    """How long the screen moves after that."""
+    began = time.monotonic()
+    s.cmd(*words)
+    assert overview(s)["moving"], words
+    settled(s)
+    return time.monotonic() - began
+
+
+def test_how_fast_things_move(s):
+    """Settings, Appearance: faster, slower, less or none of it, and it counts at once."""
+    s.cmd("sheet", 1, "settings", "appearance")
+    assert sheet_row(s, "animations")["pick"] == "Normal" and not sheet_row(s, "motion")["on"]
+    assert overview(s)["movement"] == "full"
+    took = {}
+    for name, word in (("Fast", "fast"), ("Relaxed", "relaxed"), ("Normal", "on")):
+        press(s, "animations", name)
+        assert s.cmd("settings")["settings"]["animations"] == word
+        settled(s)
+        took[name] = min(how_long(s, "desktop", 1, to) for to in (2, 1, 2, 1))
+    assert took["Fast"] < took["Normal"] < took["Relaxed"], took
+    assert took["Fast"] < 4 * 0.24 * 0.8 and took["Relaxed"] > 4 * 0.24 * 1.4, took
+    click_row(s, "motion")
+    assert s.cmd("settings")["settings"]["motion"] == "less" and overview(s)["movement"] == "less"
+    press(s, "animations", "Off")
+    assert overview(s)["movement"] == "none"
+    s.cmd("desktop", 1, 2)
+    assert not overview(s)["moving"]
+    s.cmd("desktop", 1, 1)
+    press(s, "animations", "Normal")
+    click_row(s, "motion")
+    assert overview(s)["movement"] == "full"
+    s.alive()
+
+
+test_how_fast_things_move.env = {"QOO_ANIMATIONS": None, "QOO_TEST_SLOWER": "4"}
+
+
 def test_a_window_on_its_way(s):
     """One that is made as large as the screen gets there with what is in it as sharp as it
     was: nothing of that is stretched. And whoever changes their mind half-way sees it turn

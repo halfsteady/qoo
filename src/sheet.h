@@ -41,7 +41,7 @@ enum action {
 	ACT_LEND_GO,
 	ACT_OPEN_SETTINGS, ACT_OPEN_QOOERS, ACT_OPEN_MINE, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_RESTART, ACT_QUIT, ACT_POWER,
 	ACT_SET_MOD, ACT_SET_SHORTCUTS, ACT_SET_LOCK, ACT_SET_SLEEP, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
-	ACT_SET_TO, ACT_SET_TERMINAL, ACT_SET_BACKDROP, ACT_SET_PICTURE,
+	ACT_SET_TO, ACT_SET_WORD, ACT_SET_TERMINAL, ACT_SET_BACKDROP, ACT_SET_PICTURE,
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
 	ACT_INSTALL_DRAFT, ACT_INSTALL_ADD,
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
@@ -90,6 +90,7 @@ struct sheet_row {
 	bool cross;       // or it is only a cross, which does
 	bool fresh;       // a message they have not had before them until now
 	int mark;         // one of several to choose from: 1, or 2 if it is this one
+	bool one;         // its switch is the choice of one of several: a tick, for this one
 	/* What a ROW_CHOICE offers, which of that it is (-1: none), and which one
 	 * the pointer or the keys are at. */
 	char choice[CHOICES][24];

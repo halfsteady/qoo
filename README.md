@@ -1305,13 +1305,15 @@ start some programs by themselves, and takes it back when qoo ends.
 the cursor that opened it.
 
 - *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
-  *Shortcut key*, *Terminal*, *Screenshot*, *Lock when nobody is here*,
-  *Monitor sleep*, *Reopen apps*, *Often used apps first* and, where
-  available, *Start with qoo*. *Your shortcuts* is for your own keyboard alone; who is no admin has it
-  on the page with who is here.
-- *Appearance*: the background (a style or a picture), the clock (12 or 24
-  hours, with or without the date), animations, and the size of the
-  pointers.
+  *Shortcut key*, *Terminal*, *Reopen apps*, *Often used apps first*,
+  *Screenshot*, *Lock the screen* when nobody is here, *Monitor sleep* and,
+  where available, *Share the clipboard* and *Start with qoo*. *Your
+  shortcuts* is for your own keyboard alone; who is no admin has it on the
+  page with who is here.
+- *Appearance*: how windows look (see [below](#how-windows-look)), how fast
+  things move and whether they move at all, the size of the pointers, the
+  clock (12 or 24 hours, with or without the date), and the background (a
+  style or a picture). All of it is seen at once.
 - *Screens* has each display's resolution, scale, rotation and refresh rate.
   Type `resolution` in Apps to go straight there. On a screen of your own, the
   page says that its size follows your browser.
@@ -1392,6 +1394,12 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     animations = on              # or fast, or relaxed; or off: nothing
                                  # slides, grows or fades
     motion = full                # or less: things fade in place instead
+    title_bars = regular         # or compact, or large
+    title_buttons = right        # or left, the one that closes it first
+    corners = round              # or slight, or square
+    accent = regular             # the line in your colour around a window:
+                                 # or subtle, or strong
+    shadows = on                 # or off
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
     hardware_pointer = auto      # the monitor draws your pointer itself: in a
@@ -1443,6 +1451,27 @@ Debian's `x-terminal-emulator`, in that order. Where the terminal
 has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
 qoo opens is a process of its own: one process has one keyboard, so two people could not type
 in two windows of it at once.
+
+## How windows look
+
+Around a window is a line in the colour of whoever is in it. If two people are
+in it, each has a part of that line. A window nobody is in has a fine grey
+one. Its corners are round, except where it fills a part of the screen, and it
+has a soft shadow, a darker one if somebody is in it. An app that draws its own
+title bar has its own corners, and the line goes around those.
+
+*Settings → Appearance* has what somebody may want otherwise:
+
+| | | in the config file |
+|---|---|---|
+| *Title bars* | *Compact*, *Regular*, *Large* | `title_bars` |
+| *Buttons in them* | *Left*, as on a Mac, or *Right* | `title_buttons` |
+| *Corners* | *Square*, *Slight*, *Round* | `corners` |
+| *Line in your colour* | *Subtle*, *Regular*, *Strong* | `accent` |
+| *Shadows* | on or off | `shadows` |
+
+They count for everybody on the machine. What is in a window stays as large as
+it was when title bars get higher or lower.
 
 ## Mouse and keyboard
 

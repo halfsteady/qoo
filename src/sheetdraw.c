@@ -14,7 +14,7 @@
 #define PAD 8
 #define TITLE_H 34
 #define ITEM_TALL 40 // on a narrow screen, which is likely to be touched
-#define FIELD_H 38
+#define FIELD_H 38   // and whatever else is on one line of a page of Settings
 #define LABEL_H 18 // the name of a field, or what is said of somebody, above it
 #define SNAP_H 44
 #define SNAP_CELL_W 30
@@ -221,8 +221,14 @@ static int item_width(const struct sheet_row *row) {
 }
 
 /* Leave single-line items alone when both the name and its value fit. */
+/* Is it about the row above it? */
+static bool below(const struct sheet_row *row) {
+	return !strncmp(row->label, "  ", 2);
+}
+
 static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
-	int one = sheet->touch ? ITEM_TALL : ITEM_H;
+	int one = sheet->touch ? ITEM_TALL :
+		sheet->kind == SHEET_SETTINGS && !row->one && !below(row) ? FIELD_H : ITEM_H;
 	/* (What an agent is doing is all there, if on a line of its own.) */
 	bool folds = sheet->touch || sheet->menu == MENU_HOMES ||
 		(sheet->menu == MENU_RUNNING && row->swatch);
@@ -369,6 +375,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 				row->nchoices = small ? 0 : row->ncans;
 			}
 			row->h = sheet->touch ? touch_choice_height(sheet, row) :
+				beside(sheet) && !row->value[0] && !row->tail[0] ? FIELD_H :
 				beside(sheet) || row->nchoices == 0 ? CHOICE_H :
 				CHOICE_TALL + (row->tail[0] && row->levels != LEVELS ? LABEL_H : 0);
 			lay_choices(sheet, row);
@@ -412,7 +419,7 @@ static void field_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 		int *x, int *w) {
 	int label_w = row->label[0] && beside(sheet) ? 190 : 0;
 	*x = 10 + label_w;
-	*w = sheet->cw - *x - 10 - (row->tail[0] ? TAIL_W + 8 : 0);
+	*w = sheet->cw - *x - (beside(sheet) ? 12 : 10) - (row->tail[0] ? TAIL_W + 8 : 0);
 }
 
 /* The bar of a slider within its row: between its picture and what it says. */
@@ -443,7 +450,7 @@ void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 		return;
 	}
 	bool wide = beside(sheet);
-	int left = wide ? sheet->cw - 12 - CHOICE_ROOM - (row->tail[0] ? TAIL_W + 4 : 0) : 12;
+	int left = wide ? sheet->cw - 12 - CHOICE_ROOM - (row->tail[0] ? TAIL_W + 8 : 0) : 12;
 	int h = sheet->touch ? ITEM_TALL : CHOICE_CELL_H;
 	*box = (struct wlr_box){left + row->edge[cell], wide ? (row->h - h) / 2 :
 		row->h - h - (sheet->touch ? 4 : 7), row->edge[cell + 1] - row->edge[cell], h};
@@ -472,7 +479,7 @@ void sheet_tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		y = beside(sheet) ? (row->h - h) / 2 : 5;
 		w = TAIL_W - 24;
 	}
-	*box = (struct wlr_box){sheet->cw - 8 - w - (row->levels == LEVELS && !beside(sheet) ? 4 : 0), y, w, h};
+	*box = (struct wlr_box){sheet->cw - 8 - w - (row->levels == LEVELS || beside(sheet) ? 4 : 0), y, w, h};
 }
 
 /* "agent", small, after a name. */
@@ -886,6 +893,9 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		return;
 	}
 	if (row->kind == ROW_SEP) {
+		if (sheet->kind == SHEET_SETTINGS) {
+			return; // (what it is between is on grounds of its own)
+		}
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
 		cairo_rectangle(cr, x + 8, y + 4, w - 16, 1);
 		cairo_fill(cr);
@@ -1031,7 +1041,20 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		}
 		return;
 	}
-	if (row->check >= 0) {
+	if (row->check >= 0 && row->one) {
+		if (row->check) {
+			double cx = right - 14, cy = y + row->h / 2.0;
+			cairo_move_to(cr, cx - 5, cy + 0.5);
+			cairo_line_to(cr, cx - 1.5, cy + 4);
+			cairo_line_to(cr, cx + 5.5, cy - 4);
+			cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+			cairo_set_line_width(cr, 2);
+			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+			cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+			cairo_stroke(cr);
+		}
+		right -= 34;
+	} else if (row->check >= 0) {
 		double sw = 34, sh = 18, sx = right - sw, sy = y + (row->h - sh) / 2.0;
 		qoo_rounded_rect(cr, sx, sy, sw, sh, sh / 2);
 		if (row->check) {
@@ -1078,6 +1101,38 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		qoo_text_name(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
 	} else {
 		qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
+	}
+}
+
+static bool in_group(const struct sheet_row *row) {
+	return row->kind != ROW_HEADER && row->kind != ROW_TEXT && row->kind != ROW_SEP && !row->button;
+}
+
+/* Rows of a page of Settings that follow each other belong together: they are on one
+ * ground, with a line between them (but for what is about the row above it). What is said
+ * of them is below that. */
+static void draw_groups(cairo_t *cr, const struct qoo_sheet *sheet) {
+	for (int i = 0; i < sheet->nrows; i++) {
+		int from = i;
+		while (i < sheet->nrows && in_group(&sheet->rows[i])) {
+			i++;
+		}
+		if (i == from) {
+			continue;
+		}
+		const struct sheet_row *first = &sheet->rows[from], *last = &sheet->rows[i - 1];
+		int y = sheet->cy - sheet->scroll;
+		qoo_rounded_rect(cr, sheet->cx, y + first->y, sheet->cw,
+			last->y + last->h - first->y, 9);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.035);
+		cairo_fill(cr);
+		for (int k = from + 1; k < i; k++) {
+			if (!below(&sheet->rows[k])) {
+				cairo_rectangle(cr, sheet->cx + 12, y + sheet->rows[k].y, sheet->cw - 24, 1);
+			}
+		}
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.055);
+		cairo_fill(cr);
 	}
 }
 
@@ -1180,6 +1235,9 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 	cairo_clip(cr);
 	if (sheet->back) {
 		draw_back_pictures(cr, sheet);
+	}
+	if (sheet->kind == SHEET_SETTINGS) {
+		draw_groups(cr, sheet);
 	}
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];

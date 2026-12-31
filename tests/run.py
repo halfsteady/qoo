@@ -133,7 +133,7 @@ from cases.look import (
     test_the_look_from_the_start,
 )
 from cases.moves import (
-    test_a_window_on_its_way, test_less_motion,
+    test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
     test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
     test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
 )
@@ -541,7 +541,7 @@ TESTS = [
     test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
     test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
     test_the_look_from_the_start,
-    test_a_window_on_its_way, test_less_motion,
+    test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
     test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
     test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
     test_full_screen,

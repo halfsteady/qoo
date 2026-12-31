@@ -33,7 +33,7 @@ def desktop(s):
     assert general["page"] == "general" and "terminal_app" not in [r["id"] for r in general["rows"]], general
     for name in ("terminal", "screenshot"):
         assert sheet_row(s, name)["enabled"]
-    mod = sheet_row(s, "mod")["value"].split(",")[0]
+    mod = sheet_row(s, "mod")["pick"]
     mac = sheet_row(s, "shortcuts")["pick"] == "Mac"
     click_row(s, "look")
     assert sheet(s)["page"] == "appearance"
