@@ -13,6 +13,7 @@ struct qoo_popup {
 	struct wlr_xdg_popup *xdg_popup;
 	struct qoo_server *server;
 	struct wl_listener commit;
+	struct wl_listener reposition;
 	struct wl_listener destroy;
 };
 
@@ -2598,40 +2599,83 @@ static void server_new_decoration(struct wl_listener *listener, void *data) {
 
 /* ---- popups (menus, tooltips) ------------------------------------------ */
 
-static void popup_handle_commit(struct wl_listener *listener, void *data) {
-	struct qoo_popup *popup = wl_container_of(listener, popup, commit);
-	if (!popup->xdg_popup->base->initial_commit) {
+/* Where a menu can be that comes out at (x, y): on the screen there, which is not always
+ * the one that most of its window is on. Of an infinite desktop, on the part that whoever
+ * opened it sees; or, if that is somewhere else, on the screenful around it. */
+static void popup_area(struct qoo_toplevel *toplevel, double x, double y,
+		struct wlr_box *area) {
+	struct qoo_output *output = toplevel->output;
+	if (!qoo_toplevel_on_plane(toplevel)) {
+		if (output && output->home) {
+			*area = output->usable; // (no monitor, so none is there)
+		} else {
+			qoo_output_usable_box(toplevel->server, x, y, area);
+		}
 		return;
 	}
-	/* Keep the popup on the screen its window is on. */
+	struct qoo_cursor *user = qoo_cseat_user(toplevel->cseat);
+	if (user && user->own && qoo_toplevel_with(toplevel, user)) {
+		qoo_own_area(user, true, area);
+	} else {
+		toplevel_area(toplevel, area);
+	}
+	if (!wlr_box_contains_point(area, x, y)) {
+		*area = output->usable;
+		area->x = (int)x - area->width / 2;
+		area->y = (int)y - area->height / 2;
+	}
+}
+
+/* Keep it in sight. */
+static void popup_fit(struct qoo_popup *popup) {
 	struct wlr_scene_tree *tree = popup->xdg_popup->base->data;
 	struct qoo_toplevel *toplevel = tree ? qoo_toplevel_from_node(&tree->node) : NULL;
-	if (toplevel) {
-		int lx, ly;
-		wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);
-		struct qoo_shadow *view = qoo_toplevel_view(toplevel);
-		if (view) {
-			lx -= view->dx; // (where it would be on its screen)
-			ly -= view->dy;
-		}
-		struct wlr_box area;
-		if (qoo_toplevel_on_plane(toplevel)) {
-			toplevel_area(toplevel, &area); // (as much as can be seen of it)
-		} else {
-			qoo_output_usable_box(popup->server, lx, ly, &area);
-		}
-		if (area.width > 0 && area.height > 0) {
-			area.x -= lx;
-			area.y -= ly;
-			wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &area);
-		}
+	if (!toplevel) {
+		return;
 	}
-	wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	int lx, ly, px, py;
+	wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);
+	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
+	if (view) {
+		lx -= view->dx; // (where it would be on its screen)
+		ly -= view->dy;
+	}
+	/* (wlroots counts from the corner of the surface, and with a shadow that an app
+	 * draws itself that is further out than the window's.) */
+	lx -= toplevel->xdg_toplevel->base->geometry.x;
+	ly -= toplevel->xdg_toplevel->base->geometry.y;
+	wlr_xdg_popup_get_toplevel_coords(popup->xdg_popup, 0, 0, &px, &py);
+	const struct wlr_box *from = &popup->xdg_popup->scheduled.rules.anchor_rect;
+	struct wlr_box area;
+	popup_area(toplevel, lx + px + from->x + from->width / 2.0,
+		ly + py + from->y + from->height / 2.0, &area);
+	if (area.width > 0 && area.height > 0) {
+		area.x -= lx;
+		area.y -= ly;
+		wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &area);
+	}
+}
+
+static void popup_handle_commit(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, commit);
+	if (popup->xdg_popup->base->initial_commit) {
+		popup_fit(popup);
+		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	}
+}
+
+/* It is to be somewhere else, or another size: a list that has grown, say. */
+static void popup_handle_reposition(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, reposition);
+	if (popup->xdg_popup->base->initialized) {
+		popup_fit(popup);
+	}
 }
 
 static void popup_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_popup *popup = wl_container_of(listener, popup, destroy);
 	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->reposition.link);
 	wl_list_remove(&popup->destroy.link);
 	free(popup);
 }
@@ -2656,6 +2700,8 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 
 	popup->commit.notify = popup_handle_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
+	popup->reposition.notify = popup_handle_reposition;
+	wl_signal_add(&xdg_popup->events.reposition, &popup->reposition);
 	popup->destroy.notify = popup_handle_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }

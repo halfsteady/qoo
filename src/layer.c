@@ -15,6 +15,7 @@ struct layer_popup {
 	struct wlr_xdg_popup *xdg_popup;
 	struct qoo_layer *layer;
 	struct wl_listener commit;
+	struct wl_listener reposition;
 	struct wl_listener destroy;
 };
 
@@ -342,12 +343,11 @@ static void layer_handle_destroy(struct wl_listener *listener, void *data) {
 
 /* ---- popups of layer surfaces (a bar's menus) -------------------------- */
 
-static void layer_popup_handle_commit(struct wl_listener *listener, void *data) {
-	struct layer_popup *popup = wl_container_of(listener, popup, commit);
-	if (!popup->xdg_popup->base->initial_commit) {
+static void layer_popup_fit(struct layer_popup *popup) {
+	struct qoo_layer *layer = popup->layer;
+	if (!layer->output) {
 		return;
 	}
-	struct qoo_layer *layer = popup->layer;
 	struct wlr_box box;
 	wlr_output_layout_get_box(layer->server->output_layout,
 		layer->output->wlr_output, &box);
@@ -356,12 +356,27 @@ static void layer_popup_handle_commit(struct wl_listener *listener, void *data) 
 	box.x -= lx;
 	box.y -= ly;
 	wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &box);
-	wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+}
+
+static void layer_popup_handle_commit(struct wl_listener *listener, void *data) {
+	struct layer_popup *popup = wl_container_of(listener, popup, commit);
+	if (popup->xdg_popup->base->initial_commit) {
+		layer_popup_fit(popup);
+		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	}
+}
+
+static void layer_popup_handle_reposition(struct wl_listener *listener, void *data) {
+	struct layer_popup *popup = wl_container_of(listener, popup, reposition);
+	if (popup->xdg_popup->base->initialized) {
+		layer_popup_fit(popup);
+	}
 }
 
 static void layer_popup_handle_destroy(struct wl_listener *listener, void *data) {
 	struct layer_popup *popup = wl_container_of(listener, popup, destroy);
 	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->reposition.link);
 	wl_list_remove(&popup->destroy.link);
 	free(popup);
 }
@@ -377,6 +392,8 @@ static void layer_handle_new_popup(struct wl_listener *listener, void *data) {
 		wlr_scene_xdg_surface_create(layer->scene->tree, xdg_popup->base);
 	popup->commit.notify = layer_popup_handle_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
+	popup->reposition.notify = layer_popup_handle_reposition;
+	wl_signal_add(&xdg_popup->events.reposition, &popup->reposition);
 	popup->destroy.notify = layer_popup_handle_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }

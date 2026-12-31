@@ -117,6 +117,78 @@ def test_an_app_knows_how_much_room_there_is(s):
     s.alive()
 
 
+def comes_out(app, name, *words):
+    """Have a menu come out, or somewhere else: its place in the window, and its size."""
+    app.do(*words)
+    return [int(n) for n in wait_for(lambda: app.heard("popup"), f"{name}")[-1].split()[2:]]
+
+
+def test_a_menu_stays_in_sight(s):
+    """It comes out where the app wants it, or as near to that as there is room, on the
+    screen that place is on. The same when the app has it somewhere else, or larger,
+    while it is there. A shadow that the app draws around its window is no part of that."""
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    notes = app.new("SSD-notes", "size=500x400")
+    put(s, notes, 1090, 480)
+    at = lambda window=notes: s.windows()[window]["content"]
+    edge = lambda m: (at()["x"] + m[0] + m[2], at()["y"] + m[1] + m[3])
+    assert comes_out(app, "a menu", "menu", "pop", "SSD-notes", "at=20,30", "size=100x80") == [21, 31, 100, 80]
+    s.screenshot("free")
+    # It has grown, as a list does while somebody types: then it moves up.
+    long = comes_out(app, "a longer one", "menu-to", "pop", 7, 450, 300, 200, 420)
+    assert app.heard("repositioned") == ["repositioned pop 7"]
+    assert long[2:] == [200, 420] and edge(long) == (1600, 900), (long, at())
+    s.screenshot("moved")
+    app.do("hide", "pop")
+
+    # The app draws a shadow of 30 points itself.
+    app.do("geometry", "SSD-notes", 30, 30, 440, 340)
+    wait_for(lambda: at()["width"] == 440, "the window to be less than its surface")
+    corner = comes_out(app, "a menu at the edge", "menu", "far", "SSD-notes", "at=430,330", "size=200x300")
+    assert edge(corner) == (1600, 900), (corner, at())
+    app.do("hide", "far")
+
+    # Half of the window is on the next screen, which is not as high.
+    s.cmd("output-add", "1024x600")
+    put(s, notes, 1400, 250)
+    beside = comes_out(app, "a menu there", "menu", "next", "SSD-notes", "at=350,280", "size=300x200")
+    assert beside[0] == 351 and edge(beside)[1] == 600, (beside, at())
+
+    # The same for what comes out of another program's bar, at the foot of the screen.
+    s.cmd("move", 1, 700, 450)
+    app.do("panel", "bar", "top")
+    up = comes_out(app, "a menu of the bar", "menu", "tray", "bar", "at=20,150", "size=100x120")
+    assert up == [21, 80, 100, 120], up
+    up = comes_out(app, "a longer one", "menu-to", "tray", 8, 20, 150, 100, 420)
+    assert up == [21, -220, 100, 420], up
+    s.alive()
+
+
+def test_a_menu_on_a_screen_of_ones_own(s):
+    """There is as much room for it there as that screen has, not the monitor. On an
+    infinite desktop it is by its window, however far away that is."""
+    alex = Own(s, "Alex", "1000x600", home=True)
+    s.cmd("desktop-infinite", f"home:{alex.who}", 1, "off")
+    wait_for_home_size(s, alex.who, 1000, 600)
+    app = Told(s, alex.cursor)
+    page = app.new("SSD-page", "size=900x500")
+    w = s.windows()[page]["content"]
+    menu = comes_out(app, "a menu", "menu", "pop", "SSD-page", "at=850,450", "size=200x300")
+    assert w["x"] + menu[0] + menu[2] == 1000 and w["y"] + menu[1] + menu[3] == 600, (menu, w)
+
+    kim = Own(s, "Kim", "1000x700")
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    kim.cmd("desktop", 2)
+    look(s, kim.cursor, "pan", 5000, 3000)
+    app = Told(s, kim.cursor)
+    far = app.new("SSD-far", "size=360x300")
+    w = s.windows()[far]["content"]
+    menu = comes_out(app, "a menu", "menu", "pop", "SSD-far", "at=20,30", "size=200x100")
+    assert menu == [21, 31, 200, 100], (menu, w)
+    s.alive()
+
+
 def middle_of(w):
     return w["x"] + w["width"] / 2, w["y"] + w["height"] / 2
 

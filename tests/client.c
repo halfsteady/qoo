@@ -19,7 +19,12 @@
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
  *                                  let go, in NAME
- *     menu NAME PARENT             open a menu that takes the keyboard
+ *     menu NAME PARENT [at=X,Y [size=WxH]]
+ *                                  open a menu that takes the keyboard; or, with a
+ *                                  place in that window, one that does not and comes
+ *                                  out to the bottom right of it, or as far that way
+ *                                  as there is room
+ *     menu-to NAME TOKEN X Y W H   have it come out there from now on, and be that large
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
  *     call NAME TITLE              have another title from now on (_ is a space)
@@ -82,6 +87,7 @@ struct surface {
 	struct wp_fractional_scale_v1 *fractional;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
+	struct xdg_popup *popup;
 	struct xdg_dialog_v1 *dialog;
 	bool fits; // it takes no more than it is told there is
 	int width, height;
@@ -482,24 +488,57 @@ static void window_new(const char *name, const char *parent, const char *token,
 
 static void popup_configure(void *data, struct xdg_popup *popup, int32_t x,
 		int32_t y, int32_t width, int32_t height) {
+	struct surface *surface = data;
+	surface->width = width;
+	surface->height = height;
+	say("popup %s %d %d %d %d", surface->name, x, y, width, height);
+}
+static void popup_moved(void *data, struct xdg_popup *popup, uint32_t token) {
+	say("repositioned %s %u", name_of(data), token);
 }
 static void popup_done(void *data, struct xdg_popup *popup) {
 	say("done %s", name_of(data));
 }
 static const struct xdg_popup_listener popup_listener = {
-	.configure = popup_configure, .popup_done = popup_done,
+	.configure = popup_configure, .popup_done = popup_done, .repositioned = popup_moved,
 };
 
-static void menu_new(const char *name, struct surface *parent) {
-	struct surface *surface = surface_new(name, 120, 100);
+static struct xdg_positioner *comes_out(int x, int y, int width, int height) {
+	struct xdg_positioner *where = xdg_wm_base_create_positioner(shell);
+	xdg_positioner_set_size(where, width, height);
+	xdg_positioner_set_anchor_rect(where, x, y, 1, 1);
+	xdg_positioner_set_anchor(where, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+	xdg_positioner_set_gravity(where, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	xdg_positioner_set_constraint_adjustment(where,
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+	return where;
+}
+
+static void menu_new(const char *name, struct surface *parent, char **more, int count) {
+	int x, y, width = 120, height = 100;
+	const char *at = said_of(more, count, "at="), *size = said_of(more, count, "size=");
+	bool loose = at && sscanf(at, "%d,%d", &x, &y) == 2;
+	if (size) {
+		sscanf(size, "%dx%d", &width, &height);
+	}
+	struct surface *surface = surface_new(name, width, height);
 	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
 	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
-	struct xdg_positioner *where = xdg_wm_base_create_positioner(shell);
-	xdg_positioner_set_size(where, surface->width, surface->height);
-	xdg_positioner_set_anchor_rect(where, 10, 10, 1, 1);
-	struct xdg_popup *popup = xdg_surface_get_popup(surface->xdg, parent->xdg, where);
-	xdg_popup_add_listener(popup, &popup_listener, surface);
-	xdg_popup_grab(popup, seat, last_serial);
+	struct xdg_positioner *where = loose ? comes_out(x, y, width, height) :
+		xdg_wm_base_create_positioner(shell);
+	if (!loose) {
+		xdg_positioner_set_size(where, surface->width, surface->height);
+		xdg_positioner_set_anchor_rect(where, 10, 10, 1, 1);
+	}
+	surface->popup = xdg_surface_get_popup(surface->xdg, parent->xdg, where);
+	if (parent->layer) {
+		zwlr_layer_surface_v1_get_popup(parent->layer, surface->popup);
+	}
+	xdg_popup_add_listener(surface->popup, &popup_listener, surface);
+	if (!loose) {
+		xdg_popup_grab(surface->popup, seat, last_serial);
+	}
 	wl_surface_commit(surface->wl);
 }
 
@@ -973,10 +1012,13 @@ static void obey(struct wl_display *display, char *line) {
 		part->color = color_of(word[7]);
 		part_show(part);
 	} else if (!strcmp(word[0], "menu") && by_name(word[2])) {
-		menu_new(word[1], by_name(word[2]));
+		menu_new(word[1], by_name(word[2]), word + 3, count - 3);
 	} else if (!it) {
 		say("cannot %s", word[0]);
 		return;
+	} else if (!strcmp(word[0], "menu-to") && it->popup) {
+		xdg_popup_reposition(it->popup, comes_out(atoi(word[3]), atoi(word[4]),
+			atoi(word[5]), atoi(word[6])), (uint32_t)atoi(word[2]));
 	} else if (!strcmp(word[0], "tag") && tags && it->toplevel) {
 		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, it->toplevel, word[2]);
 	} else if (!strcmp(word[0], "modal") && dialogs && it->toplevel) {

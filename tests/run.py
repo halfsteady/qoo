@@ -65,7 +65,8 @@ from cases.input import (
 )
 from cases.windows import (
     test_new_windows_at_an_edge, test_opens_as_it_asks, test_an_app_knows_how_much_room_there_is,
-    test_move_window_with_two_cursors,
+    test_move_window_with_two_cursors, test_a_menu_stays_in_sight,
+    test_a_menu_on_a_screen_of_ones_own,
     test_a_dialog_is_on_its_window, test_a_dialog_on_an_infinite_desktop,
     test_a_question_comes_first, test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
@@ -391,6 +392,8 @@ TESTS = [
     test_new_windows_at_an_edge,
     test_opens_as_it_asks,
     test_an_app_knows_how_much_room_there_is,
+    test_a_menu_stays_in_sight,
+    test_a_menu_on_a_screen_of_ones_own,
     test_a_dialog_is_on_its_window,
     test_a_dialog_on_an_infinite_desktop,
     test_a_question_comes_first,
