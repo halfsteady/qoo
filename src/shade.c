@@ -14,7 +14,6 @@
 #include "shell.h"
 
 #define STRIP 512
-#define KEPT 160
 #define FAINT (1.5 / 255) // nobody sees that much of a shadow
 
 /* Two make one: a wide one from a light above, and a narrow one where it touches. */
@@ -165,41 +164,6 @@ static void piece_draw(cairo_t *cr, const void *with) {
 	cairo_surface_mark_dirty(on);
 }
 
-/* The picture for a piece: there is one of each, for as long as somebody shows it, and
- * a little longer. */
-static struct wlr_buffer *picture(const struct piece *piece) {
-	static struct {
-		struct piece of;
-		double scale;
-		struct wlr_buffer *buffer;
-	} kept[KEPT];
-	static int n;
-	for (int i = 0; i < n; i++) {
-		if (kept[i].scale == qoo_draw_scale() && kept[i].of.kind == piece->kind &&
-				kept[i].of.round == piece->round && kept[i].of.right == piece->right &&
-				kept[i].of.bottom == piece->bottom && kept[i].of.strip == piece->strip &&
-				kept[i].of.upright == piece->upright) {
-			return kept[i].buffer;
-		}
-	}
-	if (n == KEPT || (n && kept[0].scale != qoo_draw_scale())) {
-		while (n > 0) {
-			wlr_buffer_unlock(kept[--n].buffer);
-		}
-	}
-	struct wlr_box box = piece_box(piece);
-	struct wlr_buffer *buffer = qoo_draw_with(box.width, box.height, piece_draw, piece,
-		sizeof(*piece));
-	if (buffer) {
-		wlr_buffer_lock(buffer);
-		wlr_buffer_drop(buffer);
-		kept[n].of = *piece;
-		kept[n].scale = qoo_draw_scale();
-		kept[n++].buffer = buffer;
-	}
-	return buffer;
-}
-
 /* (It is not there for a pointer.) */
 bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
@@ -237,11 +201,12 @@ static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piec
 		shade->piece[shade->n++] = node;
 	}
 	struct wlr_scene_buffer *node = shade->piece[(*n)++];
-	struct wlr_buffer *buffer = picture(piece);
+	struct wlr_box whole = piece_box(piece);
+	struct wlr_buffer *buffer = qoo_drawn(whole.width, whole.height, piece_draw, piece,
+		sizeof(*piece));
 	if (!buffer) {
 		return;
 	}
-	struct wlr_box whole = piece_box(piece);
 	double sx = (double)buffer->width / whole.width, sy = (double)buffer->height / whole.height;
 	struct wlr_fbox src = {part->x * sx, part->y * sy, part->width * sx, part->height * sy};
 	if (node->buffer != buffer) {
@@ -277,7 +242,11 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 			return;
 		}
 		wlr_scene_node_lower_to_bottom(&shade->tree->node);
-		shade->opacity = 1;
+	}
+	if (shade->kind != kind || shade->scale != qoo_draw_scale()) {
+		/* (All of it changes: with each thing said of each piece, what can be seen of
+		 * everything would be worked out again. Switched off, it is once, and once more.) */
+		wlr_scene_node_set_enabled(&shade->tree->node, false);
 	}
 	shade->kind = kind;
 	shade->width = width;

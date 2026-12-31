@@ -25,6 +25,8 @@ cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer);
 #define QOO_FINEST 4 // points to one, each way, at most
 struct wlr_buffer *qoo_draw_with(int width, int height,
 	void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size);
+struct wlr_buffer *qoo_drawn(int width, int height,
+	void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size);
 struct wlr_buffer *qoo_buffer_fine(struct wlr_buffer *buffer, double scale);
 cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
 	struct wlr_buffer **buffer);

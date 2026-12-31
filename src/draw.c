@@ -11,6 +11,8 @@
 #include "qoo.h"
 #include "shell.h"
 
+#define KEPT 160 // pictures that many show, at most
+
 struct qoo_buffer {
 	struct wlr_buffer base;
 	cairo_surface_t *surface;
@@ -173,6 +175,53 @@ struct wlr_buffer *qoo_draw_with(int width, int height,
 		buffer->draw = draw;
 	}
 	return &buffer->base;
+}
+
+/* As that, but whoever asks for the same gets the same picture: there is one of each for as
+ * long as somebody shows it, and a good deal longer. If there are too many, the one goes that
+ * was asked for longest ago. Whoever holds on to it has to lock it. (`with` is compared as it
+ * is in memory: there may be nothing in it by chance.) */
+struct wlr_buffer *qoo_drawn(int width, int height,
+		void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size) {
+	static struct {
+		struct qoo_buffer *buffer;
+		size_t size;
+		uint64_t asked;
+	} kept[KEPT];
+	static double scale; // of all of them
+	static uint64_t turn;
+	static int n;
+	if (scale != draw_scale) {
+		while (n > 0) {
+			wlr_buffer_unlock(&kept[--n].buffer->base);
+		}
+		scale = draw_scale;
+	}
+	int at = 0; // the place for a new one, if there is no other
+	for (int i = 0; i < n; i++) {
+		struct qoo_buffer *buffer = kept[i].buffer;
+		if (buffer->draw == draw && buffer->width == width && buffer->height == height &&
+				kept[i].size == size && !memcmp(buffer->with, with, size)) {
+			kept[i].asked = ++turn;
+			return &buffer->base;
+		}
+		at = kept[i].asked < kept[at].asked ? i : at;
+	}
+	struct wlr_buffer *made = qoo_draw_with(width, height, draw, with, size);
+	if (!made) {
+		return NULL;
+	}
+	wlr_buffer_lock(made);
+	wlr_buffer_drop(made);
+	if (n < KEPT) {
+		at = n++;
+	} else {
+		wlr_buffer_unlock(&kept[at].buffer->base); // (whoever shows it still has it)
+	}
+	kept[at].buffer = wl_container_of(made, kept[at].buffer, base);
+	kept[at].size = size;
+	kept[at].asked = ++turn;
+	return made;
 }
 
 /* The same picture with so many points to one, for a screen that has them: let go of

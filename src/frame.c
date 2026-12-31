@@ -46,17 +46,25 @@ static void paint(cairo_t *cr, const float color[4], double alpha) {
 	cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3] * alpha);
 }
 
-/* A new picture for one of its nodes. It is held on to, so that it can be copied: the
- * scene lets go of it once it has been drawn. */
-static void show(struct wlr_scene_buffer *node, struct wlr_buffer **held,
+/* A picture for one of its nodes that others may show too. It is held on to, so that it can
+ * be copied: the scene lets go of it once it has been drawn. */
+static void show_kept(struct wlr_scene_buffer *node, struct wlr_buffer **held,
 		struct wlr_buffer *buffer) {
 	qoo_scene_set_buffer(node, buffer);
 	if (buffer) {
 		wlr_buffer_lock(buffer);
-		wlr_buffer_drop(buffer);
 	}
 	wlr_buffer_unlock(*held);
 	*held = buffer;
+}
+
+/* A new one, for that node only. */
+static void show(struct wlr_scene_buffer *node, struct wlr_buffer **held,
+		struct wlr_buffer *buffer) {
+	show_kept(node, held, buffer);
+	if (buffer) {
+		wlr_buffer_drop(buffer);
+	}
 }
 
 /* ---- how all of them look -------------------------------------------------- */
@@ -858,8 +866,9 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 				was->under[i] != e->under[i] || was->size[i] != e->size[i]) {
 			memcpy(corner.ring, e->ring[corner.right ? e->nring - 1 : 0], sizeof(corner.ring));
 			memcpy(corner.lining, e->lining, sizeof(corner.lining));
-			show(node, &toplevel->held.corner[i],
-				qoo_draw_with(corner.size, corner.size, corner_draw, &corner, sizeof(corner)));
+			/* (All windows whose edges are alike have the same four.) */
+			show_kept(node, &toplevel->held.corner[i], qoo_drawn(corner.size, corner.size,
+				corner_draw, &corner, sizeof(corner)));
 			wlr_scene_buffer_set_opacity(node, toplevel->hidden ? 0 : 1);
 			/* (Of one that lies over it only as much is in front as is not the app's.) */
 			if (corner.under) {
