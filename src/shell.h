@@ -119,6 +119,7 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
 	int *out, int max, int *best_score);
+const char *qoo_app_key(const struct qoo_app *app);
 bool qoo_program_exists(const char *name);
 const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);
@@ -126,6 +127,19 @@ cairo_surface_t *qoo_icon(const char *name);
 void qoo_window_icon(cairo_t *cr, struct qoo_toplevel *w, double x, double y, double size);
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 	double x, double y, double size);
+
+/* terminal.c: the terminal that qoo opens, and what runs in it */
+struct qoo_terminal {
+	const char *program, *name; // as it is started, and as people call it
+	const char *id;             // its desktop file
+	const char *run;            // what comes before a command that is to run in it
+	const char *alone;          // what gives a window a process of its own, if that must be said
+	const char *said;           // part of an option by which somebody decided about that
+};
+const struct qoo_terminal *qoo_terminal_kind(const char *command);
+bool qoo_terminal_is(const struct qoo_terminal *kind, const char *id);
+int qoo_terminals(const struct qoo_terminal **out, int most);
+char *qoo_terminal_run(struct qoo_server *server, struct qoo_cursor *cursor, const char *command);
 
 /*
  * launcher.c: the thing a cursor has open in front of everything else. It

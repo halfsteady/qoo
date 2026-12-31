@@ -48,7 +48,7 @@ static void usage(const char *argv0) {
 		"Settings live in ~/.config/qoo/config (see README); each of these\n"
 		"environment variables overrides its setting there:\n"
 		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
-		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default foot)\n"
+		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default: the best there is)\n"
 		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
 		"  QOO_WALLPAPER=FILE        desktop background: a PNG or JPEG picture\n"
 		"  QOO_BACKDROP=NAME         or a generated one: dusk (default) ocean forest ember\n"
@@ -107,8 +107,7 @@ int main(int argc, char *argv[]) {
 	qoo_config_load(&server); // fills in environment variables not already set
 	const char *mod = getenv("QOO_MOD");
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
-	const char *terminal = getenv("QOO_TERMINAL");
-	server.terminal_cmd = terminal && terminal[0] ? terminal : "foot";
+	qoo_terminal_now(&server);
 	const char *screenshot = getenv("QOO_SCREENSHOT");
 	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot :
 		QOO_SCREENSHOT_DEFAULT;

@@ -218,6 +218,17 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 				snprintf(new_window, size, "%s %s", exec, new_window_arguments[i].arguments);
 			}
 		}
+		/* (One that is told to be a process of its own opens a window of its own.) */
+		const struct qoo_terminal *kind = qoo_terminal_kind(exec);
+		if (kind && kind->alone) {
+			char *shared = strstr(exec, " --gtk-single-instance=true");
+			if (shared) {
+				size_t len = strlen(" --gtk-single-instance=true");
+				memmove(shared, shared + len, strlen(shared + len) + 1);
+			}
+			free(new_window);
+			new_window = NULL;
+		}
 		app->new_window = new_window;
 		return;
 	}
@@ -277,14 +288,20 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 
 	struct qoo_app *app = list_add(list);
 	app->name = strdup("Terminal");
-	app->detail = strdup("Command line");
-	app->exec = strdup(server->terminal_cmd);
+	const char *terminal = contained ? "foot" : qoo_terminal_now(server);
+	const struct qoo_terminal *kind = qoo_terminal_kind(terminal);
+	char detail[64];
+	snprintf(detail, sizeof(detail), "Command line%s%s", kind ? ", in " : "", kind ? kind->name : "");
+	app->detail = strdup(terminal[0] ? detail : "None is installed");
+	app->exec = strdup(terminal);
 	/* Use the terminal program's own icon when it has one. */
-	char *program = strndup(server->terminal_cmd, strcspn(server->terminal_cmd, " "));
-	const char *slash = strrchr(program, '/');
-	app->icon = strdup(qoo_icon(slash ? slash + 1 : program) ?
-		(slash ? slash + 1 : program) : "utilities-terminal");
-	free(program);
+	size_t len;
+	const char *program = qoo_program_of(terminal, &len);
+	char *named = strndup(program, len), *slash = strrchr(named, '/');
+	const char *icon = slash ? slash + 1 : named;
+	app->icon = strdup(kind && qoo_icon(kind->id) ? kind->id : qoo_icon(icon) ? icon :
+		"utilities-terminal");
+	free(named);
 
 	list->contained = contained;
 	each_data_dir(load_dir_cb, list);
@@ -462,6 +479,12 @@ int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only
 		list->apps[best].score = -1;
 	}
 	return n;
+}
+
+/* What it is called where something is kept of it: its desktop file, but for the terminal,
+ * which is whatever the settings say. */
+const char *qoo_app_key(const struct qoo_app *app) {
+	return app->id ? app->id : "qoo.terminal";
 }
 
 /* ---- icons ------------------------------------------------------------- */

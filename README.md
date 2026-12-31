@@ -1137,7 +1137,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment
     mod = super                  # or alt
-    terminal = foot
+    terminal = ghostty           # without this: the best that is installed
     wallpaper = ~/Pictures/wall.jpg   # a PNG or JPEG; or, without one:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
     clock = 24                   # or 12
@@ -1168,6 +1168,15 @@ wins over what Settings kept, which wins over the config file, so
 `QOO_MOD=alt qoo` does what it says. A script that only means to propose
 something puts it in `QOO_DEFAULT_MOD` (or the same for any other setting),
 which counts where nobody has chosen; `./dev host` proposes Alt that way.
+
+**The terminal** is the one you choose in *Settings → General*, or any command
+you type there. If nobody has chosen, it is the first in your
+`~/.config/xdg-terminals.list`, or else the first of these that is installed:
+Ghostty, kitty, Alacritty, WezTerm, foot, Ptyxis, GNOME Terminal, Console, Konsole,
+Xfce Terminal. The same one runs apps that need a terminal. Where the terminal
+has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
+qoo opens is a process of its own: one process has one keyboard, so two people could not type
+in two windows of it at once.
 
 ## Keys and mouse
 
@@ -1406,6 +1415,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/foreign.c    window list for taskbars, focus requests, idle inhibition
     src/config.c     the config file
     src/apps.c       installed apps (.desktop files), search, icons
+    src/terminal.c   the terminal that qoo opens, and how each is told what to run
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there
     src/own.c        a screen of somebody's own: where they look from, its bar

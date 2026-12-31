@@ -1422,13 +1422,31 @@ static const char *environ_of(pid_t pid, const char *key) {
 	return "";
 }
 
+/* Has this process windows that different people opened? */
+static bool shared_by_several(struct qoo_server *server, pid_t pid, struct qoo_cseat *self) {
+	struct qoo_toplevel *w;
+	uint32_t by = 0;
+	wl_list_for_each(w, &server->toplevels, link) {
+		if (w->mapped && w->opened_by && w->cseat && w->cseat != self && w->cseat->pid == pid) {
+			if (by && by != w->opened_by) {
+				return true;
+			}
+			by = w->opened_by;
+		}
+	}
+	return false;
+}
+
 /* The cursor that is there and started this program, or is in the one that
  * did (a terminal). */
 static struct qoo_cursor *cursor_behind(struct qoo_server *server, pid_t pid,
 		struct qoo_cseat *self) {
 	int depth = 0;
 	for (pid_t p = pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
-		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+		/* (One process can have windows of several people, as some terminals do. Whoever
+		 * started it says nothing about those: who is in it does.) */
+		bool several = shared_by_several(server, p, self);
+		for (int i = 0; i < QOO_SPAWN_TABLE && !several; i++) {
 			if (server->spawns[i].pid == p && server->spawns[i].cursor_id) {
 				struct qoo_cursor *cursor =
 					qoo_cursor_by_id(server, server->spawns[i].cursor_id);

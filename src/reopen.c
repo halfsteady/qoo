@@ -1094,7 +1094,7 @@ static bool place_window(struct qoo_toplevel *w, struct qoo_person *who,
 /* What it is called in the file: its desktop entry, but for the terminal, which is
  * whatever the settings say. */
 static const char *name_of(const struct qoo_app *app) {
-	return app->id ? app->id : TERMINAL;
+	return qoo_app_key(app);
 }
 
 static bool app_ok(const struct qoo_app *app) {
@@ -1116,17 +1116,33 @@ static uint32_t started(struct qoo_cursor *cursor, pid_t pid, const char *name) 
 	return l->number;
 }
 
+/* Both start from home. If there is no terminal at all, that is said. */
+static pid_t in_terminal(struct qoo_cursor *cursor, const char *command, const char *names) {
+	char *line = qoo_terminal_run(cursor->server, cursor, command);
+	pid_t pid = line ? qoo_spawn_app(cursor->server, cursor, line, names) : -1;
+	if (!line) {
+		qoo_notify_show(cursor->server, cursor, "There is no terminal here",
+			"Install one, such as Ghostty or foot. qoo opens it from then on.");
+	}
+	free(line);
+	return pid;
+}
+
+static uint32_t open_terminal(struct qoo_cursor *cursor) {
+	return started(cursor, in_terminal(cursor, NULL, ""), TERMINAL);
+}
+
 void qoo_reopen_terminal(struct qoo_cursor *cursor) {
-	started(cursor, qoo_spawn(cursor->server, cursor, cursor->server->terminal_cmd), TERMINAL);
+	open_terminal(cursor);
 }
 
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several) {
 	struct qoo_server *server = cursor->server;
 	pid_t pid;
-	if (app->terminal) {
-		char cmd[2048];
-		snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
-		pid = qoo_spawn(server, cursor, cmd);
+	if (!app->id && app->builtin == QOO_APP_NORMAL) {
+		return open_terminal(cursor);
+	} else if (app->terminal) {
+		pid = in_terminal(cursor, app->exec, app->id);
 	} else {
 		/* Ask for a new window if possible. An existing instance may otherwise
 		 * open a tab in a window that belongs to someone else. (Or do nothing at

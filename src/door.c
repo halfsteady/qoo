@@ -358,13 +358,10 @@ void qoo_door_exec(struct qoo_door *door, const char *cmd) {
 	}
 	/* The terminal chosen in Settings, and the apps that run from the
 	 * container of the person's, go by other names in there. */
-	size_t terminal = strlen(server->terminal_cmd);
-	char *inside = NULL;
+	char *inside = qoo_terminal_boxed(server->terminal_cmd, cmd);
 	if (!strncmp(cmd, "qoo-app ", 8)) {
 		cmd += 8;
-	} else if (!strncmp(cmd, server->terminal_cmd, terminal) &&
-			(cmd[terminal] == ' ' || !cmd[terminal]) &&
-			asprintf(&inside, "foot%s", cmd + terminal) >= 0) {
+	} else if (inside) {
 		cmd = inside;
 	}
 	char name[48], files[1024];

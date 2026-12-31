@@ -627,7 +627,8 @@ struct qoo_server {
 	struct wlr_keyboard idle_keyboard;    // never emits keys; gives every seat a keymap
 	bool shared_pointer;                  // policy: every mouse drives cursor 1
 	uint32_t mod;                         // WLR_MODIFIER_* used for compositor bindings
-	const char *terminal_cmd;
+	const char *terminal_cmd; // or "": there is none (qoo_terminal_now looks again)
+	bool terminal_gone;       // the one that was chosen is not installed
 	char address[200];  // where others can come in, if whoever opened that has said so
 	bool address_signs; // and they sign in there
 	char address_macs[20]; // what that share reported when it started
@@ -1181,6 +1182,11 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
 void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
+/* terminal.c */
+const char *qoo_terminal_now(struct qoo_server *server);
+char *qoo_terminal_alone(const char *command);
+char *qoo_terminal_boxed(const char *terminal, const char *command);
+
 #define QOO_REOPEN_MS 30000 // that long an app may take to come (as its token may)
 void qoo_reopen_access_changed(struct qoo_toplevel *w);
 void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *launch);
@@ -2158,6 +2164,7 @@ bool qoo_pointer_activity(struct wlr_pointer *pointer,
 struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id);
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor);
 void qoo_child_signals(void);
+const char *qoo_program_of(const char *cmd, size_t *len);
 pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *cmd);
 /* The same, for an app from the launcher: `names` is what its windows may
