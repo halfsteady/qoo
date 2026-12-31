@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What tests/client.c needs of the older way for an app to say who draws its title bar.
+     It is KDE's, GTK uses it, and wlroots has the other side of it. (Written down here from
+     its messages, as no package that the tests have brings a description of it.) -->
+<protocol name="server_decoration">
+  <interface name="org_kde_kwin_server_decoration_manager" version="1">
+    <request name="create">
+      <arg name="id" type="new_id" interface="org_kde_kwin_server_decoration"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <enum name="mode">
+      <entry name="None" value="0"/>
+      <entry name="Client" value="1"/>
+      <entry name="Server" value="2"/>
+    </enum>
+    <event name="default_mode">
+      <arg name="mode" type="uint"/>
+    </event>
+  </interface>
+  <interface name="org_kde_kwin_server_decoration" version="1">
+    <request name="release" type="destructor"/>
+    <request name="request_mode">
+      <arg name="mode" type="uint"/>
+    </request>
+    <event name="mode">
+      <arg name="mode" type="uint"/>
+    </event>
+  </interface>
+</protocol>

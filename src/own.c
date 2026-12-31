@@ -984,7 +984,11 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 			continue;
 		}
 		bool touch = item->sight == QOO_SEE && qoo_may_touch(cursor, toplevel);
-		if (item->mirror) {
+		struct wlr_box tab;
+		qoo_audience_spot_for(server, audience->id, toplevel, px, py, &x, &y);
+		bool on_tab = item->mirror && qoo_frame_tab(toplevel, &tab) &&
+			wlr_box_contains_point(&tab, x, y);
+		if (item->mirror && !(on_tab && toplevel->marks_way == QOO_MARKS_HANG)) {
 			qoo_audience_among(server, audience->id, toplevel, px, py, &x, &y);
 			struct wlr_scene_node *node =
 				wlr_scene_node_at(&toplevel->surface_tree->node, x, y, &sx, &sy);
@@ -1008,7 +1012,7 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 			}
 		}
 		struct wlr_box spot = qoo_audience_spot_of(audience, item);
-		if (wlr_box_contains_point(&spot, px, py)) {
+		if (on_tab || wlr_box_contains_point(&spot, px, py)) {
 			hit->part = QOO_HIT_BARRED;
 			hit->barred = toplevel;
 			if (touch) {

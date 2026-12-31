@@ -78,6 +78,13 @@ from cases.windows import (
     test_all_of_them_move, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
     test_the_one_they_asked_for,
 )
+from cases.frames import (
+    test_who_draws_the_title_bar, test_the_buttons_an_app_is_told_of,
+    test_marks_on_an_app_with_its_own_bar, test_marks_after_a_window_has_moved,
+    test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for,
+    test_a_long_title_keeps_both_ends,
+    test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
+)
 from cases.clipboard import (
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app, test_primary,
     test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals,
@@ -417,6 +424,11 @@ TESTS = [
     test_panel,
     test_launcher_belongs_to_one_cursor,
     test_title_press, test_window_controls,
+    test_who_draws_the_title_bar, test_the_buttons_an_app_is_told_of,
+    test_marks_on_an_app_with_its_own_bar, test_marks_after_a_window_has_moved,
+    test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for,
+    test_a_long_title_keeps_both_ends,
+    test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
     test_full_screen,
     test_full_screen_desktop,
     test_tab_at_home,

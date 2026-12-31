@@ -10,7 +10,7 @@ from support import (
     qooctl, wait_for, read, expect_file, inside, panel_item, sheet, sheet_row, person, pick, click_row,
     right_click, desktop_names, frame_of, panel_windows, arrange_and_carry, drawing_and_palette,
     desktops, near, shot_image, Reopening, put, settled, look, lend, screen_name, Told, titled, usable,
-    refused, level, Own, tap, in_picture,
+    refused, level, Own, tap, in_picture, own_bar,
 )
 
 
@@ -71,7 +71,7 @@ def test_gtk_app(s):
     a = os.path.join(s.dir, "a.txt")
     two = s.new_cursor()
     s.cmd("move", 1, 500, 350)
-    editor = s.spawn_window(1, "dbus-run-session -- mousepad")
+    editor = s.spawn_window(1, "dbus-run-session -- " + own_bar(s))
     s.cmd("move", two, 1200, 600)
     term = s.terminal(two, a)
     time.sleep(1.0)
@@ -84,7 +84,8 @@ def test_gtk_app(s):
 
     # Open the editor's menu with cursor 1 while cursor 2 keeps typing.
     content = s.windows()[editor["id"]]["content"]
-    s.cmd("move", 1, content["x"] + 25, content["y"] + 55)
+    assert content["y"] - s.windows()[editor["id"]]["y"] == 3, "qoo's title bar as well"
+    s.cmd("move", 1, content["x"] + 25, content["y"] + 46)
     s.cmd("button", 1, "left")
     time.sleep(0.5)
     s.type(two, "still mine\n")

@@ -62,6 +62,7 @@
 #include "shell.h"
 #include "tag.h"
 #include "decoration.h"
+#include "kde.h"
 #include "viewporter.h"
 
 #define KEY_N 49
@@ -77,6 +78,8 @@ struct surface {
 	struct wp_fractional_scale_v1 *fractional;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
+	struct zxdg_toplevel_decoration_v1 *bar;
+	struct org_kde_kwin_server_decoration *kde;
 	int width, height;
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
@@ -95,6 +98,7 @@ static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scales;
 static struct xdg_wm_base *shell;
 static struct zxdg_decoration_manager_v1 *decorations;
+static struct org_kde_kwin_server_decoration_manager *kde;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
 static struct xdg_toplevel_tag_manager_v1 *tags;
@@ -405,13 +409,66 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
 static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
 	say("close %s", name_of(data));
 }
+static void toplevel_bounds(void *data, struct xdg_toplevel *toplevel, int32_t width,
+		int32_t height) {
+}
+static void toplevel_buttons(void *data, struct xdg_toplevel *toplevel, struct wl_array *all) {
+	uint32_t *each;
+	fprintf(out, "buttons %s", name_of(data));
+	wl_array_for_each(each, all) {
+		fprintf(out, " %s", *each == XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU ? "menu" :
+			*each == XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE ? "maximize" :
+			*each == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE ? "minimize" : "fullscreen");
+	}
+	say("");
+}
 static const struct xdg_toplevel_listener toplevel_listener = {
 	.configure = toplevel_configure, .close = toplevel_close,
+	.configure_bounds = toplevel_bounds, .wm_capabilities = toplevel_buttons,
 };
+
+/* Who draws the title bar: what qoo says to that, both ways. */
+static void bar_configure(void *data, struct zxdg_toplevel_decoration_v1 *bar, uint32_t mode) {
+	say("bar %s %s", name_of(data),
+		mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? "qoo" : "own");
+}
+static const struct zxdg_toplevel_decoration_v1_listener bar_listener = {bar_configure};
+
+static void kde_mode(void *data, struct org_kde_kwin_server_decoration *bar, uint32_t mode) {
+	say("bar %s %s", name_of(data),
+		mode == ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_SERVER ? "qoo" : "own");
+}
+static const struct org_kde_kwin_server_decoration_listener kde_listener = {kde_mode};
+
+static void kde_default(void *data, struct org_kde_kwin_server_decoration_manager *manager,
+		uint32_t mode) {
+	say("bars %s", mode == ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_SERVER ? "qoo" : "own");
+}
+static const struct org_kde_kwin_server_decoration_manager_listener kde_manager_listener = {
+	kde_default,
+};
+
+static void bar_wanted(struct surface *surface, bool own) {
+	if (surface->bar) {
+		zxdg_toplevel_decoration_v1_set_mode(surface->bar, own ?
+			ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
+			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	} else if (surface->kde) {
+		org_kde_kwin_server_decoration_request_mode(surface->kde, own ?
+			ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_CLIENT :
+			ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_SERVER);
+	}
+}
 
 static void window_new(const char *name, const char *parent, const char *token,
 		char **tag, int count) {
 	struct surface *surface = surface_new(name, 300, 200), *of = by_name(parent);
+	/* (KDE-: as GTK does it, before there is a window. OWN: it is to draw it itself.) */
+	if (kde && !strncmp(name, "KDE-", 4)) {
+		surface->kde = org_kde_kwin_server_decoration_manager_create(kde, surface->wl);
+		org_kde_kwin_server_decoration_add_listener(surface->kde, &kde_listener, surface);
+		bar_wanted(surface, !strncmp(name, "KDE-OWN", 7));
+	}
 	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
 	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
 	surface->toplevel = xdg_surface_get_toplevel(surface->xdg);
@@ -422,7 +479,12 @@ static void window_new(const char *name, const char *parent, const char *token,
 		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
 	}
 	if (decorations && !strncmp(name, "SSD-", 4)) {
-		zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, surface->toplevel);
+		surface->bar = zxdg_decoration_manager_v1_get_toplevel_decoration(decorations,
+			surface->toplevel);
+		zxdg_toplevel_decoration_v1_add_listener(surface->bar, &bar_listener, surface);
+		if (!strncmp(name, "SSD-OWN", 7)) {
+			bar_wanted(surface, true);
+		}
 	}
 	surface->maximize = !strncmp(name, "MAX-", 4);
 	if (!strncmp(name, "FULL", 4)) {
@@ -855,7 +917,7 @@ static void registry_global(void *data, struct wl_registry *registry,
 	} else if (!strcmp(what, wp_viewporter_interface.name)) {
 		viewporter = wl_registry_bind(registry, number, &wp_viewporter_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
-		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 1);
+		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 5);
 		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
 	} else if (!strcmp(what, wl_seat_interface.name)) {
 		seat = wl_registry_bind(registry, number, &wl_seat_interface, 5);
@@ -864,6 +926,10 @@ static void registry_global(void *data, struct wl_registry *registry,
 		activation = wl_registry_bind(registry, number, &xdg_activation_v1_interface, 1);
 	} else if (!strcmp(what, zxdg_decoration_manager_v1_interface.name)) {
 		decorations = wl_registry_bind(registry, number, &zxdg_decoration_manager_v1_interface, 1);
+	} else if (!strcmp(what, org_kde_kwin_server_decoration_manager_interface.name)) {
+		kde = wl_registry_bind(registry, number,
+			&org_kde_kwin_server_decoration_manager_interface, 1);
+		org_kde_kwin_server_decoration_manager_add_listener(kde, &kde_manager_listener, NULL);
 	} else if (!strcmp(what, xdg_toplevel_tag_manager_v1_interface.name)) {
 		tags = wl_registry_bind(registry, number, &xdg_toplevel_tag_manager_v1_interface, 1);
 	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
@@ -945,6 +1011,11 @@ static void obey(struct wl_display *display, char *line) {
 		xdg_surface_set_window_geometry(it->xdg, atoi(word[2]), atoi(word[3]),
 			atoi(word[4]), atoi(word[5]));
 		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "decorate") && (it->bar || it->kde)) {
+		bar_wanted(it, !strcmp(word[2], "own"));
+	} else if (!strcmp(word[0], "window-menu") && it->toplevel) {
+		wl_display_roundtrip(display); // (the press may not be here yet)
+		xdg_toplevel_show_window_menu(it->toplevel, seat, last_serial, at_x, at_y);
 	} else if (!strcmp(word[0], "size")) { // (by itself, and at once)
 		it->width = atoi(word[2]);
 		it->height = atoi(word[3]);

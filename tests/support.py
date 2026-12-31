@@ -1041,6 +1041,7 @@ class Told:
                               ("fractional", f"{shared}/staging/fractional-scale/fractional-scale-v1.xml"),
                               ("viewporter", f"{shared}/stable/viewporter/viewporter.xml"),
                               ("decoration", f"{shared}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"),
+                              ("kde", f"{ROOT}/tests/server-decoration.xml"),
                               ("tag", f"{shared}/staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
                               ("idle", f"{shared}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"),
@@ -1093,6 +1094,15 @@ class Told:
         """Open a window: its number."""
         self.do("new", title, *more)
         return titled(self.s, title)["id"]
+
+
+def own_bar(s):
+    """What to start for an editor (Mousepad) that draws its own title bar."""
+    kept = os.path.join(s.dir, "own-bar", "glib-2.0", "settings")
+    os.makedirs(kept, exist_ok=True)
+    with open(os.path.join(kept, "keyfile"), "w") as f:
+        f.write("[org/xfce/mousepad/preferences/window]\nclient-side-decorations=true\n")
+    return f"env GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME={s.dir}/own-bar mousepad --disable-server"
 
 
 def titled(s, title):
