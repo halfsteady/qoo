@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,10 @@ from support import Own, Session, Told, Typist, Wire, lend, panel_item, plugged,
 SAME = ("nodes", "clients", "objects", "files", "windows", "cursors", "audiences", "connections")
 BYTES = 24
 AT_LEAST = 6000
-LATER = ("screens", "people", "own", "guests", "mice", "desktops")  # (what has gone is let go of 5 s later)
+# What has gone is let go of after so many seconds. (A program that was started may say for half a
+# minute which start it comes of.)
+LATER = {**dict.fromkeys(("screens", "people", "own", "guests", "mice", "desktops", "plugging"), 5.2),
+         "spawning": 31}
 
 
 def tell(app, *words):
@@ -264,10 +268,12 @@ def activities(s, sound):
 
     def hearing(i):
         if not i % 4:
-            sound.go_on()
-            for client in list(getattr(sound, "clients", [])):
+            old = list(sound.clients)
+            for client in old:
                 with contextlib.suppress(OSError):
-                    client.close()
+                    client.shutdown(socket.SHUT_RDWR)
+            soak.until(lambda: sound.clients and not set(old) & set(sound.clients))
+            soak.until(lambda: s.q.cmd("mute", "off").get("ok"))
         s.cmd("volume", 30 + i % 40)
         s.cmd("sheet", 1, "sound")
         s.cmd("mute", "toggle")
@@ -304,8 +310,7 @@ def activities(s, sound):
 
 
 def now(s):
-    """What there is, once nothing changes any more. (wlroots lets go of what has been taken away
-    five seconds later.)"""
+    """What there is, once nothing changes any more."""
     was = None
     for _ in range(40):
         told = s.cmd("stats")
@@ -323,18 +328,18 @@ def memory(s):
             for line in Path("/proc", str(s.proc.pid), "smaps_rollup").read_text().splitlines()[1:]}
 
 
-def left_behind(s, task, rounds, warm, later=False):
+def left_behind(s, task, rounds, warm, later=0):
     """What there was before so many rounds of it and after: (then, now, what grew, the memory of
     each half of them)."""
     for i in range(warm):
         task(i)
-    time.sleep(5.2 if later else 0)
+    time.sleep(later)
     a = b = now(s)
     heap, half = [a["heap"]], max(1, rounds // 2)
     for _ in range(2):
         for i in range(half):
             task(i)
-        time.sleep(5.2 if later else 0)
+        time.sleep(later)
         b = now(s)
         heap.append(b["heap"])
     each = [(heap[1] - heap[0]) / half, (heap[2] - heap[1]) / half]
@@ -373,7 +378,7 @@ def main():
                   f"{'pictures':>13} {'drawn KB':>13} {'RSS KB':>15}  ms/round")
             for name in args.what or every:
                 rss, began, warm = memory(s)["Rss"], time.monotonic(), max(12, args.rounds // 4)
-                a, b, bad, each = left_behind(s, every[name], args.rounds, warm, name in LATER)
+                a, b, bad, each = left_behind(s, every[name], args.rounds, warm, LATER.get(name, 0))
                 took = (time.monotonic() - began) * 1000 / (args.rounds + warm)
                 grew += [name] if bad else []
                 pair = lambda k: f"{a[k]}>{b[k]}"
