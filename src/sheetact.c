@@ -172,6 +172,11 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_menu_notices(cursor, sheet->ax, sheet->ay);
 		return false;
 	}
+	if (action == ACT_SCREENSHOT) {
+		qoo_launcher_close(cursor);
+		qoo_screenshot(cursor, false);
+		return false;
+	}
 	if (action == ACT_RUNNING) {
 		qoo_menu_running(cursor, sheet->ax, sheet->ay);
 		return false;

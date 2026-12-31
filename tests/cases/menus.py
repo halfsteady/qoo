@@ -1493,7 +1493,8 @@ def test_a_bar_with_little_room(s):
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
         ("home-1", "Home", "No windows"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "No windows"),
         ("desktop-3", "Mail", "No windows"), ("this", "This desktop and people…", ""),
-        ("notices", "Notifications…", ""), ("running", "Running…", "")], told
+        ("notices", "Notifications…", ""), ("running", "Running…", ""),
+        ("screenshot", "Take a screenshot…", "")], told
     assert "Payroll" not in json.dumps(told) and told["rows"][told["selected"]]["id"] == "desktop-1"
     s.cmd("key", alex.cursor, "Down")
     s.cmd("key", alex.cursor, "Return")

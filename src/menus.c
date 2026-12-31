@@ -584,6 +584,13 @@ static void add_sound(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	}
 }
 
+/* A screen of their own may have neither a Print key nor a keyboard. */
+static void add_screenshot(struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	if (by && by->own && !sheet_is_lent(by)) {
+		sheet_add_item(sheet, "screenshot", "Take a screenshot…", ACT_SCREENSHOT);
+	}
+}
+
 /* Which layout they type with, if there is another. */
 static void add_layout_row(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	struct qoo_device *kb = by ? qoo_layout_keyboard(by) : NULL;
@@ -636,6 +643,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	add_sound(sheet, by);
 	add_layout_row(sheet, by);
+	add_screenshot(sheet, by);
 	if (qoo_cursor_admin(by) && !sheet_is_lent(by)) {
 		row = sheet_add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
@@ -1280,6 +1288,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	add_sound(sheet, by);
 	add_layout_row(sheet, by);
+	add_screenshot(sheet, by);
 	if (!qoo_cursor_admin(by)) {
 		sheet_add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;
