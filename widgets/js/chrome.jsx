@@ -44,8 +44,25 @@ function Making({ now, width, height }) {
   );
 }
 
-function Ask({ now, height, first = "" }) {
-  const [text, setText] = useState(first);
+// What it takes before a model can be asked for anything, and what can be done about it from here.
+const Look = () => <Button size="sm" icon="rotate-cw" onClick={() => hub({ op: "check" })}>Check again</Button>;
+const SetUp = () => <Button size="sm" kind="quiet" icon="settings" onClick={() => hub({ op: "set-up" })}>Settings</Button>;
+
+function Few({ now, height, text, icon, children }) {
+  return (
+    <Bar now={now} height={height} tall>
+      <Row flex={1} px={5} gap={8} align="start"><Icon name={icon} size={16} color="warn" mt={1} /><Text flex={1} size="sm" lines={6}>{text}</Text></Row>
+      <Line>{children}</Line>
+    </Bar>
+  );
+}
+
+const Needs = ({ now, height }) => <Few now={now} height={height} text={now.needs.text} icon="unplug">
+  <Button size="sm" kind="quiet" onClick={() => hub({ op: "back" })}>Back</Button><Spacer />{now.needs.settings && <SetUp />}{now.needs.look && <Look />}
+</Few>;
+
+function Ask({ now, height }) {
+  const [text, setText] = useState(now.first ?? "");
   const go = (t) => { if (t.trim()) hub({ op: "ask", text: t }); };
   return (
     <Bar now={now} height={height} tall>
@@ -108,7 +125,7 @@ export default function Chrome({ settings, width, height }) {
         <Button size="sm" kind="quiet" onClick={() => hub({ op: "dismiss" })}>{now.change ? "Put it back" : "Dismiss"}</Button>
       </Line></Bar>;
     case "ask":
-      return <Ask now={now} height={height} />;
+      return now.needs ? <Needs now={now} height={height} /> : <Ask now={now} height={height} />;
     case "kept":
       return <Said now={now} height={height} text="Kept"><Button size="sm" icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Button><Button size="sm" icon="share-2" onClick={() => hub({ op: "share" })}>Give a copy…</Button></Said>;
     case "saved":
@@ -128,15 +145,18 @@ export default function Chrome({ settings, width, height }) {
       </Scroll><Line><Spacer /><Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Line></Bar>;
     case "failed":
     case "broken": {
-      const broken = now.state === "broken", body = <>
-        <Row gap={10} align="center"><Icon name="circle-alert" size={18} color="warn" /><Text weight="semibold" flex={1} lines={1}>{broken ? "It stopped working" : "Couldn’t make this widget"}</Text></Row>
-        {(broken || now.new) && <Text color="dim" size="sm" lines={4}>{now.why}</Text>}
+      const broken = now.state === "broken", needs = now.needs;
+      const again = needs ? needs.look && <Look /> : <Button size="sm" kind="primary" icon={broken ? "wrench" : "rotate-cw"} onClick={() => hub({ op: broken ? "fix" : "again" })}>{broken ? "Fix it" : "Try again"}</Button>;
+      if (!broken && !now.new) return <Few now={now} height={height} text={now.why} icon={needs ? "unplug" : "circle-alert"}>
+        <Button size="sm" kind="quiet" onClick={() => hub({ op: "back" })}>Leave it</Button><Spacer />{needs?.settings && <SetUp />}{again}</Few>;
+      return <Col left={0} top={0} w={width} h={height} bg={PLATE + "/97"} border="warn/40" radius={18} p={18} gap={10}>
+        <Row gap={10} align="center"><Icon name={needs && !broken ? "unplug" : "circle-alert"} size={18} color="warn" /><Text weight="semibold" flex={1} lines={1}>{broken ? "It stopped working" : needs ? "Not set up yet" : "Couldn’t make this widget"}</Text></Row>
+        <Text color="dim" size="sm" lines={!broken ? 6 : needs ? 2 : 4} tip={now.why}>{now.why}</Text>
+        {broken && needs && <Text size="sm" lines={6}>{needs.text}</Text>}
         <Spacer />
-        <Row gap={8}><Button size="sm" kind="primary" icon={broken ? "wrench" : "rotate-cw"} onClick={() => hub({ op: broken ? "fix" : "again" })}>{broken ? "Fix it" : "Try again"}</Button>
-          <Spacer /><Button size="sm" kind="quiet" onClick={() => hub({ op: broken ? "remove" : "dismiss" })}>{broken ? "Remove" : "Dismiss"}</Button></Row></>;
-      if (now.below) return <Bar now={now} height={height}><Line pl={6} tip={now.why}><Icon name="circle-alert" size={16} color="warn" /><Text flex={1} lines={1}>{now.why}</Text>
-        <Button size="sm" onClick={() => hub({ op: "again" })}>Try again</Button><Button size="sm" kind="quiet" onClick={() => hub({ op: "dismiss" })}>Leave it</Button></Line></Bar>;
-      return <Col left={0} top={0} w={width} h={height} bg={PLATE + "/97"} border="warn/40" radius={18} p={18} gap={10}>{body}</Col>;
+        <Row gap={8}>{again || needs?.settings && <SetUp />}
+          <Spacer /><Button size="sm" kind="quiet" onClick={() => hub({ op: broken ? "remove" : "dismiss" })}>{broken ? "Remove" : "Dismiss"}</Button></Row>
+      </Col>;
     }
   }
   return null;

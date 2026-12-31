@@ -51,14 +51,21 @@ function Brought({ b, width }) {
   );
 }
 
+// What it takes before one can be made, and to look whether it is there now.
+function Needs({ needs, compact }) {
+  const Layout = compact ? Col : Row;
+  return <Layout gap={compact ? 8 : 12} align="start">
+    <Row flex={compact ? 0 : 1} gap={8} align="start"><Icon name={needs.try === undefined ? "lock" : "unplug"} size={15} color="warn" mt={1} /><Text size="sm" color="dim" flex={1} lines={6}>{needs.text}</Text></Row>
+    {needs.look && <Button size="sm" icon="rotate-cw" onClick={() => hub({ op: "check" })}>Check again</Button>}
+  </Layout>;
+}
+
 function Add({ now, width, compact }) {
   const [text, setText] = useState(""), [tab, setTab] = useState("All");
   const ideas = useMemo(() => IDEAS.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, 3), []);
   const shared = /^https?:\/\/\S+$|export default/.test(text.trim());
-  const ready = text.trim() && (shared || now.maker);
+  const none = now.maker === false, ready = text.trim() && (shared || !none); // (as long as nobody knows yet, it can be asked for)
   const go = () => { if (ready) hub({ op: "ask", text }); };
-  const hint = now.installed ? "Only admins can request new widgets. Choose one below or paste a shared widget."
-    : "Making new widgets needs Claude Code. Choose one below or paste a shared widget.";
   const words = shared ? [] : text.toLowerCase().split(/\s+/).filter(Boolean);
   const mine = now.widgets.filter((w) => w.mine), all = tab === "All" ? now.widgets : tab === "Yours" ? mine : now.widgets.filter((w) => w.kind === tab);
   const tabs = ["All", ...(mine.length ? ["Yours"] : []), ...new Set(now.widgets.filter((w) => !w.mine && w.kind).map((w) => w.kind))];
@@ -69,12 +76,14 @@ function Add({ now, width, compact }) {
     <Col flex={1} gap={16}>
       <Col gap={12} p={4}>
         <Text size="2xl" weight="semibold">What do you want here?</Text>
-        <Field focus size={16} h={52} minH={52} px={16} radius={16} icon="sparkles" value={text} onChange={setText} onSubmit={go} border="accent/55" placeholder={width < 650 ? "Describe or paste" : "Say it in your own words, or paste one that somebody shared"}>
-          <Button kind="primary" icon="arrow-up" disabled={!ready} onClick={go}>{shared ? "Preview" : "Make it"}</Button>
+        <Field focus size={16} h={52} minH={52} px={16} radius={16} icon={none ? "search" : "sparkles"} value={text} onChange={setText} onSubmit={go} border={none ? "text/16" : "accent/55"}
+          placeholder={none ? (width < 650 ? "Find or paste one" : "Find one below, or paste one that somebody shared") : width < 650 ? "Describe or paste" : "Say it in your own words, or paste one that somebody shared"}>
+          {(shared || !none) && <Button kind="primary" icon="arrow-up" disabled={!ready} onClick={go}>{shared ? "Preview" : "Make it"}</Button>}
         </Field>
         {now.trouble ? <Text color="warn">{now.trouble}</Text>
           : shared ? <Text size="sm" color="dim">Review the widget before adding it.</Text>
-          : !now.maker ? <Text size="sm" color="dim">{hint}</Text>
+          : none ? <Needs needs={now.needs} compact={compact} />
+          : now.maker === undefined || now.maker === null ? <Box h={26} />
           : <Row gap={8} align="center" clip><Text size="sm" color="faint">Such as</Text>{ideas.slice(0, Math.max(1, Math.floor((width - 58) / 215))).map((t) => <Row key={t} h={26} px={11} radius={13} bg="text/7" align="center" onClick={() => setText(t)}><Text size="sm" color="dim" lines={1}>{t}</Text></Row>)}</Row>}
       </Col>
       {now.page && <Row gap={14} p={16} radius={16} bg="text/6" border="accent/40" align="center">
@@ -87,7 +96,7 @@ function Add({ now, width, compact }) {
           </Row>
         </Categories>
         <Scroll flex={1} pb={24}>
-          {found.length === 0 && !now.waiting && <Text color="dim">{!words.length ? "No widgets in this category." : now.maker ? "No matches. Press Enter to request a new widget." : "No matches. Try another search or clear the field to see all widgets."}</Text>}
+          {found.length === 0 && !now.waiting && <Text color="dim">{!words.length ? "No widgets in this category." : none ? "No matches. Try another search or clear the field to see all widgets." : "No matches. Press Enter to request a new widget."}</Text>}
           <Row wrap gap={14}>{found.map((w) => <Card key={w.id} w={w} width={wide} />)}</Row>
         </Scroll></>}
     </Col>
@@ -211,8 +220,8 @@ function Part({ name, about, children, narrow }) {
 
 function account(s) { // what `claude` said of itself
   if (s === undefined) return ["loader-circle", "dim", "Checking your account…"];
-  if (s === null) return ["circle-alert", "warn", "Could not check the account. Run claude in a terminal to check your sign-in."];
-  if (!s.signed) return ["circle-alert", "warn", "Run claude in a terminal on this computer and sign in to make new widgets."];
+  if (s === null) return ["circle-alert", "warn", "Claude Code does not say whether it is signed in. Try it below."];
+  if (!s.signed) return ["unplug", "warn", "Claude Code is not signed in."];
   if (s.how === "api_key") return ["key-round", "good", "Requests use the API key from the environment where qoo started."];
   if (s.how === "claude.ai") return ["circle-check", "good", `Signed in${s.plan ? " with a " + s.plan[0].toUpperCase() + s.plan.slice(1) + " plan" : ""}. Requests count toward your plan’s usage limits.`];
   return ["circle-check", "good", "Signed in (" + s.how + ")."];
@@ -222,14 +231,15 @@ function How({ now, width }) {
   const narrow = width < 680;
   const [key, setKey] = useState(""), [other, setOther] = useState(false), m = now.making;
   if (!m) return <Text color="dim">…</Text>;
-  const with_key = m.account === "key", [icon, color, says] = account(now.signed_in), tried = now.tried, put = () => { if (key.trim()) { hub({ op: "key", value: key }); setKey(""); setOther(false); } };
+  const needs = now.needs, with_key = m.account === "key", [icon, color, says] = account(now.signed_in), tried = now.tried, put = () => { if (key.trim()) { hub({ op: "key", value: key }); setKey(""); setOther(false); } };
   return (
     <Scroll flex={1} pb={24}>
       {now.trouble && <Text color="warn">{now.trouble}</Text>}
       <Part narrow={narrow} name="Account" about="Claude Code makes custom widgets on this computer.">
         <Choice options={[{ value: "claude", label: "Signed-in account" }, { value: "key", label: "An API key" }]} value={with_key || other ? "key" : "claude"}
           onChange={(v) => { if (v === "key" && !m.key) return setOther(true); setOther(false); if (v !== m.account) hub({ op: "making", account: v }); }} />
-        {!with_key && !other && <Row gap={8} align="start"><Icon name={icon} size={15} color={color} mt={1} /><Text size="sm" color="dim" flex={1} lines={3}>{says}</Text></Row>}
+        {needs?.try !== undefined && <Needs needs={needs} compact={narrow} />}
+        {!with_key && !other && !needs && <Row gap={8} align="start"><Icon name={icon} size={15} color={color} mt={1} /><Text size="sm" color="dim" flex={1} lines={3}>{says}</Text></Row>}
         {(with_key || other) && (m.key ? <Row gap={10} align="center"><Icon name="key-round" size={15} color="good" /><Text size="sm" font="mono" flex={1}>{m.key}</Text><Button size="sm" kind="quiet" onClick={() => { setOther(false); hub({ op: "key", value: "" }); }}>Take it out</Button></Row>
           : <Field secret focus icon="key-round" value={key} onChange={setKey} onSubmit={put} placeholder="Paste a key: sk-ant-…"><Button size="sm" kind="primary" disabled={!key.trim()} onClick={put}>Use it</Button></Field>)}
         {(with_key || other) && <Text size="sm" color="faint" lines={narrow ? 4 : 2}>It stays on this computer, in a file that only whoever runs qoo can read. What is asked for is charged to that key.</Text>}
@@ -250,15 +260,15 @@ function How({ now, width }) {
       </Part>
       <Divider />
       <Part narrow={narrow} name="Does it work?" about="Ask for a one-word reply using these settings.">
-        <Row gap={12} align="center"><Button icon="zap" disabled={!!now.trying || !m.there} onClick={() => hub({ op: "try-out" })}>{now.trying ? "Asking…" : "Try it"}</Button>
-          {!m.there ? <Text size="sm" color="warn" flex={1} lines={2}>Claude Code is unavailable on this computer.</Text> : tried && <Text size="sm" color={tried.well ? "good" : "bad"} flex={1} lines={3}>{tried.well ? `It answered in ${tried.seconds} s.` : tried.why}</Text>}</Row>
+        <Row gap={12} align="center"><Button icon="zap" disabled={!!now.trying || needs?.try === false} onClick={() => hub({ op: "try-out" })}>{now.trying ? "Asking…" : "Try it"}</Button>
+          {needs?.try === false ? <Text size="sm" color="dim" flex={1} lines={2}>Not before the account is set up.</Text> : tried && <Text size="sm" color={tried.well ? "good" : "bad"} flex={1} lines={6}>{tried.well ? `It answered in ${tried.seconds} s.` : needs ? "It was not let in: see Account." : tried.why}</Text>}</Row>
       </Part>
     </Scroll>
   );
 }
 
 export default function Gallery({ settings, width }) {
-  const now = settings.now ?? { widgets: [], maker: true, waiting: true }; // (one can type at once, before it is known what there is)
+  const now = settings.now ?? { widgets: [], waiting: true }; // (one can type at once, before it is known what there is)
   const [want, setWant] = useState(null), view = want && want.over === settings.now ? want.view : now.view ?? "add"; // (until it is there)
   const go = (v) => { if (v !== view) { setWant({ view: v, over: settings.now }); hub({ op: "view", view: v }); } };
   const compact = width < 600, pad = compact ? 14 : 24;

@@ -137,6 +137,9 @@ class Session:
             return next((w for w in self.cmd("windows")["windows"] if w["app_id"] == f"qoo.widget.{id}"), None)
         return wait_for(there, f"the window of widget {id}")
 
+    def window_of(self, app):
+        return next((w for w in self.cmd("windows")["windows"] if w["app_id"] == app), None)
+
     def about(self, id):
         path = f"{self.dir}/data/on/{id}/"
         with open(path + ("home.json" if os.path.exists(path + "home.json") else "about.json")) as f:
@@ -1370,11 +1373,14 @@ def test_home_unnamed():
 
         async def cmd(*a, **kw):
             return {"widgets": []}
+
+        async def may_have_made(by):
+            return True
         past = history.History()
         n = past.add("made", id=ids[0], name="Budget", text="what I owe to whom", why="no", model="m", effort="low")
         past.more(n, who="Alex")
         its = SimpleNamespace(soon=lambda work: work.close(), people=people, widgets={}, held={"abc123": None}, took={ids[0]: 2}, history=past, built_in="/nowhere", qoo=SimpleNamespace(cmd=cmd),
-                              maker=SimpleNamespace(there=lambda: False))
+                              may_have_made=may_have_made, maker=SimpleNamespace(told=lambda *a: None, looked=0))
 
         async def lists(person):
             g = hub.Gallery(its, person, person, None)
@@ -1767,7 +1773,7 @@ def test_gallery_removed():
         who = {"id": 1, "cursor": 1, "admin": True}
         h = SimpleNamespace(widgets={}, held={}, took={}, people=AsyncMock(return_value=[who]),
                             qoo=SimpleNamespace(cmd=AsyncMock(return_value={})),
-                            maker=SimpleNamespace(there=lambda: False))
+                            may_have_made=AsyncMock(return_value=True), maker=SimpleNamespace(told=lambda *a: None, looked=0))
         g = hub.Gallery(h, 1, 1, None)
         g.view = "on"
         for _ in range(24):
@@ -2308,8 +2314,8 @@ def test_taken_away_twice():
 
 
 def test_maker_interruptions():
-    """A partial stream cannot become a widget. Explain what to do after
-    losing the connection, signing out or waiting too long."""
+    """A partial stream cannot become a widget. What went wrong is said in plain words, and what
+    has to be set up first is told apart from what may come right the next time."""
     import asyncio
     import tempfile
     sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
@@ -2318,23 +2324,194 @@ def test_maker_interruptions():
     async def run(work):
         os.environ.update(QOO_WIDGETS_DATA=work, QOO_WIDGETS_MAKER=f"{HERE}/fake-maker", QOO_FAKE_ANSWERS=work)
         m = maker.Maker("")
-        for i, (failure, hint) in enumerate([("interrupted", "interrupted"), ("signed-out", "sign in"),
-                                              ("offline", "connection"), ("slow", "too long")], 1):
+        for i, (failure, hint) in enumerate([("interrupted", "interrupted"), ("signed-out", "sign in"), ("refused", "/login"),
+                                              ("offline", "connection"), ("no line", "connection"), ("limit", "resets 3pm (europe/oslo)."), ("busy", "very busy"),
+                                              ("silent", "before it said anything"), ("slow", "too long")], 1):
             with open(f"{work}/{i}", "w") as f:
                 f.write(HEARS)
             os.environ.update(QOO_FAKE_FAILURE=failure, QOO_FAKE_PACE="5" if failure == "slow" else "0.01")
             try:
                 await m.ask("A test", timeout=0.5 if failure == "slow" else 5)
             except maker.Failed as e:
-                assert hint in str(e).lower(), (failure, str(e))
+                assert hint in str(e).lower() and "{" not in str(e), (failure, str(e))
+                assert isinstance(e, maker.Unset) == (failure in ("signed-out", "refused")), (failure, repr(e))
             else:
                 raise AssertionError(failure)
         m.program = f"{work}/missing"
         await m.warm()
         assert not m.ready
+        said = maker.plainly('API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is \\"too\\" long"}}', 400)
+        assert said == 'The model could not do that: prompt is "too" long', said
 
     with tempfile.TemporaryDirectory() as work:
         asyncio.run(run(work))
+
+
+def put(path, text=""):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def one_of(q, id):
+    return next(w for w in q.run("list")["widgets"] if w["id"] == id)
+
+
+def press_right(q, id, who=1):
+    """The button at the right in what is below a widget."""
+    time.sleep(0.3) # (it is there)
+    w = q.window(id)
+    q.cmd("click", who, *q.at(w, w["width"] - 50, w["height"] - 20))
+
+
+BREAKS = """
+export const widget = {name: "Breaks", size: [300, 200]};
+export default function Breaks() { const [n, setN] = useStore("n", 0); if (n) nothing.at.all; return <Text>{n}</Text>; }
+"""
+
+
+def test_not_set_up():
+    """Without `claude` nobody can write down a wish that nothing will come of. All else works, and once it is
+    there and signed in, whatever is open offers it, without anything being started again."""
+    with Session("not-set-up") as q:
+        q.stop()
+        del q.env["QOO_WIDGETS_MAKER"] # (there is no `claude` in this image)
+        q.serve()
+        asked = lambda: [f for f in os.listdir(q.answers) if f.startswith("asked")]
+        gallery = gallery_of(q)
+        q.cmd("place", gallery["id"], 700, 60)
+        gallery = q.window_of("qoo.widgets")
+        q.cmd("type", 1, text="something that hears")
+        q.cmd("key", 1, "Return")
+        time.sleep(0.4)
+        assert q.window_of("qoo.widgets") and not q.run("list")["widgets"]
+        q.shot("not-set-up")
+        r = q.run("ask", "something that hears")
+        assert not r["ok"] and "not installed" in r["error"] and not q.run("list")["widgets"], r
+        # What comes with it does not need it: one is added, moved, set and taken away.
+        clock = q.call(op="add", id="clock", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 30, "y": 60})["id"]
+        w = q.window(clock)
+        q.call(op="do", id=clock, what="settings", by=1)
+        assert chrome(q, clock) == "settings", q.run("list")
+        q.call(op="do", id=clock, what="set", by=1, args={"key": "face", "value": "digital"})
+        assert q.about(clock)["settings"]["face"] == "digital"
+        share, well, no, raw = an_agent(q, "windows=all", "Robin")
+        todo = well("add", id="todo")["widget"]["id"] # (an agent writes them itself)
+        q.call(op="do", id=todo, what="remove", by=1)
+        assert [w["id"] for w in q.run("list")["widgets"]] == [clock], q.run("list")
+        # To have it changed: it says what that takes, and has no place to write in.
+        q.call(op="do", id=clock, what="change", by=1)
+        one = one_of(q, clock)
+        assert one["state"] == "ask" and "not installed" in one["needs"] and "terminal" in one["needs"], one
+        q.shot("not-set-up-change")
+        r = q.call(op="do", id=clock, what="ask", by=1, args={"text": "give me more style"})
+        assert not r["ok"] and "not installed" in r["error"] and chrome(q, clock) == "ask", r
+        press_right(q, clock) # Check again
+        wait_for(lambda: one_of(q, clock)["needs"].startswith("Not yet."), lambda: one_of(q, clock))
+        # Who cannot set it up is told who can, and nothing of a terminal.
+        kim = q.s.new_cursor("Kim")
+        q.cmd("person", next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim), "admin", "off")
+        q.call(op="do", id=clock, what="change", by=kim)
+        assert "admin" in one_of(q, clock)["needs"] and "terminal" not in one_of(q, clock)["needs"], one_of(q, clock)
+        q.call(op="do", id=clock, what="change", by=1)
+        # One that stops working says what it takes to have it repaired.
+        broken = q.source(BREAKS)
+        q.kept(broken)
+        q.run("put", broken, "n", "1")
+        wait_for(lambda: chrome(q, broken) == "broken" and one_of(q, broken)["needs"], lambda: one_of(q, broken))
+        assert "terminal" not in one_of(q, broken)["needs"] and "nothing" in one_of(q, broken)["why"], one_of(q, broken)
+
+        # It is installed, where its installer puts it: then it is to be signed in.
+        put(q.answers + "/signed-out")
+        os.makedirs(q.dir + "/.local/bin")
+        os.symlink(f"{HERE}/fake-maker", q.dir + "/.local/bin/claude")
+        press_right(q, clock)
+        wait_for(lambda: "not signed in" in (one_of(q, clock)["needs"] or ""), lambda: one_of(q, clock))
+        assert not asked(), asked()
+        # And signed in. It is looked at in one place, and all of them know.
+        os.unlink(q.answers + "/signed-out")
+        put(q.answers + "/1", HEARS)
+        press_right(q, clock)
+        wait_for(lambda: one_of(q, clock)["state"] == "ask" and not one_of(q, clock)["needs"], lambda: one_of(q, clock))
+        wait_for(lambda: not one_of(q, broken)["needs"], lambda: one_of(q, broken))
+        q.shot("not-set-up-any-more")
+        before = {w["id"] for w in q.run("list")["widgets"]}
+        q.cmd("click", 1, gallery["x"] + 300, gallery["y"] + 162) # (what was written there is still there)
+        q.cmd("key", 1, "Return")
+        id = wait_for(lambda: {w["id"] for w in q.run("list")["widgets"]} - before, "one to be made").pop()
+        wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"), timeout=12)
+        assert open(q.answers + "/asked1").read().startswith("They want a new widget: something that hears"), asked()
+        # It is not asked for it all the time.
+        looked = os.path.getsize(q.answers + "/looked")
+        for _ in range(5):
+            q.call(op="do", id=clock, what="change", by=1)
+        assert os.path.getsize(q.answers + "/looked") <= looked + 1
+
+
+def test_not_let_in():
+    """`claude` says that it is signed in, and is sent away all the same: that is found out once, and not by
+    everybody again. Once somebody has signed in anew it goes on."""
+    with Session("not-let-in") as q:
+        asked = lambda: len([f for f in os.listdir(q.answers) if f.startswith("asked")])
+        id = q.source(HEARS)
+        q.kept(id)
+        put(q.answers + "/failure", "refused")
+        q.call(op="do", id=id, what="change", by=1)
+        assert not one_of(q, id)["needs"], one_of(q, id)
+        q.call(op="do", id=id, what="ask", by=1, args={"text": "give me more style"})
+        one = one_of(q, id)
+        assert one["state"] == "failed" and "/login" in one["needs"] and asked() == 1, (one, asked())
+        q.shot("not-let-in")
+        for what in ("again", "ask", "check"):
+            time.sleep(2.1) # (it looks again each time: nothing has changed)
+            q.call(op="do", id=id, what=what, by=1, args={"text": "give me more style"})
+            assert one_of(q, id)["needs"], (what, one_of(q, id))
+        assert not q.run("ask", "one more")["ok"] and asked() == 1, asked()
+        assert "/login" in q.run("settings")["needs"], q.run("settings")
+        # Somebody signs in: what they had written is still there to be asked for.
+        os.unlink(q.answers + "/failure")
+        put(q.answers + "/.credentials.json", "{}")
+        put(q.answers + "/2", "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>Push</Text>\n>>>>>>>")
+        q.call(op="do", id=id, what="check", by=1)
+        assert chrome(q, id) == "ask" and not one_of(q, id)["needs"], one_of(q, id)
+        w = q.window(id)
+        q.cmd("click", 1, *q.at(w, w["width"] - 60, w["height"] - 20)) # Change it
+        wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"), timeout=8)
+        assert "Push" in q.call(op="source", id=id)["source"] and "give me more style" in open(q.answers + "/asked2").read()
+        q.run("keep", id)
+        # A key that is not right: another one is all that helps.
+        settings = lambda key: subprocess.run([f"{FROM}/qoo-widgets", "settings", "key=-"], env=q.env, input=key, capture_output=True, text=True, check=True)
+        settings("a-pretend-key-that-is-bad-cdef")
+        q.call(op="do", id=id, what="ask", by=1, args={"text": "again"})
+        assert "API key" in one_of(q, id)["needs"] and asked() == 3, one_of(q, id)
+        q.call(op="do", id=id, what="set-up", by=1)
+        assert wait_for(lambda: q.window_of("qoo.widgets"), "the settings") and chrome(q, id) is None
+        q.call(op="do", id=id, what="change", by=1)
+        settings("good-pretend-key-0123456789-WXYZ")
+        assert chrome(q, id) == "ask" and not one_of(q, id)["needs"], one_of(q, id)
+
+
+def test_try_again():
+    """What has nothing to do with how it is set up can be tried again. And to leave it at that takes away nothing of
+    what is there: a change that was on trial stays on trial."""
+    with Session("try-again") as q:
+        id = q.source(HEARS) # (it is on trial)
+        for failure, words in (("offline", "internet connection"), ("limit", "resets 3pm"), ("busy", "Try again")):
+            put(q.answers + "/failure", failure)
+            q.call(op="do", id=id, what="ask", by=1, args={"text": "give me more style"})
+            one = one_of(q, id)
+            assert one["state"] == "failed" and not one["needs"] and words in one["why"], one
+        q.shot("try-again")
+        os.unlink(q.answers + "/failure")
+        w = q.window(id)
+        q.cmd("click", 1, *q.at(w, 40, w["height"] - 20)) # Leave it
+        wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"))
+        put(q.answers + "/failure", "offline")
+        q.call(op="do", id=id, what="ask", by=1, args={"text": "give me more style"})
+        os.unlink(q.answers + "/failure")
+        put(q.answers + "/5", "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>Push</Text>\n>>>>>>>")
+        press_right(q, id) # Try again
+        wait_for(lambda: "Push" in q.call(op="source", id=id)["source"], lambda: q.run("list"), timeout=8)
 
 
 def test_gallery_offline():

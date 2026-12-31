@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Stands in for `claude` in tests: answers with what is in the folder QOO_FAKE_ANSWERS, one
 file after the other (1, 2, …), a little at a time. How it was started is in started1, ….
-As with `claude`, a key that is not right is found out when something is asked."""
+As with `claude`, a key that is not right is found out when something is asked. A file there that is
+called `failure` says what goes wrong, and `signed-out` that nobody is signed in; how often it was
+asked for that is in `looked`, a letter each time."""
 import json
 import os
 import sys
@@ -9,7 +11,12 @@ import time
 
 folder = os.environ["QOO_FAKE_ANSWERS"]
 if sys.argv[1:] == ["auth", "status"]:
-    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "email": "somebody@example.com", "subscriptionType": "team"}))
+    with open(os.path.join(folder, "looked"), "a") as f:
+        f.write("x")
+    if os.path.exists(os.path.join(folder, "signed-out")):
+        print(json.dumps({"loggedIn": False, "authMethod": "none", "configDirectory": folder}))
+        sys.exit(1)
+    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "configDirectory": folder, "email": "somebody@example.com", "subscriptionType": "team"}))
     sys.exit()
 key = os.environ.get("ANTHROPIC_API_KEY")
 asked = json.loads(sys.stdin.readline())["message"]["content"]
@@ -24,12 +31,25 @@ while True: # (several can be asked at the same time)
 with open(os.path.join(folder, f"started{n}"), "w") as f:
     json.dump({"args": sys.argv[1:], "key": key}, f)
 failure = os.environ.get("QOO_FAKE_FAILURE")
-if failure == "signed-out":
-    print(json.dumps({"type": "result", "is_error": True, "api_error_status": 401, "result": "Unauthorized"}))
-    sys.exit()
-if failure == "offline":
-    print(json.dumps({"type": "result", "is_error": True, "result": "Connection error."}))
-    sys.exit()
+if not failure and os.path.exists(os.path.join(folder, "failure")):
+    with open(os.path.join(folder, "failure")) as f:
+        failure = f.read().strip()
+# (As `claude` 2.1 says it: the word for it, what the API answered, and what it tells whoever sits before it.)
+FAILURES = {"signed-out": ("authentication_failed", None, "Not logged in · Please run /login"), "refused": ("authentication_failed", 401, "Failed to authenticate. API Error: 401 Invalid authentication credentials"),
+            "offline": ("server_error", None, "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)"), "limit": ("rate_limit", 429, "You've hit your limit · resets 3pm (Europe/Oslo)"),
+            "busy": ("overloaded", 529, 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')}
+if failure in FAILURES:
+    kind, status, words = FAILURES[failure]
+    print(json.dumps({"type": "assistant", "error": kind, "message": {"content": [{"type": "text", "text": words}]}}))
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "api_error_status": status, "result": words}))
+    sys.exit(1)
+if failure == "no line": # (it goes on trying for minutes)
+    for n in range(1, 11):
+        print(json.dumps({"type": "system", "subtype": "api_retry", "attempt": n, "max_retries": 10, "error_status": None, "error": "unknown"}), flush=True)
+        time.sleep(0.05)
+    time.sleep(30)
+if failure == "silent":
+    sys.exit(1)
 if key and "good" not in key:
     print(json.dumps({"type": "result", "is_error": True, "api_error_status": 401, "result": "Invalid API key"}), flush=True)
     sys.exit()

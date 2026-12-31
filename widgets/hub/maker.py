@@ -16,6 +16,11 @@ from . import library
 # What can be chosen in the settings; any other can be said by its name (`qoo-widgets settings`).
 MODELS = [("claude-sonnet-5-6", "Sonnet 5.6"), ("claude-opus-5-6", "Opus 5.6"), ("claude-fable-5-2", "Fable 5.2"), ("claude-haiku-5-5", "Haiku 5.5")]
 PATIENCE = {"low": 150, "medium": 240, "high": 420, "xhigh": 600, "max": 900} # seconds, by how much it is to think
+# Where `claude` is once it is installed, by one way or another, if it is not in the PATH that qoo was started with.
+PLACES = ("~/.local/bin", "~/.claude/local", "~/.npm-global/bin", "/usr/local/bin")
+REMEMBERED = 900 # seconds, that it was not let in: then that may be tried once more
+UNREACHED = "The model could not be reached. Check the internet connection, then try again."
+STOPPED = "Claude Code stopped before it said anything. An admin can run “claude” in a terminal in qoo to see why."
 
 TASK = """
 
@@ -49,7 +54,37 @@ begin the answer straight away. What does not come out right is put right afterw
 
 
 class Failed(Exception):
-    pass
+    """What went wrong, for whoever waits for a widget (and `detail` for the log). It may well come
+    right the next time."""
+
+    def __init__(self, why, detail=""):
+        super().__init__(why)
+        self.detail = detail
+
+
+class Unset(Failed):
+    """...and this does not, however often it is asked: something has to be set up first (see `told`)."""
+
+
+def plainly(reason, status=None, kind=None):
+    """What `claude` said of what went wrong, so that somebody who only wanted a widget knows what to do.
+    (`status`: what the API answered; `kind`: the word that `claude` has for it.)"""
+    if re.search(r"connection (error|closed|reset)|can.t reach|unable to connect|fetch failed|internet or dns|\bE(NOTFOUND|AI_AGAIN|CONN\w+|TIMEDOUT)\b", reason, re.I):
+        return UNREACHED
+    if kind == "billing_error" or re.search(r"credit balance|usage credits", reason, re.I):
+        return "The account that makes widgets has no credit left. An admin can see to that."
+    if kind == "rate_limit" or status == 429 or re.search(r"hit your .*limit", reason, re.I):
+        resets = re.search(r"\bresets?\s+(?:at\s+)?([^·\n]{2,50})", reason)
+        return "The account that makes widgets is at its limit. " + (f"It resets {resets.group(1).strip()}." if resets else "Try again later.")
+    if kind == "model_not_found" or status == 404 or "selected model" in reason:
+        return "The model that is chosen in the settings of Widgets is not there for this account. An admin can choose another."
+    if kind == "max_output_tokens":
+        return "That became too long to write in one go. Ask for something smaller."
+    if kind in ("overloaded", "server_error") or (status or 0) >= 500 or "overloaded" in reason.lower():
+        return "The model is very busy just now. Try again in a moment."
+    said = re.search(r'"message":\s*("(?:[^"\\]|\\.)*")', reason) # (there can be a whole answer of the API in it)
+    said = json.loads(said.group(1), strict=False) if said else re.sub(r"^API Error:\s*(\d+\s*)?", "", reason)
+    return f"The model could not do that: {said[:200]}" if said.strip() else "The model could not do that. Try again."
 
 
 def system_prompt(api):
@@ -76,7 +111,7 @@ def apply(source, answer):
         new = clean(answer)
         if "export default" in new:
             return new
-        raise Failed("the answer had no change in it")
+        raise Failed("The model answered without changing anything. Try again, or say it another way.")
     for old, new in blocks:
         if source.count(old) == 1:
             source = source.replace(old, new)
@@ -85,7 +120,7 @@ def apply(source, answer):
         lines, wanted = source.split("\n"), [line.strip() for line in old.strip("\n").split("\n")]
         places = [i for i in range(len(lines) - len(wanted) + 1) if [line.strip() for line in lines[i:i + len(wanted)]] == wanted]
         if len(places) != 1:
-            raise Failed("a change did not say clearly enough where it goes: " + (old.strip().split("\n")[0][:60] or "(nothing)"))
+            raise Failed("The model’s change does not fit this widget. Try again.", f"{len(places)} places for {old[:200]!r}")
         lines[places[0]:places[0] + len(wanted)] = new.split("\n")
         source = "\n".join(lines)
     return source
@@ -101,16 +136,114 @@ class Maker:
         self.model = said.get("model") or os.environ.get("QOO_WIDGETS_MODEL", "claude-sonnet-5-6")
         self.effort = said.get("effort") or os.environ.get("QOO_WIDGETS_EFFORT", "low")
         self.account = said.get("account") or "claude" # or "key"
-        self.program = os.environ.get("QOO_WIDGETS_MAKER") or shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+        self.program = os.environ.get("QOO_WIDGETS_MAKER") # None: `claude`, wherever that is
         self.ready = None
         self.starting = False
         self.turn = 0 # how often something else was set
         self.since = 0
         self.dir = None
         self.before = [] # what is put before the program (see lid in hub.py)
+        self.lacking = None # what is in the way of asking it for anything, as far as is known (see `look`)
+        self.changed = lambda: None # (is called when that is something else)
+        self.signed = None # what `claude` last said of its sign-in: {signed, how, plan}
+        self.looked = self.looking = None # when that was; and one that is under way
+        self.refused = None # it was asked and not let in: (a word for that, how things were, when)
+
+    def found(self):
+        """Where the program is now: it can be installed while this runs."""
+        return shutil.which(self.program or "claude", path=os.pathsep.join([os.environ.get("PATH", os.defpath), *map(os.path.expanduser, PLACES)]))
 
     def there(self):
-        return bool(shutil.which(self.program))
+        return bool(self.found())
+
+    # can it be asked at all? (Before anybody writes down what they want.)
+
+    async def look(self, fresh=False, patience=2):
+        """What is in the way, as a word for it (see `told`), or None. This asks the model nothing: only
+        whether the program is there and what that says of its sign-in, which takes it a tenth of a
+        second. That a sign-in does not hold any more only shows when something is asked (see `refuse`).
+        It is looked at when somebody is about to ask, and not all the time."""
+        if fresh or self.looked is None or time.monotonic() - self.looked > (2 if self.lacking else 60):
+            self.looking = self.looking or asyncio.ensure_future(self.look_now(fresh))
+            await asyncio.wait({self.looking}, timeout=patience) # (if it takes longer, `changed` says what came of it)
+        return self.lacking
+
+    async def look_now(self, fresh):
+        try:
+            said = await self.status() if self.there() else None
+            if self.refused and self.is_over(said, fresh):
+                self.refused = None
+            self.conclude(said)
+        finally:
+            self.looking = None
+
+    def conclude(self, said):
+        self.signed = said and {"signed": bool(said.get("loggedIn")), "how": str(said.get("authMethod") or ""), "plan": str(said.get("subscriptionType") or "")}
+        self.looked = time.monotonic()
+        self.weigh()
+
+    def weigh(self):
+        was, self.lacking = self.lacking, ("missing" if not self.there() else "signed-out" if self.account == "claude" and self.signed and not self.signed["signed"]
+                                           else self.refused[0] if self.refused else None)
+        if self.lacking != was:
+            self.changed()
+
+    def standing(self, said):
+        """How things are, to tell whether somebody has signed in again since: what `claude` says of that
+        (with when it ends), and when it was last written down."""
+        if self.account == "key":
+            return self.key()
+        folder = (said or {}).get("configDirectory") or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        try:
+            at = os.stat(os.path.join(folder, ".credentials.json")).st_mtime_ns
+        except (OSError, TypeError):
+            at = None
+        return self.found(), said, at
+
+    def is_over(self, said, fresh):
+        """It was not let in. Is there any reason to think that it would be now?"""
+        _, stood, at = self.refused
+        if self.account == "claude" and said is None: # (it cannot say: then whoever wants to know is taken at their word)
+            return fresh or time.monotonic() - at > REMEMBERED
+        return self.standing(said) != stood or time.monotonic() - at > REMEMBERED
+
+    async def refuse(self, turn):
+        """It was asked, and not let in. That is remembered, so that nobody has to find it out again."""
+        if turn != self.turn:
+            return Failed("How widgets are made was changed meanwhile. Try again.")
+        said = await self.status()
+        self.refused = ("key" if self.account == "key" else "variable" if said and said.get("authMethod") == "api_key" else "refused"), self.standing(said), time.monotonic()
+        self.conclude(said)
+        return self.unset()
+
+    def unset(self):
+        return Unset((self.told("Making widgets", True) or {"text": "It is only just there. Try again."})["text"])
+
+    def told(self, what, admin=None, again=False):
+        """What it takes first, for somebody who wants `what` (None: nothing): the text, and what they can do
+        about it from there. Only an admin is told how: nobody else can. (`admin` None: it is for whoever
+        comes by. `again`: they have just looked, and it is still so.) They do it in qoo, and not on
+        "this computer": whoever is on a screen of their own has another one before them."""
+        if not self.lacking:
+            return None
+        there = "Run “claude” in a terminal in qoo and sign in"
+        if admin is None:
+            text = f"{what} needs Claude Code, which is not ready here."
+        elif not admin:
+            text = f"{what} is not set up here. An admin can do that."
+        elif self.lacking == "missing" and self.program:
+            text = f"{what} needs {os.path.basename(self.program)}, which is not there. (QOO_WIDGETS_MAKER names it.)"
+        else:
+            text = {
+                "missing": f"{what} needs Claude Code, which is not installed. Get it from claude.com/claude-code" + (
+                    ": the API key for it is here already." if self.account == "key" else ", then run “claude” in a terminal in qoo and sign in."),
+                "signed-out": f"{what} needs Claude Code, which is not signed in. {there}, or put an API key in the settings of Widgets.",
+                "refused": f"Claude Code is signed in, but that is not accepted any more. {there} again with /login.",
+                "key": "The API key in the settings of Widgets is not accepted. Put in another one there, or use the account that is signed in.",
+                "variable": "The API key that qoo was started with (ANTHROPIC_API_KEY) is not accepted. Put another one in the settings of Widgets.",
+            }[self.lacking]
+        return {"text": ("Not yet. " if again else "") + text, "look": self.lacking in ("missing", "signed-out", "refused"), "settings": bool(admin) and self.lacking != "missing",
+                "try": self.lacking in ("refused", "key", "variable")}
 
     # how it is set
 
@@ -136,6 +269,9 @@ class Maker:
         library.write(self.file("making.json"), json.dumps({"model": model, "effort": effort, "account": account}))
         self.model, self.effort, self.account = model, effort, account
         self.let_go()
+        if "account" in said: # (and with another model it would be let in no more than with this one)
+            self.refused = None
+        self.weigh()
 
     def set_key(self, key):
         key = str(key).strip()
@@ -163,18 +299,18 @@ class Maker:
         return {"model": self.model, "effort": self.effort, "account": self.account, "key": "…" + key[-4:] if key else None,
                 "models": [*MODELS, *([(self.model, self.model)] if self.model not in dict(MODELS) else [])], "efforts": list(PATIENCE), "there": self.there()}
 
-    async def signed_in(self):
-        """What `claude` says of who it is signed in as: {signed, how, plan}; None if it cannot say."""
+    async def status(self):
+        """What `claude` says of its sign-in, in its own words; None if it cannot say."""
         try:
-            p = await asyncio.create_subprocess_exec(*self.before, self.program, "auth", "status", stdin=asyncio.subprocess.DEVNULL,
+            p = await asyncio.create_subprocess_exec(*self.before, self.found() or "claude", "auth", "status", stdin=asyncio.subprocess.DEVNULL,
                                                      stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             try:
                 said = json.loads((await asyncio.wait_for(p.communicate(), 8))[0])
             except asyncio.TimeoutError:
                 p.kill()
                 return None
-            return {"signed": bool(said.get("loggedIn")), "how": str(said.get("authMethod") or ""), "plan": str(said.get("subscriptionType") or "")}
-        except (OSError, ValueError, AttributeError):
+            return said if isinstance(said, dict) and "loggedIn" in said else None
+        except (OSError, ValueError):
             return None
 
     async def try_out(self):
@@ -190,22 +326,26 @@ class Maker:
             with open(os.path.join(self.dir, "system.md"), "w") as f:
                 f.write(self.prompt)
             os.mkdir(os.path.join(self.dir, "empty"))
+        program = self.found()
+        if not program:
+            self.weigh()
+            raise self.unset()
         try:
             return await asyncio.create_subprocess_exec(
-                *self.before, self.program, "-p", "--model", self.model, "--effort", self.effort, "--tools", "",
+                *self.before, program, "-p", "--model", self.model, "--effort", self.effort, "--tools", "",
                 "--system-prompt-file", os.path.join(self.dir, "system.md"), "--setting-sources", "", "--strict-mcp-config",
                 "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json",
                 "--include-partial-messages", "--verbose", cwd=os.path.join(self.dir, "empty"), limit=1 << 24, env=self.environment(),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         except OSError as e:
-            raise Failed(f"There is no `claude` here to make it ({e.strerror}).") from None
+            raise Failed(f"Claude Code did not start: {e.strerror}.") from None
 
     async def warm(self):
         """Somebody is about to ask for something."""
         if self.ready and self.ready.returncode is None:
             self.since = time.monotonic()
             return
-        if self.starting or not self.there():
+        if self.starting or self.lacking or not self.there():
             return
         self.starting, turn = True, self.turn
         try:
@@ -227,10 +367,10 @@ class Maker:
 
     async def ask(self, words, progress=lambda text: None, timeout=None):
         """What it answers, and what that took: {seconds, first, in, out, cost}."""
-        process, self.ready = self.ready, None
+        process, self.ready, turn = self.ready, None, self.turn
         if not process or process.returncode is not None:
             process = await self.start()
-        began, text, took = time.monotonic(), "", {}
+        began, text, took, heard, kind = time.monotonic(), "", {}, False, None
         try:
             process.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": words}}).encode() + b"\n")
             await process.stdin.drain()
@@ -240,22 +380,25 @@ class Maker:
                         j = json.loads(line)
                     except ValueError:
                         continue
+                    heard = True
                     if j.get("type") == "stream_event":
                         d = j["event"].get("delta", {})
                         if d.get("type") == "text_delta":
                             took.setdefault("first", round(time.monotonic() - began, 1))
                             text += d["text"]
                             progress(text)
+                    elif j.get("type") == "assistant":
+                        kind = j.get("error") or kind
+                    elif j.get("subtype") == "api_retry": # (it goes on trying for minutes; without an answer from there it is the line)
+                        if j.get("error_status") is None and j.get("error") in (None, "unknown", "server_error") and (j.get("attempt") or 0) >= 4:
+                            raise Failed(UNREACHED)
                     elif j.get("type") == "result":
-                        if j.get("api_error_status") == 401:
-                            if self.account == "key":
-                                raise Failed("The API key in the widget settings is not accepted.")
-                            raise Failed("Run claude in a terminal on this computer and sign in. Then try again.")
+                        reason, status = str(j.get("result") or ""), j.get("api_error_status")
+                        if status == 401 or j.get("is_error") and (kind in ("authentication_failed", "oauth_org_not_allowed") or re.search(r"not logged in|/login\b", reason, re.I)):
+                            self.log(f"model: not let in ({status or kind}): {reason[:200]}")
+                            raise await self.refuse(turn)
                         if j.get("is_error"):
-                            reason = str(j.get("result") or "The model could not finish this request.")
-                            if "connection error" in reason.lower():
-                                raise Failed("Check your internet connection and try again.")
-                            raise Failed(reason[:200])
+                            raise Failed(plainly(reason, status, kind), f"{status or kind}: {reason[:300]}")
                         used = j.get("usage") or {}
                         took.update({"in": sum(used.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
                                      "out": used.get("output_tokens") or 0, "cost": round(j.get("total_cost_usd") or 0, 5)})
@@ -264,16 +407,19 @@ class Maker:
                 else:
                     # Streamed fragments are for progress only. Even valid
                     # code may be missing the last part of the answer.
-                    raise Failed("The reply was interrupted. Check your connection and try again.")
+                    raise Failed("The reply was interrupted. Check the internet connection, then try again." if heard else STOPPED)
         except TimeoutError:
-            raise Failed("The model took too long. Try again or ask for a smaller change.") from None
+            raise Failed("The model took too long. Try again, or ask for something smaller.") from None
         except (OSError, ConnectionError):
-            raise Failed("The model could not be reached.") from None
+            raise Failed(UNREACHED if heard else STOPPED) from None
         finally:
             stop(process)
         self.log(f"model: {time.monotonic() - began:.1f} s, {len(text)} characters")
         if not text.strip():
-            raise Failed("The model returned an empty reply. Try again.")
+            raise Failed("The model answered with nothing. Try again.")
+        if self.refused and turn == self.turn: # (it was let in)
+            self.refused = None
+            self.weigh()
         return text, {**took, "seconds": round(time.monotonic() - began, 1)}
 
 
