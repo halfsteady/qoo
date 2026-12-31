@@ -39,6 +39,7 @@ static const float color_lining[4] = {0.07f, 0.07f, 0.09f, 1.0f}; // within some
 static const float color_title[4] = {0.92f, 0.93f, 0.95f, 1.0f};
 static const float color_title_dim[4] = {0.60f, 0.62f, 0.66f, 1.0f};
 static const float color_said[4] = {0.70f, 0.72f, 0.77f, 1.0f};
+static const float color_hangs[4] = {1.0f, 0.77f, 0.42f, 1.0f}; // (it does not respond)
 static const float color_ink[4] = {0.05f, 0.05f, 0.07f, 1.0f}; // (as a pointer's name has it)
 
 static void paint(cairo_t *cr, const float color[4], double alpha) {
@@ -299,7 +300,7 @@ static void said_of(struct qoo_toplevel *toplevel, char *said, size_t size) {
 }
 
 struct title {
-	float color[4];
+	float color[4], said[4];
 	int said_w, name_x, name_w; // (0: no room for that)
 	char words[]; // what is said of it, and after that its title
 };
@@ -308,7 +309,7 @@ static void title_draw(cairo_t *cr, const void *with) {
 	const struct title *title = with;
 	const char *name = title->words + strlen(title->words) + 1;
 	if (title->said_w) {
-		qoo_text_draw(cr, FONT, title->words, 0, 0, title->said_w, color_said);
+		qoo_text_draw(cr, FONT, title->words, 0, 0, title->said_w, title->said);
 	}
 	if (title->name_w) {
 		qoo_text_name(cr, FONT, name, title->name_x, 0, title->name_w, title->color);
@@ -338,6 +339,8 @@ static void title_put(struct qoo_toplevel *toplevel, const char *said, int x) {
 		strcpy(title->words + strlen(said) + 1, name);
 		memcpy(title->color, qoo_toplevel_focus_count(toplevel) > 0 ? color_title :
 			color_title_dim, sizeof(title->color));
+		memcpy(title->said, qoo_responds(toplevel) ? color_said : color_hangs,
+			sizeof(title->said));
 		if (said[0]) {
 			qoo_text_size(FONT, said, room, &title->said_w, &said_h);
 			title->name_x = title->said_w + 14;
@@ -360,7 +363,7 @@ static void title_put(struct qoo_toplevel *toplevel, const char *said, int x) {
 
 struct marks {
 	enum qoo_marks way;
-	float edge[4], face[4];
+	float edge[4], face[4], tells[4];
 	int width, height, count, more, said_x;
 	struct {
 		float color[4];
@@ -444,7 +447,7 @@ static void tab_draw(cairo_t *cr, const struct marks *marks) {
 	if (marks->said[0]) {
 		qoo_text_size(FONT_TAB, marks->said, 0, &tw, &th);
 		qoo_text_draw(cr, FONT_TAB, marks->said, marks->said_x, 1 + (TAB_ABOVE - th) / 2.0,
-			w - marks->said_x - 7, color_said);
+			w - marks->said_x - 7, marks->tells);
 	}
 }
 
@@ -525,6 +528,8 @@ static void marks_put(struct qoo_toplevel *toplevel) {
 		strcpy(marks->said, said);
 		memcpy(marks->edge, all ? toplevel->frame_color : color_edge, sizeof(marks->edge));
 		memcpy(marks->face, all ? color_bar_active : color_bar, sizeof(marks->face));
+		memcpy(marks->tells, qoo_responds(toplevel) ? color_said : color_hangs,
+			sizeof(marks->tells));
 		marks->width = (marks->count + (marks->more > 0)) * TAB_CHIP;
 		if (said[0]) {
 			int tw, th;

@@ -242,6 +242,29 @@ def test_how_strong_a_colour_is(s):
     s.alive()
 
 
+def test_letters_in_one_colour(s):
+    """What qoo writes has no red or blue edges: each point of it is the colour of the ground,
+    that of the letters, or something between those. Also with more pixels than points."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-Willitwave")
+    for scale in (1, 2):
+        s.cmd("output", "HEADLESS-1", "scale", scale)
+        w = wait_for(lambda: s.windows()[window], "it")
+        s.cmd("focus", 1, "none")
+        s.cmd("move", 1, 700, 440)
+        image = picture(s, f"letters-{scale}")
+        x, y = (w["x"] + 8) * scale, (w["y"] + 6) * scale
+        part = image.crop((x, y, x + 120 * scale, y + 20 * scale))
+        ground, colours = part.getpixel((0, 0)), {c for _, c in part.getcolors(9999)}
+        letters = max(colours, key=sum)
+        assert sum(letters) > sum(ground) + 200, (scale, ground, letters)
+        for c in colours:
+            much = (sum(c) - sum(ground)) / (sum(letters) - sum(ground))
+            assert near(c, [g + (l - g) * much for g, l in zip(ground, letters)], 6), (scale, c, ground, letters)
+    s.alive()
+
+
 def test_the_look_from_the_start(s):
     """What was chosen is so from the first window on."""
     s.cmd("cursor-color", 1, "#4299ff")

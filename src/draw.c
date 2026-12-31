@@ -204,8 +204,27 @@ struct text {
 	char words[]; // the font, and after it the text
 };
 
-static PangoLayout *text_lay(cairo_t *cr, const struct text *text) {
+/* Letters in shades of one colour, not with a red and a blue side: they are on grounds of
+ * every colour, on screens of every kind, and shown larger and smaller. And each where it
+ * belongs, not at the next whole point: that is a wide gap here and none there, on a
+ * screen that has more pixels than points. */
+static PangoLayout *layout_create(cairo_t *cr) {
+	static cairo_font_options_t *options;
+	if (!options) {
+		options = cairo_font_options_create();
+		cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+		cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+	}
 	PangoLayout *layout = pango_cairo_create_layout(cr);
+	PangoContext *context = pango_layout_get_context(layout);
+	pango_cairo_context_set_font_options(context, options);
+	pango_context_set_round_glyph_positions(context, FALSE);
+	pango_layout_context_changed(layout);
+	return layout;
+}
+
+static PangoLayout *text_lay(cairo_t *cr, const struct text *text) {
+	PangoLayout *layout = layout_create(cr);
 	PangoFontDescription *desc = pango_font_description_from_string(text->words);
 	pango_layout_set_font_description(layout, desc);
 	pango_font_description_free(desc);
@@ -306,7 +325,7 @@ void qoo_canvas_end(cairo_t *cr) {
 
 static PangoLayout *text_layout(cairo_t *cr, const char *font, const char *text,
 		int max_width) {
-	PangoLayout *layout = pango_cairo_create_layout(cr);
+	PangoLayout *layout = layout_create(cr);
 	PangoFontDescription *desc = pango_font_description_from_string(font);
 	pango_layout_set_font_description(layout, desc);
 	pango_font_description_free(desc);
