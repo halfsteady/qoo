@@ -1615,6 +1615,7 @@ void qoo_gives_save(struct qoo_server *server) {
 	}
 	free(text);
 	sends_save(server);
+	qoo_shortcut_styles_save(server);
 }
 
 /* (What cannot be read of somebody's gives nothing of theirs to anybody: it was a limit of

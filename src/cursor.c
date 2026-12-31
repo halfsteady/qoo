@@ -1573,7 +1573,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		qoo_panel_refused(cursor, hit.barred, QOO_USE);
 		return;
 	}
-	uint32_t mods = wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor));
+	uint32_t mods = qoo_cursor_mods(cursor);
 	if (button == BTN_MIDDLE && qoo_plane_movable(cursor) &&
 			(cursor_on_bare(&hit) || (hit.toplevel && (mods & server->mod)))) {
 		qoo_plane_grab(cursor);
@@ -1748,7 +1748,7 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		}
 	}
 	if (qoo_plane_movable(cursor)) {
-		uint32_t mods = wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor));
+		uint32_t mods = qoo_cursor_mods(cursor);
 		if (hit.part != QOO_HIT_PANEL && hit.part != QOO_HIT_TOAST &&
 				qoo_plane_scroll(cursor, orientation, delta,
 				source == WL_POINTER_AXIS_SOURCE_WHEEL || delta_discrete != 0, mods,

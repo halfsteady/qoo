@@ -991,8 +991,9 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet &&
-			!launcher->qooers) {
+	} else if ((((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u) || (sym == XKB_KEY_BackSpace &&
+			(mods & WLR_MODIFIER_LOGO) && qoo_mac_keyboard(cursor->last_keyboard))) &&
+			!launcher->sheet && !launcher->qooers) {
 		launcher->query[0] = '\0';
 		launcher_refilter(launcher);
 		launcher_render(launcher);

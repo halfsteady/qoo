@@ -978,7 +978,7 @@ static void build_new(struct qoo_qooers *app, struct qoo_server *server) {
 	y += qoo_page_button_height(app) + 8;
 	char line[256];
 	snprintf(line, sizeof(line), "Then hold %s and press its number on that keyboard, or click with "
-		"that mouse while holding it.", server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
+		"that mouse while holding it.", qoo_chord_send(server, app->launcher->cursor, false));
 	qoo_page_text(app, PANE_PAGE, line, x, y, w);
 	app->full[PANE_PAGE] += 18;
 }

@@ -1037,14 +1037,15 @@ class Typist(Wire):
              "end": 107, "down": 108, "pagedown": 109, "delete": 111, "super": 125}
     MODS = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
 
-    def __init__(self, s, x=400, y=300, layout="us", group=0):
-        super().__init__(os.path.join(s.runtime, "wayland-0"))
+    def __init__(self, s, x=400, y=300, layout="us", group=0, own=None):
+        """(own: at the screen of that one's own.)"""
+        super().__init__(own.told["socket"] if own else os.path.join(s.runtime, "wayland-0"))
         self.mouse()
         self.keyboard(self.KEYMAP.replace(b"pc+us", b"pc+" + layout.encode()))
         self.held, self.group = [], group
         self.move(x, y)
         self.tap("shift")
-        self.cursor = next(d["cursor"] for d in reversed(s.cmd("devices")["devices"])
+        self.cursor = own.cursor if own else next(d["cursor"] for d in reversed(s.cmd("devices")["devices"])
                            if d["kind"] == "keyboard" and d["cursor"])
 
     def mods(self):

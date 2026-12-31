@@ -406,8 +406,7 @@ static bool send_device(struct qoo_device *keyboard, uint32_t n, bool mouse, boo
 	qoo_device_assign(device, to);
 	/* Whoever that was is told how to undo it. (Where it came from may have gone, if there
 	 * was nothing else to it: then it takes the keys that make one.) */
-	const char *mod = !qoo_cursor_by_id(server, was) ? "Ctrl+Alt+Super" :
-		server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
+	const char *mod = qoo_chord_send(server, to, !qoo_cursor_by_id(server, was));
 	const char *name = to->who->name;
 	char summary[96], body[96];
 	snprintf(summary, sizeof(summary), mouse ? "This mouse now moves %s%s" :
@@ -481,7 +480,7 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	int on = qoo_cursor_desktop(cursor, &at);
 	struct qoo_output *home = cursor->own ? qoo_home_of(cursor->who) : NULL;
 	bool live = qoo_cursor_live(cursor), admin = qoo_cursor_admin(cursor);
-	bool lent = qoo_grant_for_cursor(server, cursor->id) != NULL;
+	bool lent = qoo_grant_for_cursor(server, cursor->id) != NULL, mac = qoo_mac_words(server, cursor);
 	bool overview = live && !qoo_cursor_roams(cursor) && at && !at->visit;
 	bool plane = live && qoo_plane_movable(cursor);
 	bool keyboard = !cursor->own && cursor->last_keyboard && !cursor->last_keyboard->synthetic;
@@ -506,37 +505,37 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	}
 	const struct {
 		bool show;
-		const char *action, *keys;
+		const char *action, *keys, *mac; // (mackeys.c)
 	} rows[] = {
-		{live, "Search windows and apps", "Space"},
-		{live && qoo_may_open(cursor), "Open a terminal", "Enter"},
-		{live && qoo_switcher_has(cursor, false), "Switch windows", "Tab"},
-		{live && qoo_switcher_has(cursor, true), "Switch windows of this app", "`"},
-		{overview, "Show all desktops", "W"},
-		{other, "Go to a numbered desktop", "Ctrl+1…9"},
-		{other || visit, "Switch desktops", "Ctrl+Left / Right"},
-		{bring, "Bring this window with me", "Ctrl+Shift+1…9"},
-		{visit, "Go home", "Ctrl+0"},
-		{visit && take && qoo_window_carry(cursor, w, home), "Bring this window home", "Ctrl+Shift+0"},
-		{plane, "Move the view", "Shift+Arrow"},
-		{plane, "Zoom in or out", "Plus / Minus"},
-		{plane, "Fit everything or return to 100%", "0"},
-		{screen, "Move window to another screen", "Shift+Arrow"},
-		{window, "Toggle full screen", "Shift+F"},
-		{tile, "Maximize or restore", "F"},
-		{tile, "Snap to half the screen", "Left / Right"},
-		{tile, "From a half, snap to a quarter", "Up / Down"},
-		{window, "Minimize window", "M"},
-		{window, "Toggle always on top", "P"},
-		{window && w->sticky, "Stop showing on every desktop", "Shift+P"},
-		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q"},
-		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9"},
+		{live, "Search windows and apps", "Space", "Cmd+Space"},
+		{live && qoo_may_open(cursor), "Open a terminal", "Enter", "Ctrl+Cmd+Enter"},
+		{live && qoo_switcher_has(cursor, false), "Switch windows", "Tab", "Cmd+Tab"},
+		{live && qoo_switcher_has(cursor, true), "Switch windows of this app", "`", "Cmd+`"},
+		{overview, "Show all desktops", "W", "Ctrl+Up"},
+		{other, "Go to a numbered desktop", "Ctrl+1…9", "Ctrl+1…9"},
+		{other || visit, "Switch desktops", "Ctrl+Left / Right", "Ctrl+Left / Right"},
+		{bring, "Bring this window with me", "Ctrl+Shift+1…9", "Ctrl+Shift+1…9"},
+		{visit, "Go home", "Ctrl+0", "Ctrl+0"},
+		{visit && take && qoo_window_carry(cursor, w, home), "Bring this window home", "Ctrl+Shift+0", "Ctrl+Shift+0"},
+		{plane, "Move the view", "Shift+Arrow", "Ctrl+Cmd+Shift+Arrow"},
+		{plane, "Zoom in or out", "Plus / Minus", "Ctrl+Cmd+Plus / Minus"},
+		{plane, "Fit everything or return to 100%", "0", "Ctrl+Cmd+0"},
+		{screen, "Move window to another screen", "Shift+Arrow", "Ctrl+Cmd+Shift+Arrow"},
+		{window, "Toggle full screen", "Shift+F", "Ctrl+Cmd+F"},
+		{tile, "Maximize or restore", "F", "Ctrl+Cmd+Up"},
+		{tile, "Snap to half the screen", "Left / Right", "Ctrl+Cmd+Left / Right"},
+		{tile, "From a half, snap to a quarter", "Up / Down", "Ctrl+Cmd+Up / Down"},
+		{window, "Minimize window", "M", "Cmd+M"},
+		{window, "Toggle always on top", "P", "Ctrl+Cmd+P"},
+		{window && w->sticky, "Stop showing on every desktop", "Shift+P", "Ctrl+Cmd+Shift+P"},
+		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q", "Cmd+Q"},
+		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9", "Ctrl+Option+Cmd+1…9"},
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
-			"Move mouse to another cursor", "Shift+1…9"},
-		{live && !qoo_lent(cursor), "Open Settings", ","},
-		{live && !lent, "Take a screenshot", "Shift+S"},
-		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L"},
-		{live && !lent && admin, "Quit qoo", "Shift+E"},
+			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
+		{live && !qoo_lent(cursor), "Open Settings", ",", "Cmd+,"},
+		{live && !lent, "Take a screenshot", "Shift+S", "Cmd+Shift+3"},
+		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L", "Ctrl+Cmd+Q"},
+		{live && !lent && admin, "Quit qoo", "Shift+E", "Cmd+Shift+Q"},
 	};
 	_Static_assert(QOO_SHORTCUTS <= LAUNCHER_MAX_RESULTS, "launcher results too small");
 	_Static_assert(sizeof(rows) / sizeof(rows[0]) <= QOO_SHORTCUTS, "shortcut list too small");
@@ -544,8 +543,12 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		if (!rows[i].show) continue;
 		out[n].action = rows[i].action;
-		snprintf(out[n++].keys, sizeof(out[0].keys), "%s+%s",
-			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super", rows[i].keys);
+		if (mac) {
+			snprintf(out[n++].keys, sizeof(out[0].keys), "%s", rows[i].mac);
+		} else {
+			snprintf(out[n++].keys, sizeof(out[0].keys), "%s+%s",
+				server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super", rows[i].keys);
+		}
 	}
 	return n;
 }
@@ -616,13 +619,21 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 	}
 	xkb_keysym_t sym = qoo_key_sym(kb, keycode);
+	int digit = qoo_key_digit(kb, keycode);
+	uint32_t held = relevant; // (what a switcher waits for)
+	if (qoo_mac_keyboard(device) && cursor) {
+		if (!qoo_mac_chord(cursor, keycode, &mods, &sym, &digit)) {
+			return false;
+		}
+		relevant = mods & (WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
+	}
 	/* From window to window. (With Alt as well where that is not Mod: that is where most
 	 * people have it. The key over Tab stays in one app.) */
 	bool tab = sym == XKB_KEY_Tab, tick = sym == XKB_KEY_grave || keycode == KEY_GRAVE;
 	if (cursor && ((relevant == server->mod && (tab || tick)) ||
 			(relevant == WLR_MODIFIER_ALT && tab))) {
 		if (qoo_cursor_live(cursor) && !qoo_overview_at(cursor)) {
-			qoo_switcher_open(cursor, device, relevant, mods & WLR_MODIFIER_SHIFT, !tab, keycode);
+			qoo_switcher_open(cursor, device, held, mods & WLR_MODIFIER_SHIFT, !tab, keycode);
 		}
 		return true;
 	}
@@ -638,7 +649,6 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	struct qoo_toplevel *window = in_hand(cursor, QOO_MOVE);
 	bool plane = window && qoo_toplevel_on_plane(window);
 
-	int digit = qoo_key_digit(kb, keycode);
 	if (sym == XKB_KEY_NoSymbol) {
 		return false;
 	} else if (digit >= 0 && (desktop_keys || (sym != XKB_KEY_minus && sym != XKB_KEY_plus))) {
@@ -859,10 +869,10 @@ static bool key_acts(struct wlr_keyboard *kb, uint32_t keycode) {
 		(sym >= XKB_KEY_F1 && sym <= XKB_KEY_F35);
 }
 
-static bool copy_key(struct wlr_keyboard *kb, uint32_t keycode) {
+static bool copy_key(struct wlr_keyboard *kb, const struct qoo_app_key *key) {
 	xkb_keysym_t sym = xkb_keysym_to_lower(
-		xkb_state_key_get_one_sym(kb->xkb_state, keycode + 8));
-	uint32_t mods = wlr_keyboard_get_modifiers(kb);
+		xkb_state_key_get_one_sym(kb->xkb_state, key->code + 8));
+	uint32_t mods = key->mods;
 	return sym == XKB_KEY_XF86Copy || sym == XKB_KEY_XF86Cut ||
 		((mods & WLR_MODIFIER_CTRL) &&
 		 (sym == XKB_KEY_c || sym == XKB_KEY_x || sym == XKB_KEY_Insert)) ||
@@ -907,6 +917,113 @@ static void swallow(struct qoo_device *device, uint32_t code) {
 
 static bool unswallow(struct qoo_device *device, uint32_t keycode) {
 	return take_out(device->swallowed, &device->nswallowed, keycode);
+}
+
+/* Is it down without the app knowing: qoo's own, or one that it was told of as another? */
+bool qoo_key_kept(const struct qoo_device *device, uint32_t keycode) {
+	for (int i = 0; i < device->nswallowed; i++) {
+		if (device->swallowed[i] == keycode) {
+			return true;
+		}
+	}
+	for (int i = 0; i < device->nsent; i++) {
+		if (device->sent[i].code == keycode) {
+			return true;
+		}
+	}
+	return qoo_mac_command(device, keycode);
+}
+
+/* ---- a Mac's shortcuts, for the app that somebody is in (mackeys.c) ------- */
+
+#define HELD (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)
+
+static void sent_forget(struct qoo_device *device, int i) {
+	memmove(device->sent + i, device->sent + i + 1,
+		(size_t)(--device->nsent - i) * sizeof(device->sent[0]));
+}
+
+static int sent_of(const struct qoo_device *device, uint32_t keycode) {
+	int i = 0;
+	while (i < device->nsent && device->sent[i].code != keycode) {
+		i++;
+	}
+	return i < device->nsent ? i : -1;
+}
+
+/* What an app is to be told of for this key. False: nothing. */
+static bool key_for_app(struct qoo_device *device, struct qoo_cursor *cursor,
+		const struct wlr_keyboard_key_event *event, struct qoo_app_key *key) {
+	struct wlr_keyboard *kb = device->keyboard;
+	int at = sent_of(device, event->keycode);
+	if (qoo_mac_command(device, event->keycode)) {
+		return false; // (it has no such key: it hears that Ctrl is held)
+	} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		if (at < 0) {
+			return true;
+		}
+		struct qoo_sent sent = device->sent[at];
+		sent_forget(device, at);
+		key->code = sent.as;
+		return sent.focus_gen == cursor->focus_gen; // (or it has left that app, and all its keys)
+	} else if (!qoo_mac_keyboard(device)) {
+		return true;
+	}
+	uint32_t held = key->mods & HELD;
+	struct qoo_app_key as = qoo_mac_key(cursor, kb, event->keycode);
+	if (as.drop) {
+		swallow(device, event->keycode);
+		return false;
+	}
+	/* It is remembered as long as it is down. (Also one that stays as it is, with Command: it
+	 * comes up in the app when that does. No Mac's browser says when it does itself.) */
+	if (!as.modifier && (as.code != event->keycode || as.mods != held ||
+			(held & WLR_MODIFIER_LOGO))) {
+		if (at >= 0 || device->nsent == QOO_MAX_SENT_KEYS) {
+			sent_forget(device, at >= 0 ? at : 0);
+		}
+		device->sent[device->nsent++] = (struct qoo_sent){event->keycode, as.code, held, as.mods,
+			cursor->focus_gen};
+	}
+	key->code = as.code;
+	key->mods = (key->mods & ~(uint32_t)HELD) | as.mods;
+	return true;
+}
+
+static void tell_mods(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	struct wlr_keyboard_modifiers mods;
+	qoo_app_mods(cursor, &mods);
+	wlr_seat_keyboard_notify_modifiers(cs->seat, &mods);
+}
+
+/* Something else is held now. A key that was another in the app by what was held comes up
+ * there; its own coming up is for nobody. */
+static void held_changed(struct qoo_device *device, struct qoo_cursor *cursor) {
+	struct wlr_keyboard *kb = device->keyboard;
+	uint32_t held = wlr_keyboard_get_modifiers(kb) & HELD;
+	for (int i = 0; i < device->nsent; i++) {
+		struct qoo_sent *sent = &device->sent[i];
+		uint32_t by = sent->held & (WLR_MODIFIER_LOGO | WLR_MODIFIER_ALT);
+		if (sent->held == held) {
+			continue;
+		} else if (cursor && sent->focus_gen == cursor->focus_gen && (held & by) == by) {
+			struct qoo_app_key as = qoo_mac_key(cursor, kb, sent->code);
+			if (!as.drop && as.code == sent->as) { // (Shift, say: it goes on, with that)
+				sent->held = held;
+				sent->mods = as.mods;
+				continue;
+			}
+		}
+		struct wlr_keyboard_key_event up = {.time_msec = qoo_now_msec(), .keycode = sent->code,
+			.state = WL_KEYBOARD_KEY_STATE_RELEASED};
+		if (cursor) {
+			key_to_app(device, cursor, &up); // (which forgets it)
+		} else {
+			sent_forget(device, i);
+		}
+		swallow(device, up.keycode);
+		i = -1; // (that may have changed more than this one)
+	}
 }
 
 static void keyboard_handle_key(struct wl_listener *listener, void *data) {
@@ -1007,13 +1124,19 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		struct wlr_keyboard_key_event *event) {
 	struct wlr_keyboard *kb = device->keyboard;
 	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
-	if (!cs || qoo_widget_key(cursor, kb, event)) {
+	struct qoo_app_key key = {event->keycode, wlr_keyboard_get_modifiers(kb)};
+	int sent = device->nsent;
+	if (!key_for_app(device, cursor, event, &key) || !cs || qoo_widget_key(cursor, kb, event, &key)) {
 		return;
 	}
+	bool as_another = sent || device->nsent;
 	qoo_drag_busy(cs);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (qoo_cursor_unheard(cursor)) {
 			cursor->unheard++;
+			if (sent_of(device, event->keycode) >= 0) {
+				sent_forget(device, sent_of(device, event->keycode));
+			}
 			swallow(device, event->keycode);
 			return;
 		}
@@ -1034,8 +1157,8 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		/* What a person has copied is not shown to an agent's program for
 		 * having been clicked on, but when they paste it there. */
 		const xkb_keysym_t *syms;
-		int nsyms = xkb_state_key_get_syms(kb->xkb_state, event->keycode + 8, &syms);
-		uint32_t mods = wlr_keyboard_get_modifiers(kb);
+		int nsyms = xkb_state_key_get_syms(kb->xkb_state, key.code + 8, &syms);
+		uint32_t mods = key.mods;
 		if (nsyms > 0 && (((syms[0] == XKB_KEY_v || syms[0] == XKB_KEY_V) &&
 				(mods & WLR_MODIFIER_CTRL)) || (syms[0] == XKB_KEY_Insert &&
 				(mods & WLR_MODIFIER_SHIFT)) || syms[0] == XKB_KEY_XF86Paste)) {
@@ -1045,16 +1168,22 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	qoo_drag_keys(cs);
 	wlr_seat_set_keyboard(cs->seat, kb);
 	uint32_t before = wl_display_get_serial(cs->server->display);
-	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, event->keycode,
-		event->state);
+	if (as_another && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		tell_mods(cs, cursor);
+	}
+	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, key.code, event->state);
+	if (as_another && event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		tell_mods(cs, cursor);
+	}
 	qoo_cseat_told(cs, cursor, before, event->state == WL_KEYBOARD_KEY_STATE_RELEASED ?
-		QOO_COPY_RELEASE : copy_key(kb, event->keycode) ? QOO_COPY_POSSIBLE : QOO_COPY_OTHER);
+		QOO_COPY_RELEASE : copy_key(kb, &key) ? QOO_COPY_POSSIBLE : QOO_COPY_OTHER);
 }
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, modifiers);
 	qoo_switcher_held(device, wlr_keyboard_get_modifiers(device->keyboard));
 	struct qoo_cursor *cursor = qoo_visit_typing(device->cursor);
+	held_changed(device, cursor);
 	if (!cursor || cursor->last_keyboard != device) {
 		return;
 	}
@@ -1064,7 +1193,7 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 	}
 	qoo_drag_keys(cs);
 	wlr_seat_set_keyboard(cs->seat, device->keyboard);
-	wlr_seat_keyboard_notify_modifiers(cs->seat, &device->keyboard->modifiers);
+	tell_mods(cs, cursor);
 }
 
 /* ---- pointers ---------------------------------------------------------- */

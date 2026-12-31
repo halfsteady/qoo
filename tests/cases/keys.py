@@ -3,8 +3,8 @@ import os
 import time
 
 from support import (
-    Desk, Own, Told, Typist, desktops, expect_file, infinite, lend, level, no_admin, qooctl, refused,
-    screen_name, shot_pixel, titled, wait_for,
+    Own, Told, Typist, desktops, expect_file, lend, level, no_admin, overview, pick, row_in_view, screen_name,
+    sheet, sheet_row, shot_pixel, titled, wait_for,
 )
 
 
@@ -302,3 +302,463 @@ def test_the_switcher_for_others(s):
     level(s, guest.cursor, "window", its[0], "nothing")
     assert "its-one" not in sum(offered(switcher(s, guest.cursor)), [])
     guest.cmd("key", "alt", "up")
+
+
+# ---- a Mac's shortcuts -------------------------------------------------------
+
+SHIFT, CTRL, ALT, SUPER = 1, 4, 8, 64
+HOME, UP, PAGE_UP, LEFT, RIGHT, END, DOWN, PAGE_DOWN, INSERT = 102, 103, 104, 105, 106, 107, 108, 109, 110
+MODIFIERS = (29, 42, 56)  # Ctrl, Shift and Alt themselves
+
+
+def mac(s, cursor=1, style="mac"):
+    s.cmd("person", next(p["id"] for p in s.cmd("people")["people"] if p["cursor"] == cursor), "shortcuts", style)
+
+
+def struck(app, act):
+    """The keys that an app hears of while that is done, and what is held with each: [(46, 4)].
+    Each of them has to come up again, and with nothing held in the end."""
+    app.listen()
+    act()
+    def end():
+        return app.heard("struck")[-1:] and app.heard("struck")[-1].split()[2:] == ["24", "up", "0"]
+    wait_for(end, f"the last key in {app.heard('struck', 'held')}")
+    keys = [line.split() for line in app.heard("struck")]
+    down = [(int(k[2]), int(k[4])) for k in keys if k[3] == "down"]
+    up = [int(k[2]) for k in keys if k[3] == "up"]
+    assert sorted(code for code, _ in down) == sorted(up), keys
+    assert down.pop() == (24, 0), keys  # (the o that ends it)
+    return [k for k in down if k[0] not in MODIFIERS]
+
+
+def hears(app, me, chords):
+    for chord, expected in chords.items():
+        heard = struck(app, lambda: (me.tap(chord), me.tap("o")))
+        assert heard == ([expected] if expected else []), (chord, heard, expected)
+
+
+ANYWHERE = {
+    "super+c": (46, CTRL), "super+x": (45, CTRL), "super+v": (47, CTRL), "super+a": (30, CTRL),
+    "super+z": (44, CTRL), "super+shift+z": (44, CTRL | SHIFT), "super+s": (31, CTRL), "super+w": (17, CTRL),
+    "super+f": (33, CTRL), "super+shift+t": (20, CTRL | SHIFT), "super+n": (49, CTRL), "super+0": (11, CTRL),
+    "super+equal": (13, CTRL), "super+minus": (12, CTRL), "super+enter": (28, CTRL),
+    # The start and the end of a line, and of everything; with Shift from here to there.
+    "super+left": (HOME, 0), "super+right": (END, 0), "super+shift+right": (END, SHIFT),
+    "super+up": (HOME, CTRL), "super+down": (END, CTRL), "super+shift+up": (HOME, CTRL | SHIFT),
+    # By words.
+    "alt+left": (LEFT, CTRL), "alt+shift+right": (RIGHT, CTRL | SHIFT), "alt+backspace": (14, CTRL),
+    "alt+up": (UP, ALT), "alt+b": (48, ALT), "super+backspace": (14, CTRL | SHIFT),
+    # The tab beside this one.
+    "super+shift+[": (PAGE_UP, CTRL), "super+shift+]": (PAGE_DOWN, CTRL), "super+alt+right": (PAGE_DOWN, CTRL),
+    # What is not Command is what it always was.
+    "ctrl+c": (46, CTRL), "c": (46, 0), "shift+left": (LEFT, SHIFT), "ctrl+super+c": (46, CTRL | SUPER),
+}
+
+
+def test_a_macs_shortcuts_in_apps(s):
+    """Command does in an app what Ctrl does here, and moves about in text as on a Mac. The app
+    hears of a key that comes up again, however they let go."""
+    app = Told(s, 1)
+    app.new("one")
+    app.do("keys", "-")
+    me = Typist(s, 60, 800)
+    # As long as nobody has said so, all is as it was.
+    plain = {"super+c": (46, SUPER), "super+left": None, "alt+left": (LEFT, ALT), "alt+backspace": (14, ALT),
+             "super+shift+[": (26, SUPER | SHIFT)}
+    app.listen()
+    for chord, expected in plain.items():
+        heard = [k for k in struck(app, lambda: (me.tap(chord), me.tap("o"))) if k[0] != 125]
+        assert heard == ([expected] if expected else []), (chord, heard)
+    mac(s)
+    hears(app, me, {**ANYWHERE, "super+1": (2, CTRL), "super+[": (26, CTRL), "super+alt+i": (23, CTRL | ALT)})
+
+    # With Command down and no key it hears Ctrl: a click is what it is on a Mac.
+    app.listen()
+    me.down("super")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 4"], "Ctrl to be held")
+    # A key that is another one stays that, with what goes with it, as long as it is down: the
+    # app repeats it. With Shift from then on it goes on with that.
+    me.down("left")
+    wait_for(lambda: app.heard("held", "struck")[-2:] == ["held 0", f"struck one {HOME} down 0"], "Home")
+    me.down("shift")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 1"], "Shift with it")
+    me.up("shift")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "Home alone")
+    me.up("left")
+    wait_for(lambda: app.heard("held", "struck")[-2:] == [f"struck one {HOME} up 0", "held 4"], "Ctrl again")
+    me.up("super")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "nothing to be held")
+
+    # Command comes up first, or the browser of a Mac never says that the letter did.
+    for key, code in (("left", HOME), ("c", 46)):
+        app.listen()
+        me.down("super", key)
+        me.up("super")
+        wait_for(lambda: f"struck one {code} up 0" in app.heard("struck") or
+                 f"struck one {code} up 4" in app.heard("struck"), "it to come up in the app")
+        wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "nothing to be held")
+        app.listen()
+        me.up(key)
+        me.tap("o")
+        wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the next key")
+        assert app.heard("struck") == ["struck one 24 down 0", "struck one 24 up 0"], app.heard("struck")
+
+    # One that was down before goes on being down, and comes up when it does.
+    app.listen()
+    me.down("a")
+    me.tap("super+c")
+    me.up("a")
+    wait_for(lambda: "struck one 30 up 0" in app.heard("struck"), "the first key")
+    assert app.heard("struck") == ["struck one 30 down 0", "struck one 46 down 4", "struck one 46 up 4",
+                                   "struck one 30 up 0"], app.heard("struck")
+    # Two at once, each let go of by itself.
+    app.listen()
+    me.down("super", "left", "c")
+    me.up("left", "c", "super")
+    me.tap("o")
+    wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the last key")
+    assert app.heard("struck")[:4] == [f"struck one {HOME} down 0", "struck one 46 down 4",
+                                       f"struck one {HOME} up 4", "struck one 46 up 4"], app.heard("struck")
+
+    # The window goes while the key is down that has it go: the next one hears nothing of that.
+    two = app.new("two")
+    s.cmd("focus", 1, two)
+    app.listen()
+    me.down("super", "w")
+    wait_for(lambda: "struck two 17 down 4" in app.heard("struck"), "the key")
+    app.do("hide", "two")
+    wait_for(lambda: "typing one" in app.said()[-8:], "the other one to have the keys")
+    app.listen()
+    me.up("w", "super")
+    me.tap("o")
+    wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the next key")
+    assert app.heard("struck") == ["struck one 24 down 0", "struck one 24 up 0"], app.heard("struck")
+
+
+test_a_macs_shortcuts_in_apps.env = {"QOO_MOD": "super"}
+
+
+TERMINAL = {
+    "super+c": (46, CTRL | SHIFT), "super+v": (47, CTRL | SHIFT), "super+t": (20, CTRL | SHIFT),
+    "super+n": (49, CTRL | SHIFT), "super+w": (17, CTRL | SHIFT), "super+f": (33, CTRL | SHIFT),
+    "super+a": (30, CTRL | SHIFT), "super+k": (38, CTRL), "super+equal": (13, CTRL), "super+minus": (12, CTRL),
+    "super+0": (11, CTRL), "super+2": (3, ALT), "super+left": (HOME, 0), "super+right": (END, 0),
+    "alt+left": (LEFT, CTRL), "alt+backspace": (14, ALT), "super+backspace": (22, CTRL),
+    "super+shift+[": (PAGE_UP, CTRL), "super+home": (HOME, SHIFT), "super+pageup": (PAGE_UP, SHIFT),
+    # Control is for what runs there; and what a Mac's terminal does nothing with ends no shell.
+    "ctrl+c": (46, CTRL), "ctrl+d": (32, CTRL), "super+d": None, "super+z": None, "super+shift+c": None,
+    "super+enter": None,
+}
+TERMINALS = {
+    "org.gnome.Terminal": {}, "org.kde.konsole": {}, "my.own.terminal": {},
+    "footclient": {"super+f": (19, CTRL | SHIFT), "super+t": (49, CTRL | SHIFT), "super+a": None,
+                   "super+2": None, "super+w": "closes", "super+up": (44, CTRL | SHIFT)},
+    "com.mitchellh.ghostty": {"super+c": (INSERT, CTRL), "super+d": (24, CTRL | SHIFT),
+                              "super+shift+d": (18, CTRL | SHIFT), "super+up": (UP, CTRL | SHIFT),
+                              "super+enter": (28, CTRL), "super+[": (26, CTRL | SUPER)},
+    "kitty": {"super+f": None, "super+a": None, "super+2": None, "super+0": (14, CTRL | SHIFT),
+              "super+equal": (13, CTRL | SHIFT), "super+minus": (12, CTRL | SHIFT)},
+    "Alacritty": {"super+a": None, "super+2": None, "super+w": "closes", "super+t": "opens", "super+n": "opens"},
+}
+# It has these keys itself.
+WEZTERM = {"super+c": (46, SUPER), "super+2": (3, SUPER), "super+left": (LEFT, SUPER), "super+shift+[": (26, SUPER | SHIFT),
+           "alt+left": (LEFT, CTRL), "ctrl+c": (46, CTRL)}
+BROWSER = {"super+1": (2, ALT), "super+9": (10, ALT), "super+[": (LEFT, ALT), "super+]": (RIGHT, ALT),
+           "super+alt+i": (23, CTRL | SHIFT), "super+alt+u": (22, CTRL), "super+0": (11, CTRL)}
+
+
+def test_a_macs_shortcuts_by_app(s):
+    """Command+C copies in a terminal too, and does not end what runs there. Each app gets the
+    chord that it goes by itself."""
+    mac(s)
+    me = Typist(s, 60, 800)
+    opened = os.path.join(s.dir, "opened")
+    s.cmd("set", "terminal", f"touch {opened}")
+    apps = {id: {**TERMINAL, **its} for id, its in TERMINALS.items()}
+    for id, chords in {**apps, "org.wezfurlong.wezterm": WEZTERM, "firefox": {**ANYWHERE, **BROWSER},
+                       "google-chrome": BROWSER}.items():
+        app = Told(s, 1, id)
+        window = app.new("one")
+        app.do("keys", "-")
+        s.cmd("focus", 1, window)
+        hears(app, me, {c: k for c, k in chords.items() if not isinstance(k, str)})
+        for chord in (c for c, k in chords.items() if k == "closes"):
+            hears(app, me, {chord: None})
+            wait_for(lambda: "close one" in app.said(), f"{id} to be asked to close")
+        for chord in (c for c, k in chords.items() if k == "opens"):
+            hears(app, me, {chord: None})
+            wait_for(lambda: os.path.exists(opened), "a terminal to be opened")
+            os.unlink(opened)
+        app.do("hide", "one")
+
+
+test_a_macs_shortcuts_by_app.env = {"QOO_TERMINALS": "something My.Own.Terminal"}
+
+
+def test_a_macs_copy_and_paste(s):
+    """In a real terminal: what is copied elsewhere is pasted there, and what runs there goes on
+    until Control+C ends it."""
+    mac(s)
+    said = os.path.join(s.dir, "said")
+    app = Told(s, 1)
+    app.new("one")
+    me = Typist(s, 60, 800)
+    me.tap("super+c")
+    app.do("copy", "one", "copied", "text/plain,UTF8_STRING")
+    terminal = s.spawn_window(1, f"foot -T real sh -c 'cat > {said}; echo ended >> {said}.end; sleep 1000'")["id"]
+    wait_for(lambda: s.cursors()[1]["focus"] == terminal, "it to be in the terminal")
+    time.sleep(0.5)
+    me.tap("a")
+    me.tap("super+c")
+    me.tap("super+d")
+    me.tap("super+v")
+    me.tap("b")
+    me.tap("enter")
+    expect_file(said, "acopiedb\n")
+    me.tap("c")
+    me.tap("super+backspace")
+    me.tap("d")
+    me.tap("enter")
+    expect_file(said, "acopiedb\nd\n")
+    assert not os.path.exists(said + ".end")
+    me.tap("super+w")
+    wait_for(lambda: terminal not in s.windows(), "it to close")
+
+
+def test_a_macs_shortcuts_for_qoo(s):
+    """qoo's own are where macOS has them, and the rest are Ctrl and Command with a key."""
+    mac(s)
+    out, shot = screen_name(s), os.path.join(s.dir, "shot")
+    s.cmd("set", "screenshot", f"touch {shot}")
+    app = Told(s, 1)
+    one, two = app.new("one"), app.new("two")
+    app.do("keys", "-")
+    me = Typist(s, 60, 800)
+    window = lambda: s.windows()[two]
+    focus = lambda: s.cursors()[1]["focus"]
+    kind = lambda: (s.cmd("launcher", 1)["launcher"] or {}).get("kind", "apps") if s.cmd("launcher", 1)["launcher"] else None
+    on = lambda: desktops(s)[out][0]
+    app.listen()
+
+    me.tap("super+space")
+    assert kind() == "apps"
+    s.type(1, "nothing")
+    me.tap("super+backspace")
+    assert s.cmd("launcher", 1)["launcher"]["query"] == ""
+    me.tap("super+space")
+    assert kind() is None
+    me.tap("super+comma")
+    assert kind() == "settings"
+    me.tap("esc")
+    for chord, expected in (("super+tab", one), ("alt+tab", two), ("super+`", one), ("super+tab", two)):
+        me.tap(chord)
+        assert focus() == expected, chord
+    me.down("super")
+    me.tap("tab")
+    assert chosen(switcher(s)) == "one"
+    me.tap("esc")
+    me.up("super")
+
+    for chord in ("super+m", "super+h"):
+        me.tap(chord)
+        assert window()["minimized"] and focus() == one, chord
+        me.tap("super+tab")
+        assert not window()["minimized"] and focus() == two, chord
+    for chord, tile in (("left", "left"), ("up", "top-left"), ("down", "left"), ("down", "bottom-left"),
+                        ("down", "none"), ("up", "maximized"), ("up", "none"), ("shift+f", "maximized"),
+                        ("shift+f", "none")):
+        me.tap("ctrl+super+" + chord)
+        assert window()["tile"] == tile, (chord, window()["tile"])
+    me.tap("ctrl+super+f")
+    assert window()["fullscreen"]
+    me.tap("ctrl+super+f")
+    assert not window()["fullscreen"] and on() == 1
+
+    # Desktops, as in macOS; with Option too, where something around this keeps those.
+    for chord, expected in (("ctrl+right", 2), ("ctrl+left", 1), ("ctrl+3", 3), ("ctrl+alt+left", 2), ("ctrl+alt+1", 1)):
+        me.tap(chord)
+        assert on() == expected, chord
+    s.cmd("focus", 1, two)
+    me.tap("ctrl+shift+2")
+    assert on() == 2 and window()["desktop"] == 2
+    me.tap("ctrl+alt+shift+left")
+    assert on() == 1 and window()["desktop"] == 1
+    me.tap("ctrl+up")
+    assert overview(s)["open"]
+    me.tap("ctrl+down")
+    assert not overview(s)["open"]
+
+    for chord in ("super+shift+3", "super+shift+4", "super+shift+5", "ctrl+super+shift+4"):
+        me.tap(chord)
+        wait_for(lambda: os.path.exists(shot), f"{chord} to take a picture")
+        os.unlink(shot)
+    # None of them reached the app; what is not qoo's does, a digit too.
+    assert [k for k in app.heard("struck") if int(k.split()[2]) not in MODIFIERS and k.split()[3] == "down"] == []
+    hears(app, me, {"super+1": (2, CTRL), "super+shift+2": (3, CTRL | SHIFT), "ctrl+super+1": (2, CTRL | SUPER),
+                    "ctrl+t": (20, CTRL), "alt+f": (33, ALT)})
+    assert len(s.cursors()) == 1
+    me.tap("super+q")
+    wait_for(lambda: "close two" in app.heard("close"), "it to be asked to close")
+    me.tap("super+shift+q")
+    assert kind() == "menu"
+    me.tap("esc")
+    me.tap("ctrl+super+q")
+    assert s.cmd("locked")["locked"]
+
+
+test_a_macs_shortcuts_for_qoo.env = {"QOO_LOCK_PASSWORD": "test", "QOO_MOD": "super", "QOO_AGENT_WINDOWS": None}
+
+
+def test_a_macs_shortcuts_and_the_mouse(s):
+    """Command and a click are the app's; Ctrl and Command move and size a window."""
+    mac(s)
+    app = Told(s, 1)
+    one = app.new("one")
+    me = Typist(s, 60, 800)
+    w = lambda: s.windows()[one]
+    was = w()
+    x, y = was["x"] + was["width"] // 2, was["y"] + was["height"] // 2
+
+    def drag(*held, button=0):
+        me.move(x, y)
+        me.down(*held)
+        me.button(1, button)
+        me.move(x + 60, y + 40)
+        me.button(0, button)
+        me.up(*reversed(held))
+        assert me.sync()
+
+    app.listen()
+    drag("super")
+    assert (w()["x"], w()["y"]) == (was["x"], was["y"])
+    wait_for(lambda: "button one up" in app.heard("button"), "the click")
+    heard = app.heard("held", "button")
+    assert heard[heard.index("button one down") - 1] == "held 4", heard
+    drag("alt")  # (that is Mod here, for those with qoo's shortcuts)
+    assert (w()["x"], w()["y"]) == (was["x"], was["y"])
+    app.listen()
+    drag("ctrl", "super")
+    assert (w()["x"], w()["y"]) == (was["x"] + 60, was["y"] + 40) and not app.heard("button")
+    mac(s, style="qoo")
+    drag("alt")
+    assert (w()["x"], w()["y"]) == (was["x"] + 120, was["y"] + 80)
+
+
+def test_a_macs_shortcuts_in_the_bar(s):
+    """The bar of the main screen says the chord that those who are there have. Where they
+    differ it is the one that people start with, and a note is for whom it shows."""
+    s.cmd("desktop-infinite", screen_name(s), 1, "on")
+    zoom = lambda: next(i for i in s.cmd("panel")["items"] if i["kind"] == "zoom")
+    def tip(cursor):
+        box = zoom()
+        s.cmd("move", cursor, 400, 400)
+        s.cmd("move", cursor, box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+        there = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == cursor)
+        wait_for(lambda: there()["showing"], "the note")
+        return there()["text"]
+    wide = zoom()["width"]
+    assert "press Alt+0" in tip(1)
+    mac(s)
+    assert "press Ctrl+Cmd+0" in tip(1) and "Ctrl+Cmd with the wheel" in tip(1), tip(1)
+    s.screenshot("mac")
+    assert zoom()["width"] > wide
+    two = s.new_cursor()
+    assert zoom()["width"] == wide and "press Alt+0" in tip(two) and "press Ctrl+Cmd+0" in tip(1)
+    mac(s, two)
+    assert zoom()["width"] > wide
+
+
+def test_each_with_their_own_shortcuts(s):
+    """Two people in one window, one with a Mac's shortcuts. What a program types as somebody,
+    or as its own cursor, is what it says. Settings has it, and it is kept."""
+    app = Told(s, 1)
+    window = app.new("one")
+    app.do("keys", "-")
+    first, second = Typist(s, 700, 700), Typist(s, 900, 700)
+    assert (first.cursor, second.cursor) == (1, 2)
+    s.cmd("focus", 2, window)
+    s.cmd("sheet", 1, "settings")
+    row = sheet_row(s, "shortcuts")
+    assert row["pick"] == "qoo", row
+    pick(s, "shortcuts", "Mac")
+    row = sheet_row(s, "shortcuts")
+    assert row["pick"] == "Mac" and "Cmd+C" in row["value"], row
+    s.screenshot("settings")
+    s.cmd("sheet", 1, "settings", "windows")
+    text = " ".join(r["label"] for r in sheet(s)["rows"])
+    assert "Cmd+Q close" in text and "Ctrl+Cmd+Left" in text and "Alt+" not in text, text
+    s.cmd("key", 1, "Escape")
+    styles = {p["cursor"]: p["shortcuts"] for p in s.cmd("people")["people"]}
+    assert styles == {1: "mac", 2: "default"}
+    assert s.cmd("settings")["settings"]["shortcut_styles"] == "c:1=mac"
+    for _ in range(2):
+        hears(app, first, {"super+c": (46, CTRL), "super+left": (HOME, 0)})
+        assert [k for k in struck(app, lambda: (second.tap("super+c"), second.tap("o"))) if k[0] != 125] == [(46, SUPER)]
+    # One holds Command while the other types.
+    app.listen()
+    first.down("super")
+    second.tap("x")
+    first.tap("c")
+    first.up("super")
+    second.tap("o")
+    wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the last key")
+    down = [k.split()[2:] for k in app.heard("struck") if k.split()[3] == "down"]
+    assert down == [["45", "down", "0"], ["46", "down", "4"], ["24", "down", "0"]], down
+
+    share, agent = lend(s, "helper")
+    level(s, share["cursor"], "window", window, "use")
+    s.cmd("focus", share["cursor"], window)
+    typed = lambda who, cursor: struck(app, lambda: (who.cmd("key", cursor, "super+c"), who.cmd("key", cursor, "o")))
+    assert (46, SUPER) in typed(s, 1) and (46, SUPER) in typed(agent, share["cursor"])
+
+    # What is written for each of them is what they have.
+    keys = lambda cursor: {r["action"]: r["keys"] for r in s.cmd("launcher", cursor)["launcher"]["shortcuts"]}
+    told = {}
+    for cursor in (1, 2):
+        s.cmd("focus", cursor, window)
+        s.cmd("launcher", cursor, "open")
+        s.type(cursor, "shortcuts\n")
+        told[cursor] = keys(cursor)
+        s.screenshot(f"list-{cursor}")
+        s.cmd("launcher", cursor, "close")
+    assert told[1].keys() == told[2].keys()
+    assert told[1]["Close window"] == "Cmd+Q" and told[2]["Close window"] == "Alt+Q"
+    assert told[1]["Take a screenshot"] == "Cmd+Shift+3" and told[1]["Switch desktops"] == "Ctrl+Left / Right"
+    mac(s, style="default")
+    assert "shortcut_styles" not in s.cmd("settings")["settings"]
+    assert [k for k in struck(app, lambda: (first.tap("super+c"), first.tap("o"))) if k[0] != 125] == [(46, SUPER)]
+
+
+test_each_with_their_own_shortcuts.env = {"QOO_AGENT_WINDOWS": None}
+
+
+def test_a_macs_shortcuts_from_the_start(s):
+    """A machine can begin with them, for all who have said nothing else; and somebody on a
+    screen of their own has them too, and says so without being an admin."""
+    app = Told(s, 1)
+    one = app.new("one")
+    app.do("keys", "-")
+    me = Typist(s, 60, 800)
+    hears(app, me, {"super+c": (46, CTRL)})
+    alex = Own(s, "Alex", "390x844")
+    level(s, "Alex", "window", one, "use")
+    no_admin(s, alex.cursor)
+    s.cmd("focus", alex.cursor, one)
+    theirs = Typist(s, 100, 400, own=alex)
+    hears(app, theirs, {"super+v": (47, CTRL), "super+left": (HOME, 0)})
+    s.cmd("sheet", alex.cursor, "settings")
+    page = sheet(s, alex.cursor)
+    assert page["page"] == "qooers" and sheet_row(s, "shortcuts", alex.cursor)["pick"] == "Mac", page
+    row_in_view(s, "shortcuts", alex.cursor)
+    pick(s, "shortcuts", "qoo", alex.cursor)
+    assert sheet_row(s, "shortcuts", alex.cursor)["pick"] == "qoo"
+    alex.cmd("key", "Escape")
+    s.cmd("focus", alex.cursor, one)
+    app.listen()
+    theirs.tap("o")  # (the key that closed the page comes up in the app, before this)
+    wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "it to hear them again")
+    assert [k for k in struck(app, lambda: (theirs.tap("super+v"), theirs.tap("o"))) if k[0] != 125] == [(47, SUPER)]
+    hears(app, me, {"super+c": (46, CTRL)})
+
+
+test_a_macs_shortcuts_from_the_start.env = {"QOO_DEFAULT_SHORTCUTS": "mac"}

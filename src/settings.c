@@ -24,14 +24,32 @@ const char *sheet_mod_name(struct qoo_server *server) {
 
 static const int sleep_steps[] = {0, 5, 10, 30};
 
+/* What the keyboard of whoever reads this has: that is theirs to say. */
+static void add_shortcut_style(struct qoo_sheet *sheet, struct qoo_server *server, struct qoo_person *who) {
+	static const char *const choices[] = {"qoo", "Mac", NULL};
+	struct sheet_row *row = sheet_add_choice(sheet, "shortcuts", "Your shortcuts", ACT_SET_SHORTCUTS, choices);
+	row->pick = qoo_person_mac(server, who);
+	if (row->pick) {
+		snprintf(row->value, sizeof(row->value), "Cmd+C copies, Cmd+Q closes a window");
+		sheet_add_text(sheet, "In apps Cmd does what Ctrl does otherwise, also in a terminal. For windows, "
+			"hold Ctrl+Cmd and press a key. Shortcuts in Apps has them all.");
+	} else {
+		snprintf(row->value, sizeof(row->value), "%s+Space for Apps, Ctrl+C copies", sheet_mod_name(server));
+	}
+}
+
 static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
+	struct qoo_person *who = sheet->launcher->cursor->who;
+	add_shortcut_style(sheet, server, who);
 	struct sheet_row *row = sheet_add_item(sheet, "mod", "Shortcut key", ACT_SET_MOD);
-	snprintf(row->value, sizeof(row->value), "%s", sheet_mod_name(server));
+	snprintf(row->value, sizeof(row->value), "%s%s", sheet_mod_name(server),
+		qoo_person_mac(server, who) ? ", for qoo shortcuts" : "");
 	row = sheet_add_field(sheet, "terminal", "Terminal",
 		sheet_setting_or_env(server, "terminal", "QOO_TERMINAL"), "foot", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
 	char screenshot[64];
-	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s+Shift+S", sheet_mod_name(server));
+	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s", qoo_person_mac(server, who) ?
+		"Cmd+Shift+3" : server->mod == WLR_MODIFIER_ALT ? "Alt+Shift+S" : "Super+Shift+S");
 	row = sheet_add_field(sheet, "screenshot", "Screenshot",
 		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"), screenshot, ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "screenshot");
@@ -221,7 +239,8 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(how, sizeof(how), "An infinite desktop has no edges. Drag or scroll on empty "
 		"space to move around. Use %s and the wheel to zoom, and %s+0 to fit everything. "
 		"%s Use the switches below to set this for one desktop at a time.",
-		sheet_mod_name(server), sheet_mod_name(server), own ? "The map is on the main screen." :
+		qoo_chord_mod(server, sheet->launcher->cursor),
+		qoo_chord_mod(server, sheet->launcher->cursor), own ? "The map is on the main screen." :
 		"The map in the corner shows where everything is.");
 	sheet_add_text(sheet, how);
 	const char *map = sheet_setting_or_env(server, "minimap", "QOO_MINIMAP");
@@ -285,19 +304,19 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 		return;
 	}
 	char keys[480], preview[220];
-	const char *mod = sheet_mod_name(server);
-	snprintf(preview, sizeof(preview), "%s+Ctrl+Up shows them all at once. On a touchpad, "
+	const char *mod = qoo_chord_desktop(server, sheet->launcher->cursor);
+	snprintf(preview, sizeof(preview), "%s+Up shows them all at once. On a touchpad, "
 		"swipe with three fingers: sideways to switch, up to see them all.", mod);
 	snprintf(keys, sizeof(keys), "Every screen has its own row of desktops. "
-		"Right-click one in the bar for the same things. %s+Ctrl+Left and Right "
-		"switch, %s+Ctrl+1…9 go straight to one, and a window you are dragging "
+		"Right-click one in the bar for the same things. %s+Left and Right "
+		"switch, %s+1…9 go straight to one, and a window you are dragging "
 		"comes along. %s", mod, mod, own ?
 		"Hover over a desktop in the bar for a preview. Search in Apps to find a window." : preview);
 	sheet_add_text(sheet, keys);
 }
 
 static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
-	const char *mod = sheet_mod_name(server);
+	const char *mod = qoo_chord_mod(server, sheet->launcher->cursor);
 	char line[320];
 	struct sheet_row *row = sheet_add_item(sheet, "fullscreen",
 		"A full-screen app gets a desktop of its own", ACT_SET_FULLSCREEN);
@@ -316,6 +335,11 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(line, sizeof(line), "%s+P keeps a window on top of the others.", mod);
 	sheet_add_text(sheet, line);
 	sheet_add_header(sheet, "Also");
+	if (qoo_mac_words(server, sheet->launcher->cursor)) {
+		sheet_add_text(sheet, "Ctrl+Cmd+F full screen  ·  Ctrl+Cmd+Up maximize  ·  Cmd+M minimize  ·  "
+			"Cmd+Q close  ·  Cmd+Tab next window  ·  Ctrl+Cmd+drag move, Ctrl+Cmd+right-drag resize");
+		return;
+	}
 	snprintf(line, sizeof(line), "%s+Shift+F full screen  ·  %s+F maximize  ·  "
 		"%s+M minimize  ·  %s+Q close  ·  %s+Tab next window  ·  %s+drag move, "
 		"%s+right-drag resize", mod, mod, mod, mod, mod, mod, mod);
@@ -403,6 +427,10 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		}
 	}
 	sheet_add_text(sheet, "Ask an admin if you need access to a desktop or window.");
+	if (!by->who->agent) {
+		sheet_add_sep(sheet);
+		add_shortcut_style(sheet, server, by->who);
+	}
 }
 
 /* The list of what is new in one version ends here. */
@@ -500,6 +528,9 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 	case ACT_SET_MOD:
 		qoo_setting_set(server, "mod",
 			server->mod == WLR_MODIFIER_ALT ? "super" : "alt");
+		break;
+	case ACT_SET_SHORTCUTS:
+		qoo_person_shortcuts(sheet->launcher->cursor->who, row->cell ? QOO_SHORTCUTS_MAC : QOO_SHORTCUTS_QOO);
 		break;
 	case ACT_SET_LOCK: {
 		static const int steps[] = {0, 1, 5, 10, 30, 60};

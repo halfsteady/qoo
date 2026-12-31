@@ -66,6 +66,10 @@ from cases.input import (
 from cases.keys import (
     test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
     test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
+    test_a_macs_shortcuts_in_apps, test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
+    test_a_macs_shortcuts_for_qoo, test_a_macs_shortcuts_and_the_mouse,
+    test_a_macs_shortcuts_in_the_bar, test_each_with_their_own_shortcuts,
+    test_a_macs_shortcuts_from_the_start,
 )
 from cases.windows import (
     test_new_windows_at_an_edge, test_move_window_with_two_cursors, test_gtk_app, test_window_controls,
@@ -447,6 +451,10 @@ TESTS = [
     test_shortcuts_on_other_alphabets,
     test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
     test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
+    test_a_macs_shortcuts_in_apps, test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
+    test_a_macs_shortcuts_for_qoo, test_a_macs_shortcuts_and_the_mouse,
+    test_a_macs_shortcuts_in_the_bar, test_each_with_their_own_shortcuts,
+    test_a_macs_shortcuts_from_the_start,
     test_config_file,
     test_two_screens,
     test_desktops,

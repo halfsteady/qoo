@@ -432,8 +432,7 @@ void qoo_widgets_again(struct qoo_server *server) {
 	}
 }
 
-static uint32_t mods_of(struct wlr_keyboard *kb) {
-	uint32_t held = wlr_keyboard_get_modifiers(kb);
+static uint32_t mods_of(uint32_t held) {
 	return (held & WLR_MODIFIER_SHIFT ? QOO_WIDGET_V1_MOD_SHIFT : 0) |
 		(held & WLR_MODIFIER_CTRL ? QOO_WIDGET_V1_MOD_CTRL : 0) |
 		(held & WLR_MODIFIER_ALT ? QOO_WIDGET_V1_MOD_ALT : 0);
@@ -451,7 +450,7 @@ static void hand_types(struct hand *hand) {
 
 /* A key of somebody who types in one. False: it is for something else. */
 bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
-		const struct wlr_keyboard_key_event *event) {
+		const struct wlr_keyboard_key_event *event, const struct qoo_app_key *key) {
 	struct qoo_toplevel *toplevel = cursor->focus;
 	struct wlr_surface *target = NULL;
 	if (!toplevel || !toplevel->hands || !qoo_cursor_typing_target(cursor, &target) ||
@@ -468,14 +467,16 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	}
 	hand_rests(hand);
 	if (!may(hands, cursor, QOO_USE) ||
-			(wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_LOGO)) { // (that is qoo's own)
+			(key->mods & WLR_MODIFIER_LOGO)) { // (that is qoo's own)
 		return true;
 	}
-	hand->sym = xkb_state_key_get_one_sym(kb->xkb_state, event->keycode + 8);
+	hand->sym = xkb_state_key_get_one_sym(kb->xkb_state, key->code + 8);
 	hand->text[0] = '\0';
-	xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, hand->text,
-		sizeof(hand->text));
-	hand->mods = mods_of(kb);
+	if (key->code == event->keycode && key->mods == wlr_keyboard_get_modifiers(kb)) {
+		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, hand->text,
+			sizeof(hand->text));
+	} // (or else it is a shortcut, on a Mac's keyboard)
+	hand->mods = mods_of(key->mods);
 	hand_types(hand);
 	qoo_widget_v1_send_key(hands->resource, hand->person, hand->sym, hand->text, hand->mods);
 	if (xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {

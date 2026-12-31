@@ -1085,8 +1085,10 @@ that clicked. To use a third-party bar instead of the built-in panel:
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
-- *General* has the shortcut key, terminal, screenshot command, *Lock when
-  nobody is here*, *Monitor sleep* and *Reopen apps*.
+- *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
+  shortcut key, terminal, screenshot command, *Lock when nobody is here*,
+  *Monitor sleep* and *Reopen apps*. *Your shortcuts* is for your own keyboard
+  alone; who is no admin has it on the page with who is here.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1138,6 +1140,10 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment
     mod = super                  # or alt
+    shortcuts = qoo              # or mac: what people start with. Each of
+                                 # them can choose the other one in Settings
+    terminals = my.terminal      # app ids of terminals that qoo does not know
+                                 # as such (for a Mac's shortcuts)
     terminal = foot
     wallpaper = ~/Pictures/wall.jpg   # a PNG or JPEG; or, without one:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
@@ -1242,6 +1248,76 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+L` | lock the screen |
 | `Mod+Shift+E` | quit qoo (with windows open, it asks first) |
 | `Ctrl+Alt+F1` … | switch virtual terminal (real hardware; not while locked) |
+
+### A Mac's shortcuts
+
+With *Settings → General → Your shortcuts* on **Mac**, a keyboard does what
+somebody coming from a Mac expects. It is each person's own choice, for their
+keyboard: two people at one machine can differ. `shortcuts = mac` (or
+`QOO_DEFAULT_SHORTCUTS=mac`) has everybody start with it, and
+`qooctl person ID shortcuts mac` (`qoo`, `default`) sets it for somebody. What a
+program types with `qooctl key` stays what it says. *Command* is the key that
+elsewhere is called Super or has a window on it, and *Option* is Alt.
+
+**In apps, Command does what Ctrl does elsewhere**: `Cmd+C`, `V`, `X`, `Z`, `A`, `S`,
+`F`, `T`, `N`, `W`, `R`, `P`, `Cmd+plus`, a click with `Cmd` and so on. Control
+stays Control. And beyond that:
+
+| | |
+|---|---|
+| `Cmd+Left`, `Cmd+Right` | the start / end of the line (`Home`, `End`) |
+| `Cmd+Up`, `Cmd+Down` | the start / end of everything (`Ctrl+Home`, `Ctrl+End`) |
+| `Option+Left`, `Option+Right` | a word back / on (`Ctrl+Left`, `Ctrl+Right`) |
+| the same with `Shift` | …and select |
+| `Option+Backspace`, `Cmd+Backspace` | delete the word / the line up to here |
+| `Cmd+Shift+[`, `Cmd+Shift+]`, `Cmd+Option+Left` / `Right` | the tab before / after (`Ctrl+PageUp`, `PageDown`) |
+| in a browser: `Cmd+1` … `9`, `Cmd+[`, `Cmd+]`, `Cmd+Option+I` | that tab, back, forward, the developer tools |
+
+**In a terminal** `Cmd+C` and `Cmd+V` copy and paste (`Ctrl+Shift+C`, `Ctrl+Shift+V`),
+and `Ctrl+C` still ends what runs there. `Cmd+T`, `N`, `W`, `F`, `A` are that
+terminal's own (`Ctrl+Shift` with the letter), `Cmd+plus`, `minus` and `0` size the
+text, `Cmd+1` … `9` pick a tab, `Cmd+K` clears the screen and `Cmd+Backspace`
+the line. In foot, which has no tabs, `Cmd+T` opens a window and `Cmd+W` closes it.
+Any other chord with `Cmd` does nothing there: with Ctrl it would be for what
+runs in the terminal, and `Ctrl+D` ends a shell. qoo knows terminals by their app
+id (foot, Ghostty, kitty, Alacritty, WezTerm, GNOME Terminal, Console, Ptyxis,
+Konsole, Xfce's and more); `terminals =` in the config file adds others, with
+spaces between them.
+
+**qoo's own** are where macOS has them, and else on `Ctrl+Cmd`:
+
+| | |
+|---|---|
+| `Cmd+Space` | *Apps* |
+| `Cmd+Tab`, or `Option+Tab` | the window before this one, or all of them while held |
+| ``Cmd+` `` | the same among the windows of this app |
+| `Cmd+Q` | close this window. (Not the whole app: some of its windows may be somebody else's) |
+| `Cmd+M`, `Cmd+H` | minimize |
+| `Cmd+,` | *Settings*, of qoo |
+| `Cmd+Shift+3`, `4`, `5` | screenshot |
+| `Ctrl+Cmd+F` | full screen; with `Shift` as large as the screen |
+| `Ctrl+Cmd+Left`, `Right`, `Up`, `Down` | halves, quarters, maximize, restore |
+| `Ctrl+Left`, `Ctrl+Right`, `Ctrl+1` … `9` | desktops; with `Shift` this window comes along |
+| `Ctrl+Up`, `Ctrl+Down` | all desktops at once, and back |
+| `Ctrl+Option` with the same keys | the same, where something else takes those |
+| `Ctrl+Cmd+Q` | lock the screen |
+| `Cmd+Shift+Q` | quit qoo |
+| `Ctrl+Cmd`+drag, right-drag, wheel | move a window, resize it, zoom |
+| `Ctrl+Option+Cmd+1` … `9` | send this keyboard to cursor N |
+| `Ctrl+Cmd` with any other key of the list above | what `Mod` with that key does |
+
+**In a virtual machine on a Mac**, macOS and the app around the machine see each
+key first. In UTM, as long as the machine has not captured the input, macOS keeps
+`Cmd+Tab`, `Cmd+Space` and `Ctrl` with an arrow, and UTM's own menu may take
+`Cmd+Q`, `W`, `H` and `M`. Once it has, all of them arrive. `Ctrl+Option` captures and
+lets go; *Settings → Input* in UTM can have it happen in full screen or whenever
+the window is in front, and can move that to `Cmd+Option`, which you need for the
+chords with `Ctrl+Option` here. Leave *Control, Option and Command keys* there as
+they are: qoo tells them apart itself.
+
+**In a browser on a Mac**, macOS keeps `Cmd+Tab` and `Cmd+Space`, and the browser
+keeps `Cmd+Q`, `W`, `T`, `N` and some more. The others arrive. `Option+Tab` switches
+windows there, and a window's buttons and menus do the rest.
 
 ## How it works
 
@@ -1393,6 +1469,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
     src/keys.c       what a key means
+    src/mackeys.c    a Mac's shortcuts, for whoever has chosen them
     src/switcher.c   from window to window with Tab
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/clipboard.c  per-cursor clipboards
