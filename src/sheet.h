@@ -30,7 +30,7 @@ enum action {
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_PLACE, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
-	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
+	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_OUT, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
 	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_FORGET_CONFIRM, ACT_Q_ENTER, ACT_Q_END,
 	ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
@@ -175,8 +175,6 @@ void sheet_open_settings(struct qoo_cursor *cursor, const char *page,
 bool sheet_is_lent(struct qoo_cursor *cursor);
 bool sheet_may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		int action, uint32_t window, int b, const char *ref);
-bool sheet_qooer_removable(struct qoo_server *server, struct qoo_cursor *by,
-		struct qoo_cursor *about);
 void sheet_offer(struct sheet_row *row, enum qoo_level level, bool window);
 void sheet_who_is(struct sheet_row *row, struct qoo_person *who);
 void sheet_color_of(struct sheet_row *row, uint32_t rgb);

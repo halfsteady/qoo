@@ -618,6 +618,7 @@ struct qoo_server {
 	struct wl_listener create_transient_seat;
 
 	struct wl_list devices; // qoo_device.link
+	struct wl_list plugs;   // qoo_plug.link: those at this machine, also when they have gone
 	uint32_t next_device_id;
 	struct wl_listener new_input;
 	struct wlr_virtual_pointer_manager_v1 *vptr_mgr;
@@ -734,6 +735,9 @@ struct qoo_cursor {
 	char name[40]; // (as long as theirs can be)
 	float color[4];
 	bool persistent; // survives having no devices (cursor 1, control-socket cursors)
+	struct wl_event_source *linger; // its mouse has gone: how long it waits for that
+	uint32_t question; // the notification that asks whether it is one more person's,
+	uint32_t came_from; // and the serial of the one whose mouse or keyboard it got (or 0)
 
 	struct wlr_cursor *wlr_cursor;
 	struct wl_listener motion;
@@ -1124,13 +1128,16 @@ struct qoo_device {
 	struct wl_client *by; // the program that made it, if one did
 	bool owners; // and that shows the main screen to whoever this machine belongs to
 	bool synthetic;
+	bool shut; // whoever has it was shown out: it does nothing
 	uint32_t guest; // it came in by this audience's door, and moves no other cursor
 	struct wl_listener guest_on[QOO_GUEST_HEARS], guest_going;
 	uint32_t guest_in; // while it goes: the window they typed in
 	const struct wl_client *guest_by; // which of those who look at that screen
 	struct wlr_output *output; // a remote viewer's pointer stays on its screen
+	bool absolute; // it says where on a screen, as a tablet does, and not how far
 	bool watching; // a viewer on a transient seat holds the monitor awake
 	struct qoo_cursor *cursor; // NULL: a keyboard waiting for its first key press
+	struct qoo_plug *plug; // which one it is, of those at this machine (devices.c)
 	struct wl_listener destroy;
 
 	struct wlr_keyboard *keyboard;
@@ -1541,6 +1548,8 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 	struct qoo_output *output);
+void qoo_grant_next_fence(struct qoo_server *server, struct qoo_grant *grant);
+void qoo_grant_keep_only(struct qoo_cursor *cursor, struct qoo_output *output, int desktop);
 void qoo_grant_fence_sweep(struct qoo_server *server);
 /* What is in QOO_LOAN for the programs of a loan, and whose that is. */
 void qoo_grant_mark(struct qoo_server *server, struct qoo_grant *grant, char *mark,
@@ -2171,6 +2180,42 @@ void qoo_synth_release(struct qoo_cursor *cursor);
 bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo,
 	int action /* 0 press+release, 1 down, 2 up */, bool *unheard);
 uint32_t qoo_now_msec(void);
+void qoo_device_waits(struct qoo_device *device);
+void qoo_device_shut(struct qoo_device *device);
+
+/* devices.c: which mouse is whose */
+void qoo_devices_init(struct qoo_server *server);
+bool qoo_cursor_local(struct qoo_cursor *cursor);
+void qoo_device_came(struct qoo_device *device);
+bool qoo_device_went(struct qoo_device *device);
+void qoo_device_absolute(struct qoo_device *device);
+void qoo_device_map(struct qoo_device *device);
+void qoo_devices_map(struct qoo_server *server);
+void qoo_device_moves(struct qoo_device *device, struct qoo_cursor *to);
+struct qoo_cursor *qoo_device_shares(struct qoo_device *device);
+void qoo_device_ask(struct qoo_device *device, struct qoo_cursor *cursor);
+void qoo_device_answer(struct qoo_cursor *by, uint32_t toast, bool mine);
+void qoo_devices_settle(struct qoo_server *server);
+void qoo_devices_give(struct qoo_cursor *from, struct qoo_cursor *to, bool windows);
+struct qoo_cursor *qoo_device_alone(struct qoo_device *device);
+void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
+const char *qoo_device_called(struct qoo_device *device);
+
+/* showout.c: showing somebody out, whoever they are */
+enum qoo_out {
+	QOO_OUT_NO,     // it is not for them to do, or there is nobody there
+	QOO_OUT_REMOVE, // somebody at this machine
+	QOO_OUT_LAST,   // the same, and nobody else is
+	QOO_OUT_VIEWER, // at the main screen, from elsewhere
+	QOO_OUT_LOAN,   // an agent, or a cursor that was lent to a program
+	QOO_OUT_GUEST,  // by a link, or on a screen of their own
+	QOO_OUT_STAY,   // the same, signed in: they do not come back until they are let in
+};
+enum qoo_out qoo_out_how(struct qoo_cursor *by, struct qoo_person *who);
+const char *qoo_out_label(struct qoo_person *who, enum qoo_out how);
+void qoo_out_note(struct qoo_person *who, enum qoo_out how, char *text, size_t size);
+bool qoo_out_do(struct qoo_cursor *by, struct qoo_person *who, enum qoo_out how);
+const char *qoo_cursor_remove(struct qoo_cursor *about, struct qoo_cursor *by);
 
 /* toplevel.c */
 void qoo_toplevel_init(struct qoo_server *server);

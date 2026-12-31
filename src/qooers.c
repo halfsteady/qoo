@@ -577,30 +577,96 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 
 /* How to end their being here, or to let them be. */
 static void add_door(struct qoo_qooers *app, struct qoo_person *who, int *x, int y) {
-	struct qoo_grant *grant = lent_to(who);
-	enum does does = DO_NOTHING;
-	const char *label = "";
-	int how = DANGER;
-	if (!can_change(app, who)) {
+	enum qoo_out how = qoo_out_how(app->launcher->cursor, who);
+	bool in = can_change(app, who) && who->account[0] && !qoo_person_named(who) && who->entry != QOO_ENTRY_IN;
+	if (how == QOO_OUT_NO && !in) {
 		return;
-	} else if (grant) {
-		does = DO_END;
-		label = grant->guest ? "Show out" : "End the loan";
-	} else if (who->account[0] && !qoo_person_named(who)) {
-		does = who->entry == QOO_ENTRY_IN ? DO_KEEP_OUT : DO_LET_IN;
-		label = who->entry != QOO_ENTRY_IN ? "Let in" : qoo_page_here(who) ? "Show out" : "Keep out";
-		how = who->entry == QOO_ENTRY_IN ? DANGER : STRONG;
-	} else if (qoo_audience_of(who)) {
-		does = DO_END;
-		label = "Show out";
 	}
-	if (does) {
-		int w = qoo_page_button_width(app, label);
-		*x -= w;
-		struct piece *p = qoo_page_button(app, PANE_PAGE, does, "door", label, how, *x, y, w);
+	const char *label = in ? "Let in" : qoo_out_label(who, how);
+	int w = qoo_page_button_width(app, label);
+	*x -= w;
+	struct piece *p = qoo_page_button(app, PANE_PAGE, in ? DO_LET_IN : DO_OUT, "door", label,
+		in ? STRONG : DANGER, *x, y, w);
+	p->who = who->id;
+	p->desktop = (int)how;
+	p->off = how == QOO_OUT_LAST;
+	*x -= GAP;
+}
+
+/* The mice and keyboards somebody has at this machine: that is where a pointer comes from. */
+static int add_devices(struct qoo_qooers *app, struct qoo_person *who, int x, int y, int w) {
+	struct qoo_cursor *about = qoo_person_cursor(who);
+	struct qoo_device *device;
+	int mice = 0, n = 0, h = app->touch ? 48 : 38;
+	wl_list_for_each(device, &who->server->devices, link) {
+		mice += device->plug && device->cursor == about && device->kind == QOO_DEVICE_POINTER;
+	}
+	for (int kind = 0; kind < 2; kind++) {
+		wl_list_for_each(device, &who->server->devices, link) {
+			bool keys = device->kind == QOO_DEVICE_KEYBOARD;
+			if (!about || !device->plug || device->cursor != about || keys != (kind == 1)) {
+				continue;
+			} else if (n++ == 0) {
+				y = qoo_page_head(app, PANE_PAGE, "Mouse and keyboard", x, y, w);
+			}
+			char id[48], line[160];
+			int bw = !keys && mice > 1 && !who->server->shared_pointer ?
+				qoo_page_button_width(app, "Own pointer") : 0;
+			snprintf(id, sizeof(id), "device-%u", device->id);
+			snprintf(line, sizeof(line), "%s  ·  %.100s", keys ? "Keyboard" : "Mouse",
+				qoo_device_called(device));
+			struct piece *p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, line, x, y,
+				w - bw - (bw ? GAP : 0), h);
+			if (bw) { // (it is somebody else's after all)
+				snprintf(id, sizeof(id), "alone-%u", device->id);
+				p = qoo_page_button(app, PANE_PAGE, DO_ALONE, id, "Own pointer", QUIET, x + w - bw,
+					y + (h - qoo_page_button_height(app)) / 2, bw);
+				p->who = who->id;
+				p->window = device->id;
+			}
+			y += h;
+		}
+	}
+	return y + (n ? 14 : 0);
+}
+
+/* For now they are kept to a desktop, or can be. */
+static int add_kept(struct qoo_qooers *app, struct qoo_person *who, int x, int y, int w) {
+	struct qoo_cursor *about = qoo_person_cursor(who);
+	struct qoo_output *at = NULL;
+	int on = about ? qoo_cursor_desktop(about, &at) : 0, kept = 0;
+	const char *they = who->agent ? "it" : "them";
+	char line[160], name[96];
+	for (int i = 0; i < who->nkeeps; i++) {
+		kept += __builtin_popcount(who->keep[i].on);
+	}
+	if (who->nkeeps) {
+		snprintf(line, sizeof(line), "For now %s kept to a desktop, and off all others.",
+			who->agent ? "it is" : "they are");
+		y = qoo_page_text(app, PANE_PAGE, line, x, y - 2, w) + 8;
+	}
+	int bx = x;
+	bool can = at && !at->home && kept != 1;
+	if (can) {
+		qoo_page_desktop_name(app, at, on, name, sizeof(name));
+		snprintf(line, sizeof(line), "Keep %s to %.90s", they, name);
+		int bw = qoo_page_button_width(app, line);
+		struct piece *p = qoo_page_button(app, PANE_PAGE, DO_KEEP, "only", line, QUIET, x, y, bw < w ? bw : w);
 		p->who = who->id;
-		*x -= GAP;
+		qoo_page_desktop(p, at, on);
+		bx += bw + GAP;
 	}
+	if (who->nkeeps && about) {
+		int bw = qoo_page_button_width(app, "Remove this limit");
+		if (bx > x && bx + bw > x + w) {
+			bx = x;
+			y += qoo_page_button_height(app) + GAP;
+		}
+		struct piece *p = qoo_page_button(app, PANE_PAGE, DO_KEEP, "all", "Remove this limit", QUIET, bx, y, bw);
+		p->who = who->id;
+		p->desktop = -1;
+	}
+	return y + (can || (who->nkeeps && about) ? qoo_page_button_height(app) + 14 : 0);
 }
 
 /* Where they are, if that is not where whoever looks is already. */
@@ -616,7 +682,6 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	struct qoo_cursor *by = app->launcher->cursor, *about = qoo_person_cursor(who);
 	bool self = by->who == who, head = qoo_person_head(who), change = can_change(app, who);
 	int x = app->narrow ? EDGE : 26, w = app->view[PANE_PAGE].width - 2 * x, y = app->narrow ? 12 : 20;
-	const char *they = who->agent ? "it" : "they";
 	char line[256], where[160];
 	int right = x + w, face = 50, by_top = y + (face - qoo_page_button_height(app)) / 2, desktop;
 	if (app->narrow) { // (then what is to be done with them is above their name)
@@ -652,12 +717,19 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "about", line, x + face + 15, y + 30, name_w, 18);
 	p->n = 2;
 	y += face + 20;
-
+	qoo_out_note(who, qoo_out_how(by, who), line, sizeof(line));
+	if (line[0]) {
+		y = qoo_page_text(app, PANE_PAGE, line, x, y - 4, w) + 14;
+	}
+	if (!self && !head) {
+		y = add_devices(app, who, x, y, w);
+	}
 	if (self || head) {
 		y = qoo_page_text(app, PANE_PAGE, self ? "This is you. You are an admin: you may do and change "
 			"everything." : who->owner ? "This machine is theirs. They are always an admin, and only "
 			"they can open the admin screen." : "The admin screen of this machine. Only whoever it "
 			"belongs to can open it, and what is done there is done as admin.", x, y, w) + 18;
+		y = add_devices(app, who, x, y, w);
 	} else {
 		y = qoo_page_head(app, PANE_PAGE, who->entry == QOO_ENTRY_OUT ?
 			"Permissions if let in" : "General permissions", x, y, w);
@@ -676,11 +748,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		y = qoo_page_head(app, PANE_PAGE, "On each desktop", x, y, w);
 		y = qoo_page_text(app, PANE_PAGE, "What is set for a desktop counts there, instead of what is above.",
 			x, y - 5, w) + 8;
-		if (who->nkeeps) {
-			snprintf(line, sizeof(line), "For now %s %s kept to a desktop, and off all others. "
-				"More… has a way to end that.", they, who->agent ? "is" : "are");
-			y = qoo_page_text(app, PANE_PAGE, line, x, y - 2, w) + 8;
-		}
+		y = add_kept(app, who, x, y, w);
 		y = add_desktops(app, who, x, y, w) + 4;
 	}
 	if (limits) {
@@ -694,6 +762,18 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	if (goes && qoo_homes_stuck(by->server)) {
 		y = qoo_page_text(app, PANE_PAGE, QOO_HOMES_STUCK, x, y, w) + 8;
 	}
+	if (grant && (grant->clip_reads || grant->clip_writes)) {
+		snprintf(line, sizeof(line), "Text taken from its clipboard: %u×, put there: %u×",
+			grant->clip_reads, grant->clip_writes);
+		y = qoo_page_text(app, PANE_PAGE, line, x, y, w) + 10;
+	}
+	bool fence = grant && change && grant->own_cursor && !grant->guest && wl_list_length(&by->server->outputs) > 1;
+	if (fence && about->fence && about->fence->home) {
+		qoo_home_words(about->fence, by, where, sizeof(where), true);
+	} else {
+		snprintf(where, sizeof(where), "%s", about && about->fence ? about->fence->wlr_output->name : "any screen");
+	}
+	snprintf(line, sizeof(line), "Kept to: %.80s", where);
 	const struct { bool there; enum does does; const char *id, *label; int how; } last[] = {
 		{own && !there && qoo_desktop_open_to(own, 0, by), DO_GO, "home", self ? "Go to your own desktop" :
 			"Go to their own desktop", QUIET},
@@ -702,7 +782,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		{grant && change, DO_PAUSE, "pause", grant && grant->paused ? "Go on" : "Pause", QUIET},
 		{goes && !qoo_homes_stuck(by->server), DO_FORGET, "forget",
 			qoo_person_named(who) ? "Remove this account" : "Forget them", QUIET},
-		{change && qoo_page_somebody(who), DO_MORE, "more", "More…", QUIET},
+		{fence, DO_FENCE, "screen", line, QUIET},
 	};
 	int lx = x;
 	y += 4;
@@ -977,8 +1057,8 @@ static void build_new(struct qoo_qooers *app, struct qoo_server *server) {
 		qoo_page_button_width(app, "+  A qooer for it"));
 	y += qoo_page_button_height(app) + 8;
 	char line[256];
-	snprintf(line, sizeof(line), "Then hold %s and press its number on that keyboard, or click with "
-		"that mouse while holding it.", server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
+	snprintf(line, sizeof(line), "A mouse gets a pointer of its own when it first moves. For a keyboard, "
+		"hold %s and press the number of its qooer on it.", server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
 	qoo_page_text(app, PANE_PAGE, line, x, y, w);
 	app->full[PANE_PAGE] += 18;
 }
@@ -2003,10 +2083,25 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		qoo_clip_set(by, p.note);
 		snprintf(app->copied, sizeof(app->copied), "%.199s", p.note);
 		break;
-	case DO_MORE:
-		if (who) {
-			qoo_menu_qooer(by, who);
-			return false;
+	case DO_ALONE: {
+		struct qoo_device *device = qoo_device_by_id(server, p.window);
+		if (device && device->plug && about && device->cursor == about) {
+			struct qoo_cursor *alone = qoo_device_alone(device);
+			app->who = alone->who->id; // (what they may do is next)
+			app->scroll[PANE_PAGE] = 0;
+		}
+		break;
+	}
+	case DO_KEEP: {
+		struct qoo_output *output = p.screen[0] ? qoo_output_by_name(server, p.screen) : NULL;
+		if (about && can_limit(app, who) && (output || p.desktop < 0)) {
+			qoo_grant_keep_only(about, output, p.desktop);
+		}
+		break;
+	}
+	case DO_FENCE:
+		if (change && grant) {
+			qoo_grant_next_fence(server, grant);
 		}
 		break;
 	case DO_LET_IN:
@@ -2024,11 +2119,10 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 			}
 		}
 		break;
-	case DO_END:
-		if (change && grant) {
-			qoo_grant_end_by(by, grant);
-		} else if (change && qoo_audience_of(who)) {
-			qoo_audience_close(server, qoo_audience_of(who));
+	case DO_OUT:
+		if (who && !qoo_out_do(by, who, (enum qoo_out)p.desktop) && who->entry == QOO_ENTRY_IN &&
+				p.desktop == QOO_OUT_STAY) {
+			refused(by, "They are the only admin.");
 		}
 		break;
 	case DO_FORGET:

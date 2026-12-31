@@ -895,6 +895,11 @@ class Wire:
         self.say(self.pointer, 1, "IIIII", 1, x, y, width, height)
         self.say(self.pointer, 4)
 
+    def nudge(self, dx, dy):
+        """So far, as a mouse says it, and not where to."""
+        self.say(self.pointer, 0, "Iii", 1, dx * 256, dy * 256)
+        self.say(self.pointer, 4)
+
     def button(self, state, which=0):
         """(0 is the left one, 1 the right one, 2 the middle one.)"""
         self.say(self.pointer, 2, "III", 1, 0x110 + which, state)
@@ -909,6 +914,16 @@ class Wire:
             self.say(self.pointer, 3, "IIi", 1, i % 2, 2560)
             self.say(self.pointer, 5, "I", kind)
         self.say(self.pointer, 4)
+
+
+def plugged(s, name, port=1, bus=3, maker=0x46d, keys=False):
+    """A mouse or a keyboard at this machine, for whoever has QOO_TEST_LOCAL_INPUT: plugged in
+    there until its line is closed. (Tests run side by side, so each has ports of its own.)"""
+    where = f"{os.path.basename(s.env['HOME'])[-8:]}-{port}"
+    wire = Wire(os.path.join(s.runtime, "wayland-0"), f"qoo-plug:{bus:x}:{maker:x}:1:{where}:{name}")
+    wire.keyboard() if keys else wire.mouse()
+    assert wire.sync()
+    return wire
 
 
 def overview(s, *words):

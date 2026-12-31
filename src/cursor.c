@@ -1820,6 +1820,7 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	struct wlr_pointer_motion_absolute_event *event = data;
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
+	qoo_device_absolute(event->pointer->base.data);
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, &event->pointer->base,
 		event->x, event->y);
 	qoo_cursor_arrive(cursor);
@@ -2011,6 +2012,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 
+	qoo_devices_cursor_gone(cursor);
 	qoo_visit_let_go(cursor);
 	qoo_visit_leave(cursor);
 	qoo_grant_cursor_gone(server, cursor->id);
@@ -2055,9 +2057,13 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 		}
 	}
 
-	/* Devices left behind: mice fall back to the first remaining cursor,
-	 * keyboards wait for their next key press. */
-	struct qoo_cursor *fallback = qoo_cursor_first(server);
+	/* Devices left behind: mice fall back to the first remaining cursor of
+	 * somebody at this machine, or wait until they are used again, as
+	 * keyboards do for their next key press. */
+	struct qoo_cursor *fallback = NULL, *other;
+	wl_list_for_each_reverse(other, &server->cursors, link) {
+		fallback = qoo_cursor_local(other) ? other : fallback;
+	}
 	struct qoo_device *device, *tmp;
 	wl_list_for_each_safe(device, tmp, &server->devices, link) {
 		if (device->cursor != cursor) {
@@ -2081,6 +2087,9 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 					wlr_cursor_map_input_to_output(fallback->wlr_cursor,
 						device->wlr_device, device->output);
 				}
+				qoo_device_map(device);
+			} else {
+				qoo_device_waits(device);
 			}
 		} else {
 			device->cursor = NULL;

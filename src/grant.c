@@ -183,6 +183,38 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	qoo_panel_update(server);
 }
 
+/* It is kept to the next screen: at first to any, then to each in turn. */
+void qoo_grant_next_fence(struct qoo_server *server, struct qoo_grant *grant) {
+	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
+	if (!grant->own_cursor || !cursor) {
+		return;
+	}
+	struct qoo_output *next = NULL, *each;
+	bool after = cursor->fence == NULL;
+	wl_list_for_each(each, &server->outputs, link) {
+		if (after) {
+			next = each;
+			break;
+		}
+		after = each == cursor->fence;
+	}
+	qoo_grant_set_fence(server, grant, next);
+}
+
+/* "Only that desktop", or with -1 no longer. That means no other screen's either. */
+void qoo_grant_keep_only(struct qoo_cursor *cursor, struct qoo_output *output, int desktop) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+	if (!qoo_desktop_keep_to(cursor, output, desktop)) {
+		return;
+	} else if (grant && grant->own_cursor && desktop >= 0 && !cursor->fence) {
+		qoo_grant_set_fence(server, grant, output);
+		grant->fence_kept = cursor->fence != NULL;
+	} else if (grant && desktop < 0 && grant->fence_kept) {
+		qoo_grant_set_fence(server, grant, NULL);
+	}
+}
+
 /* Somebody ends it by hand: their own, perhaps. */
 void qoo_grant_end_by(struct qoo_cursor *by, struct qoo_grant *grant) {
 	if (by->guest && by->guest == grant->guest) {
