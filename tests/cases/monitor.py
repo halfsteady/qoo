@@ -3,6 +3,7 @@ import glob
 import os
 import time
 
+from pulse import Pulse
 from support import (
     wait_for, Image_open, Session, Told, Typist, read, near, shot_image, card, look, middle, press, stopped,
 )
@@ -289,7 +290,9 @@ def test_the_monitors_pointer_and_what_else_there_is(s):
     machine's own mouse is there once, on the monitor and in a picture that qoo takes, and not
     at all in one that somebody takes for themselves."""
     from PIL import ImageChops
-    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu", QOO_CHECK_PICTURES="1", QOO_SCREENSHOT=None))
+    pulse = Pulse(s.dir)
+    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu", QOO_CHECK_PICTURES="1", QOO_SCREENSHOT=None,
+                                           **pulse.env))
     width, height = 1600, 900
     rgb = lambda n: tuple(int(q.cursors()[n]["color"][i:i + 2], 16) for i in (1, 3, 5))
     whose = lambda: q.outputs()["HEADLESS-1"]["hardware_pointer"]
@@ -334,6 +337,13 @@ def test_the_monitors_pointer_and_what_else_there_is(s):
         over()
         me.tap("esc")
         me.up("alt")
+        # How loud it is, just where the pointer is.
+        go(740, 800)
+        wait_for(lambda: q.cmd("volume")["output"], "something to be heard by")
+        q.cmd("key", 1, "XF86AudioRaiseVolume")
+        over()
+        level, = q.cmd("volume")["showing"]
+        assert level["x"] < 740 < level["x"] + 292 and level["y"] < 800 < level["y"] + 56, level
         # Choosing what is in a picture: with the pointer. The picture is without it.
         q.cmd("key", 1, "Print")
         go(300, 600)
@@ -381,3 +391,4 @@ def test_the_monitors_pointer_and_what_else_there_is(s):
         q.alive()
     finally:
         q.close()
+        pulse.close()
