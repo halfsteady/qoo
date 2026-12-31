@@ -48,6 +48,8 @@ static void usage(const char *argv0) {
 		"Settings live in ~/.config/qoo/config (see README); each of these\n"
 		"environment variables overrides its setting there:\n"
 		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
+		"  QOO_SHORTCUTS=qoo|mac     the shortcuts that people start with (default qoo)\n"
+		"  QOO_TERMINALS=LIST        more apps where Cmd+C is Ctrl+Shift+C, by their app ids\n"
 		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default: the best there is)\n"
 		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
 		"  QOO_WALLPAPER=FILE        desktop background: a PNG or JPEG picture\n"

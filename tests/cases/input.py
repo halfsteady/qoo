@@ -9,7 +9,7 @@ import threading
 import time
 
 from support import (
-    qooctl, wait_for, Vnc, read, expect_file, near, Wire, overview, settled, middle, look, lend, Told,
+    qooctl, wait_for, Vnc, read, expect_file, near, Wire, Typist, overview, settled, middle, look, lend, Told,
     refused, Own, wait_for_home_size, watched,
 )
 
@@ -325,6 +325,60 @@ def test_move_a_keyboard_between_cursors(s):
     s.alive()
 
 
+def test_a_digit_makes_no_cursor(s):
+    """Alt+<number> is for sending a keyboard to somebody who is there. With nobody of that
+    number the app has the key, and only a chord that nobody presses by accident makes one."""
+    typist = Typist(s)
+    said = lambda: [(n["summary"], n["body"]) for n in s.notifications()]
+    has = lambda kind: [d["cursor"] for d in s.cmd("devices")["devices"] if d["kind"] == kind][0]
+    app = Told(s, 1)
+    app.new("app")
+    app.do("keys", "-")
+    app.listen()
+    typist.tap("alt+2")
+    typist.tap("alt+shift+2")
+    typist.tap("alt+1")  # (nor is there anything to send to where it is)
+    wait_for(lambda: len([l for l in app.heard("struck") if l.split()[2] == "3"]) == 4, "the app to have Alt+2")
+    wait_for(lambda: "struck app 2 up 8" in app.heard("struck"), "the app to have Alt+1")
+    assert list(s.cursors()) == [1] and not said(), (s.cursors(), said())
+
+    def listed():
+        """Which of the shortcuts in Apps are about that."""
+        cursor = has("keyboard")
+        typist.tap("alt+space")
+        for key in (*"short", "enter"):
+            typist.tap(key)
+        rows = s.cmd("launcher", cursor)["launcher"]["shortcuts"]
+        s.cmd("launcher", cursor, "close")
+        return [(row["action"], row["keys"]) for row in rows if "another cursor" in row["action"]]
+
+    assert not listed()
+
+    # Meant: a cursor of its own for this keyboard, and one card on how to undo it.
+    typist.tap("ctrl+alt+super+2")
+    assert list(s.cursors()) == [1, 2] and (has("keyboard"), has("pointer")) == (2, 1)
+    assert said() == [("The keyboard has moved", "A shortcut has sent it to a new pointer: 2. "
+                       "What you type goes there now. Press Alt+1 to send it back.")], said()
+    assert listed() == [("Move keyboard to another cursor", "Alt+1…9")]
+    typist.tap("alt+1")
+    wait_for(lambda: list(s.cursors()) == [1], "the cursor that nobody has any more to go")
+    assert has("keyboard") == 1
+    assert said() == [("This keyboard now types for cursor 1", "Press Ctrl+Alt+Super+2 to send it back.")], said()
+
+    # With Shift it is the mouse.
+    typist.tap("ctrl+alt+super+shift+2")
+    assert (has("keyboard"), has("pointer")) == (1, 2)
+    assert ("The mouse has moved", "A shortcut has sent it to a new pointer: 2. The other one "
+            "stays where it is.") in said(), said()
+    s.screenshot("told")
+
+    # Somebody who looks on from elsewhere has a cursor as well, and it stays theirs.
+    guest = Own(s, "Alex", "800x600")
+    typist.tap(f"alt+{guest.cursor}")
+    typist.tap(f"ctrl+alt+super+{guest.cursor}")
+    assert has("keyboard") == 1
+
+
 def test_title_press(s):
     """A title press is not a drag, even on a window that would come free."""
     for own in (False, True):
@@ -390,6 +444,43 @@ def test_keyboard_layout_switch(s):
 
 test_keyboard_layout_switch.config = "keyboard_layout = us,de\nkeyboard_options = grp:alt_shift_toggle\n"
 test_keyboard_layout_switch.env = {"XKB_DEFAULT_LAYOUT": None, "XKB_DEFAULT_OPTIONS": None}
+
+
+def test_shortcuts_on_other_alphabets(s):
+    """A shortcut is found by its key also where that writes a letter of another alphabet:
+    as the keyboard's other layout has it, or else as an American one does."""
+    w = s.spawn_window(1, "foot")["id"]
+    here = lambda: s.windows()[w]
+    # Greek has a semicolon where the Q is, so it is not enough to look at one key.
+    for layout, group in (("ru", 0), ("gr", 0), ("il", 0), ("fr+ru:2", 1), ("us", 0)):
+        typist = Typist(s, layout=layout, group=group)
+        s.cmd("focus", typist.cursor, w)
+        typist.tap("alt+f")
+        wait_for(lambda: here()["tile"] == "maximized", f"Alt+F on {layout}")
+        typist.tap("alt+f")
+        wait_for(lambda: here()["tile"] == "none", f"Alt+F again on {layout}")
+        if layout != "us":  # (its own letters do not become shortcuts)
+            continue
+        typist.tap("alt+comma")
+        assert s.cmd("launcher", typist.cursor)["launcher"]["kind"] == "settings"
+        typist.tap("esc")
+        typist.line.close()
+    # The French layout after a Russian one: its A is where the Q is on others.
+    typist = Typist(s, layout="ru+fr:2")
+    s.cmd("focus", typist.cursor, w)
+    typist.tap("alt+q")
+    time.sleep(0.3)
+    assert w in s.windows()
+    # And its digits are there with Shift only.
+    french = Typist(s, layout="fr")
+    french.tap("alt+ctrl+2")
+    assert s.cursors()[french.cursor]["desktop"] == 2
+    french.tap("alt+ctrl+1")
+    assert s.cursors()[french.cursor]["desktop"] == 1
+    greek = Typist(s, layout="gr")
+    s.cmd("focus", greek.cursor, w)
+    greek.tap("alt+q")
+    wait_for(lambda: w not in s.windows(), "Alt+Q in Greek")
 
 
 def test_pointer_images(s):

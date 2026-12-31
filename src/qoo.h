@@ -62,7 +62,9 @@
 #define QOO_SCROLL_MS 350 // how long two steps can be part of one gesture
 #define QOO_PANEL_NARROW 640 // less than this, and there are lists only
 #define QOO_MAX_FORWARDED_BUTTONS 8
+#define QOO_RECENT_WINDOWS 64
 #define QOO_MAX_SWALLOWED_KEYS 8
+#define QOO_MAX_SENT_KEYS 8
 #define QOO_SPAWN_TABLE 64
 #define QOO_MAX_DESKTOPS 12
 #define QOO_VISIT UINT32_MAX // the owner of a desktop with no window (visit.c)
@@ -261,6 +263,8 @@ enum qoo_entry {
 	QOO_ENTRY_OUT,
 };
 
+enum qoo_shortcut_style { QOO_SHORTCUTS_UNSAID, QOO_SHORTCUTS_QOO, QOO_SHORTCUTS_MAC };
+
 struct qoo_person {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -285,6 +289,7 @@ struct qoo_person {
 	int nkeeps;                          // else (0: they are not being kept)
 	struct qoo_access gives; // what others may do with what they open, to begin with
 	bool sends_open;         // and what goes from their Home to a shared desktop keeps that there
+	enum qoo_shortcut_style shortcuts; // what their keyboard has (mackeys.c)
 	struct qoo_had *had; // what they may do, before something was said (access.c)
 	struct qoo_history *history; // recent notifications, only while known here
 	bool quiet; // and no cards for them: they do not want to be disturbed
@@ -786,6 +791,9 @@ struct qoo_cursor {
 	struct qoo_overview *scroll_overview;
 	double overview_scroll;
 	uint32_t focus_gen; // counts changes to where this cursor's keys go
+	uint32_t recent[QOO_RECENT_WINDOWS]; // what it has been in, the last one first
+	int nrecent;
+	struct qoo_switcher *switcher; // while it goes through them (switcher.c)
 	uint32_t menu_gen;  // and to what a click in its launcher or menu does
 	uint32_t unheard;   // ... and those an app did not get, for a menu in another window
 	/* A lent cursor may be kept to one screen: it cannot leave it, and the
@@ -1172,6 +1180,12 @@ struct qoo_device {
 	struct wl_listener modifiers;
 	uint32_t swallowed[QOO_MAX_SWALLOWED_KEYS];
 	int nswallowed;
+	struct qoo_sent {  // with a Mac's shortcuts: a key that is down, and
+		uint32_t code, as; // which one the app was told of instead,
+		uint32_t held, mods; // with what down here, and there
+		uint32_t focus_gen; // (of its cursor: it was in that app then)
+	} sent[QOO_MAX_SENT_KEYS]; // the last one last
+	int nsent;
 	uint32_t held[WLR_KEYBOARD_KEYS_CAP]; // on a guest's: the keys that are down
 	int nheld;
 
@@ -1575,6 +1589,17 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly);
 void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly);
 void qoo_launcher_scroll(struct qoo_cursor *owner, int rows);
 void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out);
+
+/* switcher.c: from window to window, for as long as a key is held */
+void qoo_switcher_used(struct qoo_cursor *cursor, struct qoo_toplevel *w);
+void qoo_switcher_open(struct qoo_cursor *cursor, struct qoo_device *device, uint32_t held,
+	bool back, bool same, uint32_t keycode);
+struct qoo_cursor *qoo_switcher_of(struct qoo_device *device);
+void qoo_switcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb, uint32_t keycode);
+void qoo_switcher_key_up(struct qoo_device *device, uint32_t keycode);
+void qoo_switcher_held(struct qoo_device *device, uint32_t mods);
+void qoo_switcher_drop(struct qoo_cursor *cursor);
+bool qoo_switcher_has(struct qoo_cursor *cursor, bool same);
 
 /* draw.c */
 struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
@@ -2106,8 +2131,9 @@ void qoo_widget_leave(struct qoo_cursor *cursor);
 void qoo_widget_button(struct qoo_cursor *cursor, uint32_t time, uint32_t button, bool down);
 void qoo_widget_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis axis, double delta);
 bool qoo_widget_still(struct qoo_toplevel *toplevel);
+struct qoo_app_key;
 bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
-	const struct wlr_keyboard_key_event *event);
+	const struct wlr_keyboard_key_event *event, const struct qoo_app_key *key);
 void qoo_widget_focused(struct qoo_toplevel *toplevel);
 void qoo_widget_person(struct qoo_cursor *cursor, bool gone);
 struct qoo_cursor *qoo_widget_asker(struct qoo_toplevel *toplevel);
@@ -2232,6 +2258,7 @@ struct wlr_keyboard *qoo_cursor_synth_keyboard(struct qoo_cursor *cursor);
 size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 	bool *ok, bool *aside);
 void qoo_synth_release(struct qoo_cursor *cursor);
+bool qoo_key_kept(const struct qoo_device *device, uint32_t keycode);
 bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo,
 	int action /* 0 press+release, 1 down, 2 up */, bool *unheard);
 uint32_t qoo_now_msec(void);
@@ -2246,7 +2273,7 @@ bool qoo_device_went(struct qoo_device *device);
 void qoo_device_absolute(struct qoo_device *device);
 void qoo_device_map(struct qoo_device *device);
 void qoo_devices_map(struct qoo_server *server);
-void qoo_device_moves(struct qoo_device *device, struct qoo_cursor *to);
+void qoo_device_sent(struct qoo_device *device, struct qoo_cursor *from, const char *undo);
 struct qoo_cursor *qoo_device_shares(struct qoo_device *device);
 void qoo_device_ask(struct qoo_device *device, struct qoo_cursor *cursor);
 void qoo_device_answer(struct qoo_cursor *by, uint32_t toast, bool mine);
@@ -2271,6 +2298,34 @@ const char *qoo_out_label(struct qoo_person *who, enum qoo_out how);
 void qoo_out_note(struct qoo_person *who, enum qoo_out how, char *text, size_t size);
 bool qoo_out_do(struct qoo_cursor *by, struct qoo_person *who, enum qoo_out how);
 const char *qoo_cursor_remove(struct qoo_cursor *about, struct qoo_cursor *by);
+
+/* keys.c */
+xkb_keysym_t qoo_key_sym(struct wlr_keyboard *kb, uint32_t keycode);
+int qoo_key_digit(struct wlr_keyboard *kb, uint32_t keycode);
+
+/* mackeys.c: a Mac's shortcuts */
+struct qoo_app_key {
+	uint32_t code, mods; // which key, and what is held with it (WLR_MODIFIER_*)
+	bool drop;           // none at all
+	bool modifier;       // it is one of those itself
+};
+bool qoo_person_mac(struct qoo_server *server, const struct qoo_person *who);
+bool qoo_mac_keyboard(const struct qoo_device *device);
+bool qoo_mac_command(const struct qoo_device *device, uint32_t keycode);
+bool qoo_mac_words(struct qoo_server *server, struct qoo_cursor *cursor);
+const char *qoo_chord_mod(struct qoo_server *server, struct qoo_cursor *cursor);
+const char *qoo_chord_desktop(struct qoo_server *server, struct qoo_cursor *cursor);
+const char *qoo_chord_send(struct qoo_server *server, struct qoo_cursor *cursor, bool make);
+const char *qoo_shortcut_style_name(enum qoo_shortcut_style style);
+int qoo_shortcut_style_by_name(const char *name);
+void qoo_shortcut_styles_save(struct qoo_server *server);
+void qoo_shortcut_styles_load(struct qoo_server *server);
+void qoo_person_shortcuts(struct qoo_person *who, enum qoo_shortcut_style style);
+struct qoo_app_key qoo_mac_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb, uint32_t keycode);
+void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods);
+bool qoo_mac_chord(struct qoo_cursor *cursor, uint32_t keycode, uint32_t *mods, xkb_keysym_t *sym,
+	int *digit);
+uint32_t qoo_cursor_mods(struct qoo_cursor *cursor);
 
 /* toplevel.c */
 void qoo_toplevel_init(struct qoo_server *server);

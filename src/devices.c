@@ -449,19 +449,17 @@ void qoo_device_ask(struct qoo_device *device, struct qoo_cursor *cursor) {
 		"It is mine", "A second mouse: is it yours too?", body, ASK_MS);
 }
 
-/* Somebody sends it to another cursor. If that was only made for it, with a shortcut that
- * can be pressed by mistake, say what has happened. */
-void qoo_device_moves(struct qoo_device *device, struct qoo_cursor *to) {
+/* A shortcut has sent it to a cursor that was only made for it. For whoever did not mean
+ * that, say what has happened, with a way back: a button, and the keys, if there are any
+ * (`undo`, a sentence). */
+void qoo_device_sent(struct qoo_device *device, struct qoo_cursor *from, const char *undo) {
 	struct qoo_server *server = device->server;
-	struct qoo_cursor *from = device->cursor;
+	struct qoo_cursor *to = device->cursor;
 	bool keys = device->kind == QOO_DEVICE_KEYBOARD;
-	if (!device->plug || !from || to->persistent || to->question || to->key_seq || to->pointer_seq ||
-			qoo_cursor_has_devices(to) || !qoo_cursor_local(from)) {
-		return;
-	}
 	char body[300];
-	snprintf(body, sizeof(body), "A shortcut has sent it to a new pointer: %s. %s", qoo_cursor_called(to),
-		keys ? "What you type goes there now." : "The other one stays where it is.");
+	snprintf(body, sizeof(body), "A shortcut has sent it to a new pointer: %s. %s%s%s",
+		qoo_cursor_called(to), keys ? "What you type goes there now." :
+		"The other one stays where it is.", undo[0] ? " " : "", undo);
 	to->came_from = from->serial;
 	to->question = qoo_notify_ask(server, qoo_cursor_called(to), "Leave it so", "Put it back",
 		keys ? "The keyboard has moved" : "The mouse has moved", body, ASK_MS);
@@ -522,7 +520,7 @@ void qoo_device_answer(struct qoo_cursor *by, uint32_t toast, bool mine) {
 /* Give this mouse a cursor to itself. */
 struct qoo_cursor *qoo_device_alone(struct qoo_device *device) {
 	struct qoo_cursor *cursor = qoo_cursor_create(device->server, NULL, NULL, false);
-	cursor->pointer_seq = ++device->server->seq; // (it is no surprise)
+	cursor->pointer_seq = ++device->server->seq; // (as if it had just moved)
 	qoo_device_assign(device, cursor);
 	return cursor;
 }

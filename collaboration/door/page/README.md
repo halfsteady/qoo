@@ -108,7 +108,7 @@ The viewer sends discrete steps. Small wheel movements add up while the pointer 
 
 Click the picture to send keys to qoo. **Ctrl+W** can close the browser tab (on a Mac, **⌘W**). To send **Ctrl+W** to an app, choose **Type**, tap its **Ctrl** button and type just **w**. If the two keyboards have different layouts, use **Type** for accents and other text too.
 
-In [qoo shortcuts](../../../README.md#keys-and-mouse), **Mod** means **Super** by default. The demo uses **Alt** and `./dev host` suggests **Alt**. An admin can check **Settings → General → Shortcut key**. If your device keeps the key, use **Apps**, the desktop list or the window menu. Going full screen alone does not guarantee that a shortcut reaches qoo.
+In [qoo shortcuts](../../../README.md#keys-and-mouse), **Mod** means **Super** by default. The demo uses **Alt** and `./dev host` suggests **Alt**. An admin can check **Settings → General → Shortcut key**. With a Mac's keyboard you can choose [a Mac's shortcuts](../../../README.md#a-macs-shortcuts) for yourself in **Settings**. If your device keeps the key, use **Apps**, the desktop list or the window menu. Going full screen alone does not guarantee that a shortcut reaches qoo.
 
 ## Typing and clipboard
 

@@ -286,7 +286,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		action = ACT_NONE; // (that screen has been turned off)
 	} else if (!admin && !theirs && action != ACT_DESK_GO && action != ACT_LIST_HOMES && action != ACT_OPEN_SETTINGS && action != ACT_OPEN_QOOERS && action != ACT_OPEN_MINE &&
 			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK &&
-			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_NONE) {
+			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_SET_SHORTCUTS && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from; or what they may do now, with one
@@ -444,7 +444,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 			if (qoo_plane_set(output, row.b, on) && on && sheet->kind == SHEET_MENU) {
 				snprintf(text, sizeof(text), "Drag the empty desktop to move about. "
 					"%s and the wheel go closer and further away, and %s+0 shows "
-					"all of it.", sheet_mod_name(server), sheet_mod_name(server));
+					"all of it.", qoo_chord_mod(server, cursor), qoo_chord_mod(server, cursor));
 				qoo_notify_show(server, cursor, "This desktop has no edges now", text);
 			}
 		}
@@ -628,6 +628,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (!sheet_run_lend(sheet, action, &row)) return false;
 		break;
 	case ACT_SET_MOD:
+	case ACT_SET_SHORTCUTS:
 	case ACT_SET_LOCK:
 	case ACT_SET_SLEEP:
 	case ACT_SET_FULLSCREEN:

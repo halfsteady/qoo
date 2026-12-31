@@ -1058,7 +1058,8 @@ static void build_new(struct qoo_qooers *app, struct qoo_server *server) {
 	y += qoo_page_button_height(app) + 8;
 	char line[256];
 	snprintf(line, sizeof(line), "A mouse gets a pointer of its own when it first moves. For a keyboard, "
-		"hold %s and press the number of its qooer on it.", server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
+		"hold %s and press the number of its qooer on it.",
+		qoo_chord_send(server, app->launcher->cursor, false));
 	qoo_page_text(app, PANE_PAGE, line, x, y, w);
 	app->full[PANE_PAGE] += 18;
 }

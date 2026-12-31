@@ -224,24 +224,35 @@ test_somebody_else_has_my_place.env = {**LOCAL, "QOO_LINGER_MS": "200"}
 
 
 def test_a_shortcut_makes_a_pointer(s):
-    """Super and a number sends the keyboard to that pointer, and makes it if there is none.
-    Whoever did not mean that is told what has happened, and can put it back."""
+    """Ctrl, Alt, Super and a number send the keyboard to that pointer, and make it if there is
+    none; with Shift the mouse. Whoever did not mean that is told what has happened, once, and
+    can put it back."""
     mouse, keys = plugged(s, "Plain Mouse", 1), plugged(s, "Plain Keyboard", 2, keys=True)
     mouse.nudge(-20, 0)
     assert mouse.sync()
 
-    def two():
-        keys.say(keys.keys, 2, "IIII", 8, 0, 0, 0)  # Mod1
+    def two(shift=0):
+        keys.say(keys.keys, 2, "IIII", 4 | 8 | 64 | shift, 0, 0, 0)  # Control, Mod1, Mod4
         keys.key(3, 1), keys.key(3, 0)
         keys.say(keys.keys, 2, "IIII", 0, 0, 0, 0)
         assert keys.sync() and list(s.cursors()) == [1, 2]
-        card, = asked(s)
-        assert "keyboard" in card["summary"] and [b["text"] for b in card["buttons"]] == [
-            "Leave it so", "Put it back"], card
+        card, = s.notifications()
+        assert [b["text"] for b in card["buttons"]] == ["Leave it so", "Put it back"], card
+        s.screenshot("mouse" if shift else "keyboard")
         return card
-    answer(s, 1, two())
-    wait_for(lambda: list(s.cursors()) == [1], "the pointer to go again")
-    assert len(driven(s)[1]) == 2 and not asked(s)
+
+    def back():
+        wait_for(lambda: list(s.cursors()) == [1], "the pointer to go again")
+        assert len(driven(s)[1]) == 2 and not asked(s)
+    card = two()
+    assert "keyboard" in card["summary"] and "Press Alt+1 to send it back." in card["body"], card
+    answer(s, 1, card)
+    back()
+    # (That takes a keyboard at the pointer that has the mouse, and there is none.)
+    card = two(shift=1)
+    assert "mouse" in card["summary"] and "Press" not in card["body"], card
+    answer(s, 1, card)
+    back()
     answer(s, 1, two(), "refuse")
     assert list(s.cursors()) == [1, 2] and not asked(s)
     keys.line.close(), mouse.line.close()

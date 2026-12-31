@@ -65,7 +65,7 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 /* Keep the same room for an empty list of notifications or search results. */
 static int whole_height(const struct qoo_launcher *launcher) {
 	if (launcher->reserved_height > launcher->height) return launcher->reserved_height;
-	return launcher->sheet || launcher->qooers ? launcher->height :
+	return launcher->sheet || launcher->qooers || launcher->switcher ? launcher->height :
 		LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 }
 
@@ -148,6 +148,8 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 		does = qoo_sheet_does(launcher->sheet);
 	} else if (launcher->qooers) {
 		does = qoo_qooers_does(launcher->qooers);
+	} else if (launcher->switcher) {
+		does = qoo_switcher_does(launcher);
 	} else {
 		struct wlr_box button = shortcuts_button(launcher);
 		does = mix(does, &button.width, sizeof(button.width));
@@ -569,6 +571,9 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	} else if (launcher->qooers) {
 		qoo_qooers_render(launcher);
 		return;
+	} else if (launcher->switcher) {
+		qoo_switcher_render(launcher);
+		return;
 	}
 	found_follow(launcher);
 	struct qoo_cursor *cursor = launcher->cursor;
@@ -915,6 +920,7 @@ static void beside_choose(struct qoo_launcher *launcher, int i) {
 void qoo_launcher_close(struct qoo_cursor *cursor) {
 	struct qoo_launcher *launcher = cursor->launcher;
 	if (!launcher) {
+		qoo_switcher_drop(cursor); // (it may be about to come up)
 		return;
 	}
 	cursor->launcher = NULL;
@@ -930,6 +936,9 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	}
 	if (launcher->qooers) {
 		qoo_qooers_free(launcher->qooers);
+	}
+	if (launcher->switcher) {
+		qoo_switcher_free(launcher->switcher);
 	}
 	free(launcher);
 	qoo_cursor_tags_fade(cursor->server);
@@ -1144,8 +1153,9 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet &&
-			!launcher->qooers) {
+	} else if ((((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u) || (sym == XKB_KEY_BackSpace &&
+			(mods & WLR_MODIFIER_LOGO) && qoo_mac_keyboard(cursor->last_keyboard))) &&
+			!launcher->sheet && !launcher->qooers) {
 		launcher->query[0] = '\0';
 		launcher_refilter(launcher);
 		launcher_render(launcher);
@@ -1215,6 +1225,8 @@ void qoo_launcher_replace(struct qoo_cursor *cursor) {
 		launcher_place_node(cursor->launcher);
 		if (cursor->launcher->qooers) {
 			qoo_qooers_placed(cursor->launcher);
+		} else if (cursor->launcher->switcher) {
+			qoo_switcher_placed(cursor->launcher);
 		}
 		popup_counts(cursor->launcher, true);
 	}
@@ -1327,6 +1339,9 @@ void qoo_launcher_refit(struct qoo_cursor *cursor) {
 	} else if (launcher->qooers) {
 		qoo_qooers_refit(launcher);
 		return;
+	} else if (launcher->switcher) {
+		qoo_switcher_refit(launcher);
+		return;
 	}
 	launcher_fit(launcher);
 	if (!launcher->shortcuts && !launcher->query[0]) {
@@ -1364,6 +1379,8 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 		qoo_launcher_close(cursor);
 	} else if (cursor->launcher && cursor->launcher->qooers) {
 		qoo_qooers_follow(cursor->launcher);
+	} else if (cursor->launcher && cursor->launcher->switcher) {
+		qoo_switcher_follow(cursor->launcher);
 	} else if (cursor->launcher && found_follow(cursor->launcher)) {
 		launcher_render(cursor->launcher);
 	}
@@ -1375,6 +1392,8 @@ void qoo_launcher_follow(struct qoo_cursor *cursor) {
 		qoo_sheet_follow(cursor->launcher);
 	} else if (cursor->launcher && cursor->launcher->qooers) {
 		qoo_qooers_follow(cursor->launcher);
+	} else if (cursor->launcher && cursor->launcher->switcher) {
+		qoo_switcher_follow(cursor->launcher);
 	} else if (cursor->launcher && found_follow(cursor->launcher)) {
 		launcher_render(cursor->launcher);
 	}
@@ -1449,6 +1468,9 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 	} else if (launcher->qooers) {
 		qoo_qooers_motion(launcher, lx, ly);
 		return;
+	} else if (launcher->switcher) {
+		qoo_switcher_motion(launcher, lx, ly);
+		return;
 	}
 	int index = launcher_row_at(launcher, lx, ly), tile = launcher_tile_at(launcher, lx, ly);
 	int over = beside_at(launcher, lx, ly);
@@ -1473,6 +1495,9 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 		return;
 	} else if (launcher->qooers) {
 		qoo_qooers_click(launcher, lx, ly);
+		return;
+	} else if (launcher->switcher) {
+		qoo_switcher_click(launcher, lx, ly);
 		return;
 	}
 	struct wlr_box button = shortcuts_button(launcher);
@@ -1505,6 +1530,9 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 void qoo_launcher_slide(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	double x, y;
+	if (launcher->switcher) {
+		return; // (nothing in that slides)
+	}
 	qoo_cursor_glass(cursor, &x, &y);
 	if (!launcher->sliding && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
 		return;
@@ -1529,6 +1557,9 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 		return;
 	} else if (launcher->qooers) {
 		qoo_qooers_scroll(launcher, rows * 64);
+		return;
+	} else if (launcher->switcher) {
+		qoo_switcher_scroll(launcher, rows);
 		return;
 	}
 	int max = launcher->nresults - list_rows(launcher);
@@ -1555,6 +1586,9 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		return;
 	} else if (launcher->qooers) {
 		qoo_qooers_describe(launcher, out);
+		return;
+	} else if (launcher->switcher) {
+		qoo_switcher_describe(launcher, out);
 		return;
 	}
 	if (found_follow(launcher)) {

@@ -36,6 +36,8 @@ static const struct {
 	const char *key, *env;
 } settings[] = {
 	{"mod", "QOO_MOD"},
+	{"shortcuts", "QOO_SHORTCUTS"},
+	{"terminals", "QOO_TERMINALS"},
 	{"terminal", "QOO_TERMINAL"},
 	{"screenshot", "QOO_SCREENSHOT"},
 	{"wallpaper", "QOO_WALLPAPER"},
@@ -376,6 +378,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		const char *mod = getenv("QOO_MOD");
 		server->mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT :
 			WLR_MODIFIER_LOGO;
+		qoo_panel_update(server);
+	} else if (!strcmp(key, "shortcuts")) {
 		qoo_panel_update(server);
 	} else if (!strcmp(key, "terminal")) {
 		qoo_terminal_now(server);

@@ -116,7 +116,8 @@ def test_somebody_who_is_no_admin(s):
     # Settings: who is here, and nothing to say about them but their own name.
     s.cmd("sheet", two, "settings", "general")
     page = sheet(s, two)
-    assert page["page"] == "qooers" and not [r for r in page["rows"] if r.get("cells")], page
+    # (What their own keyboard does is theirs to say.)
+    assert page["page"] == "qooers" and [r["id"] for r in page["rows"] if r.get("cells")] == ["shortcuts"], page
     assert "tail" in sheet_row(s, f"person-{who}", two) and "tail" not in sheet_row(s, f"person-{person(s, 1)}", two)
     click_row(s, f"person-{who}", two, part="tail")
     assert {r["id"] for r in sheet(s, two)["rows"] if r["kind"] == "item"} == {"rename", "colour", "settings"}

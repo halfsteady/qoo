@@ -67,7 +67,8 @@ display and input devices from your login, without root.
 With two mice and keyboards, **move your mouse, then type**. Repeat with
 the other pair. Each mouse gets a cursor when it first moves. A keyboard
 joins the most recently moved cursor without a keyboard. If the pairings
-are crossed, `Super+2` sends that keyboard to cursor 2. See
+are crossed, `Super+2` sends that keyboard to cursor 2, and
+`Ctrl+Alt+Super+2` does so even if there is no cursor 2 yet. See
 [Keys and mouse](#keys-and-mouse).
 
 With a second mouse a card asks **whether that is yours too**. *It is mine*:
@@ -1160,8 +1161,11 @@ that clicked. To use a third-party bar instead of the built-in panel:
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
-- *General* has the shortcut key, terminal, screenshot command, *Lock when
-  nobody is here*, *Monitor sleep*, *Reopen apps* and *Often used apps first*.
+- *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
+  shortcut key, terminal, screenshot command, *Lock when nobody is here*,
+  *Monitor sleep*, *Reopen apps* and *Often used apps first*. *Your shortcuts*
+  is for your own keyboard alone; who is no admin has it on the page with who
+  is here.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1213,6 +1217,10 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment
     mod = super                  # or alt
+    shortcuts = qoo              # or mac: what people start with. Each of
+                                 # them can choose the other one in Settings
+    terminals = my.terminal      # app ids of terminals that qoo does not know
+                                 # as such (for a Mac's shortcuts)
     terminal = ghostty           # without this: the best that is installed
     wallpaper = ~/Pictures/wall.jpg   # a PNG or JPEG; or, without one:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
@@ -1257,7 +1265,8 @@ in two windows of it at once.
 ## Keys and mouse
 
 `Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
-A shortcut acts for the cursor whose keyboard pressed it.
+A shortcut acts for the cursor whose keyboard pressed it. While that writes another
+alphabet, its letters are where the keyboard's other layout has them, or an American one. With a Mac in your hands, choose [a Mac's shortcuts](#a-macs-shortcuts).
 
 **Finding a window.** Type part of what it or its app is called into *Apps*: up to
 five open windows are among what is found, each with its app and its desktop, and
@@ -1280,12 +1289,24 @@ chosen, and `sections` says at which row each begins in *All apps*. `first_windo
 the row of the first window (−1: there is none); it, `selected` and `run_row`
 count all rows from zero.
 
+**Going from window to window.** Hold `Mod` or `Alt` and press `Tab`: after a moment
+the windows come up as small live pictures, in the order you last used them. `Tab`
+goes on, `Shift+Tab` and `` ` `` go back, and so do the arrows, the wheel and the
+pointer. Let go, and you are in the one that is lit; until then nothing has moved.
+`Escape` leaves things as they were. Minimized windows are among them and come back,
+and those on other desktops of the screen come last, under a line of their own. A
+quick tap shows nothing and takes you to the window before this one, and back.
+Each cursor has an order of its own, and two people can both have theirs open. On a
+screen of your own it has the windows at Home and those on the shared desktops.
+`qooctl launcher CURSOR` says what is in it (`"kind":"switcher"`).
+
 | | |
 |---|---|
 | `Mod+Space` or `Mod+D`, or right-click the desktop | my launcher |
 | `Mod+Enter`, or double-click the desktop | open a terminal |
 | `Mod+Q` | close my focused window |
-| `Mod+Tab` | move my focus to another window on this screen |
+| `Mod+Tab`, or `Alt+Tab` | the window I was in before. Held: all my windows, the last used first |
+| ``Mod+` `` | the same among the windows of the app I am in |
 | `Mod+Ctrl+Left`, `Mod+Ctrl+Right` | the desktop before / after, on the screen my cursor is on |
 | `Mod+Ctrl+1` … `9` | go to that desktop |
 | `Mod+Ctrl+0` | on a screen of my own: home. (`Left` from the first desktop leads there, too) |
@@ -1308,12 +1329,83 @@ count all rows from zero.
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
 | drag a window edge, or `Mod`+right-drag | resize |
-| `Mod+1` … `Mod+9` | send **this keyboard** to cursor N (created if needed) |
+| `Mod+1` … `Mod+9` | send **this keyboard** to cursor N. With no such cursor here the app gets the key |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
+| `Ctrl+Alt+Super+1` … `9` | the same, and if there is no cursor N, to a new one. (With `Shift`: the mouse) |
 | `Print` or `Mod+Shift+S` | screenshot into `~/Pictures` |
 | `Mod+L` | lock the screen |
 | `Mod+Shift+E` | quit qoo (with windows open, it asks first) |
 | `Ctrl+Alt+F1` … | switch virtual terminal (real hardware; not while locked) |
+
+### A Mac's shortcuts
+
+With *Settings → General → Your shortcuts* on **Mac**, a keyboard does what
+somebody coming from a Mac expects. It is each person's own choice, for their
+keyboard: two people at one machine can differ. `shortcuts = mac` (or
+`QOO_DEFAULT_SHORTCUTS=mac`) has everybody start with it, and
+`qooctl person ID shortcuts mac` (`qoo`, `default`) sets it for somebody. What a
+program types with `qooctl key` stays what it says. *Command* is the key that
+elsewhere is called Super or has a window on it, and *Option* is Alt.
+
+**In apps, Command does what Ctrl does elsewhere**: `Cmd+C`, `V`, `X`, `Z`, `A`, `S`,
+`F`, `T`, `N`, `W`, `R`, `P`, `Cmd+plus`, a click with `Cmd` and so on. Control
+stays Control. And beyond that:
+
+| | |
+|---|---|
+| `Cmd+Left`, `Cmd+Right` | the start / end of the line (`Home`, `End`) |
+| `Cmd+Up`, `Cmd+Down` | the start / end of everything (`Ctrl+Home`, `Ctrl+End`) |
+| `Option+Left`, `Option+Right` | a word back / on (`Ctrl+Left`, `Ctrl+Right`) |
+| the same with `Shift` | …and select |
+| `Option+Backspace`, `Cmd+Backspace` | delete the word / the line up to here |
+| `Cmd+Shift+[`, `Cmd+Shift+]`, `Cmd+Option+Left` / `Right` | the tab before / after (`Ctrl+PageUp`, `PageDown`) |
+| in a browser: `Cmd+1` … `9`, `Cmd+[`, `Cmd+]`, `Cmd+Option+I` | that tab, back, forward, the developer tools |
+
+**In a terminal** `Cmd+C` and `Cmd+V` copy and paste (`Ctrl+Shift+C`, `Ctrl+Shift+V`),
+and `Ctrl+C` still ends what runs there. `Cmd+T`, `N`, `W`, `F`, `A` are that
+terminal's own (`Ctrl+Shift` with the letter), `Cmd+plus`, `minus` and `0` size the
+text, `Cmd+1` … `9` pick a tab, `Cmd+K` clears the screen and `Cmd+Backspace`
+the line. In foot, which has no tabs, `Cmd+T` opens a window and `Cmd+W` closes it.
+Any other chord with `Cmd` does nothing there: with Ctrl it would be for what
+runs in the terminal, and `Ctrl+D` ends a shell. qoo knows terminals by their app
+id (foot, Ghostty, kitty, Alacritty, WezTerm, GNOME Terminal, Console, Ptyxis,
+Konsole, Xfce's and more); `terminals =` in the config file adds others, with
+spaces between them.
+
+**qoo's own** are where macOS has them, and else on `Ctrl+Cmd`:
+
+| | |
+|---|---|
+| `Cmd+Space` | *Apps* |
+| `Cmd+Tab`, or `Option+Tab` | the window before this one, or all of them while held |
+| ``Cmd+` `` | the same among the windows of this app |
+| `Cmd+Q` | close this window. (Not the whole app: some of its windows may be somebody else's) |
+| `Cmd+M`, `Cmd+H` | minimize |
+| `Cmd+,` | *Settings*, of qoo |
+| `Cmd+Shift+3`, `4`, `5` | screenshot |
+| `Ctrl+Cmd+F` | full screen; with `Shift` as large as the screen |
+| `Ctrl+Cmd+Left`, `Right`, `Up`, `Down` | halves, quarters, maximize, restore |
+| `Ctrl+Left`, `Ctrl+Right`, `Ctrl+1` … `9` | desktops; with `Shift` this window comes along |
+| `Ctrl+Up`, `Ctrl+Down` | all desktops at once, and back |
+| `Ctrl+Option` with the same keys | the same, where something else takes those |
+| `Ctrl+Cmd+Q` | lock the screen |
+| `Cmd+Shift+Q` | quit qoo |
+| `Ctrl+Cmd`+drag, right-drag, wheel | move a window, resize it, zoom |
+| `Ctrl+Option+Cmd+1` … `9` | send this keyboard to cursor N |
+| `Ctrl+Cmd` with any other key of the list above | what `Mod` with that key does |
+
+**In a virtual machine on a Mac**, macOS and the app around the machine see each
+key first. In UTM, as long as the machine has not captured the input, macOS keeps
+`Cmd+Tab`, `Cmd+Space` and `Ctrl` with an arrow, and UTM's own menu may take
+`Cmd+Q`, `W`, `H` and `M`. Once it has, all of them arrive. `Ctrl+Option` captures and
+lets go; *Settings → Input* in UTM can have it happen in full screen or whenever
+the window is in front, and can move that to `Cmd+Option`, which you need for the
+chords with `Ctrl+Option` here. Leave *Control, Option and Command keys* there as
+they are: qoo tells them apart itself.
+
+**In a browser on a Mac**, macOS keeps `Cmd+Tab` and `Cmd+Space`, and the browser
+keeps `Cmd+Q`, `W`, `T`, `N` and some more. The others arrive. `Option+Tab` switches
+windows there, and a window's buttons and menus do the rest.
 
 ## How it works
 
@@ -1469,6 +1561,9 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
     src/devices.c    which mouse is whose, and what comes back after it was unplugged
     src/showout.c    showing somebody out, or removing them, whoever they are
+    src/keys.c       what a key means
+    src/mackeys.c    a Mac's shortcuts, for whoever has chosen them
+    src/switcher.c   from window to window with Tab
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/frame.c      title bars, and who is in a window whose app draws its own
     src/clipboard.c  per-cursor clipboards

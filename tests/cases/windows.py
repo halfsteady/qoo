@@ -509,7 +509,7 @@ def test_arrange_then_full_screen(s):
 
 
 def windows_in_turn(s, phone=None):
-    """Both bars keep opening order while Tab takes the bottom window to the top."""
+    """Both bars keep opening order while Tab goes from window to window."""
     cursor = phone.cursor if phone else 1
     places = {}
 
@@ -535,10 +535,18 @@ def windows_in_turn(s, phone=None):
         check(w["id"], away)
         return w["id"]
 
+    def turn(target, away=None):
+        s.cmd("key", cursor, "alt", "down")
+        s.cmd("key", cursor, "Tab")
+        now = wait_for(lambda: s.cmd("launcher", cursor)["launcher"], "the switcher")
+        for _ in range(([w["id"] for w in now["windows"]].index(target) - now["selected"]) % len(now["windows"])):
+            s.cmd("key", cursor, "Tab")
+        s.cmd("key", cursor, "alt", "up")
+        check(target, away)
+
     a, b, c, d, e = [new(title) for title in "ABCDE"]
     for target in (a, b, c, d, e):
-        s.cmd("key", cursor, "alt+Tab")
-        check(target)
+        turn(target)
     s.cmd("close", c)
     wait_for(lambda: c not in s.windows(), "C to close")
     del places[c]
@@ -553,8 +561,7 @@ def windows_in_turn(s, phone=None):
             x, y, w, h = in_picture(phone, "F")
             assert x < width and x + w > 0 and 34 <= y < height, (x, y, w, h)
     for target in (a, b, d, f):
-        s.cmd("key", cursor, "alt+Tab")
-        check(target, e)
+        turn(target, e)
     if phone:
         tap(phone, "windows")
         click_row(s, f"window-{e}", cursor)

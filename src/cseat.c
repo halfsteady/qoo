@@ -115,18 +115,15 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	size_t nkeys = 0;
 	for (size_t i = 0; i < kb->num_keycodes; i++) {
 		/* Nor a wake key that is still down when focus changes. */
-		struct qoo_device *device = owner->last_keyboard;
-		bool kept = false;
-		for (int j = 0; device && j < device->nswallowed; j++) {
-			kept |= device->swallowed[j] == kb->keycodes[i];
-		}
+		bool kept = owner->last_keyboard && qoo_key_kept(owner->last_keyboard, kb->keycodes[i]);
 		if (!kept && (int)kb->keycodes[i] != skip_key) {
 			keys[nkeys++] = kb->keycodes[i];
 		}
 	}
 	uint32_t before = wl_display_get_serial(server->display);
-	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys,
-		&kb->modifiers);
+	struct wlr_keyboard_modifiers mods;
+	qoo_app_mods(owner, &mods);
+	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys, &mods);
 	qoo_cseat_told(cs, owner, before, QOO_COPY_OTHER);
 }
 

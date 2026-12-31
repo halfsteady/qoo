@@ -706,8 +706,11 @@ static bool sign_there(struct qoo_panel *panel, const struct sign *sign) {
 	return panel->box.width >= sign->least && (!sign->there || sign->there(panel));
 }
 
-static const char *zoom_key(struct qoo_server *server) {
-	return server->mod == WLR_MODIFIER_ALT ? "Alt+0" : "Super+0";
+/* (`cursor` NULL: on a screen that others read too.) */
+static const char *zoom_key(struct qoo_server *server, struct qoo_cursor *cursor) {
+	static char key[24];
+	snprintf(key, sizeof(key), "%s+0", qoo_chord_mod(server, cursor));
+	return key;
 }
 
 /* The percentage keeps its place. Where there is room, say what the key does
@@ -716,7 +719,7 @@ static int draw_zoom(cairo_t *cr, struct qoo_panel *panel, struct panel_item *it
 		int spare, double ty) {
 	double how = panel->own ? qoo_own_zoom(panel->own) :
 		panel->output->planes[panel->output->desktop].zoom;
-	const char *key = zoom_key(panel->server);
+	const char *key = zoom_key(panel->server, panel->own);
 	int x = item->box.x - panel->box.x, by = (panel->box.height - PANEL_BUTTON_H) / 2;
 	int extra = 0, kw = 0, tw;
 	if (spare > 0) {
@@ -1623,17 +1626,16 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			SAY("This is the admin screen\nClick to see who is here");
 		}
 	} else if (cursor->hover_kind == PANEL_OVERVIEW) {
-		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
-			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
+		SAY("All desktops\n%s+Up, or three fingers up on a touchpad",
+			qoo_chord_desktop(server, cursor));
 	} else if (cursor->hover_kind == PANEL_ZOOM && cursor->own) {
 		SAY("Click for zoom options or to show all\n%s to %s\nOnly your view changes",
-			zoom_key(server), qoo_own_zoom(cursor) == 1 ? "fit all" : "go back to 100%");
+			zoom_key(server, cursor), qoo_own_zoom(cursor) == 1 ? "fit all" : "go back to 100%");
 	} else if (cursor->hover_kind == PANEL_ZOOM && output) {
-		const char *mod = server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
-		SAY("%s · Click or press %s\n%s and the wheel, or %s with + and -, go closer and "
-			"further away\nDrag the empty desktop to move about",
+		SAY("%s · Click or press %s\nZoom: %s with the wheel, or with + and -\n"
+			"Drag the empty desktop to move about",
 			output->planes[output->desktop].zoom == 1 ? "Fit all" : "Back to 100%",
-			zoom_key(server), mod, mod);
+			zoom_key(server, cursor), qoo_chord_mod(server, cursor));
 	} else if (cursor->hover_kind == PANEL_CURSOR) {
 		struct qoo_cursor *about = qoo_cursor_by_id(server, cursor->hover_id);
 		if (!about) {
