@@ -238,6 +238,17 @@ static void item_place(struct qoo_audience *audience, struct item *item) {
 			item->bar > 0 ? 1 : 0, &all);
 		qoo_mirror_place(item->mirror, x + item->border * zoom,
 			y + (item->border + item->bar) * zoom, zoom, zoom, 1, &all);
+		/* (A line that would be thinner than it is shown has what is in the window under it:
+		 * that can end where the line is. Any other is behind, as menus go over it.) */
+		bool thin = item->border > 0 && item->border * zoom < 1;
+		bool over = item->tree->children.prev == &item->edge[3]->node.link;
+		for (int i = 0; i < 4 && thin != over; i++) {
+			if (thin) {
+				wlr_scene_node_raise_to_top(&item->edge[i]->node);
+			} else {
+				wlr_scene_node_lower_to_bottom(&item->edge[i]->node);
+			}
+		}
 	}
 }
 
