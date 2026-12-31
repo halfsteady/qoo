@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "qoo.h"
+#include "sound.h"
 
 struct ipc_client {
 	struct wl_list link;
@@ -603,6 +604,16 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		qoo_running_describe(by, out);
+	} else if (!strcmp(cmd, "volume") || !strcmp(cmd, "mute") || !strcmp(cmd, "media")) {
+		/* volume [mic] [N | +N | -N] | volume output|input ID | mute [mic] on|off|toggle |
+		 * media play-pause|play|pause|stop|next|previous: how loud the machine is, and what
+		 * it plays. (Not for a lent cursor: see grant.c.) */
+		const char *error = qoo_sound_command(cmd, rest);
+		if (error) {
+			reply_error(out, error);
+			return;
+		}
+		qoo_sound_describe(out);
 	} else if (!strcmp(cmd, "devices")) {
 		fputs("{\"ok\":true,\"devices\":[", out);
 		struct qoo_device *device;
@@ -1817,7 +1828,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fprintf(out, ",\"signin\":%s}", server->address_signs ? "true" : "false");
 	} else if (!strcmp(cmd, "sheet")) {
 		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | running |
-		 * notifications | desktop OUTPUT N |
+		 * sound | notifications | desktop OUTPUT N |
 		 * window ID | qooer ID | person ID | panel OUTPUT | close: what a right click or the
 		 * launcher would open for that cursor. */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1832,10 +1843,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else if (!strcmp(what, "mine")) {
 			char *page = qoo_next_word(&rest);
 			qoo_mine_open(cursor, page, (uint32_t)strtoul(page, NULL, 10));
-		} else if (!strcmp(what, "running") || !strcmp(what, "notifications")) {
+		} else if (!strcmp(what, "running") || !strcmp(what, "notifications") ||
+				!strcmp(what, "sound")) {
 			double x, y;
 			qoo_cursor_glass(cursor, &x, &y);
-			if (what[0] == 'r') {
+			if (what[0] == 's') {
+				qoo_menu_sound(cursor, (int)x, (int)y);
+			} else if (what[0] == 'r') {
 				qoo_menu_running(cursor, (int)x, (int)y);
 			} else {
 				qoo_menu_notices(cursor, (int)x, (int)y);

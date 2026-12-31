@@ -248,6 +248,7 @@ int main(int argc, char *argv[]) {
 	qoo_sleep_init(&server);
 	qoo_power_init(&server);
 	qoo_svg_init(&server);
+	qoo_sound_init(&server);
 	struct popup_fonts fonts = {0};
 	fonts.timer = wl_event_loop_add_timer(server.loop, prepare_font, &fonts);
 	if (fonts.timer) {
@@ -260,6 +261,7 @@ int main(int argc, char *argv[]) {
 	qoo_sleep_finish(&server);
 	qoo_power_finish();
 	qoo_svg_finish();
+	qoo_sound_finish();
 	qoo_reopen_finish(&server);
 	qoo_homes_finish(&server);
 

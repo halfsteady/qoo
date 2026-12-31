@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "shell.h"
+#include "sound.h"
 
 static bool each_data_dir(bool (*fn)(const char *dir, void *data), void *data);
 
@@ -485,6 +486,16 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 		app->exec = strdup("");
 		app->icon = strdup("qoo-notices");
 		app->builtin = QOO_APP_NOTICES;
+		int level;
+		bool muted;
+		if (locks && qoo_sound_now(&level, &muted)) { // (for who hears it: see qoo_sound_may)
+			app = list_add(list);
+			app->name = strdup("Sound");
+			app->detail = strdup("How loud it is, where it comes out, and what is playing");
+			app->exec = strdup("");
+			app->icon = strdup("qoo-sound");
+			app->builtin = QOO_APP_SOUND;
+		}
 		app = list_add(list);
 		app->name = strdup("Settings");
 		app->detail = strdup(ends ? "Desktops, qooers, agents and the rest of qoo" :
@@ -611,7 +622,9 @@ static int score_app(const struct qoo_app *app, const char *query) {
 		const char *word;
 	} others[] = {{QOO_APP_SHUT_DOWN, "shutdown"}, {QOO_APP_SHUT_DOWN, "poweroff"},
 		{QOO_APP_SHUT_DOWN, "power off"}, {QOO_APP_SHUT_DOWN, "turn off"},
-		{QOO_APP_SHUT_DOWN, "switch off"}, {QOO_APP_SHUT_DOWN, "halt"}, {QOO_APP_REBOOT, "reboot"}};
+		{QOO_APP_SHUT_DOWN, "switch off"}, {QOO_APP_SHUT_DOWN, "halt"}, {QOO_APP_REBOOT, "reboot"},
+		{QOO_APP_SOUND, "volume"}, {QOO_APP_SOUND, "mute"}, {QOO_APP_SOUND, "audio"},
+		{QOO_APP_SOUND, "microphone"}, {QOO_APP_SOUND, "speaker"}};
 	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
 		if (app->builtin == others[i].builtin && strlen(query) >= 4 &&
 				!strncasecmp(others[i].word, query, strlen(query))) {
@@ -638,7 +651,7 @@ static int score_app(const struct qoo_app *app, const char *query) {
  * have no picture among the apps. */
 bool qoo_app_looks(const struct qoo_app *app) {
 	return app->builtin == QOO_APP_SHORTCUTS || app->builtin == QOO_APP_RUNNING ||
-		app->builtin == QOO_APP_NOTICES;
+		app->builtin == QOO_APP_NOTICES || app->builtin == QOO_APP_SOUND;
 }
 
 /* Fill out[] with indices of the apps matching query, best first. *best_score
@@ -1212,6 +1225,8 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		cairo_line_to(cr, 17.4, 13.4);
 		cairo_line_to(cr, 22.2, 13.4);
 		cairo_stroke(cr);
+	} else if (!strcmp(icon, "qoo-sound")) {
+		qoo_draw_speaker(cr, 0, 0, 24, 100, false, (const float[]){0.42f, 0.62f, 1, 1});
 	} else if (!strcmp(icon, "qoo-notices")) {
 		ink(cr, 0xffb85c);
 		cairo_move_to(cr, 2.6, 17.6);

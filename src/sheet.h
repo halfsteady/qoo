@@ -14,14 +14,14 @@
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
 	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES,
-	MENU_RUNNING };
+	MENU_RUNNING, MENU_SOUND };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
 };
 
 enum row_kind { ROW_HEADER, ROW_TEXT, ROW_SEP, ROW_ITEM, ROW_FIELD, ROW_SNAP,
-	ROW_CHOICE, ROW_METERS };
+	ROW_CHOICE, ROW_METERS, ROW_SLIDER };
 
 enum action {
 	ACT_NONE,
@@ -49,6 +49,8 @@ enum action {
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
 	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
 	ACT_NOTICE_REMOVE, ACT_QUIET, ACT_RUNNING, ACT_RUN_GO, ACT_RUN_CLOSE,
+	ACT_SOUND, ACT_SOUND_LEVEL, ACT_SOUND_LESS, ACT_SOUND_MORE, ACT_SOUND_MUTE,
+	ACT_SOUND_DEVICE, ACT_SOUND_PLAYER,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -71,6 +73,8 @@ struct sheet_row {
 	int b;            // a desktop, a tile, a page
 	char ref[40];     // a screen's name, or a setting's
 	int check;        // -1: not a switch
+	int percent;      // how far a slider is along,
+	bool off;         // and that it counts for nothing now
 	bool danger, disabled, dirty, stay, swatch;
 	bool button;      // drawn as something to press
 	bool agent;       // whose name it is, is an agent's
@@ -139,6 +143,7 @@ struct qoo_sheet {
 	uint64_t drawn; // stands for what the rows said when last made
 	uint64_t through; // Clear stops here
 	uint64_t news;    // and what came after this was new when the list opened
+	char sliding[48]; // the slider that is held: its row
 	bool answered;
 	uint32_t answer_focus; // a program may open a window after a notification click
 	struct wl_event_source *timer;
@@ -200,6 +205,10 @@ bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor);
 /* running.c */
 bool sheet_build_running(struct qoo_sheet *sheet, struct qoo_cursor *by);
 
+/* sound.c */
+bool sheet_build_sound(struct qoo_sheet *sheet, struct qoo_cursor *by);
+bool sheet_run_sound(struct qoo_launcher *launcher, int action, const struct sheet_row *row);
+
 /* settings.c */
 const char *sheet_setting_or_env(struct qoo_server *server, const char *key,
 		const char *env);
@@ -228,6 +237,7 @@ void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 		int cell, struct wlr_box *box);
 void sheet_tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		struct wlr_box *box);
+struct wlr_box sheet_slider_box(const struct qoo_sheet *sheet, const struct sheet_row *row);
 
 /* sheetact.c */
 bool sheet_permissions_run(struct qoo_launcher *launcher, const struct sheet_row *row);

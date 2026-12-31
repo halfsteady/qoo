@@ -18,6 +18,7 @@
 
 #include "qoo.h"
 #include "audience.h"
+#include "sound.h"
 
 #define TOAST_GAP 8
 #define TOAST_MARGIN 12
@@ -1976,6 +1977,7 @@ static void notify_bus_close(struct notify_bus *bus) {
 		wl_event_source_remove(bus->source);
 	}
 	if (bus->bus) {
+		qoo_media_bus_gone(bus->bus);
 		sd_bus_close(bus->bus);
 		sd_bus_unref(bus->bus);
 	}
@@ -2040,16 +2042,23 @@ static const char *notify_bus_open(struct qoo_notify *notify, const char *path) 
 	if (r >= 0) {
 		r = sd_bus_request_name(sdbus, "org.freedesktop.Notifications", 0);
 	}
-	if (r < 0) {
+	bool others = r < 0;
+	if (others) {
 		wlr_log(WLR_INFO, "notifications: another notification service is "
 			"already running on %s (%s); leaving them to it",
 			path ? path : "the session bus", strerror(-r));
-		notify_bus_close(bus);
-		return "another notification service owns that bus";
+		if (path) {
+			notify_bus_close(bus);
+			return "another notification service owns that bus";
+		}
 	}
 	bus->source = wl_event_loop_add_fd(notify->server->loop, sd_bus_get_fd(sdbus),
 		WL_EVENT_READABLE, notify_bus_ready, bus);
+	qoo_media_bus(notify->server, sdbus, bus->source, bus->foreign_pids); // (what plays is on it, too)
 	notify_bus_ready(-1, 0, bus);
+	if (others) {
+		return "another notification service owns that bus";
+	}
 	wlr_log(WLR_INFO, "notifications: serving org.freedesktop.Notifications on %s",
 		path ? path : "the session bus");
 	return NULL;

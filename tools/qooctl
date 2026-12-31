@@ -8,6 +8,12 @@ Every command prints one line of JSON. Examples:
     qooctl running [2]                  what is running here: windows by desktop, widgets,
                                         agents, people, what has no window, and how the
                                         machine is doing (as cursor 2 would find it)
+    qooctl volume                       how loud it is, by which output, the microphone, and
+                                        what is playing
+    qooctl volume 50                    or: +5, -5; volume mic 50; volume output ID (as
+                                        listed; also: input) to use another one
+    qooctl mute on                      or: off, toggle; mute mic on
+    qooctl media play-pause             or: play, pause, stop, next, previous
     qooctl devices                      list input devices and which cursor each drives
     qooctl cursor-new agent             create a cursor (for a script or an agent)
     qooctl cursor-remove 2
@@ -98,7 +104,7 @@ Every command prints one line of JSON. Examples:
                                         [people | table | new | ID] | desktop
                                         OUTPUT N | window ID | qooer ID | panel OUTPUT
                                         (their right-click menus) | running |
-                                        notifications | close
+                                        sound | notifications | close
     qooctl send 5 screen HDMI-A-1       move window 5 to another screen
     qooctl share new claude             lend a new cursor to a program: prints its
                                         secret (QOO_SHARE=secret qooctl ... then

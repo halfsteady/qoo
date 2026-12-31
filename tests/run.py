@@ -125,6 +125,12 @@ from cases.running import (
     test_ways_to_what_is_running, test_the_machine_is_left_alone, test_what_runs_without_a_window,
     test_a_battery_in_the_bar,
 )
+from cases.sound import (
+    test_volume_keys, test_volume_key_held, test_volume_balance, test_the_speaker_in_the_bar,
+    test_no_sound_server, test_sound_devices_come_and_go, test_sound_sheet, test_who_may_change_the_sound,
+    test_volume_when_locked, test_what_is_playing, test_what_plays_is_theirs,
+    test_media_without_the_notifications, test_brightness_keys, test_qooctl_volume,
+)
 from cases.menus import (
     test_panel, test_launcher_belongs_to_one_cursor, test_desktop_menu, test_taskbar_window_actions,
     test_a_search_in_somebody_elses_picture, test_private_sheets, test_desktop_menu_widget_visibility,
@@ -459,6 +465,10 @@ TESTS = [
     test_what_is_running, test_running_is_for_who_asks, test_running_with_many_windows,
     test_ways_to_what_is_running, test_the_machine_is_left_alone, test_what_runs_without_a_window,
     test_a_battery_in_the_bar,
+    test_volume_keys, test_volume_key_held, test_volume_balance, test_the_speaker_in_the_bar,
+    test_no_sound_server, test_sound_devices_come_and_go, test_sound_sheet, test_who_may_change_the_sound,
+    test_volume_when_locked, test_what_is_playing, test_what_plays_is_theirs,
+    test_media_without_the_notifications, test_brightness_keys, test_qooctl_volume,
     test_two_notice_actions, test_recent_from_apps,
     test_recent_window_access,
     test_recent_desktop_access,

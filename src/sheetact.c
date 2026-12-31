@@ -176,6 +176,13 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_menu_running(cursor, sheet->ax, sheet->ay);
 		return false;
 	}
+	if (action == ACT_SOUND) {
+		qoo_menu_sound(cursor, sheet->ax, sheet->ay);
+		return false;
+	}
+	if (action > ACT_SOUND && action <= ACT_SOUND_PLAYER) {
+		return sheet_run_sound(launcher, action, &row);
+	}
 	if (action == ACT_RUN_GO || action == ACT_RUN_CLOSE || action == ACT_NOTICE_REMOVE ||
 			action == ACT_QUIET) {
 		return run_listed(launcher, action, &row);

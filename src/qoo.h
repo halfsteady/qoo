@@ -1206,6 +1206,11 @@ bool qoo_power_can(struct qoo_server *server, enum qoo_power what);
 void qoo_power_do(struct qoo_cursor *by, enum qoo_power what);
 int qoo_power_brightness(struct qoo_server *server, int by);
 
+/* sound.c (and what is only for that: sound.h) */
+void qoo_sound_init(struct qoo_server *server);
+void qoo_sound_finish(void);
+bool qoo_media_key(struct qoo_device *device, uint32_t keycode);
+
 /* svg.c */
 void qoo_svg_init(struct qoo_server *server);
 void qoo_svg_finish(void);
@@ -2335,6 +2340,7 @@ void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, enum qo
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
 void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
 void qoo_menu_running(struct qoo_cursor *cursor, int x, int y);
+void qoo_menu_sound(struct qoo_cursor *cursor, int x, int y);
 void qoo_running_describe(struct qoo_cursor *by, FILE *out);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
 void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant);

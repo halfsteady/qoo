@@ -95,6 +95,7 @@ enum qoo_app_builtin {
 	QOO_APP_REBOOT,
 	QOO_APP_RUNNING,
 	QOO_APP_NOTICES,
+	QOO_APP_SOUND,
 };
 
 /* Where Apps has it, in the order they are listed. (Every app is in one of them.) */
@@ -291,6 +292,8 @@ uint64_t qoo_notices_opened(struct qoo_cursor *by);
 bool qoo_notice_fresh(struct qoo_cursor *by, uint64_t version, uint64_t since);
 bool qoo_notify_up(struct qoo_server *server, struct qoo_output *output);
 void qoo_panel_notices(struct qoo_cursor *by);
+void qoo_panel_sound(struct qoo_server *server, bool looks);
+bool qoo_panel_scroll(struct qoo_cursor *cursor, double delta);
 int qoo_desktop_count(struct qoo_cursor *by, struct qoo_output *out, int desktop,
 	char *text, size_t size);
 int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
@@ -324,6 +327,8 @@ struct qoo_output *qoo_sheet_drag_at(struct qoo_launcher *launcher, double lx, d
 	uint32_t *window, int *desktop);
 void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly);
 void qoo_sheet_scroll(struct qoo_launcher *launcher, int pixels);
+bool qoo_sheet_wheel(struct qoo_launcher *launcher, int steps);
+bool qoo_sheet_slide(struct qoo_launcher *launcher, double lx, double ly, bool begins);
 void qoo_sheet_free(struct qoo_sheet *sheet);
 void qoo_sheet_leave(struct qoo_cursor *cursor);
 void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y);
