@@ -118,8 +118,8 @@ from cases.frames import (
 )
 from cases.cliplink import (
     test_one_clipboard_with_the_other_computer, test_pictures_for_the_other_computer,
-    test_whose_clipboard_the_other_computer_has, test_what_the_other_computer_is_not_told,
-    test_the_other_computer_never_answers,
+    test_whose_clipboard_the_other_computer_has, test_only_in_a_window_of_another_computer,
+    test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
 )
 from cases.spice import (
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
@@ -844,8 +844,8 @@ TESTS = [
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_one_clipboard_with_the_other_computer, test_pictures_for_the_other_computer,
-    test_whose_clipboard_the_other_computer_has, test_what_the_other_computer_is_not_told,
-    test_the_other_computer_never_answers,
+    test_whose_clipboard_the_other_computer_has, test_only_in_a_window_of_another_computer,
+    test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
     test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
     test_a_copy_starts_in_its_place,

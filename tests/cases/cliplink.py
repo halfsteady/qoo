@@ -12,7 +12,7 @@ from support import (
 )
 
 LOCAL = {"QOO_TEST_LOCAL_INPUT": "1"}
-VM = 0x627  # (whoever QEMU says it is from)
+VM, SPICE = 0x627, 0x716f  # (whoever QEMU says it is from, and what tools/qoo-spice says)
 THERE = "from the other computer"
 
 
@@ -206,9 +206,9 @@ test_pictures_for_the_other_computer.env = LOCAL
 
 
 def test_whose_clipboard_the_other_computer_has(s):
-    """That of whoever has the keyboard and the mouse of the window that shows this machine: not of somebody
-    with a mouse of their own, in a browser, or of an agent. It is so before anything was touched, and
-    when the keyboard changes hands."""
+    """That of whoever has the keyboard of the window that shows this machine, or its pointer as long as no key was
+    pressed: not of somebody with a mouse of their own, in a browser, or of an agent. It is so before anything
+    was touched, and when the keyboard changes hands."""
     app = Told(s, 1)
     app.new("one")
     tablet = plugged(s, "QEMU QEMU USB Tablet", 1, maker=VM)
@@ -254,19 +254,23 @@ def test_whose_clipboard_the_other_computer_has(s):
     app.do("paste", "one")
     assert app.heard("pasted") == ["pasted theirs"]
 
-    # The keyboard goes to cursor 1. It is one person's all the same: what is newer counts.
+    # The keyboard goes to cursor 1, and the tablet stays where it is. That is still one person with one
+    # clipboard there: it goes with the keyboard. What is newer counts.
     s.cmd("clip", 1, "set", text="newer")
     keyboard = next(d["id"] for d in s.cmd("devices")["devices"] if d["kind"] == "keyboard")
     press(keys)
     s.cmd("attach", keyboard, 1)
-    time.sleep(0.2)
-    assert far.on(1) == "newer" and far.on(2) == THERE
+    wait_for(lambda: far.on(2) is None, "it to be taken from where they do not type now")
+    assert far.on(1) == "newer"
+    s.cmd("clip", 2, "set", text="with the tablet")
+    far.quiet()
     s.cmd("clip", 1, "set", text="with the keyboard")
     assert far.copied() == b"with the keyboard"
     far.say("offer", "text/plain")
-    wait_for(lambda: far.on(1) == far.on(2) == THERE, "both")
+    wait_for(lambda: far.on(1) == THERE, "the offer")
+    assert far.on(2) == "with the tablet"
     s.cmd("attach", keyboard, 2)
-    wait_for(lambda: far.on(1) is None, "it to be taken from who has no part in it now")
+    wait_for(lambda: far.on(1) is None, "it to be taken from there again")
     assert far.on(2) == THERE
     s.cmd("attach", keyboard, 1)
     wait_for(lambda: far.on(1) == THERE, "it to be there again")
@@ -295,13 +299,61 @@ def test_whose_clipboard_the_other_computer_has(s):
 test_whose_clipboard_the_other_computer_has.env = LOCAL
 
 
+def test_only_in_a_window_of_another_computer(s):
+    """There is no such line on a machine that is in no window of another computer: whoever has it hears every copy.
+    What an ordinary one has of its own does not make it one, nor does what a program here has made, whatever it
+    calls itself. And where there is a window, the rest of the machine's keys are not that person's."""
+    def refuses():
+        far = Far(s)
+        assert not far.answer["ok"] and "not in a window of another computer" in far.answer["error"], far.answer
+
+    refuses()
+    wires = [plugged(s, "Plain Mouse", 1), plugged(s, "Power Button", 2, bus=0x19, maker=0, keys=True),
+             plugged(s, "Intel Virtual Buttons", 3, bus=0x19, maker=0, keys=True)]
+    wires[0].nudge(5, 5), press(wires[1]), press(wires[2])
+    assert wires[0].sync() and list(s.cursors()) == [1]
+    refuses()
+    # (With /dev/uinput. The second says that it is QEMU's, the third that it is that of qoo-spice.)
+    for port, (name, maker) in enumerate({"ydotoold virtual device": 0x2333, "QEMU QEMU USB Tablet": VM,
+                                          "qoo SPICE pointer": SPICE}.items(), 4):
+        wires.append(plugged(s, name, port, bus=6, maker=maker, made=True))
+        wires[-1].move(400, 300)
+        assert wires[-1].sync()
+        refuses()
+    for wire in wires[3:]:
+        wire.line.close()
+
+    # Now there is a window. What moves in it comes by way of qoo-spice.
+    s.cmd("clip", 1, "set", text="")
+    window = plugged(s, "QEMU QEMU USB Tablet", 7, maker=VM)
+    spice = plugged(s, "qoo SPICE pointer", 8, bus=6, maker=SPICE, made=True)
+    spice.move(500, 300)
+    assert spice.sync()
+    button = next(d["id"] for d in s.cmd("devices")["devices"] if d["called"] == "Power Button")
+    mine, two = next(d["cursor"] for d in s.cmd("devices")["devices"] if "SPICE" in d["called"]), s.new_cursor()
+    s.cmd("attach", button, two)
+    press(wires[1])
+    far = Far(s, more="offer text/plain\n")
+    assert far.answer["ok"]
+    wait_for(lambda: far.on(mine) == THERE, "the offer")
+    assert far.on(two) is None
+    s.cmd("clip", two, "set", text="at the machine's own keys")
+    far.quiet()
+    s.cmd("clip", mine, "set", text="at the window")
+    assert far.copied() == b"at the window"
+    far.line.close()
+    for wire in (*wires[:3], window, spice):
+        wire.line.close()
+    s.alive()
+
+
+test_only_in_a_window_of_another_computer.env = LOCAL
+
+
 def test_what_the_other_computer_is_not_told(s):
     """Not a password, nothing while the screen is locked, and nothing to somebody who has a share. There is
-    one such line, and none where qoo is a program among others. It can be turned off."""
-    far = Far(s)
-    assert not far.answer["ok"] and "no keyboard or mouse" in far.answer["error"], far.answer
+    one such line. It can be turned off."""
     usb = plugged(s, "Plain Mouse", 3)
-    assert not Far(s).answer["ok"]
     wires = hands(s) + (usb,)
     share, agent = lend(s, "windows=all", "claude")
     assert refused(agent.raw("clip-link"))
@@ -309,6 +361,10 @@ def test_what_the_other_computer_is_not_told(s):
     app.new("one")
     far = Far(s, more="offer text/plain\n")
     assert far.answer["ok"]
+    # (The switch for it is in Settings from now on, before anything was copied.)
+    s.cmd("sheet", 1, "settings", "general")
+    assert sheet_row(s, "share_clipboard")["on"] is True
+    s.cmd("sheet", 1, "close")
     second = Far(s)
     assert not second.answer["ok"] and "one already" in second.answer["error"]
 

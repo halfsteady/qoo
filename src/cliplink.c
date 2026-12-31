@@ -17,11 +17,12 @@
  * pipe and has no part in what goes through it, so nothing here takes time, however much is
  * copied; and nobody waits for a program that does not read what it is told.
  *
- * Whose clipboard is it? That of whoever has what belongs to the machine itself in hand (the
- * keyboard and the mouse of a virtual machine are those of the window that shows it). Anybody
- * else is somewhere else: a second mouse, a browser, an agent. What they copy does not go
- * there, and they are not given what comes from there. That is asked again for each copy
- * and each paste, and not only when the line was opened.
+ * Whose clipboard is it? That of whoever sits at that window: the keyboard and the pointer of a
+ * virtual machine come from there (devices.c). It is one cursor's, the one that has the
+ * keyboard. Anybody else is somewhere else: a second mouse, a browser, an agent. What they
+ * copy does not go there, and they are not given what comes from there. That is asked again
+ * for each copy and each paste, and not only when the line was opened. On a machine that is
+ * in no such window there is no line: whoever has it hears every copy, and nobody needs that.
  *
  * Never told: what was copied before there was a line, what came from there, what a password
  * manager has marked as secret, and anything while the screen is locked.
@@ -152,7 +153,7 @@ static void put(struct qoo_cliplink *link, struct qoo_cursor *cursor) {
 	qoo_clip_put(cursor, &source->base);
 }
 
-/* What was copied there is on the clipboard of whoever is at the machine, until they copy
+/* What was copied there is on the clipboard of whoever is at that window, until they copy
  * something else; and on nobody else's. */
 static void follow(struct qoo_cliplink *link) {
 	struct qoo_cursor *cursor;
@@ -291,7 +292,8 @@ static void link_close(struct qoo_cliplink *link) {
 /* Why there is to be no such line: a sentence, or NULL. */
 const char *qoo_cliplink_refuses(struct qoo_server *server) {
 	return server->cliplink ? "there is one already" : !qoo_machine_shown(server) ?
-		"nobody is at this machine: it has no keyboard or mouse of its own" : NULL;
+		"this machine is not in a window of another computer: it has no keyboard or mouse "
+		"of a virtual machine" : NULL;
 }
 
 /* That connection is one from now on, and `size` bytes have come of it already. */

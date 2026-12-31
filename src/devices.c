@@ -43,6 +43,8 @@ struct qoo_plug {
 	char model[80]; // its maker's and its own number, and its name
 	char at[64];    // where it is plugged in, which tells two of the same kind apart
 	bool part;      // of the machine itself: nobody has plugged it in
+	bool window;    // of the window in which another computer shows this machine
+	bool passed_on; // what is done there, too, by way of a program here (tools/qoo-spice)
 	uint32_t hand;  // mice with the same number are one person's (0: nobody has said)
 	uint32_t serial; // of the cursor it had when it went
 	char words[160]; // how it was set by somebody (mice.c), or ""
@@ -76,13 +78,27 @@ static bool inside(unsigned bus) {
 		bus != BUS_GAMEPORT && bus != BUS_PARPORT;
 }
 
-/* The makers of devices that are not there: they come from the window that shows a virtual
- * machine. (QEMU, VirtualBox, VMware, Parallels; and what runs in it for SPICE makes one
- * more tablet, as tools/qoo-spice does.) */
-static bool imagined(unsigned vendor, const char *name) {
+#define SPICE_MAKER 0x716f // tools/qoo-spice
+
+/* The makers of what a virtual machine has instead of hands: it comes from the window that
+ * shows the machine. (QEMU, VirtualBox, VMware, Parallels, Apple.) */
+static bool of_a_window(unsigned vendor, const char *name) {
 	return vendor == 0x0627 || vendor == 0x80ee || vendor == 0x0e0f || vendor == 0x203a ||
-		vendor == 0x716f ||
+		(vendor == 0x05ac && strstr(name, "Virtual USB")) || strstr(name, "VMware");
+}
+
+/* Or it is most likely from there, by its name. (And what runs in the machine for SPICE makes
+ * one more tablet, as tools/qoo-spice does.) */
+static bool imagined(unsigned vendor, const char *name) {
+	return of_a_window(vendor, name) || vendor == SPICE_MAKER ||
 		strcasestr(name, "virtual") || strcasestr(name, "spice vdagent");
+}
+
+/* Has a program on this machine made it (/dev/uinput, /dev/uhid)? Then it can call itself
+ * whatever it likes. (Bluetooth's mice come that way as well.) */
+static bool made_here(const char *dir) {
+	char path[PATH_MAX];
+	return !realpath(dir, path) || !strncmp(path, "/sys/devices/virtual/", 21);
 }
 
 /* A USB port says whether what is in it can be taken out, if the machine's maker did. And
@@ -104,7 +120,7 @@ static bool built_in(const char *dir) {
 }
 
 static void identify(struct qoo_plug *plug, unsigned bus, unsigned vendor, unsigned product,
-		const char *at, const char *name) {
+		const char *at, const char *name, bool made) {
 	snprintf(plug->model, sizeof(plug->model), "%04x:%04x:%s", vendor, product, name);
 	snprintf(plug->at, sizeof(plug->at), "%s", at);
 	for (char *p = plug->model; *p; p++) { // (what is between two parts of a setting)
@@ -114,10 +130,15 @@ static void identify(struct qoo_plug *plug, unsigned bus, unsigned vendor, unsig
 		*p = *p == '|' ? ' ' : *p;
 	}
 	plug->part = inside(bus) || imagined(vendor, name);
+	/* (These two are for who is to share a clipboard with another computer, so they are to be
+	 * certain. "Virtual" in a name is not enough: a laptop has "Intel Virtual Buttons".) */
+	plug->window = !made && of_a_window(vendor, name);
+	plug->passed_on = made && vendor == SPICE_MAKER;
 }
 
 /* For the tests, which have no devices: a program that connects as
- * "qoo-plug:BUS:VENDOR:PRODUCT:PORT:NAME" has that one in its hands. */
+ * "qoo-plug:BUS:VENDOR:PRODUCT:PORT:NAME" has that one in its hands. (In a port that begins
+ * with "made" it is as if a program had made it.) */
 static bool pretended(struct qoo_device *device, struct qoo_plug *plug) {
 	struct sockaddr_un at = {0};
 	socklen_t size = sizeof(at) - 1;
@@ -127,7 +148,8 @@ static bool pretended(struct qoo_device *device, struct qoo_plug *plug) {
 		!getpeername(wl_client_get_fd(device->by), (struct sockaddr *)&at, &size) &&
 		at.sun_family == AF_UNIX && !at.sun_path[0] &&
 		sscanf(at.sun_path + 1, "qoo-plug:%x:%x:%x:%63[^:]:%63[^\n]", &bus, &vendor, &product,
-			port, name) == 5 && (identify(plug, bus, vendor, product, port, name), true);
+			port, name) == 5 && (identify(plug, bus, vendor, product, port, name,
+			!strncmp(port, "made", 4)), true);
 }
 
 static bool found_out(struct qoo_device *device, struct qoo_plug *plug) {
@@ -144,7 +166,7 @@ static bool found_out(struct qoo_device *device, struct qoo_plug *plug) {
 	read_line(dir, on == BUS_BLUETOOTH ? "uniq" : "phys", at, sizeof(at));
 	const char *name = device->wlr_device->name;
 	identify(plug, on, libinput_device_get_id_vendor(its), libinput_device_get_id_product(its), at,
-		name ? name : "");
+		name ? name : "", made_here(dir));
 	plug->part = plug->part || built_in(dir);
 	return true;
 }
@@ -211,35 +233,51 @@ bool qoo_cursor_local(struct qoo_cursor *cursor) {
 	return !cursor->guest && !cursor->own && !qoo_grant_dedicated(cursor->server, cursor);
 }
 
-/* Is there anything here that is part of the machine? (Not where qoo is a program among
- * others, without a screen, or in a window of another desktop.) */
+/* Does another computer show this machine in a window? Not where qoo is a program among others,
+ * and not on a machine with a screen of its own, whatever is part of that. A program that makes
+ * itself a tablet does not make it so, not even with the name of ours. */
 bool qoo_machine_shown(struct qoo_server *server) {
 	struct qoo_plug *plug;
 	wl_list_for_each(plug, &server->plugs, link) {
-		if (plug->part) {
+		if (plug->window) {
 			return true;
 		}
 	}
 	return false;
 }
 
-/* Is it the cursor of whoever sits at the machine itself: the one that has what is part of
- * it? While all of that is away, because another terminal is in front, it is the one that
- * had it. A cursor that is on loan is the program's meanwhile. */
-bool qoo_cursor_at_machine(struct qoo_cursor *cursor) {
-	struct qoo_plug *plug;
-	bool here = false, its = false, was = false;
-	wl_list_for_each(plug, &cursor->server->plugs, link) {
-		if (!plug->part) {
-			continue;
-		} else if (!plug->device) {
-			was = was || plug->serial == cursor->serial;
-		} else if (plug->device->cursor) {
-			here = true;
-			its = its || plug->device->cursor == cursor;
+/* The cursor of whoever sits at that window. It is one person, with one clipboard there. If
+ * their keyboard and their pointer are with different cursors here, it is the one that has the
+ * keyboard: that is where they copy and paste. Until a key was pressed nobody has it, and
+ * it is the one that has the pointer. While all of that is away, because another terminal is in
+ * front, it is the one that had it. */
+static struct qoo_cursor *window_cursor(struct qoo_server *server) {
+	static const enum qoo_device_kind kinds[] = {QOO_DEVICE_KEYBOARD, QOO_DEVICE_POINTER};
+	for (int i = 0; i < 4; i++) {
+		bool here = i < 2;
+		struct qoo_plug *plug;
+		wl_list_for_each(plug, &server->plugs, link) {
+			if (plug->kind != kinds[i % 2] || !(plug->window || plug->passed_on) ||
+					here != (plug->device != NULL)) {
+				continue;
+			} else if (here && plug->device->cursor) {
+				return plug->device->cursor;
+			}
+			struct qoo_cursor *cursor;
+			wl_list_for_each(cursor, &server->cursors, link) {
+				if (!here && plug->serial && cursor->serial == plug->serial) {
+					return cursor;
+				}
+			}
 		}
 	}
-	return (here ? its : was) && qoo_cursor_local(cursor) && !qoo_lent(cursor);
+	return NULL;
+}
+
+/* Is it theirs? While it is on loan it is the program's. */
+bool qoo_cursor_at_machine(struct qoo_cursor *cursor) {
+	return window_cursor(cursor->server) == cursor && qoo_cursor_local(cursor) &&
+		!qoo_lent(cursor);
 }
 
 /* Does somebody who is known to be another person have a mouse on that cursor now? */

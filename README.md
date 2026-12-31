@@ -1618,9 +1618,12 @@ as it is, and pictures. In UTM, *Enable Clipboard Sharing* has to be on (the mac
 settings, *Sharing*). UTM looks once a second whether something was copied on the Mac, so
 give it that second.
 
-- It is the clipboard of whoever has the keyboard and mouse of that window. Anybody else, in
+- It is the clipboard of whoever has the keyboard and mouse of that window. If you have sent
+  the two to different cursors, it is that of the one with the keyboard. Anybody else, in
   a browser, with a mouse of their own, or an agent, keeps theirs: what they copy does not go
   to the Mac, and what comes from the Mac is not on it.
+- There is nothing of this on a machine with a screen of its own: qoo refuses it unless the
+  keyboard or the mouse is that of a virtual machine (QEMU, VirtualBox, VMware, Parallels, Apple).
 - What is copied on the Mac is fetched when somebody pastes it here. What is copied here is
   sent at once, since UTM asks for it at once. So whatever you copy in qoo is on the
   Mac's clipboard as well.

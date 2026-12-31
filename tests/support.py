@@ -938,10 +938,11 @@ class Wire:
         self.say(self.pointer, 4)
 
 
-def plugged(s, name, port=1, bus=3, maker=0x46d, keys=False):
+def plugged(s, name, port=1, bus=3, maker=0x46d, keys=False, made=False):
     """A mouse or a keyboard at this machine, for whoever has QOO_TEST_LOCAL_INPUT: plugged in
-    there until its line is closed. (Tests run side by side, so each has ports of its own.)"""
-    where = f"{os.path.basename(s.env['HOME'])[-8:]}-{port}"
+    there until its line is closed; or made by a program. (Tests run side by side, so each has
+    ports of its own.)"""
+    where = f"{'made-' if made else ''}{os.path.basename(s.env['HOME'])[-8:]}-{port}"
     wire = Wire(os.path.join(s.runtime, "wayland-0"), f"qoo-plug:{bus:x}:{maker:x}:1:{where}:{name}")
     wire.keyboard() if keys else wire.mouse()
     assert wire.sync()
