@@ -1599,6 +1599,16 @@ def test_icons():
         assert [w for w in check(["no-such-icon-as-this"])["report"]["warnings"] if "icon" in w], "it would not say so"
 
 
+def test_library_sides():
+    """Even at three quarters there is room to clear the drawing, add a point and see the fork count."""
+    with Session("library_sides") as q:
+        files = {w["id"]: w["file"] for w in q.call(op="library")["widgets"] if not w["mine"]}
+        for name in ("draw", "score", "repo"):
+            with open(files[name]) as f:
+                r = q.call(op="check", source=f.read(), sample=True)["report"]
+            assert not r["error"] and not r["sides"], (name, r)
+
+
 def test_library_keeps():
     """Each example arrives from outside, changes the picture and can be edited here."""
     with Session("library_keeps") as q:
