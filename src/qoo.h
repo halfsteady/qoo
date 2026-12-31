@@ -1677,6 +1677,7 @@ void qoo_swipe_end(struct qoo_cursor *cursor, bool cancelled);
 
 /* wallpaper.c */
 void qoo_wallpaper_update(struct qoo_server *server);
+void qoo_wallpaper_tidy(void);
 int qoo_backdrop_count(void);
 const char *qoo_backdrop_id(int i);
 const char *qoo_backdrop_label(int i);

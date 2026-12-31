@@ -128,6 +128,26 @@ def test_drawn_by_several_cores(s):
                 assert not ImageChops.difference(made[0], other).getbbox(), (size, turned, name)
 
 
+def test_the_last_background_is_not_kept(s):
+    """A screen that changes its size gets another background, as large as all of it, and the one
+    it had goes. (The window of a virtual machine is one that is often pulled larger and smaller.)"""
+    out = "HEADLESS-1"
+    held = lambda: s.cmd("stats")["drawn"]["bytes"]
+    s.cmd("overview", 1, "on")
+    settled(s)
+    s.cmd("overview", 1, "off")
+    settled(s)
+    before = held()
+    for how in (("mode", "1500x850"), ("scale", "2"), ("mode", "1400x800"), ("scale", "1"), ("mode", "1600x900")):
+        s.cmd("output", out, *how)
+        s.cmd("shot", "screen", out)
+    s.cmd("overview", 1, "on")
+    settled(s)
+    s.cmd("overview", 1, "off")
+    settled(s)
+    wait_for(lambda: held() < before + 1600 * 900 * 4 / 2, f"the others to go: {held()} and {before}")
+
+
 def test_a_window_whose_memory_goes(s):
     """A program that takes the memory of its picture away before it is drawn does not take qoo
     along, whichever core was drawing it."""

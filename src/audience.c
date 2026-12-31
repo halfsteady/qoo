@@ -911,6 +911,7 @@ void qoo_audience_wallpaper(struct qoo_audience *audience) {
 		audience->width, audience->height);
 	if (buffer) {
 		qoo_scene_set_buffer(audience->wallpaper, buffer);
+		qoo_wallpaper_tidy();
 	}
 }
 

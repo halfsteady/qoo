@@ -416,6 +416,7 @@ from cases.cost import (
     test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
     test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
     test_drawn_by_several_cores, test_a_window_whose_memory_goes,
+    test_the_last_background_is_not_kept,
 )
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
@@ -905,6 +906,7 @@ TESTS = [
     test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
     test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
     test_drawn_by_several_cores, test_a_window_whose_memory_goes,
+    test_the_last_background_is_not_kept,
 ]
 
 
