@@ -57,6 +57,7 @@
 #define QOO_BORDER 3
 #define QOO_TITLEBAR 26
 #define QOO_CONTROL_WIDTH 30  // one title bar button
+#define QOO_BESIDE 5 // from so far outside its frame a window can be resized
 #define QOO_PANEL_HEIGHT 34
 #define QOO_SCROLL_MS 350 // how long two steps can be part of one gesture
 #define QOO_PANEL_NARROW 640 // less than this, and there are lists only
@@ -1909,6 +1910,7 @@ void qoo_cursor_glass_area(struct qoo_cursor *cursor, double x, double y,
 	struct wlr_box *area);
 void qoo_own_place(struct qoo_cursor *cursor);
 void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
+bool qoo_own_beside(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_own_moved(struct qoo_cursor *cursor);
 void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area);
 void qoo_own_area(struct qoo_cursor *cursor, bool now, struct wlr_box *area);
@@ -2200,6 +2202,8 @@ void qoo_toplevel_init(struct qoo_server *server);
 void qoo_frame_hit(struct qoo_toplevel *toplevel, double lx, double ly,
 	struct qoo_hit *hit);
 bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
+	double lx, double ly, struct qoo_hit *hit);
+bool qoo_hit_beside(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly, struct qoo_hit *hit);
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
 void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);

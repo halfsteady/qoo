@@ -804,6 +804,21 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
+/* The same for taking hold of something: that need not be quite on the frame of a window.
+ * (A program goes by a picture, to the point.) */
+static void cursor_hit_near(struct qoo_cursor *cursor, double lx, double ly,
+		struct qoo_hit *hit) {
+	cursor_hit_test(cursor, lx, ly, hit);
+	struct qoo_hit beside = *hit;
+	if (!qoo_cursor_program(cursor) && hit->part != QOO_HIT_OVERVIEW &&
+			(cursor->own ? qoo_own_beside(cursor, &beside) : !cursor->guest &&
+			qoo_hit_beside(cursor->server, qoo_cursor_view(cursor), lx, ly, &beside)) &&
+			!(cursor->fence && beside.toplevel->output != cursor->fence) &&
+			qoo_may(cursor, beside.toplevel, QOO_MOVE)) {
+		*hit = beside;
+	}
+}
+
 /* What it takes to do what that button does there, on a window's frame, if they may not. */
 static enum qoo_level frame_needs(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		uint32_t button) {
@@ -1008,7 +1023,8 @@ static void update_pointer(struct qoo_cursor *cursor, uint32_t time, struct qoo_
 		sy -= ly;
 	} else if (!server->locked) {
 		struct qoo_hit hit;
-		cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+		(dragging ? cursor_hit_test : cursor_hit_near)(cursor, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y, &hit);
 		if (!view && !cursor->guest) {
 			qoo_plane_map_motion(cursor);
 		}
@@ -1562,7 +1578,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	double lx, ly;
 	qoo_cursor_glass(cursor, &lx, &ly);
 	struct qoo_hit hit;
-	cursor_hit_test(cursor, lx, ly, &hit);
+	(button == BTN_LEFT ? cursor_hit_near : cursor_hit_test)(cursor, lx, ly, &hit);
 	/* The shell first: launchers, notifications, the panel. */
 	if (hit.part == QOO_HIT_LAUNCHER) {
 		if (hit.launcher_owner == cursor && button == BTN_LEFT && cursor->buttons_down == 1) {

@@ -310,6 +310,35 @@ def test_a_long_title_keeps_both_ends(s):
     s.alive()
 
 
+def test_take_hold_beside_the_frame(s):
+    """A frame is thin: a person may take hold of it from just outside. A program that goes by
+    a picture may not, nor does it reach across what is in front."""
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    window = app.new("SSD-OWN-bar")
+    w = s.windows()[window]
+    right = w["x"] + w["width"]
+    share, agent = lend(s, "windows=all", "claude")
+    x, y = right + 3, w["y"] + 100
+    agent.cmd("drag", share["cursor"], x, y, x + 40, y)
+    settled(s)
+    assert s.windows()[window]["width"] == w["width"], "the agent"
+    s.cmd("drag", 1, x, y, x + 40, y)
+    wait_for(lambda: s.windows()[window]["width"] == w["width"] + 40, "it to be wider")
+    # Seven points away it is the desktop.
+    s.cmd("drag", 1, x + 44, y, x + 90, y)
+    settled(s)
+    assert s.windows()[window]["width"] == w["width"] + 40
+
+    # With another window over that edge, what is clicked is that window.
+    over = app.new("SSD-over")
+    put(s, over, right - 60, w["y"] + 40)
+    s.cmd("drag", 1, right + 43, y + 20, right + 90, y + 20)
+    settled(s)
+    assert s.windows()[window]["width"] == w["width"] + 40, "through the one in front"
+    s.alive()
+
+
 def test_an_apps_own_bar_on_a_screen_of_ones_own(s):
     """The tab above a window works on somebody's own screen as well."""
     alex = Own(s, "Alex", "1000x700")
@@ -326,6 +355,10 @@ def test_an_apps_own_bar_on_a_screen_of_ones_own(s):
     alex.cmd("drag", x + round(12 * z), y - round(8 * z), x + round(12 * z) + 60, y - round(8 * z) + 40)
     wait_for(lambda: about(in_picture(alex, "SSD-OWN-bar"), (x + 60, y + 40, width, height)),
              "it to be moved by the tab")
+    # And its edge can be taken from just outside.
+    x, y = in_picture(alex, "SSD-OWN-bar")[:2]
+    alex.cmd("drag", x + width + 3, y + 60, x + width + 43, y + 60)
+    wait_for(lambda: about(in_picture(alex, "SSD-OWN-bar"), (x, y, width + 40, height)), "it to be wider")
     assert window in s.windows()
     s.alive()
 

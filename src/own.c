@@ -1025,6 +1025,34 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 	}
 }
 
+/* As qoo_hit_beside, in the picture they have. */
+bool qoo_own_beside(struct qoo_cursor *cursor, struct qoo_hit *hit) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (!audience || (hit->part != QOO_HIT_NONE && !hit->toplevel && !hit->barred)) {
+		return false;
+	}
+	double px = cursor->guest_x, py = cursor->guest_y, x, y;
+	for (int i = audience->nitem - 1; i >= 0; i--) {
+		struct item *item = &audience->item[i];
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server, item->id);
+		if (toplevel && (toplevel == hit->toplevel || toplevel == hit->barred)) {
+			return false;
+		} else if (!toplevel || item->sight != QOO_SEE || toplevel->widget ||
+				toplevel->fullscreen || toplevel->tile != QOO_TILE_NONE) {
+			continue;
+		}
+		struct wlr_box spot = qoo_audience_spot_of(audience, item);
+		if (px >= spot.x - QOO_BESIDE && px < spot.x + spot.width + QOO_BESIDE &&
+				py >= spot.y - QOO_BESIDE && py < spot.y + spot.height + QOO_BESIDE) {
+			*hit = (struct qoo_hit){0};
+			qoo_audience_spot_for(cursor->server, audience->id, toplevel, px, py, &x, &y);
+			qoo_frame_hit(toplevel, x, y, hit);
+			return true;
+		}
+	}
+	return false;
+}
+
 /* Where the window they carry would go, if they let go of it now. */
 void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area) {
 	struct qoo_audience *audience = own_of(cursor);

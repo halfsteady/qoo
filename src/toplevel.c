@@ -373,6 +373,40 @@ static bool hit_test_windows(struct qoo_server *server,
 	return true;
 }
 
+/* A frame is thin. Whoever is just outside it may take hold of it as well, of the front one
+ * there; but not across what is in front of that. True: `hit` is that now. */
+bool qoo_hit_beside(struct qoo_server *server, struct qoo_shadow *view,
+		double lx, double ly, struct qoo_hit *hit) {
+	struct qoo_output *output = view ? view->output : qoo_output_at(server, lx, ly);
+	if (!output || (hit->part != QOO_HIT_NONE && !hit->toplevel &&
+			(!hit->layer || hit->layer->layer_surface->current.layer >=
+				ZWLR_LAYER_SHELL_V1_LAYER_TOP))) {
+		return false; // (a menu, a message, the bar)
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel == hit->toplevel) {
+			return false;
+		} else if (toplevel->widget || toplevel->fullscreen || !qoo_toplevel_visible(toplevel) ||
+				toplevel->tile != QOO_TILE_NONE || qoo_toplevel_view(toplevel) != view) {
+			continue;
+		}
+		struct qoo_map map;
+		struct wlr_box box;
+		qoo_toplevel_map(toplevel, &map);
+		double x = (lx - map.x) / map.zoom, y = (ly - map.y) / map.zoom;
+		double reach = QOO_BESIDE / map.zoom;
+		qoo_toplevel_frame_box(toplevel, &box);
+		if (x >= box.x - reach && x < box.x + box.width + reach && y >= box.y - reach &&
+				y < box.y + box.height + reach) {
+			*hit = (struct qoo_hit){0};
+			qoo_frame_hit(toplevel, x, y, hit);
+			return true;
+		}
+	}
+	return false;
+}
+
 /* What is under a point, from the top of the stack down. */
 bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 		double lx, double ly, struct qoo_hit *hit) {
