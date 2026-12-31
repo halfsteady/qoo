@@ -1701,7 +1701,16 @@ struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs, bool certain) {
 	if (cursor) {
 		return cursor;
 	}
-	return !certain && qoo_cursor_count(server) == 1 ? qoo_cursor_first(server) : NULL;
+	/* Nobody's: then it is for the one person there is. (An agent that is there too
+	 * has nothing to do with it, or it would be known to be that one's.) */
+	struct qoo_cursor *only = NULL;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!cursor->guest && !qoo_cursor_program(cursor)) {
+			if (only || certain) return NULL;
+			only = cursor;
+		}
+	}
+	return only;
 }
 
 /* The app has a window on somebody's own desktop, and none anywhere else (or had one a
@@ -1954,7 +1963,11 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_output *home = launch || toplevel->widget ? NULL :
 		at_home(toplevel, &home_desktop, &home_by);
 	if (!owner && !toplevel->widget) {
-		owner = qoo_cseat_owner_cursor(toplevel->cseat, home != NULL);
+		/* (A dialog that another program has up for an app, as the desktop's own is
+		 * for choosing a file, is for whoever has that app in hand.) */
+		struct qoo_toplevel *of = qoo_toplevel_parent(toplevel);
+		owner = qoo_cseat_owner_cursor(of && of->cseat ? of->cseat : toplevel->cseat,
+			home != NULL);
 		opened_for(toplevel, owner, OPENED_THERE);
 		struct qoo_cursor *other = launched_elsewhere(toplevel, owner, &direct, &by_name);
 		if (other) {

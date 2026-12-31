@@ -75,7 +75,7 @@ struct sheet_row {
 	enum qoo_notice_action press;
 	uint32_t a;       // the window or cursor it is about
 	int b;            // a desktop, a tile, a page
-	char ref[40];     // a screen's name, or a setting's
+	char ref[96];     // a screen's name, or a setting's
 	int check;        // -1: not a switch
 	bool danger, disabled, dirty, stay, swatch;
 	bool button;      // drawn as something to press
@@ -161,7 +161,7 @@ struct qoo_sheet {
 	int nback;
 	uint32_t since;  // when that was asked,
 	bool returned;   // and whether it was, or they came to look
-	char sizes[40];  // the screen whose resolutions are open in the list,
+	char sizes[96];  // the screen whose resolutions are open in the list,
 	char typed[24];  // what was typed there and has not been chosen yet,
 	bool no_size;    // and that it is none
 };

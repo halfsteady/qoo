@@ -8,15 +8,24 @@
  *   brought forward, e.g. a link clicked in a terminal opening in a browser
  *   that is already running. Only the cursor that was using the asking app
  *   has its focus moved; nobody else's.
+ * - Naming a window (xdg-foreign), so that a dialog of another program can belong to it.
  * - Idle inhibition: a video player can keep the screen from locking itself.
+ * - Idle notice: a program can ask to hear when nobody has done anything for a while,
+ *   as a chat does that says who is away.
  */
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 
 #include "qoo.h"
+
+/* A moving mouse says so a thousand times a second: this often is enough. */
+#define ACTIVE_EVERY_MS 100
 
 static struct qoo_cseat *cseat_for_seat(struct qoo_server *server,
 		struct wlr_seat *seat) {
@@ -270,6 +279,28 @@ bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output) {
 	return false;
 }
 
+/*
+ * This one has just done something: programs that asked to hear when nobody does are
+ * told, or begin to count again. As for the lock, a guest is nobody to the programs at
+ * the desk. And an agent is not somebody who is there: its work keeps no chat from
+ * saying that they are away.
+ */
+void qoo_active(struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	uint32_t now = qoo_now_msec();
+	if (!server->idle_notify || now - cursor->active_at < ACTIVE_EVERY_MS ||
+			qoo_cursor_program(cursor)) {
+		return;
+	}
+	cursor->active_at = now;
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &server->cseats, link) {
+		if (!cursor->guest || cursor->own || cs->guests) {
+			wlr_idle_notifier_v1_notify_activity(server->idle_notify, cs->seat);
+		}
+	}
+}
+
 /* A film that a guest has started is not for whoever is at the desk. */
 static void server_new_inhibitor(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, new_inhibitor);
@@ -278,13 +309,31 @@ static void server_new_inhibitor(struct wl_listener *listener, void *data) {
 	inhibitor->data = cs && cs->guests ? cs : NULL; // (only that it is there)
 }
 
+/* The window that a program has named to others like that. */
+struct qoo_toplevel *qoo_toplevel_by_handle(struct qoo_server *server, const char *handle) {
+	struct wlr_xdg_foreign_exported *named = server->named ?
+		wlr_xdg_foreign_registry_find_by_handle(server->named, handle) : NULL;
+	struct wlr_scene_tree *tree = named ? named->toplevel->base->data : NULL;
+	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
+	return toplevel && toplevel->kind == QOO_NODE_TOPLEVEL ? toplevel : NULL;
+}
+
 void qoo_foreign_init(struct qoo_server *server) {
 	server->foreign_mgr = wlr_foreign_toplevel_manager_v1_create(server->display);
 	server->activation = wlr_xdg_activation_v1_create(server->display);
 	server->request_activate.notify = server_request_activate;
 	wl_signal_add(&server->activation->events.request_activate,
 		&server->request_activate);
+	/* A window can be named to another program, which can then have a dialog belong to
+	 * it: as the desktop's own does, for choosing a file. (wlroots has it the parent of
+	 * that, as if they were one program's.) */
+	server->named = wlr_xdg_foreign_registry_create(server->display);
+	if (server->named) {
+		wlr_xdg_foreign_v1_create(server->display, server->named);
+		wlr_xdg_foreign_v2_create(server->display, server->named);
+	}
 	server->idle_inhibit = wlr_idle_inhibit_v1_create(server->display);
+	server->idle_notify = wlr_idle_notifier_v1_create(server->display);
 	server->new_inhibitor.notify = server_new_inhibitor;
 	wl_signal_add(&server->idle_inhibit->events.new_inhibitor,
 		&server->new_inhibitor);

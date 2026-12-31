@@ -7,7 +7,7 @@
  *
  * It reads commands from FIFO, one to a line, and says in LOG what it hears.
  *
- *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...] [first=WHAT] [size=WxH]
+ *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...] [of=HANDLE] [first=WHAT] [size=WxH]
  *                                  open a window (for the launch with TOKEN)
  *                                  SSD- asks for a frame, FULL for full screen,
  *                                  MAX- to maximize as soon as it maps; first=max
@@ -47,6 +47,10 @@
  *     env NAME                     say what is in the environment
  *     keys -                       from now on say which keys, by their numbers, and
  *                                  with what held: "struck NAME 46 down 4"
+ *     name NAME                    name that window to other programs: says the handle
+ *     of NAME HANDLE               it is a dialog of the window with that handle
+ *     timed NAME RRGGBB            draw it, and say when that was on the screen
+ *     quiet MS                     say when nobody has done anything for so long
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -68,8 +72,11 @@
 #include "activation.h"
 #include "dialog.h"
 #include "fractional.h"
+#include "foreign.h"
 #include "idle.h"
+#include "idling.h"
 #include "layer.h"
+#include "presentation.h"
 #include "primary.h"
 #include "shell.h"
 #include "tag.h"
@@ -492,6 +499,18 @@ static const char *said_of(char **more, int count, const char *key) {
 	return NULL;
 }
 
+static struct zxdg_importer_v2 *importer;
+static void ungrouped(void *data, struct zxdg_imported_v2 *imported) {
+	say("alone %s", name_of(data));
+}
+static const struct zxdg_imported_v2_listener of_listener = {.destroyed = ungrouped};
+
+static void belongs_to(struct surface *surface, const char *handle) {
+	struct zxdg_imported_v2 *of = zxdg_importer_v2_import_toplevel(importer, handle);
+	zxdg_imported_v2_add_listener(of, &of_listener, surface);
+	zxdg_imported_v2_set_parent_of(of, surface->wl);
+}
+
 static void window_new(const char *name, const char *parent, const char *token,
 		char **more, int count) {
 	int width = 300, height = 200;
@@ -513,8 +532,10 @@ static void window_new(const char *name, const char *parent, const char *token,
 	xdg_toplevel_add_listener(surface->toplevel, &toplevel_listener, surface);
 	xdg_toplevel_set_title(surface->toplevel, name);
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
-	for (int i = 0; tags && i < count; i++) {
-		if (!strncmp(more[i], "tag=", 4)) {
+	for (int i = 0; i < count; i++) {
+		if (!strncmp(more[i], "of=", 3)) {
+			belongs_to(surface, more[i] + 3);
+		} else if (tags && !strncmp(more[i], "tag=", 4)) {
 			xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, more[i] + 4);
 		}
 	}
@@ -987,10 +1008,69 @@ static void paste(struct wl_display *display, const char *type) {
 	say("pasted %s", got[0] ? got : "nothing");
 }
 
+/* All of it, of whatever kind, into a file: "save WINDOW TYPE FILE". */
+static void save(struct wl_display *display, const char *type, const char *path) {
+	int ends[2];
+	long size = 0;
+	FILE *file = copied && pipe(ends) == 0 ? fopen(path, "wb") : NULL;
+	if (file) {
+		wl_data_offer_receive(copied, type, ends[1]);
+		close(ends[1]);
+		wl_display_flush(display);
+		struct pollfd fd = {ends[0], POLLIN, 0};
+		char got[65536];
+		ssize_t n;
+		while (poll(&fd, 1, 2000) > 0 && (n = read(ends[0], got, sizeof(got))) > 0) {
+			size += (long)fwrite(got, 1, (size_t)n, file);
+		}
+		close(ends[0]);
+		fclose(file);
+	}
+	say("saved %ld", size);
+}
+
 static void shell_ping(void *data, struct xdg_wm_base *which, uint32_t serial) {
 	xdg_wm_base_pong(which, serial);
 }
 static const struct xdg_wm_base_listener shell_listener = {shell_ping};
+
+/* ---- other programs, and what is on the screen when ------------------------ */
+
+static struct zxdg_exporter_v2 *exporter;
+static struct wp_presentation *presentation;
+static struct ext_idle_notifier_v1 *idling;
+
+static void named(void *data, struct zxdg_exported_v2 *exported, const char *handle) {
+	say("named %s %s", name_of(data), handle);
+}
+static const struct zxdg_exported_v2_listener named_listener = {.handle = named};
+
+static void timed_on(void *data, struct wp_presentation_feedback *feedback,
+		struct wl_output *output) {
+}
+static void timed_shown(void *data, struct wp_presentation_feedback *feedback,
+		uint32_t hi, uint32_t lo, uint32_t nsec, uint32_t refresh, uint32_t seq_hi,
+		uint32_t seq_lo, uint32_t flags) {
+	say("shown %s %u.%09u", name_of(data), lo, nsec);
+	wp_presentation_feedback_destroy(feedback);
+}
+static void timed_never(void *data, struct wp_presentation_feedback *feedback) {
+	say("never %s", name_of(data));
+	wp_presentation_feedback_destroy(feedback);
+}
+static const struct wp_presentation_feedback_listener timed_listener = {
+	timed_on, timed_shown, timed_never,
+};
+
+static void quiet_since(void *data, struct ext_idle_notification_v1 *notice) {
+	say("quiet");
+}
+static void quiet_over(void *data, struct ext_idle_notification_v1 *notice) {
+	say("back");
+}
+static const struct ext_idle_notification_v1_listener quiet_listener = {
+	quiet_since, quiet_over,
+};
 
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
@@ -1027,6 +1107,14 @@ static void registry_global(void *data, struct wl_registry *registry,
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
 		idle = wl_registry_bind(registry, number, &zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (!strcmp(what, ext_idle_notifier_v1_interface.name)) {
+		idling = wl_registry_bind(registry, number, &ext_idle_notifier_v1_interface, 1);
+	} else if (!strcmp(what, zxdg_exporter_v2_interface.name)) {
+		exporter = wl_registry_bind(registry, number, &zxdg_exporter_v2_interface, 1);
+	} else if (!strcmp(what, zxdg_importer_v2_interface.name)) {
+		importer = wl_registry_bind(registry, number, &zxdg_importer_v2_interface, 1);
+	} else if (!strcmp(what, wp_presentation_interface.name)) {
+		presentation = wl_registry_bind(registry, number, &wp_presentation_interface, 1);
 	} else if (!strcmp(what, zwp_primary_selection_device_manager_v1_interface.name)) {
 		manager = wl_registry_bind(registry, number,
 			&zwp_primary_selection_device_manager_v1_interface, 1);
@@ -1050,7 +1138,8 @@ static void obey(struct wl_display *display, char *line) {
 	}
 	/* The FIFO can be ready before the Wayland socket. Dispatch the latest
 	 * input serial for a popup grab, or the clipboard offer for a paste. */
-	if (!strcmp(word[0], "menu") || !strcmp(word[0], "paste") || !strcmp(word[0], "take")) {
+	if (!strcmp(word[0], "menu") || !strcmp(word[0], "paste") || !strcmp(word[0], "take") ||
+			!strcmp(word[0], "save")) {
 		wl_display_roundtrip(display);
 	}
 	struct surface *it = by_name(word[1]);
@@ -1062,6 +1151,19 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "env")) {
 		const char *value = getenv(word[1]);
 		say("env %s %s", word[1], value ? value : "");
+	} else if (!strcmp(word[0], "name") && exporter) {
+		zxdg_exported_v2_add_listener(zxdg_exporter_v2_export_toplevel(exporter, it->wl),
+			&named_listener, it);
+	} else if (!strcmp(word[0], "of") && importer) {
+		belongs_to(it, word[2]);
+	} else if (!strcmp(word[0], "timed") && presentation) {
+		wp_presentation_feedback_add_listener(wp_presentation_feedback(presentation, it->wl),
+			&timed_listener, it);
+		it->color = color_of(word[2]);
+		draw(it);
+	} else if (!strcmp(word[0], "quiet") && idling) {
+		ext_idle_notification_v1_add_listener(ext_idle_notifier_v1_get_idle_notification(idling,
+			(uint32_t)atoi(word[1]), seat), &quiet_listener, NULL);
 	} else if (!strcmp(word[0], "tell")) { // (qoo itself, through its control socket)
 		struct sockaddr_un at = {.sun_family = AF_UNIX};
 		char said[600], back[600];
@@ -1250,6 +1352,8 @@ static void obey(struct wl_display *display, char *line) {
 		held = -1;
 	} else if (!strcmp(word[0], "paste") && clipboard) {
 		paste(display, word[2]);
+	} else if (!strcmp(word[0], "save") && clipboard) {
+		save(display, word[2], word[3]);
 	} else {
 		say("cannot %s", word[0]);
 		return;

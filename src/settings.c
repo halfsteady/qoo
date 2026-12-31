@@ -38,6 +38,27 @@ static void add_shortcut_style(struct qoo_sheet *sheet, struct qoo_server *serve
 	}
 }
 
+/* What the machine starts with a desktop, and what they have added to that. */
+static void build_starters(struct qoo_sheet *sheet, struct qoo_server *server) {
+	struct qoo_starter *starters;
+	int n = qoo_starters(server, &starters);
+	const char *all = sheet_setting_or_env(server, "autostart_apps", "QOO_AUTOSTART_APPS");
+	if (n && strcmp(all, "off")) {
+		sheet_add_header(sheet, "Start with qoo");
+		for (int i = 0; i < n && i < 40; i++) {
+			char id[48];
+			snprintf(id, sizeof(id), "start-%d", i + 1);
+			struct sheet_row *row = sheet_add_item(sheet, id, starters[i].name, ACT_SET_FLAG);
+			snprintf(row->ref, sizeof(row->ref), "autostart.%s", starters[i].id);
+			row->b = 1; // (on, unless it says off)
+			row->check = !starters[i].off;
+			row->disabled = strlen(starters[i].id) + strlen("autostart.") >= sizeof(row->ref);
+		}
+		sheet_add_text(sheet, "A change here counts the next time qoo starts.");
+	}
+	qoo_starters_free(starters, n);
+}
+
 static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct qoo_person *who = sheet->launcher->cursor->who;
 	add_shortcut_style(sheet, server, who);
@@ -71,11 +92,9 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		chosen, nterminals > 1 ? "Optional: a command of your own" : now ? now->program :
 		"None is installed", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
-	char screenshot[64];
-	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s", qoo_person_mac(server, who) ?
-		"Cmd+Shift+3" : server->mod == WLR_MODIFIER_ALT ? "Alt+Shift+S" : "Super+Shift+S");
 	row = sheet_add_field(sheet, "screenshot", "Screenshot",
-		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"), screenshot, ACT_SET_KEY);
+		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
+		"qoo's own, or a command to run instead", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "screenshot");
 	row = sheet_add_item(sheet, "lock_after", "Lock when nobody is here", ACT_SET_LOCK);
 	double minutes = atof(sheet_setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
@@ -112,6 +131,7 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row->b = PAGE_LOOK;
 	row = sheet_add_item(sheet, "size", "Resolution and scale…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_SCREENS;
+	build_starters(sheet, server);
 	sheet_add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
 		"~/.config/qoo/settings. You can still use ~/.config/qoo/config. "
 		"Environment variables set at startup override both files.");

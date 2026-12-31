@@ -52,17 +52,19 @@ export PATH=$D/bin:$PATH
 # The bundle's launcher entries (apps that run from the container) come
 # before whatever is installed on the machine itself.
 export XDG_DATA_DIRS=$D/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
-# (Only where nothing else has been chosen: Settings and the config file come
-# first.)
+# How the bundle's own foot is started.
 export QOO_FOOT="foot -c $D/etc/foot.ini"
 unset WAYLAND_DISPLAY DISPLAY
 # Programs that the session bus starts by itself (a keyring's password
 # prompt, say) are not qoo's children, so they have to be told where the
-# display is. Undone below.
+# display is, and what desktop this is. Undone below. (Unless this person has
+# another desktop here: then all of that is its, and so is what starts with it.)
 MARK=$(mktemp "$XDG_RUNTIME_DIR/qoo-session.XXXXXX")   # which display this one is
 export QOO_STARTUP="printf %s \"\$WAYLAND_DISPLAY\" > '$MARK'"
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-	QOO_STARTUP="$QOO_STARTUP; dbus-update-activation-environment --systemd WAYLAND_DISPLAY"
+if sh scripts/session.sh other 2>/dev/null; then
+	export QOO_DEFAULT_AUTOSTART_APPS=off
+else
+	QOO_STARTUP="$QOO_STARTUP; sh '$PWD/scripts/session.sh' begin '$MARK.was'"
 fi
 
 # Not exec: the helper containers that qoo-app started are removed afterwards.
@@ -88,9 +90,7 @@ if [ -n "$WD" ]; then
 	' sh "$WD" >/dev/null 2>&1 || true
 	rm -rf "$XDG_RUNTIME_DIR/qoo-apps-$WD"
 	rm -f "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.screen
-	if systemctl --user show-environment 2>/dev/null | grep -qx "WAYLAND_DISPLAY=$WD"; then
-		dbus-update-activation-environment WAYLAND_DISPLAY= >/dev/null 2>&1 || true
-		systemctl --user unset-environment WAYLAND_DISPLAY >/dev/null 2>&1 || true
-	fi
+	sh scripts/session.sh end "$MARK.was" "$WD" 2>/dev/null || true
 fi
+rm -f "$MARK.was"
 exit $status

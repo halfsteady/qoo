@@ -69,6 +69,7 @@ make() {
 		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
 		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
 		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
+		-e XDG_CURRENT_DESKTOP=qoo:wlroots -e XDG_SESSION_TYPE=wayland \
 		"$IMAGE" sh -c 'mkdir -m 700 /tmp/run && exec dbus-daemon --session \
 			--nofork --address=unix:path=/tmp/run/bus' 2>&1 >/dev/null
 }

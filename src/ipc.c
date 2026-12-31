@@ -49,6 +49,7 @@ struct ipc_client {
 	char *again;
 	int waited;
 	int wait; // for so long (ms), before that
+	struct qoo_picked *picked; // what somebody is choosing, or that is being made, for it
 	/* A long text on its way to an app, a stretch at a time. */
 	struct wl_event_source *type_timer;
 	uint32_t type_cursor, type_serial, type_gen;
@@ -275,6 +276,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		qoo_access_cursors(toplevel->server, out, &toplevel->access);
 		fputs(",\"access\":", out);
 		qoo_access_write(out, &toplevel->access);
+	}
+	struct qoo_toplevel *of = qoo_toplevel_parent(toplevel);
+	if (!toplevel->server->ipc_cursor && of) { // (it is a dialog of that one)
+		fprintf(out, ",\"parent\":%u", of->id);
 	}
 	if (!toplevel->server->ipc_cursor && toplevel->opened_by) {
 		fprintf(out, ",\"opened_by\":%u", toplevel->opened_by);
@@ -533,6 +538,92 @@ static bool draft_room(struct ipc_client *client, size_t capacity) {
 		left -= other->clip_capacity;
 	}
 	return capacity <= left;
+}
+
+/* screenshot CURSOR [choose|whole|window ID|area X Y WIDTH HEIGHT]
+ * What the keys do for that cursor: onto its clipboard, and into a file, whose name is
+ * the answer. That comes when there is one; or when they have thought better of it. */
+static void screenshot(struct qoo_server *server, char *rest, FILE *out) {
+	struct ipc_client *client = server->ipc_current;
+	struct qoo_picked *picked = client->picked;
+	if (!picked) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *what = qoo_next_word(&rest);
+		struct wlr_box box = {0};
+		struct qoo_toplevel *window = NULL;
+		bool choose = !*what || !strcmp(what, "choose"), whole = !strcmp(what, "whole");
+		if (!strcmp(what, "window")) {
+			window = qoo_toplevel_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		}
+		bool area = !strcmp(what, "area") && sscanf(rest, "%d %d %d %d", &box.x, &box.y,
+			&box.width, &box.height) == 4 && box.width > 0 && box.height > 0;
+		if (!choose && !whole && !window && !area) {
+			reply_error(out, "usage: screenshot CURSOR [choose | whole | window ID | "
+				"area X Y WIDTH HEIGHT]");
+			return;
+		}
+		if (qoo_lent(cursor)) {
+			reply_error(out, "that cursor is lent: it has its pictures with \"shot\"");
+			return;
+		}
+		picked = client->picked = qoo_picked_create(server, NULL, NULL);
+		if (!picked) {
+			reply_error(out, "could not take the picture");
+			return;
+		}
+		if (choose) {
+			qoo_pick_start(cursor, QOO_PICK_PICTURE, picked);
+		} else if (whole) {
+			qoo_pick_whole(cursor, picked);
+		} else {
+			qoo_pick_part(cursor, window, &box, picked);
+		}
+	}
+	if (picked->state == QOO_PICK_CHOOSING) {
+		client->wait = 30;
+		return;
+	}
+	client->picked = NULL;
+	if (picked->state == QOO_PICK_NOT) {
+		reply_error(out, picked->why);
+	} else {
+		fputs("{\"ok\":true,\"path\":", out);
+		if (picked->path) {
+			qoo_json_string(out, picked->path);
+		} else {
+			fputs("null", out);
+		}
+		fprintf(out, ",\"width\":%d,\"height\":%d}", picked->width, picked->height);
+	}
+	qoo_picked_drop(picked);
+}
+
+/* ask-share: an app wants to share a screen. Which one, if whoever is at the desk lets it? */
+static void ask_share(struct qoo_server *server, FILE *out) {
+	struct ipc_client *client = server->ipc_current;
+	if (!client->picked) {
+		client->picked = qoo_picked_create(server, NULL, NULL);
+		if (!client->picked) {
+			reply_error(out, "nobody can be asked");
+			return;
+		}
+		qoo_screen_ask(server, NULL, true, client->picked);
+	}
+	struct qoo_picked *picked = client->picked;
+	if (picked->state == QOO_PICK_CHOOSING) {
+		client->wait = 50;
+		return;
+	}
+	client->picked = NULL;
+	if (picked->state == QOO_PICK_DONE) {
+		fputs("{\"ok\":true,\"screen\":", out);
+		qoo_json_string(out, picked->screen);
+		fputc('}', out);
+	} else {
+		reply_error(out, picked->why);
+	}
+	qoo_picked_drop(picked);
 }
 
 static void clip_record(struct qoo_server *server, struct qoo_grant *grant, bool read) {
@@ -939,6 +1030,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			fclose(reply);
 		}
 		client->shot_path = path ? strdup(path) : NULL;
+	} else if (!strcmp(cmd, "screenshot")) {
+		screenshot(server, rest, out);
+	} else if (!strcmp(cmd, "ask-share")) {
+		ask_share(server, out);
 	} else if (!strcmp(cmd, "people")) {
 		qoo_people_write(server, out);
 	} else if (!strcmp(cmd, "person")) {
@@ -1782,6 +1877,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "settings")) {
 		qoo_settings_describe(server, out);
+	} else if (!strcmp(cmd, "autostart")) {
+		/* What starts with qoo. (One is switched off with "set autostart.ID off".) */
+		qoo_autostart_write(server, out);
 	} else if (!strcmp(cmd, "cursor-name") || !strcmp(cmd, "cursor-color")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
@@ -2303,6 +2401,7 @@ static void ipc_client_close(struct ipc_client *client) {
 		qoo_shot_forget(client->shot);
 		client->shot = NULL;
 	}
+	qoo_picked_drop(client->picked);
 	free(client->shot_reply);
 	free(client->shot_path);
 	free(client->unsent);
@@ -2690,7 +2789,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		char word[16] = "";
 		unsigned id = 0;
 		static const char *const acting[] = {"move", "move-rel", "button",
-			"scroll", "key", "type", "focus", "spawn", "launcher", "click",
+			"scroll", "key", "type", "focus", "spawn", "launcher", "click", "screenshot",
 			"drag", "scroll-at", "sheet", "overview", "swipe", "view", "pinch",
 			NULL};
 		if (sscanf(line, "%15s %u", word, &id) == 2) {

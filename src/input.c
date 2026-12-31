@@ -594,7 +594,7 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
 			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
 		{live && !qoo_lent(cursor), "Open Settings", ",", "Cmd+,"},
-		{live && !lent, "Take a screenshot", "Shift+S", "Cmd+Shift+3"},
+		{live && !qoo_lent(cursor), "Take a screenshot", "Shift+S", "Cmd+Shift+3"},
 		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L", "Ctrl+Cmd+Q"},
 		{live && !lent && admin, "Quit qoo", "Shift+E", "Cmd+Shift+Q"},
 	};
@@ -612,6 +612,23 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		}
 	}
 	return n;
+}
+
+/* A picture of what they see: of the part of it that they choose, or at once of the
+ * whole screen. (A program gets its pictures with "shot".) A command that somebody set
+ * for this takes that of the monitors: it is not for a screen of one's own. */
+void qoo_screenshot(struct qoo_cursor *cursor, bool whole) {
+	if (!cursor || qoo_lent(cursor)) {
+		return;
+	}
+	const char *command = cursor->server->screenshot_cmd;
+	if (command && !cursor->own) {
+		qoo_spawn(cursor->server, cursor, command);
+	} else if (whole) {
+		qoo_pick_whole(cursor, NULL);
+	} else {
+		qoo_pick_start(cursor, QOO_PICK_PICTURE, NULL);
+	}
 }
 
 static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
@@ -654,13 +671,15 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		qoo_cursor_leave_cseat(cursor);
 		return true;
 	}
+	if (here && here->pick) {
+		qoo_pick_key(here, nsyms > 0 ? syms[0] : XKB_KEY_NoSymbol);
+		return true; // (every key is for that, until it is over)
+	}
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	uint32_t relevant = mods &
 		(WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
 	if (relevant == 0 && nsyms > 0 && syms[0] == XKB_KEY_Print) {
-		if (!lent) { // (a program gets its pictures with "shot")
-			qoo_spawn(server, here, server->screenshot_cmd);
-		}
+		qoo_screenshot(here, mods & WLR_MODIFIER_SHIFT);
 		return true;
 	}
 	/* (The key with the windows on it, over the number row of a Mac.) */
@@ -770,9 +789,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		if (sym == XKB_KEY_s) {
-			if (!lent) {
-				qoo_spawn(server, here, server->screenshot_cmd);
-			}
+			qoo_screenshot(here, false);
 			return true;
 		}
 		if (sym == XKB_KEY_f) {
@@ -1142,6 +1159,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		return;
 	}
 	cursor->key_seq = ++server->seq;
+	qoo_active(cursor);
 	cursor->last_keyboard = device;
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)

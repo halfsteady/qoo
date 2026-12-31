@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -33,34 +32,27 @@ test_screenshot_shortcuts.env = {"QOO_SCREENSHOT": None}
 
 
 def test_screenshots_in_one_second(s):
-    """Two shortcuts during the same second must leave two different files."""
-    for name, script in (
-            ("date", "echo 20261223-090000"),
-            ("grim", f'{shutil.which("grim")} "$@" && echo captured >> "$HOME/done"')):
-        path = os.path.join(s.dir, name)
-        with open(path, "w") as f:
-            f.write("#!/bin/sh\n" + script + "\n")
-        os.chmod(path, 0o755)
-    q = Session(s.name + "-capture", env={"PATH": s.dir + ":" + s.env["PATH"], "QOO_SCREENSHOT": None})
-    try:
-        q.cmd("move", 1, 350, 300)
-        pictures = os.path.join(q.dir, "Pictures")
-        first = os.path.join(pictures, "qoo-20261223-090000.png")
-        for n, key in enumerate(("Print", "alt+shift+s"), 1):
-            if n == 2:
-                q.cmd("launcher", 1, "open")
-                settled(q)
-            q.cmd("key", 1, key)
-            expect_file(os.path.join(q.dir, "done"), "captured\n" * n)
-            if n == 1:
-                with open(first, "rb") as f:
-                    original = f.read()
-        shots = os.listdir(pictures)
-        assert len(shots) == 2 and all(name.endswith(".png") for name in shots), shots
+    """Two pictures during the same second must leave two different files, menus and all."""
+    s.cmd("move", 1, 350, 300)
+    pictures = os.path.join(s.dir, "Pictures")
+    for tries in range(5):
+        first = s.cmd("screenshot", 1, "whole")["path"]
+        with open(first, "rb") as f:
+            original = f.read()
+        s.cmd("launcher", 1, "open")
+        settled(s)
+        second = s.cmd("screenshot", 1, "whole")["path"]
         with open(first, "rb") as f:
             assert f.read() == original and original.startswith(b"\x89PNG")
-    finally:
-        q.close()
+        assert first != second and s.cursors()[1]["launcher"], "the menu that was to be in it has gone"
+        with open(second, "rb") as f:
+            assert f.read() != original
+        assert len(os.listdir(pictures)) == 2 * tries + 2
+        s.cmd("launcher", 1, "close")
+        if second == first[:-4] + " (2).png":
+            break
+    else:
+        raise AssertionError(f"never two in one second: {os.listdir(pictures)}")
 
 
 def test_pictures(s):

@@ -1185,16 +1185,68 @@ that clicked. To use a third-party bar instead of the built-in panel:
     panel = off
     autostart = waybar
 
+### Pictures of the screen
+
+`Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
+click a window, or press Enter for all of it; Esc cancels. The picture goes on your own
+clipboard and into `~/Pictures`, and a notification shows it: a click opens it. `Shift+Print`
+takes the whole screen at once. An open menu stays open and can be in it.
+
+Everybody chooses for themselves, two at one monitor included, and on a screen of your own
+it works the same. There are no pointers in the picture, and a window you may not see is a
+grey box. A window is as it shows, with whatever is over it. Who may not open apps gets the
+picture on the clipboard only, since the files are yours.
+
+    qooctl screenshot 1                  # what Print does, for cursor 1: says the file
+    qooctl screenshot 1 whole            # at once; or: window 5 | area X Y WIDTH HEIGHT
+
+`screenshot =` in the config file (or *Settings → General*) names a command to run instead.
+
+### What apps may ask for
+
+Apps ask the desktop for a file, a picture of the screen or a screen to share through
+`xdg-desktop-portal`. qoo comes with the settings for it
+([qoo-portals.conf](share/xdg-desktop-portal/qoo-portals.conf)). The machine needs
+`xdg-desktop-portal`, `xdg-desktop-portal-gtk`, and for sharing a screen
+`xdg-desktop-portal-wlr` and PipeWire.
+
+- **A file**: the dialog opens as one of the app's window, for whoever asked.
+- **A picture of the screen**: qoo asks first, and then you choose as with `Print`. The app
+  gets what you chose. For a colour you click it.
+- **A screen to share**, in a call: qoo asks, and with several monitors you click the one.
+  All of that monitor is shared, until you stop it in the app. One window cannot be shared yet.
+- **Light or dark** comes from `gsettings` (`org.gnome.desktop.interface color-scheme`); qoo
+  has no setting for it.
+
+Only a person at the desk can answer, never an agent. An app that asks waits a minute.
+
+### What starts with qoo
+
+qoo starts what the machine and its apps have in `/etc/xdg/autostart`, and what you put
+in `~/.config/autostart`, as other desktops do: an agent that asks for your password, a
+program that keeps files in step. A file of yours stands in for the system's of the same
+name. What is only for another desktop is left out, and so is `spice-vdagent`, which in a
+virtual machine would add a pointer of its own. They belong to cursor 1, like what
+`autostart =` in the config file starts. After *Restart qoo* they start again, unless one
+is still running.
+
+*Settings → General* lists them, with a switch for each. `autostart_apps = off` in the
+config file leaves all of them alone.
+
+Programs see `XDG_CURRENT_DESKTOP=qoo:wlroots`, so `OnlyShowIn=qoo;` in a desktop file
+means this desktop. `scripts/hw.sh` gives the same to the session bus and to systemd, which
+start some programs by themselves, and takes it back when qoo ends.
+
 ### Settings
 
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
 - *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
-  shortcut key, terminal, screenshot command, *Lock when nobody is here*,
-  *Monitor sleep*, *Reopen apps* and *Often used apps first*. *Your shortcuts*
-  is for your own keyboard alone; who is no admin has it on the page with who
-  is here.
+  shortcut key, terminal, screenshots, *Lock when nobody is here*,
+  *Monitor sleep*, *Reopen apps*, *Often used apps first* and what starts with
+  qoo. *Your shortcuts* is for your own keyboard alone; who is no admin has it
+  on the page with who is here.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1289,6 +1341,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     output * scale 2             # every screen
     output Virtual-1 mode auto   # what the screen asks for itself (mode auto@120)
     autostart = waybar           # one line per program
+    autostart_apps = on          # or off: nothing from ~/.config/autostart
+                                 # and /etc/xdg/autostart
 
 `qoo -h` lists common environment variables. The environment
 wins over what Settings kept, which wins over the config file, so
@@ -1379,7 +1433,8 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+1` … `Mod+9` | send **this keyboard** to cursor N. With no such cursor here the app gets the key |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
 | `Ctrl+Alt+Super+1` … `9` | the same, and if there is no cursor N, to a new one. (With `Shift`: the mouse) |
-| `Print` or `Mod+Shift+S` | screenshot into `~/Pictures` |
+| `Print` or `Mod+Shift+S` | a picture of an area, a window or the screen, copied and in `~/Pictures` |
+| `Shift+Print` | the same of the whole screen, at once |
 | `Mod+L` | lock the screen |
 | `Mod+Shift+E` | quit qoo (with windows open, it asks first) |
 | `Ctrl+Alt+F1` … | switch virtual terminal (real hardware; not while locked) |
@@ -1616,7 +1671,9 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/clipboard.c  per-cursor clipboards
     src/pointer.c    the pointer images, and the theme written from them
     src/grant.c      cursors lent to programs: what such a connection may do
-    src/shot.c       pictures of a screen for the control socket
+    src/shot.c       pictures of a screen: drawing them, and what must not be in them
+    src/pick.c       pictures people take: choosing an area, a window or a screen
+    src/portal.c     apps that ask for a picture, a colour or a screen to share
     src/panel.c      the panel
     src/launcher.c   per-cursor launchers
     src/sheet.c      opening sheets, building rows, handling input and reporting to the control socket
@@ -1640,13 +1697,14 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/overview.c   all desktops at once, previews of one, touchpad swipes
     src/anim.c       animations, and the live copies of windows they move
     src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
-    src/foreign.c    window list for taskbars, focus requests, idle inhibition
+    src/foreign.c    window list for taskbars, focus requests, dialogs of other programs, idling
     src/config.c     the config file
     src/apps.c       installed apps (.desktop files), categories, search, icons
     src/svg.c        icons that are drawings, made into pictures by another program
     src/often.c      which apps somebody starts most
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
     src/power.c      switching the computer off, by logind
+    src/autostart.c  what starts with qoo
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there
     src/own.c        a screen of somebody's own: where they look from, its bar
@@ -1663,6 +1721,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     tests/run.py     test list and runner, with screenshots in tests/out/
     tests/support.py shared sessions, clients and helpers
     tests/cases/     end-to-end tests by subject
+    share/           settings for the machine's own services, part of the bundle
     scripts/         demo, agent, bundle and real-hardware launchers
     scripts/qoo-door the one address: a web server that gives everybody a screen
     scripts/qoo-gate the way in to it from other machines, which knows who comes

@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
@@ -51,7 +52,7 @@ static void usage(const char *argv0) {
 		"  QOO_SHORTCUTS=qoo|mac     the shortcuts that people start with (default qoo)\n"
 		"  QOO_TERMINALS=LIST        more apps where Cmd+C is Ctrl+Shift+C, by their app ids\n"
 		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default: the best there is)\n"
-		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
+		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S instead of qoo's own way\n"
 		"  QOO_WALLPAPER=FILE        desktop background: a PNG or JPEG picture\n"
 		"  QOO_BACKDROP=NAME         or a generated one: dusk (default) ocean forest ember\n"
 		"                            plum slate mist night\n"
@@ -66,6 +67,7 @@ static void usage(const char *argv0) {
 		"  QOO_VIRTUAL_SCREENS=LIST  screens with no monitor, e.g. \"1920x1080 1280x720\"\n"
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
 		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
+		"  QOO_AUTOSTART_APPS=off    leave ~/.config/autostart and /etc/xdg/autostart alone\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
 		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
@@ -117,8 +119,7 @@ int main(int argc, char *argv[]) {
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
 	qoo_terminal_now(&server);
 	const char *screenshot = getenv("QOO_SCREENSHOT");
-	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot :
-		QOO_SCREENSHOT_DEFAULT;
+	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot : NULL;
 	const char *fullscreen = getenv("QOO_FULLSCREEN");
 	server.fullscreen_desktop = !fullscreen || strcmp(fullscreen, "window");
 	const char *pointers = getenv("QOO_POINTERS");
@@ -162,6 +163,9 @@ int main(int argc, char *argv[]) {
 	wlr_viewporter_create(server.display);
 	wlr_single_pixel_buffer_manager_v1_create(server.display);
 	wlr_fractional_scale_manager_v1_create(server.display, 1);
+	/* When a picture was really on the screen (the scene says so): a player keeps the
+	 * sound to it. */
+	wlr_presentation_create(server.display, server.backend, 2);
 
 	qoo_anim_init(&server);
 	qoo_plane_init(&server, compositor);
@@ -212,6 +216,13 @@ int main(int argc, char *argv[]) {
 	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, NULL, true);
 
 	setenv("WAYLAND_DISPLAY", socket, true);
+	/* What apps go by: which desktop this is (the second name is for what knows
+	 * this kind of compositor, and not qoo), and that it is no X11. A login at the
+	 * console says "tty" of itself, or another desktop's name. */
+	setenv("XDG_CURRENT_DESKTOP", "qoo:wlroots", true);
+	setenv("XDG_SESSION_DESKTOP", "qoo", true);
+	setenv("XDG_SESSION_TYPE", "wayland", true);
+	unsetenv("DISPLAY");
 	if (!qoo_ipc_init(&server, socket)) {
 		wlr_log(WLR_ERROR, "control socket unavailable");
 	}
@@ -234,11 +245,13 @@ int main(int argc, char *argv[]) {
 		entry->pid = qoo_spawn(&server, first, entry->command);
 	}
 	const char *startups[] = {getenv("QOO_STARTUP"), startup_cmd};
+	pid_t startup[2] = {0};
 	for (int i = 0; i < 2; i++) {
 		if (startups[i] && startups[i][0]) {
-			qoo_spawn(&server, first, startups[i]);
+			startup[i] = qoo_spawn(&server, first, startups[i]);
 		}
 	}
+	qoo_autostart_begin(&server, first, startup[0]);
 	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
 	unsetenv("QOO_BY"); // (and these are about a qoo that this one may run in)
 	unsetenv("QOO_LOAN");

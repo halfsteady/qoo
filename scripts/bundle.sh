@@ -48,6 +48,7 @@ done
 
 cp /usr/share/fonts/truetype/dejavu/*.ttf "$D/share/fonts/"
 cp -r /usr/share/libinput/. "$D/share/libinput/"
+cp -r /src/share/. "$D/share/"
 cat > "$D/etc/fonts/fonts.conf" <<'CONF'
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">

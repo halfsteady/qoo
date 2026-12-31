@@ -531,7 +531,8 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 	if (sending->text->sending++ == 0) {
 		server->paste_bytes += sending->text->size;
 	}
-	while (server->paste_bytes > PASTE_BYTES) {
+	/* (Not the one that has just begun: a picture of a big screen can be more.) */
+	while (server->paste_bytes > PASTE_BYTES && server->pastes.next != server->pastes.prev) {
 		struct sending *first = wl_container_of(server->pastes.next, first, link);
 		sending_end(first);
 	}
@@ -582,6 +583,30 @@ bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
 			wlr_data_source_destroy(&source->base);
 			return false;
 		}
+	}
+	clip_take(cursor, &source->base, NULL);
+	return true;
+}
+
+/* And a picture: that is a PNG. */
+bool qoo_clip_set_picture(struct qoo_cursor *cursor, const void *png, size_t size) {
+	cursor = owner_of(cursor);
+	struct text_source *source = calloc(1, sizeof(*source));
+	struct text *data = source ? malloc(sizeof(*data) + size) : NULL;
+	char *type = data ? strdup("image/png") : NULL;
+	if (!type) {
+		free(data);
+		free(source);
+		return false;
+	}
+	wlr_data_source_init(&source->base, &text_impl);
+	source->server = cursor->server;
+	*data = (struct text){.used = 1, .size = size};
+	memcpy(data->words, png, size);
+	source->parts[source->nparts++] = (struct part){type, data};
+	if (!add_type(&source->base.mime_types, type)) {
+		wlr_data_source_destroy(&source->base);
+		return false;
 	}
 	clip_take(cursor, &source->base, NULL);
 	return true;

@@ -96,6 +96,9 @@ Every command prints one line of JSON. Examples:
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way
+    qooctl autostart                    what starts with qoo, from ~/.config/autostart
+                                        and /etc/xdg/autostart (one of them not:
+                                        set autostart.ID off)
     qooctl cursor-name 2 Ann            what a cursor is called
     qooctl cursor-color 2 '#ff8800'     and its colour
     qooctl sheet 2 settings [page]      open Settings for cursor 2; also: qooers
@@ -147,6 +150,12 @@ Every command prints one line of JSON. Examples:
     qooctl shot window 5 a.png            ...of one window (as it shows on screen)
     qooctl shot cursor 2 a.png            ...of the screen cursor 2 is on
                                         (with no file name: base64 in the reply)
+    qooctl screenshot 1                 what Print does: cursor 1 chooses a part of its
+                                        screen, and has it on its clipboard and in a file
+    qooctl screenshot 1 whole           ...all of it, at once; or: window 5 | area X Y
+                                        WIDTH HEIGHT (in points of the desktop)
+    qooctl ask-share                    ask whoever is at the desk which screen an app may
+                                        share (for xdg-desktop-portal-wlr; see README)
     qooctl doing 3 working 'the tests'  what the agent with cursor 3 says it is doing (or:
                                         waiting, for a person; idle; nothing: take it back)
     qooctl widget-way 3                 where that agent can speak to the program that
@@ -233,7 +242,11 @@ def main(argv):
         reply = run(qoo, cmd, args)
     except (OSError, ValueError) as error:
         sys.exit(f"qooctl: {error}")
-    print(json.dumps(reply))
+    if cmd == "ask-share":  # (as xdg-desktop-portal-wlr reads it)
+        if reply.get("ok"):
+            print("Monitor: " + reply["screen"])
+    else:
+        print(json.dumps(reply))
     return 0 if reply.get("ok") else 1
 
 

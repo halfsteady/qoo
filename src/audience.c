@@ -518,6 +518,18 @@ struct wlr_box qoo_audience_spot_of(struct qoo_audience *audience, const struct 
 	return spot_of(audience, item);
 }
 
+/* And where a window is in their picture, if they see it there. */
+bool qoo_audience_finds(struct qoo_audience *audience, struct qoo_toplevel *toplevel,
+		struct wlr_box *spot) {
+	for (int i = 0; i < audience->nitem; i++) {
+		if (audience->item[i].id == toplevel->id && audience->item[i].sight == QOO_SEE) {
+			*spot = spot_of(audience, &audience->item[i]);
+			return true;
+		}
+	}
+	return false;
+}
+
 /* The apps that are seen here and on no screen can go on to their next
  * picture. (The others are told by the screen they are on.) */
 static void frame_done(struct wlr_scene_node *node, bool on_screen,
@@ -1150,7 +1162,7 @@ struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 	}
 	struct wlr_box all = {0, 0, audience->width, audience->height}, taken;
 	return qoo_shot_of(audience->server, audience->wlr_output, audience->shown, &all,
-		NULL, NULL, path, &taken, width, height, done, data);
+		NULL, NULL, path, false, &taken, width, height, done, data);
 }
 
 /* ---- the control socket ---------------------------------------------------- */

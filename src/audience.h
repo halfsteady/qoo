@@ -153,6 +153,8 @@ void qoo_audience_refresh(struct qoo_audience *audience);
 bool qoo_audience_present(struct qoo_audience *audience);
 bool qoo_visit_asleep(struct qoo_visit *visit);
 struct wlr_box qoo_audience_spot_of(struct qoo_audience *audience, const struct item *item);
+bool qoo_audience_finds(struct qoo_audience *audience, struct qoo_toplevel *toplevel,
+	struct wlr_box *spot);
 void qoo_audience_frame(struct qoo_audience *audience, struct qoo_toplevel *toplevel,
 	struct wlr_box *frame);
 

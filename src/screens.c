@@ -919,7 +919,7 @@ void sheet_run_screen(struct qoo_sheet *sheet, int action, const struct sheet_ro
 /* Where the keys are next: at the question, or at what the list came from. */
 void sheet_screen_ran(struct qoo_launcher *launcher, int action, const struct sheet_row *row) {
 	struct qoo_sheet *sheet = launcher->sheet;
-	char ask[48], from[48];
+	char ask[104], from[104];
 	snprintf(ask, sizeof(ask), "keep-%s", row->ref);
 	snprintf(from, sizeof(from), "size-%s", row->ref);
 	int at = -1, width, height;

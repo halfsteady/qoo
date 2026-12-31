@@ -1387,6 +1387,7 @@ void qoo_own_end(struct qoo_audience *audience) {
 	struct qoo_server *server = audience->server;
 	struct qoo_cursor *cursor = audience->cursor;
 	if (cursor) {
+		qoo_pick_end(cursor);
 		struct qoo_output *at = NULL;
 		int desktop = qoo_cursor_desktop(cursor, &at);
 		cursor->visits = NULL;
@@ -1489,6 +1490,9 @@ static void turned(struct qoo_audience *audience, const double all[4],
 /* Their window has another size (or is on a denser screen now). */
 void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense) {
 	struct qoo_cursor *cursor = audience->cursor;
+	if (cursor) {
+		qoo_pick_end(cursor);
+	}
 	int bar = audience->server->panel_height;
 	double all[4] = {0};
 	struct wlr_box frame;

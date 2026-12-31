@@ -171,8 +171,8 @@ class Session:
     def __init__(self, name, env=None, dbus=False, config=None, settings=None):
         self.name = name
         self.dir = tempfile.mkdtemp(prefix=f"qoo-{name}-")
-        self.runtime = os.path.join(self.dir, "run")
-        os.makedirs(self.runtime, mode=0o700)
+        self.runtime = (env or {}).get("XDG_RUNTIME_DIR") or os.path.join(self.dir, "run")
+        os.makedirs(self.runtime, mode=0o700, exist_ok=True)
         self.helpers = []
         self.env = dict(os.environ)
         self.env.update({
@@ -1134,6 +1134,9 @@ class Told:
                               ("dialog", f"{shared}/staging/xdg-dialog/xdg-dialog-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
                               ("idle", f"{shared}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"),
+                              ("idling", f"{shared}/staging/ext-idle-notify/ext-idle-notify-v1.xml"),
+                              ("foreign", f"{shared}/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml"),
+                              ("presentation", f"{shared}/stable/presentation-time/presentation-time.xml"),
                               ("primary", f"{shared}/unstable/primary-selection/primary-selection-unstable-v1.xml"),
                               ("layer", f"{ROOT}/protocol/wlr-layer-shell-unstable-v1.xml")):
                 base = os.path.join(os.path.dirname(Told.program), name)
