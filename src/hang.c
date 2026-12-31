@@ -61,6 +61,8 @@ static void dim(struct qoo_toplevel *toplevel) {
 	cairo_paint(cr);
 	qoo_canvas_end(cr);
 	toplevel->veil = wlr_scene_tree_create(toplevel->surface_tree);
+	/* (Over the window, and within its corners.) */
+	wlr_scene_node_place_above(&toplevel->veil->node, &toplevel->content_tree->node);
 	struct wlr_scene_buffer *all = lay(toplevel->veil, buffer);
 	if (all) {
 		/* (Made larger, its edges would fade: what is shown is the middle of it.) */

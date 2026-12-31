@@ -580,7 +580,8 @@ static void copies_refresh(struct qoo_plane *plane) {
 			raise = raise || k < last;
 			last = k;
 		}
-		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node, 1);
+		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node, 1,
+			QOO_COPY_ALL);
 		if (copy->mirror != was) {
 			raise = true; // (it is on top, and what goes over it is not yet)
 		} else if (raise) {

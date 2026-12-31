@@ -1,0 +1,258 @@
+"""How windows look: their edges, their corners, the shadow around them, and the settings
+for that."""
+import os
+
+from support import (
+    wait_for, near, shot_image, settled, put, Told, frame_of, titled, right_click, sheet,
+    same,
+)
+
+BLUE, ORANGE = (66, 153, 255), (255, 150, 64)
+LINE = (79, 82, 94)  # (around a window that nobody is in)
+
+
+def picture(s, label):
+    from PIL import Image
+    settled(s)
+    with Image.open(s.screenshot(label)) as image:
+        return image.convert("RGB")
+
+
+def plain_desktop(s):
+    """One colour behind the windows, and the pointer out of the way."""
+    from PIL import Image
+    path = os.path.join(s.dir, "grey.png")
+    Image.new("RGB", (1600, 900), (128, 128, 128)).save(path)
+    s.cmd("set", "wallpaper", text=path)
+    s.cmd("cursor-color", 1, "#4299ff")
+    s.cmd("move", 1, 1590, 890)
+
+
+def stands(s, window, x, y):
+    w = s.windows()[window]
+    s.cmd("focus", 1, window)
+    if w["content"]["y"] - w["y"] > 3:
+        put(s, window, x, y)
+    else:  # (by the tab above it: it draws its own title bar)
+        s.cmd("drag", 1, w["x"] + 20, w["y"] - 8, x + 20, y - 8)
+        wait_for(lambda: frame_of(s.windows()[window])[:2] == (x, y), "it to be there")
+    s.cmd("move", 1, 1590, 890)
+    return s.windows()[window]
+
+
+def test_a_shadow_around_a_window(s):
+    """A window lies above what is behind it: there is a shadow around it, darker around one
+    that somebody is in. Not where it ends at the edge of the screen, nor if they are
+    turned off; and it is not a part of the window."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    w = stands(s, window, 500, 300)
+    x, y, width, height = frame_of(w)
+    below, beside, far = (x + width // 2, y + height + 6), (x - 6, y + height // 2), (x + width // 2, y + height + 80)
+    dark = lambda image, at: 128 - image.getpixel(at)[1]
+    seen = picture(s, "somebody")
+    assert dark(seen, below) > dark(seen, beside) > 8 and dark(seen, far) == 0, (
+        dark(seen, below), dark(seen, beside), dark(seen, far))
+    # What is behind can be clicked on there, as if it were not.
+    right_click(s, 1, *below)
+    assert "results" in wait_for(lambda: sheet(s, 1), "Apps, as anywhere on the desktop")
+    s.cmd("key", 1, "Escape")
+    wait_for(lambda: not sheet(s, 1), "it to close")
+    s.cmd("focus", 1, "none")
+    s.cmd("move", 1, 1590, 890)
+    nobody = picture(s, "nobody")
+    assert 4 < dark(nobody, below) < dark(seen, below), (dark(nobody, below), dark(seen, below))
+
+    # A picture of the window has none of it.
+    alone = shot_image(s.cmd("shot", "window", window))
+    assert alone.size == (width, height), alone.size
+
+    s.cmd("focus", 1, window)
+    s.cmd("set", "shadows", "off")
+    off = picture(s, "off")
+    assert dark(off, below) == dark(off, beside) == 0
+    s.cmd("set", "shadows", "on")
+    assert same(picture(s, "on"), seen)
+
+    # One that fills half of the screen has one on the side where there is something else.
+    s.cmd("tile", window, "left")
+    wait_for(lambda: s.windows()[window]["width"] == 800, "it to fill the left half")
+    half = picture(s, "half")
+    assert dark(half, (806, 450)) > 8
+    s.cmd("tile", window, "max")
+    wait_for(lambda: s.windows()[window]["width"] == 1600, "it to fill the screen")
+    s.cmd("tile", window, "none")
+    wait_for(lambda: frame_of(s.windows()[window]) == (x, y, width, height), "it as it was")
+    assert same(picture(s, "again"), seen)
+    s.alive()
+
+
+def test_round_corners(s):
+    """The corners of a window are round, and what is behind shows there. They are not
+    where it fills a part of the screen, or where that is how somebody wants it."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    s.cmd("set", "shadows", "off")
+    x, y, width, height = frame_of(stands(s, window, 500, 300))
+    corners = [(x, y), (x + width - 1, y), (x, y + height - 1), (x + width - 1, y + height - 1)]
+    middles = [(x + width // 2, y), (x + width // 2, y + height - 1), (x, y + 100), (x + width - 1, y + 100)]
+    seen = lambda label, places: [picture(s, label).getpixel(at) for at in places]
+    assert seen("round", corners) == [(128, 128, 128)] * 4
+    assert seen("round", middles) == [BLUE] * 4
+    # (What is outside the line there is not the window's, and what is inside it is.)
+    s.cmd("click", 1, x + 1, y + 1)
+    s.cmd("move", 1, 1590, 890)
+    inside = lambda label, by: picture(s, label).getpixel((x + by, y + by))
+    assert inside("round", 3) == BLUE or near(inside("round", 3), BLUE, 60), inside("round", 3)
+
+    s.cmd("set", "corners", "slight")
+    assert seen("slight", corners) == [(128, 128, 128)] * 4
+    assert near(inside("slight", 2), BLUE, 60), inside("slight", 2)
+    s.cmd("set", "corners", "square")
+    assert seen("square", corners + middles) == [BLUE] * 8
+    s.cmd("set", "corners", "round")
+    s.cmd("tile", window, "left")
+    wait_for(lambda: s.windows()[window]["width"] == 800, "it to fill the left half")
+    left = s.windows()[window]
+    assert seen("half", [(left["x"], left["y"]), (left["x"] + 799, left["y"]),
+                         (left["x"] + 799, left["y"] + left["height"] - 1)]) == [BLUE] * 3
+    s.alive()
+
+
+def test_an_apps_own_round_corners(s):
+    """An app that draws its own title bar has corners of its own. The line around it goes
+    along them, however round they are: nothing of the desktop is between the two."""
+    plain_desktop(s)
+    s.cmd("set", "shadows", "off")
+    app = Told(s, 1)
+    window = app.new("SSD-OWN-bar")
+    for radius in (8, 12, 15, 24):
+        app.do("round", "SSD-OWN-bar", radius)
+        app.do("hide", "SSD-OWN-bar")
+        app.do("show", "SSD-OWN-bar")
+        app.do("round", "SSD-OWN-bar", radius)
+        window = titled(s, "SSD-OWN-bar")["id"]
+        s.cmd("focus", 1, window)
+        x, y, width, height = frame_of(stands(s, window, 500, 300))
+        image = picture(s, f"round-{radius}")
+        for right, bottom in ((True, False), (False, True), (True, True)):
+            # From the corner inwards: the desktop, the line, what is within it, and the app.
+            way = [image.getpixel((x + width - 1 - i if right else x + i, y + height - 1 - i if bottom else y + i))
+                   for i in range(24)]
+            first = next(i for i, c in enumerate(way) if near(c, BLUE, 70))
+            assert way[0] == (128, 128, 128) and first >= 1, (radius, right, bottom, way)
+            grey = [i for i, c in enumerate(way) if near(c, (128, 128, 128), 12)]
+            assert grey and max(grey) < first, (radius, right, bottom, way)
+    s.alive()
+
+
+def test_how_high_a_title_bar_is(s):
+    """Title bars are lower or higher for whoever wants that. What is in a window stays as
+    large as it is; one that fills the screen goes on doing that."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    floating = app.new("SSD-one")
+    stands(s, floating, 500, 300)
+    whole = app.new("SSD-two")
+    s.cmd("tile", whole, "max")
+    wait_for(lambda: s.windows()[whole]["width"] == 1600, "it to fill the screen")
+    was, full = s.windows()[floating]["content"], frame_of(s.windows()[whole])
+    inside = s.windows()[whole]["content"]["height"]
+    bar = lambda w: w["content"]["y"] - w["y"] - 3
+    for word, height in (("compact", 24), ("large", 34), ("regular", 28)):
+        s.cmd("set", "title_bars", word)
+        now = wait_for(lambda: bar(s.windows()[floating]) == height and s.windows(), f"{word} ones")
+        assert (now[floating]["content"]["width"], now[floating]["content"]["height"]) == (
+            was["width"], was["height"]), (word, now[floating])
+        wait_for(lambda: frame_of(s.windows()[whole]) == full and
+                 s.windows()[whole]["content"]["height"] == inside + 28 - height, f"it to fill the screen, {word}")
+        # Its buttons are in the middle of it.
+        s.cmd("focus", 1, floating)
+        s.cmd("pin", floating, "top", "on")
+        w = s.windows()[floating]
+        image = picture(s, word)
+        lit = [dy for dy in range(4, height + 2) if any(
+            near(image.getpixel((w["x"] + w["width"] - 3 - 15 + dx, w["y"] + dy)), (240, 240, 245), 60)
+            for dx in range(-5, 6))]
+        assert abs((lit[0] + lit[-1]) / 2 - (3 + (height - 1) / 2)) <= 1, (word, lit)
+    s.alive()
+
+
+def test_title_buttons_at_the_left(s):
+    """The buttons of a title bar can be at its left end, as on a Mac: first the one that
+    closes it. The name comes after them."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    w = stands(s, window, 500, 300)
+    right = [w["x"] + w["width"] - 3 - i * 30 - 15 for i in range(3)]
+    left = [w["x"] + 3 + i * 30 + 15 for i in range(3)]
+    s.cmd("set", "title_buttons", "left")
+    # (At the right there is only the bar now, which moves the window.)
+    s.cmd("click", 1, right[0], w["y"] + 17)
+    assert window in s.windows()
+    s.cmd("click", 1, left[2], w["y"] + 17)
+    wait_for(lambda: s.windows()[window]["tile"] == "maximized", "it to fill the screen")
+    s.cmd("tile", window, "none")
+    wait_for(lambda: frame_of(s.windows()[window]) == frame_of(w), "it as it was")
+    s.cmd("click", 1, left[1], w["y"] + 17)
+    wait_for(lambda: s.windows()[window]["minimized"], "it to be out of the way")
+    s.cmd("focus", 1, window)
+    wait_for(lambda: not s.windows()[window]["minimized"], "it to be back")
+    # On an infinite desktop there is nothing to fill: there are two of them.
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("click", 1, left[2], w["y"] + 17)
+    settled(s)
+    assert s.windows()[window]["tile"] in ("none", None, "")
+    s.cmd("move", 1, 1590, 890)
+    line = picture(s, "two").crop((left[2] - 6, w["y"] + 17, left[2] + 14, w["y"] + 18))
+    assert BLUE in [c for _, c in line.getcolors()], "the name did not move up"
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    settled(s)
+    w = s.windows()[window]
+    s.cmd("click", 1, w["x"] + 3 + 15, w["y"] + 17)
+    wait_for(lambda: app.heard("close"), "it to be asked to close")
+    s.alive()
+
+
+def test_how_strong_a_colour_is(s):
+    """The line in somebody's colour is as thick as they like it. And two people who are in
+    one window share it: each has a part of it."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    x, y, width, height = frame_of(stands(s, window, 500, 300))
+    thick = lambda image: next(i for i in range(8) if image.getpixel((x + i, y + 100)) != BLUE)
+    for word, most in (("subtle", 1), ("strong", 3), ("regular", 2)):
+        s.cmd("set", "accent", word)
+        assert thick(picture(s, word)) == most, word
+    two = s.new_cursor("Ann")
+    s.cmd("cursor-color", two, "#ff9640")
+    s.cmd("focus", two, window)
+    s.cmd("move", two, 1550, 890)
+    both = picture(s, "both")
+    assert both.getpixel((x, y + 100)) == BLUE and both.getpixel((x + width - 1, y + 100)) == ORANGE
+    assert both.getpixel((x + width // 4, y)) == BLUE and both.getpixel((x + 3 * width // 4, y)) == ORANGE
+    s.cmd("cursor-remove", two)
+    s.cmd("focus", 1, "none")
+    nobody = picture(s, "nobody")
+    assert near(nobody.getpixel((x, y + 100)), LINE, 6) and not near(nobody.getpixel((x + 1, y + 100)), LINE, 6)
+    s.alive()
+
+
+def test_the_look_from_the_start(s):
+    """What was chosen is so from the first window on."""
+    s.cmd("cursor-color", 1, "#4299ff")
+    s.cmd("move", 1, 1590, 890)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    w = s.windows()[window]
+    assert w["content"]["y"] - w["y"] == 3 + 24
+    image = picture(s, "first")
+    assert image.getpixel((w["x"], w["y"])) == image.getpixel((w["x"] + 2, w["y"] + 2)) == BLUE
+    s.alive()
+
+
+test_the_look_from_the_start.env = {"QOO_TITLE_BARS": "compact", "QOO_CORNERS": "square", "QOO_ACCENT": "strong"}

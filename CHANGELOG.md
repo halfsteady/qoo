@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### How it looks and moves
+
+- **Windows look better.** They have round corners and a soft shadow, and the line in your colour is finer. A window that nobody is in has a quiet grey line instead of a thick dark one. Two people in one window share its line, each with a part of it: before, it had the colour of whoever came last. Where an app draws its own title bar, qoo's line goes along that app's own corners, however round they are, and the tab above it is a part of the frame.
+
 ### In the bar and in Apps
 
 - **The bell opens Notifications.** It counts unread messages in your colour. The clock still opens the same list.

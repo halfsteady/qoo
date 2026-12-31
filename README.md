@@ -1831,7 +1831,9 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/mackeys.c    a Mac's shortcuts, for whoever has chosen them
     src/switcher.c   from window to window with Tab
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
-    src/frame.c      title bars, and who is in a window whose app draws its own
+    src/frame.c      title bars, edges and corners of windows, and who is in
+                     one whose app draws its own title bar
+    src/shade.c      the shadows of windows
     src/clipboard.c  per-cursor clipboards
     src/cliplink.c   one clipboard with the computer that shows this one in a window
     src/pointer.c    the pointer images, and the theme written from them

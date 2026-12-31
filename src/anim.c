@@ -239,6 +239,7 @@ struct mirror_item {
 	struct wlr_fbox src;
 	float color[4];
 	bool turned, opaque;
+	struct qoo_part is;        // what it is of a window's frame
 	struct wlr_buffer *buffer; // what was copied, only to be compared
 	struct wlr_buffer *fine; // what is shown for it: held on to, or NULL (the same)
 	uint32_t seq; // and as of which commit
@@ -248,6 +249,7 @@ struct qoo_mirror {
 	struct wlr_scene_tree *tree;
 	uint64_t shape; // of what is copied, by which it can be kept
 	double scale;   // so many points there are where it is shown to one of what is copied
+	enum qoo_copy what;
 	struct mirror_item *items;
 	int n, room;
 	bool partial;   // something is not in it, for want of memory
@@ -284,6 +286,18 @@ static bool opaque_surface(struct wlr_scene_buffer *from) {
 		pixman_region32_contains_rectangle(&from->opaque_region, &all) == PIXMAN_REGION_IN;
 }
 
+/* What a leaf is of a window's frame: nothing (a plain surface), if it is not of one. */
+static struct qoo_part part_is(struct wlr_scene_node *node) {
+	return node->data ? *(const struct qoo_part *)node->data : (struct qoo_part){0};
+}
+
+/* Is it something that is not wanted in this copy? */
+static bool left_out(const struct qoo_mirror *mirror, struct wlr_scene_node *node) {
+	enum qoo_part_kind kind = part_is(node).kind;
+	return (kind == QOO_PART_SHADE && mirror->what != QOO_COPY_ALL) ||
+		((kind == QOO_PART_CORNER || kind == QOO_PART_MARKS) && mirror->what == QOO_COPY_APP);
+}
+
 /* On close, descend into the surface trees just disabled by unmap.
  * A disabled buffer inside one was already invisible (e.g. a subsurface
  * wholly outside the window geometry). Keep it out of the copy. */
@@ -301,7 +315,10 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 		}
 		return;
 	}
-	struct mirror_item item = {.x = x, .y = y};
+	if (left_out(mirror, node)) {
+		return;
+	}
+	struct mirror_item item = {.x = x, .y = y, .is = part_is(node)};
 	if (node->type == WLR_SCENE_NODE_RECT) {
 		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
 		if (rect->width <= 0 || rect->height <= 0) {
@@ -311,7 +328,7 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 		item.h = rect->height;
 		/* (A window's frame says what colour it is meant to be, for when it
 		 * is hidden behind its copy.) */
-		memcpy(item.color, node->data ? node->data : rect->color, sizeof(item.color));
+		memcpy(item.color, item.is.color ? item.is.color : rect->color, sizeof(item.color));
 		item.node = &wlr_scene_rect_create(mirror->tree, item.w, item.h,
 			item.color)->node;
 	} else {
@@ -352,28 +369,22 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 /* A copy of a node and what is in it, as it is now. Nothing shows until it
  * is placed. */
 static struct qoo_mirror *mirror_create(struct wlr_scene_tree *parent,
-		struct wlr_scene_node *of, struct wlr_scene_node *gone, double scale) {
+		struct wlr_scene_node *of, struct wlr_scene_node *gone, double scale,
+		enum qoo_copy what) {
 	struct qoo_mirror *mirror = calloc(1, sizeof(*mirror));
 	mirror->scale = scale;
+	mirror->what = what;
 	mirror->tree = wlr_scene_tree_create(parent);
 	/* Its pieces are born at (0, 0). Keep them out of the scene until
 	 * they are placed, or that corner is repainted and sent as well. */
 	wlr_scene_node_set_enabled(&mirror->tree->node, false);
 	mirror_add(mirror, of, 0, 0, gone);
-	/* (Borders go on top: made smaller, they are a line that what is beside
-	 * them would cover.) */
-	for (int i = 0; i < mirror->n; i++) {
-		struct mirror_item *item = &mirror->items[i];
-		if (item->node->type == WLR_SCENE_NODE_RECT && (item->w <= 4 || item->h <= 4)) {
-			wlr_scene_node_raise_to_top(item->node);
-		}
-	}
 	return mirror;
 }
 
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
-		struct wlr_scene_node *of) {
-	return mirror_create(parent, of, NULL, 1);
+		struct wlr_scene_node *of, enum qoo_copy what) {
+	return mirror_create(parent, of, NULL, 1, what);
 }
 
 void qoo_mirror_destroy(struct qoo_mirror *mirror) {
@@ -387,30 +398,70 @@ void qoo_mirror_destroy(struct qoo_mirror *mirror) {
 	}
 }
 
-/* A line that is thinner than one unit stays a line, but not at the cost of
- * what is beside it: the first letter of every line in a window that is shown
- * small was behind its frame. It goes outside. (At an edge there is none on that
- * side then, and all of what is in the window.) */
-static void line_place(struct wlr_box *box, const struct mirror_item *item, double x0,
-		double x1, double sx) {
-	bool left = item->x == 0;
-	if (box->width < 1) {
-		box->width = 1;
-		box->x -= left;
+#define SMALL 0.5 // less than this, and a frame is a line with square corners
+
+/* One side of a frame, where that is shown: from its outer edge, `outer`, to what is in
+ * the window, `inner`, and how much of that is the line in somebody's colour. */
+struct band {
+	int outer, inner, line;
+};
+
+static struct band band_of(double origin, int edge, bool far, double scale, int lining) {
+	struct band band = {.outer = (int)round(origin + edge * scale),
+		.inner = (int)round(origin + (edge + (far ? -QOO_BORDER : QOO_BORDER)) * scale)};
+	int all = abs(band.inner - band.outer), line = (int)round((QOO_BORDER - lining) * scale);
+	band.line = scale < SMALL || all <= 1 || line > all ? all : line < 1 ? 1 : line;
+	return band;
+}
+
+/* A line of a frame, or its lining. False: there is none of it.
+ *
+ * What is thinner than one unit stays a line, but not at the cost of what is beside it: the
+ * first letter of every line in a window that is shown small was behind its frame. It goes
+ * outside. (At an edge there is none on that side then, and all of what is in the window.) */
+static bool edge_place(struct wlr_box *box, const struct mirror_item *item, double x,
+		double y, double sx, double sy) {
+	const struct qoo_part *is = &item->is;
+	bool flat = is->side < 2, far = is->side & 1, lining = is->kind == QOO_PART_LINING;
+	double origin = flat ? y : x, scale = flat ? sy : sx;
+	int first = flat ? item->y : item->x, thick = flat ? item->h : item->w;
+	int beyond = lining ? QOO_BORDER - is->lining : 0;
+	struct band band = band_of(origin, far ? first + thick + beyond : first - beyond, far,
+		scale, is->lining);
+	int at, size;
+	if (lining) {
+		size = abs(band.inner - band.outer) - band.line;
+		at = far ? band.inner : band.outer + band.line;
+	} else if (band.inner == band.outer) {
+		size = 1;
+		at = far ? band.inner : band.inner - 1;
+	} else {
+		size = band.line;
+		at = far ? band.outer - size : band.outer;
 	}
-	if (item->h <= 4 && item->w > item->h) {
-		/* (One from side to side has the corners. As thick as it is, so are
-		 * those at the sides: are they outside?) */
-		if (left && (int)round(x0 + item->h * sx) == box->x) {
-			box->x--;
-			box->width++;
+	/* And along it: to where the pictures of the corners are, if those are shown; or right
+	 * into the corner. (The ones from side to side have that.) */
+	origin = flat ? x : y;
+	scale = flat ? sx : sy;
+	int from = flat ? item->x : item->y, to = from + (flat ? item->w : item->h);
+	int start = (int)round(origin + from * scale), end = (int)round(origin + to * scale);
+	int least = flat ? 0 : QOO_BORDER;
+	for (int i = 0; i < 2 && !lining; i++) {
+		if (is->cut[i] < 0 || (is->cut[i] > least && scale >= SMALL)) {
+			continue;
 		}
-		box->width += (int)round(x1 - item->h * sx) == (int)round(x1);
+		struct band other = band_of(origin, i ? to + is->cut[1] : from - is->cut[0], i, scale,
+			is->lining);
+		int out = flat ? (other.inner == other.outer ? -1 : 0) : other.line;
+		if (i) {
+			end = other.outer - out;
+		} else {
+			start = other.outer + out;
+		}
 	}
-	if (box->height < 1) {
-		box->height = 1;
-		box->y -= item->y == 0;
-	}
+	*box = flat ? (struct wlr_box){start, at, end - start, size} :
+		(struct wlr_box){at, start, size, end - start};
+	return size > 0 && end > start;
 }
 
 /* Put it with its corner at (x, y), so many times as big, as solid as
@@ -423,7 +474,9 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 		double x1 = x + (item->x + item->w) * sx, y1 = y + (item->y + item->h) * sy;
 		if (item->node->type == WLR_SCENE_NODE_BUFFER) {
 			struct wlr_scene_buffer *copy = wlr_scene_buffer_from_node(item->node);
-			place_buffer(copy, &item->src, item->turned, x0, y0, x1, y1, alpha, clip);
+			bool square = item->is.kind == QOO_PART_CORNER && !item->is.under &&
+				fmin(sx, sy) < SMALL;
+			place_buffer(copy, &item->src, item->turned, x0, y0, x1, y1, square ? 0 : alpha, clip);
 			if (item->opaque && copy->node.enabled) {
 				/* All but its rim: enlarged, the outer half of the app's last
 				 * pixel fades into what is behind, which has to be drawn there. */
@@ -440,9 +493,9 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 		struct wlr_box box = {(int)round(x0), (int)round(y0), 0, 0};
 		box.width = (int)round(x1) - box.x;
 		box.height = (int)round(y1) - box.y;
-		line_place(&box, item, x0, x1, sx);
-		bool seen = alpha > 0.004f &&
-			(!clip || wlr_box_intersection(&box, &box, clip));
+		bool seen = item->is.kind == QOO_PART_LINE || item->is.kind == QOO_PART_LINING ?
+			edge_place(&box, item, x, y, sx, sy) : box.width > 0 && box.height > 0;
+		seen = seen && alpha > 0.004f && (!clip || wlr_box_intersection(&box, &box, clip));
 		wlr_scene_node_set_enabled(item->node, seen);
 		if (seen) {
 			struct wlr_scene_rect *rect = wlr_scene_rect_from_node(item->node);
@@ -488,7 +541,9 @@ static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn
 	} else if (node->type == WLR_SCENE_NODE_RECT) {
 		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
 		uint32_t color[4];
-		memcpy(color, node->data ? node->data : rect->color, sizeof(color));
+		const struct qoo_part is = part_is(node);
+		memcpy(color, is.color ? is.color : rect->color, sizeof(color));
+		sum = mix(sum, (uint64_t)(uint32_t)is.cut[0] << 32 | (uint32_t)is.cut[1]);
 		sum = mix(sum, (uint64_t)(uint32_t)rect->width << 32 | (uint32_t)rect->height);
 		sum = mix(mix(sum, color[0] ^ (uint64_t)color[1] << 32), color[2] ^ color[3]);
 	} else {
@@ -564,6 +619,8 @@ static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node
 			}
 		}
 		return;
+	} else if (left_out(mirror, node)) {
+		return;
 	} else if (node->type == WLR_SCENE_NODE_RECT) {
 		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
 		*at += rect->width > 0 && rect->height > 0;
@@ -606,7 +663,7 @@ static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node
 /* A copy of what is in a tree, up to date: the one there was, if it can be. It is to
  * be placed after this, and there are so many points for one of what it is of. */
 struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
-		struct wlr_scene_node *of, double scale) {
+		struct wlr_scene_node *of, double scale, enum qoo_copy what) {
 	uint64_t shape = 0xcbf29ce484222325u;
 	struct wlr_scene_node *node;
 	wl_list_for_each(node, &wlr_scene_tree_from_node(of)->children, link) {
@@ -621,7 +678,7 @@ struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree
 		return was;
 	}
 	/* (In this order: whoever asks sees by its address that it is another one.) */
-	struct qoo_mirror *mirror = mirror_create(parent, of, NULL, scale);
+	struct qoo_mirror *mirror = mirror_create(parent, of, NULL, scale, what);
 	mirror->shape = shape;
 	qoo_mirror_destroy(was);
 	return mirror;
@@ -685,7 +742,7 @@ static void effect_step(void *data, double t) {
 		qoo_toplevel_hide(effect->toplevel, true);
 		qoo_mirror_destroy(effect->mirror);
 		effect->mirror = qoo_mirror_create(effect->server->layer_stage,
-			&effect->toplevel->tree->node);
+			&effect->toplevel->tree->node, QOO_COPY_ALL);
 		qoo_toplevel_frame_box(effect->toplevel, &effect->frame);
 		if (effect->kind == EFFECT_OPEN || effect->kind == EFFECT_UNTUCK) {
 			effect->to = effect->frame;
@@ -764,7 +821,8 @@ static struct qoo_effect *effect_new(struct qoo_toplevel *toplevel,
 	qoo_toplevel_frame_box(toplevel, &effect->frame);
 	effect->from = effect->to = effect->frame;
 	effect->mirror = mirror_create(effect->server->layer_stage,
-		&toplevel->tree->node, kind == EFFECT_CLOSE ? &toplevel->surface_tree->node : NULL, 1);
+		&toplevel->tree->node, kind == EFFECT_CLOSE ? &toplevel->surface_tree->node : NULL, 1,
+		QOO_COPY_ALL);
 	wl_list_insert(&effect->server->effects, &effect->link);
 	return effect;
 }
@@ -921,7 +979,7 @@ static void slide_add(struct qoo_slide *slide, struct wlr_scene_node *of, double
 	slide->items = realloc(slide->items,
 		(size_t)(slide->n + 1) * sizeof(*slide->items));
 	slide->items[slide->n++] = (struct slide_item){
-		.mirror = qoo_mirror_create(slide->tree, of), .x = x, .y = y,
+		.mirror = qoo_mirror_create(slide->tree, of, QOO_COPY_ALL), .x = x, .y = y,
 		.scale = scale, .at = at, .still = still,
 	};
 }

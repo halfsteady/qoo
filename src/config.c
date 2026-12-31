@@ -8,6 +8,12 @@
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
  *   animations = on              # or off
+ *   shadows = on                 # around windows; or off
+ *   corners = round              # of windows; or slight, or square
+ *   title_bars = regular         # or compact, or large
+ *   title_buttons = right        # or left
+ *   accent = regular             # how strong the line in somebody's colour is
+ *                                # around a window; or subtle, or strong
  *   infinite = off               # or on: desktops without edges
  *   minimap = auto               # the map of one: or on (always), or off
  *   lock_after = 10              # minutes without input; 0 = never
@@ -51,6 +57,11 @@ static const struct {
 	{"clock", "QOO_CLOCK"},
 	{"clock_date", "QOO_CLOCK_DATE"},
 	{"animations", "QOO_ANIMATIONS"},
+	{"shadows", "QOO_SHADOWS"},
+	{"corners", "QOO_CORNERS"},
+	{"title_bars", "QOO_TITLE_BARS"},
+	{"title_buttons", "QOO_TITLE_BUTTONS"},
+	{"accent", "QOO_ACCENT"},
 	{"infinite", "QOO_INFINITE"},
 	{"minimap", "QOO_MINIMAP"},
 	{"panel", "QOO_PANEL"},
@@ -402,6 +413,9 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_wallpaper_update(server);
 	} else if (!strcmp(key, "clock") || !strcmp(key, "clock_date")) {
 		qoo_panel_update(server);
+	} else if (!strcmp(key, "shadows") || !strcmp(key, "corners") || !strcmp(key, "title_bars") ||
+			!strcmp(key, "title_buttons") || !strcmp(key, "accent")) {
+		qoo_look_changed(server);
 	} else if (!strcmp(key, "minimap")) {
 		qoo_plane_touch_all(server);
 	} else if (!strcmp(key, "cursor_size")) {
@@ -547,4 +561,5 @@ void qoo_config_load(struct qoo_server *server) {
 	settings_load(server);
 	config_read(server);
 	settings_fill();
+	qoo_look_read();
 }

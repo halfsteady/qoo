@@ -1,14 +1,22 @@
 /*
- * What is drawn around a window: its title, a mark for everybody who is in it, and its
- * buttons. An app that draws its own title bar knows nothing of who is in it, or of what
- * was said of the window here: that is on a tab at its top left corner then, where the
- * bar of any other window has the same.
+ * What is drawn around a window: a line in the colour of whoever is in it, with a shadow
+ * behind that; its title, a mark for everybody who is in it, and its buttons. An app that
+ * draws its own title bar knows nothing of who is in it, or of what was said of the window
+ * here: that is on a tab at its top left corner then, a part of that line, where the bar
+ * of any other window has the same.
+ *
+ * The corners are round. They are pictures of a corner of the frame that lie over what the
+ * app has drawn: no more of it is behind them than a few points of its own corner, and
+ * nothing has to be cut out of it. Where the app has a round corner itself, ours goes
+ * around that, and is as round as it takes.
  */
 #include <math.h>
 #include <pango/pango.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <drm_fourcc.h>
+#include <wlr/render/wlr_texture.h>
 
 #include "shell.h"
 
@@ -16,13 +24,18 @@
 #define FONT_TAB "Sans 9"
 #define MARK 16      // a mark, each way
 #define MARK_GAP 4
-#define MARKS_MOST 5 // then "+3"
 #define TAB_ABOVE 22 // as much of a tab as is above the frame
-#define TAB_HANGS 6  // and of a mark that hangs down into the window, where nothing is above it
-#define CORNER 32    // no app rounds off more than that (a window of a Mac comes near it)
+#define TAB_IN 10    // and how far it is from the corner
+#define TAB_FOOT 6   // it widens so much to the right, where it stands on the frame
+#define TAB_CHIP 26  // as much of it as is one person's
+#define TAB_HANGS 6  // as much of a mark as hangs down into the window, where nothing is above it
+#define APP_ROUND 12 // the corner of an app that did not show which it has
+#define APP_MOST 32  // no app rounds off more than that (a window of a Mac comes near it)
 
-static const float color_bar[4] = {0.16f, 0.17f, 0.20f, 1.0f};
+static const float color_bar[4] = {0.15f, 0.16f, 0.19f, 1.0f};
 static const float color_bar_active[4] = {0.21f, 0.22f, 0.27f, 1.0f};
+static const float color_edge[4] = {0.31f, 0.32f, 0.37f, 1.0f};   // of a window nobody is in
+static const float color_lining[4] = {0.07f, 0.07f, 0.09f, 1.0f}; // within somebody's line
 static const float color_title[4] = {0.92f, 0.93f, 0.95f, 1.0f};
 static const float color_title_dim[4] = {0.60f, 0.62f, 0.66f, 1.0f};
 static const float color_said[4] = {0.70f, 0.72f, 0.77f, 1.0f};
@@ -45,11 +58,61 @@ static void show(struct wlr_scene_buffer *node, struct wlr_buffer **held,
 	*held = buffer;
 }
 
+/* ---- how all of them look -------------------------------------------------- */
+
+static struct qoo_look look = {.bar = 28, .round = 10, .ring = 2, .shadows = true};
+
+const struct qoo_look *qoo_look(void) {
+	return &look;
+}
+
+/* Which of these words a setting has; the first, if none of them. */
+static int word_of(const char *setting, const char *const *words) {
+	const char *value = getenv(setting);
+	for (int i = 0; value && words[i]; i++) {
+		if (!strcmp(value, words[i])) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+void qoo_look_read(void) {
+	static const char *const bars[] = {"regular", "compact", "large", NULL};
+	static const char *const corners[] = {"round", "slight", "square", NULL};
+	static const char *const accents[] = {"regular", "subtle", "strong", NULL};
+	static const char *const shadows[] = {"on", "off", NULL};
+	static const char *const sides[] = {"right", "left", NULL};
+	look = (struct qoo_look){
+		.bar = (int[]){28, 24, 34}[word_of("QOO_TITLE_BARS", bars)],
+		.round = (int[]){10, 5, 0}[word_of("QOO_CORNERS", corners)],
+		.ring = (int[]){2, 1, 3}[word_of("QOO_ACCENT", accents)],
+		.shadows = !word_of("QOO_SHADOWS", shadows),
+		.left = word_of("QOO_TITLE_BUTTONS", sides),
+	};
+}
+
+void qoo_look_changed(struct qoo_server *server) {
+	struct qoo_look was = look;
+	qoo_look_read();
+	if (!memcmp(&was, &look, sizeof(was))) {
+		return;
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		qoo_toplevel_relook(toplevel);
+	}
+	qoo_plane_touch_all(server); // (and whoever looks at a copy of them)
+	qoo_audience_touch(server);
+}
+
 /* ---- the buttons ----------------------------------------------------------- */
 
 struct controls {
 	bool plane;  // (an infinite desktop has nothing to fill: there it is two of them)
 	bool active;
+	bool left;   // the end of the bar they are at
+	int height;
 	struct {
 		float color[4]; // of whoever is on it
 		int on;         // 1: they are; 2: and press it
@@ -61,22 +124,32 @@ bool qoo_frame_has_controls(struct qoo_toplevel *toplevel) {
 	return qoo_toplevel_titlebar(toplevel) > 0 && toplevel->content_w >= 170;
 }
 
-/* The one so many places from the left. */
-static enum qoo_control control_at(bool plane, int place) {
-	static const enum qoo_control all[2][3] = {
-		{QOO_CONTROL_MINIMIZE, QOO_CONTROL_MAXIMIZE, QOO_CONTROL_CLOSE},
-		{QOO_CONTROL_NONE, QOO_CONTROL_MINIMIZE, QOO_CONTROL_CLOSE},
+/* The one so many places from the left: the one that closes it is at the end of the bar. */
+static enum qoo_control control_at(bool left, bool plane, int place) {
+	static const enum qoo_control all[2][2][3] = {
+		{{QOO_CONTROL_MINIMIZE, QOO_CONTROL_MAXIMIZE, QOO_CONTROL_CLOSE},
+			{QOO_CONTROL_NONE, QOO_CONTROL_MINIMIZE, QOO_CONTROL_CLOSE}},
+		{{QOO_CONTROL_CLOSE, QOO_CONTROL_MINIMIZE, QOO_CONTROL_MAXIMIZE},
+			{QOO_CONTROL_CLOSE, QOO_CONTROL_MINIMIZE, QOO_CONTROL_NONE}},
 	};
-	return all[plane][place];
+	return all[left][plane][place];
+}
+
+/* The one that is so far from the left edge of what is in the window; or none. */
+enum qoo_control qoo_frame_control_at(struct qoo_toplevel *toplevel, double x) {
+	x -= look.left ? 0 : toplevel->content_w - 3 * QOO_CONTROL_WIDTH;
+	return !qoo_frame_has_controls(toplevel) || x < 0 || x >= 3 * QOO_CONTROL_WIDTH ?
+		QOO_CONTROL_NONE : control_at(look.left, toplevel->controls_plane,
+			(int)(x / QOO_CONTROL_WIDTH));
 }
 
 static void controls_draw(cairo_t *cr, const void *with) {
 	static const float red[4] = {0.87f, 0.27f, 0.25f, 1}, white[4] = {1, 1, 1, 1};
 	const struct controls *controls = with;
-	const double half = 4.5, cy = QOO_TITLEBAR / 2.0;
+	const double half = 4.5, cy = controls->height / 2.0;
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	for (int i = 0; i < 3; i++) {
-		enum qoo_control what = control_at(controls->plane, i);
+		enum qoo_control what = control_at(controls->left, controls->plane, i);
 		int on = controls->at[i].on;
 		double cx = (i + 0.5) * QOO_CONTROL_WIDTH;
 		if (what == QOO_CONTROL_NONE) {
@@ -111,15 +184,18 @@ static struct wlr_buffer *controls_still(const struct controls *controls) {
 	static struct {
 		struct wlr_buffer *buffer;
 		double scale;
+		struct qoo_look look;
 	} kept[2][2];
 	struct wlr_buffer **buffer = &kept[controls->plane][controls->active].buffer;
 	double *scale = &kept[controls->plane][controls->active].scale;
-	if (!*buffer || *scale != qoo_draw_scale()) {
+	struct qoo_look *by = &kept[controls->plane][controls->active].look;
+	if (!*buffer || *scale != qoo_draw_scale() || by->bar != look.bar || by->left != look.left) {
 		if (*buffer) {
 			wlr_buffer_unlock(*buffer);
 		}
 		*scale = qoo_draw_scale();
-		*buffer = qoo_draw_with(3 * QOO_CONTROL_WIDTH, QOO_TITLEBAR, controls_draw,
+		*by = look;
+		*buffer = qoo_draw_with(3 * QOO_CONTROL_WIDTH, look.bar, controls_draw,
 			controls, sizeof(*controls));
 		if (*buffer) {
 			wlr_buffer_lock(*buffer); // kept for the life of the compositor
@@ -131,15 +207,15 @@ static struct wlr_buffer *controls_still(const struct controls *controls) {
 
 void qoo_frame_controls(struct qoo_toplevel *toplevel) {
 	struct controls controls = {.plane = toplevel->controls_plane,
-		.active = qoo_toplevel_focus_count(toplevel) > 0};
+		.active = qoo_toplevel_focus_count(toplevel) > 0, .left = look.left, .height = look.bar};
 	bool still = true;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
 		if (cursor->over_window != toplevel->id || !cursor->over_control) {
 			continue;
 		}
-		int i = control_at(controls.plane, 0) == cursor->over_control ? 0 :
-			control_at(controls.plane, 1) == cursor->over_control ? 1 : 2;
+		int i = control_at(look.left, controls.plane, 0) == cursor->over_control ? 0 :
+			control_at(look.left, controls.plane, 1) == cursor->over_control ? 1 : 2;
 		int on = cursor->over_pressed ? 2 : 1;
 		if (on >= controls.at[i].on) {
 			controls.at[i].on = on;
@@ -153,7 +229,7 @@ void qoo_frame_controls(struct qoo_toplevel *toplevel) {
 		toplevel->held.controls = NULL;
 	} else {
 		show(toplevel->controls, &toplevel->held.controls, qoo_draw_with(3 * QOO_CONTROL_WIDTH,
-			QOO_TITLEBAR, controls_draw, &controls, sizeof(controls)));
+			look.bar, controls_draw, &controls, sizeof(controls)));
 	}
 }
 
@@ -239,10 +315,16 @@ static void title_draw(cairo_t *cr, const void *with) {
 	}
 }
 
+/* How much of the bar the buttons take, at that end. */
+static int controls_room(struct qoo_toplevel *toplevel, bool left) {
+	return !qoo_frame_has_controls(toplevel) || look.left != left ? 0 :
+		(left && toplevel->controls_plane ? 2 : 3) * QOO_CONTROL_WIDTH;
+}
+
 /* From `x` on, in as much as there is to its right. */
 static void title_put(struct qoo_toplevel *toplevel, const char *said, int x) {
 	int room = toplevel->content_w + QOO_BORDER - x - 8 -
-		(qoo_frame_has_controls(toplevel) ? 3 * QOO_CONTROL_WIDTH : 0);
+		controls_room(toplevel, false);
 	struct wlr_buffer *buffer = NULL;
 	if (qoo_toplevel_titlebar(toplevel) > 0 && room >= 24) {
 		const char *name = qoo_toplevel_title(toplevel);
@@ -269,7 +351,7 @@ static void title_put(struct qoo_toplevel *toplevel, const char *said, int x) {
 			height, title_draw, title, size);
 		free(title);
 		wlr_scene_node_set_position(&toplevel->title->node, x,
-			QOO_BORDER + (QOO_TITLEBAR - height) / 2);
+			QOO_BORDER + (look.bar - height) / 2);
 	}
 	show(toplevel->title, &toplevel->held.title, buffer);
 }
@@ -283,7 +365,7 @@ struct marks {
 	struct {
 		float color[4];
 		char text[8];
-	} mark[MARKS_MOST];
+	} mark[QOO_MARKS_MOST];
 	char said[]; // (on a tab only)
 };
 
@@ -307,18 +389,71 @@ static void mark_draw(cairo_t *cr, const char *text, double x, double y) {
 		color_ink);
 }
 
-static void marks_draw(cairo_t *cr, const void *with) {
-	const struct marks *marks = with;
-	int w = marks->width, h = marks->height, x = 0, y = 0;
-	if (marks->way == QOO_MARKS_TAB) {
-		/* (Its lower corners are below the edge of the picture.) */
-		qoo_rounded_rect(cr, 0, 0, w, h + 8, 7);
-		paint(cr, marks->edge, 1);
+/* The outline of a tab that is `w` wide and stands on the frame at TAB_ABOVE, so much
+ * within its edge. */
+static void tab_path(cairo_t *cr, double left, double w, double in, double foot) {
+	const double r = 8 - in, h = TAB_ABOVE;
+	cairo_new_path(cr);
+	cairo_move_to(cr, left, foot);
+	cairo_arc(cr, left + r, in + r, r, M_PI, 1.5 * M_PI);
+	cairo_arc(cr, w - in - r, in + r, r, 1.5 * M_PI, 2 * M_PI);
+	cairo_arc_negative(cr, w + TAB_FOOT, h - TAB_FOOT, TAB_FOOT + in, M_PI, M_PI / 2);
+	cairo_line_to(cr, w + TAB_FOOT, foot);
+	cairo_close_path(cr);
+}
+
+/* It is as solid as the line it stands on, and that is a part of it: in each one's colour
+ * as far as they are named there. */
+static void tab_draw(cairo_t *cr, const struct marks *marks) {
+	int w = marks->width - TAB_FOOT, h = marks->height, x = 0;
+	bool anybody = marks->count > 0;
+	tab_path(cr, 0, w, 0, h);
+	paint(cr, marks->edge, 1);
+	cairo_fill_preserve(cr);
+	cairo_save(cr);
+	cairo_clip(cr);
+	for (int i = 0; i < marks->count; i++, x += TAB_CHIP) {
+		cairo_rectangle(cr, x, 0, i + 1 < marks->count || marks->more || marks->said[0] ?
+			TAB_CHIP : w, h);
+		paint(cr, marks->mark[i].color, 1);
 		cairo_fill(cr);
-		qoo_rounded_rect(cr, 2, 2, w - 4, h + 6, 5);
+		mark_draw(cr, marks->mark[i].text, x + (TAB_CHIP - MARK) / 2.0,
+			1 + (TAB_ABOVE - MARK) / 2.0);
+	}
+	cairo_restore(cr);
+	if (marks->more || marks->said[0]) {
+		/* (With nobody in it the frame is of that colour as well: it has no floor.) */
+		double in = anybody ? look.ring : 1;
+		if (anybody) {
+			cairo_rectangle(cr, x, in, w - x - in, TAB_ABOVE - in);
+			cairo_clip(cr);
+		}
+		tab_path(cr, anybody ? 0 : in, w, in, h);
 		paint(cr, marks->face, 1);
 		cairo_fill(cr);
-		x = y = 4;
+		cairo_reset_clip(cr);
+	}
+	int tw, th;
+	if (marks->more) {
+		char more[16];
+		snprintf(more, sizeof(more), "+%d", marks->more);
+		qoo_text_size("Sans Bold 8", more, 0, &tw, &th);
+		qoo_text_draw(cr, "Sans Bold 8", more, x + (TAB_CHIP - tw) / 2.0,
+			1 + (TAB_ABOVE - th) / 2.0, 0, color_said);
+	}
+	if (marks->said[0]) {
+		qoo_text_size(FONT_TAB, marks->said, 0, &tw, &th);
+		qoo_text_draw(cr, FONT_TAB, marks->said, marks->said_x, 1 + (TAB_ABOVE - th) / 2.0,
+			w - marks->said_x - 7, color_said);
+	}
+}
+
+static void marks_draw(cairo_t *cr, const void *with) {
+	const struct marks *marks = with;
+	int h = marks->height, x = 0, y = 0;
+	if (marks->way == QOO_MARKS_TAB) {
+		tab_draw(cr, marks);
+		return;
 	}
 	for (int i = 0; i < marks->count; i++, x += MARK + MARK_GAP) {
 		if (marks->way == QOO_MARKS_HANG) {
@@ -338,12 +473,6 @@ static void marks_draw(cairo_t *cr, const void *with) {
 		int tw, th;
 		qoo_text_size("Sans Bold 8", more, 0, &tw, &th);
 		qoo_text_draw(cr, "Sans Bold 8", more, x, y + (MARK - th) / 2.0, 0, color_said);
-	}
-	if (marks->said[0]) {
-		int tw, th;
-		qoo_text_size(FONT_TAB, marks->said, 0, &tw, &th);
-		qoo_text_draw(cr, FONT_TAB, marks->said, marks->said_x, 2 + (h - 2 - th) / 2.0,
-			w - marks->said_x - 7, color_said);
 	}
 }
 
@@ -377,7 +506,7 @@ static void marks_put(struct qoo_toplevel *toplevel) {
 	int all = qoo_toplevel_focus_count(toplevel);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
-		if (cursor->focus == toplevel && marks->count < MARKS_MOST) {
+		if (cursor->focus == toplevel && marks->count < QOO_MARKS_MOST) {
 			memcpy(marks->mark[marks->count].color, cursor->color, sizeof(cursor->color));
 			letter_of(qoo_cursor_called(cursor), marks->mark[marks->count].text,
 				sizeof(marks->mark[0].text));
@@ -390,22 +519,23 @@ static void marks_put(struct qoo_toplevel *toplevel) {
 	if (marks->more) {
 		marks->width += MARK_GAP + 20;
 	}
-	int x = QOO_BORDER + 6, y = QOO_BORDER + (QOO_TITLEBAR - MARK) / 2;
+	int x = QOO_BORDER + 6 + controls_room(toplevel, true),
+		y = QOO_BORDER + (look.bar - MARK) / 2;
 	if (way == QOO_MARKS_TAB && (marks->count || said[0])) {
 		strcpy(marks->said, said);
-		memcpy(marks->edge, toplevel->frame_color, sizeof(marks->edge));
+		memcpy(marks->edge, all ? toplevel->frame_color : color_edge, sizeof(marks->edge));
 		memcpy(marks->face, all ? color_bar_active : color_bar, sizeof(marks->face));
-		marks->width += 8;
+		marks->width = (marks->count + (marks->more > 0)) * TAB_CHIP;
 		if (said[0]) {
 			int tw, th;
 			qoo_text_size(FONT_TAB, said, 0, &tw, &th);
-			marks->said_x = marks->count ? marks->width + 2 : 9;
-			marks->width = marks->said_x + tw + 9;
+			marks->said_x = marks->width + 9;
+			marks->width = marks->said_x + tw + 10;
 		}
-		int most = toplevel->content_w + 2 * QOO_BORDER;
-		marks->width = marks->width < most ? marks->width : most;
-		marks->height = TAB_ABOVE;
-		x = 0;
+		int most = toplevel->content_w + 2 * QOO_BORDER - 2 * TAB_IN - TAB_FOOT;
+		marks->width = (marks->width < most ? marks->width : most) + TAB_FOOT;
+		marks->height = TAB_ABOVE + (all ? look.ring : 1);
+		x = TAB_IN;
 		y = -TAB_ABOVE;
 	} else if (way == QOO_MARKS_HANG) {
 		marks->height = QOO_BORDER + TAB_HANGS;
@@ -415,14 +545,8 @@ static void marks_put(struct qoo_toplevel *toplevel) {
 	show(toplevel->marks, &toplevel->held.marks, any ? qoo_draw_with(marks->width,
 		marks->height, marks_draw, marks, size) : NULL);
 	wlr_scene_node_set_enabled(&toplevel->marks->node, any);
-	wlr_scene_node_set_position(&toplevel->marks->node, x, y);
-	/* (A menu of the app's may stick out above it, over a tab. What hangs down is over
-	 * what the app has drawn.) */
-	if (way == QOO_MARKS_HANG) {
-		wlr_scene_node_place_above(&toplevel->marks->node, &toplevel->surface_tree->node);
-	} else {
-		wlr_scene_node_place_below(&toplevel->marks->node, &toplevel->surface_tree->node);
-	}
+	wlr_scene_node_set_position(&toplevel->marks->node, x - QOO_BORDER,
+		y - QOO_BORDER - toplevel->title_h);
 	title_put(toplevel, said, x + (any && way == QOO_MARKS_BAR ? marks->width + 8 : 2));
 	free(marks);
 }
@@ -433,70 +557,388 @@ bool qoo_frame_tab(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 	if (toplevel->marks_way == QOO_MARKS_BAR || !node->enabled) {
 		return false;
 	}
-	*box = (struct wlr_box){toplevel->tree->node.x + node->x, toplevel->tree->node.y + node->y};
+	*box = (struct wlr_box){toplevel->tree->node.x + node->x + QOO_BORDER,
+		toplevel->tree->node.y + node->y + QOO_BORDER + toplevel->title_h};
 	qoo_buffer_size(toplevel->marks->buffer, &box->width, &box->height);
+	if (toplevel->marks_way == QOO_MARKS_TAB) { // (less what it stands on)
+		box->width -= TAB_FOOT;
+		box->height = TAB_ABOVE;
+	}
 	return true;
 }
 
-/* ---- all of it ------------------------------------------------------------- */
+/* ---- its edges -------------------------------------------------------------- */
 
-/* An app that draws its own title bar has round corners, as a rule. The frame goes up to
- * them, instead of around a gap. (How round they are nobody says. But the app is drawn over
- * this, so it may be too much, and not too little.) */
+/* A part of the frame. It remembers its colour, for a copy that is drawn of it while it is
+ * hidden itself. */
+static void part_paint(struct qoo_toplevel *toplevel, struct wlr_scene_rect *part,
+		const float *color) {
+	static const float none[4] = {0};
+	((struct qoo_part *)part->node.data)->color = color;
+	wlr_scene_rect_set_color(part, toplevel->hidden ? none : color);
+}
+
+/* One of the corners of a frame, as big each way as it is round. Behind a round corner of
+ * the app's it is filled up to there. */
 struct corner {
-	float color[4];
-	bool right, bottom;
+	float ring[4], lining[4];
+	int round, size, thick;
+	bool right, bottom, under;
 };
 
 static void corner_draw(cairo_t *cr, const void *with) {
 	const struct corner *corner = with;
-	double x = corner->right ? 0 : CORNER, y = corner->bottom ? 0 : CORNER;
+	const double r = corner->round, size = corner->size;
+	cairo_translate(cr, corner->right ? size : 0, corner->bottom ? size : 0);
+	cairo_scale(cr, corner->right ? -1 : 1, corner->bottom ? -1 : 1);
 	cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
-	cairo_rectangle(cr, 0, 0, CORNER, CORNER);
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x, y, CORNER, 0, 2 * M_PI);
-	paint(cr, corner->color, 1);
+	/* (Two edges that meet are not both let through: the lining goes on under the line.) */
+	double from = corner->thick < QOO_BORDER ? corner->thick - 0.5 : 0;
+	qoo_rounded_rect(cr, from, from, 2 * size + 2 * r, 2 * size + 2 * r, r - from);
+	if (!corner->under) {
+		qoo_rounded_rect(cr, QOO_BORDER, QOO_BORDER, 2 * size + 2 * r, 2 * size + 2 * r,
+			r - QOO_BORDER);
+	}
+	paint(cr, corner->thick < QOO_BORDER ? corner->lining : corner->ring, 1);
+	cairo_fill(cr);
+	qoo_rounded_rect(cr, 0, 0, 2 * size + 2 * r, 2 * size + 2 * r, r);
+	qoo_rounded_rect(cr, corner->thick, corner->thick, 2 * size + 2 * r, 2 * size + 2 * r,
+		r - corner->thick);
+	paint(cr, corner->ring, 1);
 	cairo_fill(cr);
 }
 
-static void corners_put(struct qoo_toplevel *toplevel) {
-	bool any = !toplevel->ssd && !toplevel->widget && !toplevel->fullscreen &&
-		toplevel->tile == QOO_TILE_NONE && toplevel->content_w >= 2 * CORNER &&
-		toplevel->content_h >= 2 * CORNER;
-	/* (While it is being resized they are only somewhere else.) */
-	bool same = toplevel->held.corner[0] && toplevel->held.scale == qoo_draw_scale() &&
-		!memcmp(toplevel->held.color, toplevel->frame_color, sizeof(toplevel->held.color));
+/* What is within the frame there is the app's to click on. */
+static bool corner_hit(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
+	const struct qoo_part *is = buffer->node.data;
+	const double r = is->cut[0];
+	double x = is->side & 1 ? buffer->dst_width - *sx : *sx,
+		y = is->side & 2 ? buffer->dst_height - *sy : *sy;
+	return x < QOO_BORDER || y < QOO_BORDER ||
+		(x < r && y < r && hypot(r - x, r - y) > r - QOO_BORDER);
+}
+
+/* One end of the first or last line of what is in a window: how much can be seen through,
+ * for each half point of it from the corner on. */
+struct glance {
+	int x, y;         // where that is, from the corner of its surface
+	bool right;       // it is the right end
+	double clear[2 * APP_MOST];
+	double in;        // so far within the window is the line of points that was looked at
+};
+
+/* (A window can be made of several of them: an app that shows pictures may have those on
+ * one of their own, over an empty one.) */
+static void glance_at(struct wlr_surface *surface, int sx, int sy, void *data) {
+	struct glance *glance = data;
+	struct wlr_texture *texture = surface->buffer ? surface->buffer->texture : NULL;
+	int w = surface->current.width, h = surface->current.height;
+	int x = glance->x - sx, y = glance->y - sy;
+	struct wlr_fbox src;
+	if (!texture || w <= 0 || h <= 0 || y < 0 || y >= h ||
+			surface->current.transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+		return;
+	}
+	wlr_surface_get_buffer_source_box(surface, &src);
+	double by_x = src.width / w, by_y = src.height / h;
+	int row = (int)(src.y + (y + 0.5) * by_y);
+	int from = (int)(src.x + fmax(x, 0) * by_x), to = (int)ceil(src.x + fmin(x + APP_MOST, w) * by_x);
+	from = from < 0 ? 0 : from;
+	to = to > (int)texture->width ? (int)texture->width : to;
+	uint32_t points[APP_MOST * 4 + 2];
+	if (to <= from || to - from > (int)(sizeof(points) / sizeof(points[0])) || row < 0 ||
+			row >= (int)texture->height ||
+			!wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+				.data = points, .format = DRM_FORMAT_ARGB8888,
+				.stride = (uint32_t)(to - from) * 4,
+				.src_box = {from, row, to - from, 1}})) {
+		return;
+	}
+	double in = (row + 0.5 - src.y) / by_y - y;
+	glance->in = in;
+	for (int i = 0; i < 2 * APP_MOST; i++) {
+		double at = x + (glance->right ? APP_MOST - (i + 0.5) / 2 : (i + 0.5) / 2);
+		int point = (int)(src.x + at * by_x) - from;
+		if (at >= 0 && at < w && point >= 0 && point < to - from) {
+			glance->clear[i] *= 1 - (points[point] >> 24) / 255.0;
+		}
+	}
+}
+
+/* All that can change how round it is, without looking at what is drawn. */
+static void shape_of(struct wlr_surface *surface, int sx, int sy, void *data) {
+	uint64_t *sum = data;
+	int n;
+	const pixman_box32_t *part = pixman_region32_rectangles(&surface->opaque_region, &n);
+	const int about[6] = {sx, sy, surface->current.width, surface->current.height,
+		surface->buffer != NULL, n};
+	for (int i = 0; i < 6; i++) {
+		*sum = (*sum ^ (uint32_t)about[i]) * 0x100000001b3u;
+	}
+	for (int i = 0; i < n && i < 8; i++) {
+		*sum = (*sum ^ ((uint64_t)(uint32_t)part[i].x1 << 32 | (uint32_t)part[i].y1)) * 0x100000001b3u;
+		*sum = (*sum ^ ((uint64_t)(uint32_t)part[i].x2 << 32 | (uint32_t)part[i].y2)) * 0x100000001b3u;
+	}
+}
+
+/* How round the corners are that an app has drawn: by how much of the first line of
+ * points can be seen through there. (Nobody says. What is drawn behind an app reaches
+ * farther than that, in case.) */
+static void app_corners(struct qoo_toplevel *toplevel) {
+	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	struct wlr_box geo = toplevel->xdg_toplevel->base->geometry;
+	uint32_t now = qoo_now_msec();
+	uint64_t shape = 0xcbf29ce484222325u;
+	wlr_surface_for_each_surface(surface, shape_of, &shape);
+	bool other = !toplevel->round_read || toplevel->round_shape != shape;
+	bool again = !other && !toplevel->round_twice && now - toplevel->round_read > 400;
+	if ((!other && !again) || !surface->buffer) {
+		return;
+	}
+	toplevel->round_shape = shape;
+	toplevel->round_read = now ? now : 1;
+	toplevel->round_twice = again;
+	if (geo.width <= 0 || geo.height <= 0) {
+		geo = (struct wlr_box){0, 0, surface->current.width, surface->current.height};
+	}
 	for (int i = 0; i < 4; i++) {
-		struct wlr_scene_buffer *node = toplevel->corner[i];
-		struct corner corner = {.right = i & 1, .bottom = i & 2};
-		wlr_scene_node_set_enabled(&node->node, any);
-		if (!any) {
+		toplevel->app_round[i] = 0;
+		if (geo.width < 2 * APP_MOST) {
 			continue;
 		}
-		wlr_scene_node_set_position(&node->node, QOO_BORDER + (corner.right ?
-			toplevel->content_w - CORNER : 0), QOO_BORDER + (corner.bottom ?
-			toplevel->content_h - CORNER : 0));
-		if (!same) {
-			memcpy(corner.color, toplevel->frame_color, sizeof(corner.color));
-			show(node, &toplevel->held.corner[i],
-				qoo_draw_with(CORNER, CORNER, corner_draw, &corner, sizeof(corner)));
+		struct glance glance = {.right = i & 1, .in = 0.5,
+			.x = i & 1 ? geo.x + geo.width - APP_MOST : geo.x,
+			.y = i & 2 ? geo.y + geo.height - 1 : geo.y};
+		for (int k = 0; k < 2 * APP_MOST; k++) {
+			glance.clear[k] = 1;
+		}
+		wlr_surface_for_each_surface(surface, glance_at, &glance);
+		double through = 0, in = i & 2 ? 1 - glance.in : glance.in;
+		for (int k = 0; k < 2 * APP_MOST && glance.clear[k] > 0.03; k++) {
+			through += (glance.clear[k] < 0.25 ? glance.clear[k] : 1) / 2;
+		}
+		/* (From the edge of a circle to where it is so far in: that gives how large it is.) */
+		in = in > 0.1 ? in : 0.1;
+		double round_as = through < 1 ? 0 : through + in + sqrt(2 * through * in);
+		toplevel->app_round[i] = through > APP_MOST - 1.5 ? APP_ROUND :
+			round_as > APP_MOST ? APP_MOST : (int)lround(round_as);
+	}
+}
+
+/* What there should be of its edges, as things are. */
+static void edges_of(struct qoo_toplevel *toplevel, struct qoo_edges *edges) {
+	int b = qoo_toplevel_border(toplevel);
+	memset(edges, 0, sizeof(*edges)); // (they are compared as they are in memory)
+	edges->width = toplevel->content_w + 2 * b;
+	edges->height = toplevel->content_h + toplevel->title_h + 2 * b;
+	edges->thick = b == 0 ? 0 : toplevel->nring > 0 ? look.ring : 1;
+	edges->nring = toplevel->nring > 0 ? toplevel->nring : 1;
+	edges->scale = qoo_draw_scale();
+	memcpy(edges->ring[0], color_edge, sizeof(edges->ring[0]));
+	for (int i = 0; i < toplevel->nring; i++) {
+		memcpy(edges->ring[i], toplevel->ring[i], sizeof(edges->ring[i]));
+	}
+	memcpy(edges->lining, toplevel->nring > 0 ? color_lining : color_bar, sizeof(edges->lining));
+	/* (Where it fills a part of the screen its corners are in those of the screen.) */
+	if (b == 0 || toplevel->tile != QOO_TILE_NONE) {
+		return;
+	}
+	if (!toplevel->ssd) {
+		app_corners(toplevel);
+	}
+	for (int i = 0; i < 4; i++) {
+		int own = toplevel->ssd ? 0 : toplevel->app_round[i];
+		edges->under[i] = own >= 4;
+		edges->round[i] = edges->under[i] ? own + QOO_BORDER : look.round;
+		if (edges->width < 3 * edges->round[i] || edges->height < 3 * edges->round[i]) {
+			edges->round[i] = 0;
+			edges->under[i] = false;
 		}
 	}
-	if (any) {
-		memcpy(toplevel->held.color, toplevel->frame_color, sizeof(toplevel->held.color));
-		toplevel->held.scale = qoo_draw_scale();
+}
+
+static void line_put(struct qoo_toplevel *toplevel, int n, int side, struct wlr_box box,
+		int lining, int from, int to, const float *color) {
+	struct wlr_scene_rect **line = &toplevel->line[n];
+	struct qoo_part *is = &toplevel->line_is[n];
+	*is = (struct qoo_part){.kind = QOO_PART_LINE, .side = side, .lining = lining,
+		.cut = {from, to}};
+	if (!*line) {
+		*line = wlr_scene_rect_create(toplevel->tree, 0, 0, color);
+		if (!*line) {
+			return;
+		}
+		(*line)->node.data = is;
+		wlr_scene_node_place_below(&(*line)->node, &toplevel->titlebar->node);
 	}
+	wlr_scene_node_set_position(&(*line)->node, box.x, box.y);
+	wlr_scene_rect_set_size(*line, box.width > 0 ? box.width : 0, box.height > 0 ? box.height : 0);
+	part_paint(toplevel, *line, color);
+}
+
+/* The line around it, and what is within that, from corner to corner. */
+static void lines_put(struct qoo_toplevel *toplevel) {
+	const struct qoo_edges *e = &toplevel->edges;
+	int w = e->width, h = e->height, t = e->thick, lining = t ? QOO_BORDER - t : 0, n = 0;
+	const int *r = e->round;
+	for (int side = 0; side < 2; side++) {
+		int from = r[2 * side], to = w - r[2 * side + 1], y = side ? h - t : 0;
+		for (int i = 0; i < e->nring; i++) {
+			int l = i ? i * w / e->nring : from, to_i = i + 1 < e->nring ? (i + 1) * w / e->nring : to;
+			line_put(toplevel, n++, side, (struct wlr_box){l, y, to_i - l, t}, lining,
+				i ? -1 : from, i + 1 < e->nring ? -1 : w - to, toplevel->edges.ring[i]);
+		}
+	}
+	for (int side = 0; side < 2; side++) {
+		int from = r[side] > t ? r[side] : t, to = h - (r[2 + side] > t ? r[2 + side] : t);
+		line_put(toplevel, n++, 2 + side, (struct wlr_box){side ? w - t : 0, from, t, to - from},
+			lining, from, h - to, toplevel->edges.ring[side ? e->nring - 1 : 0]);
+	}
+	for (int i = 0; i < 2 * QOO_MARKS_MOST + 2; i++) {
+		if (toplevel->line[i]) {
+			wlr_scene_node_set_enabled(&toplevel->line[i]->node, i < n);
+		}
+	}
+	for (int i = 0; i < 4; i++) {
+		int a = r[i == 0 ? 0 : i == 1 ? 2 : i == 2 ? 0 : 1], z = r[i == 0 ? 1 : i == 1 ? 3 : i == 2 ? 2 : 3];
+		int least = i < 2 ? t : QOO_BORDER;
+		a = a > least ? a : least;
+		z = z > least ? z : least;
+		struct wlr_box box = i < 2 ? (struct wlr_box){a, i ? h - QOO_BORDER : t, w - a - z, lining} :
+			(struct wlr_box){i == 2 ? t : w - QOO_BORDER, a, lining, h - a - z};
+		wlr_scene_node_set_enabled(&toplevel->lining[i]->node, lining > 0);
+		wlr_scene_node_set_position(&toplevel->lining[i]->node, box.x, box.y);
+		wlr_scene_rect_set_size(toplevel->lining[i], box.width > 0 ? box.width : 0,
+			box.height > 0 ? box.height : 0);
+		toplevel->lining_is[i].side = i;
+		toplevel->lining_is[i].lining = lining;
+		part_paint(toplevel, toplevel->lining[i], toplevel->edges.lining);
+	}
+}
+
+static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *was) {
+	const struct qoo_edges *e = &toplevel->edges;
+	bool same = was->scale == e->scale && was->thick == e->thick && was->nring == e->nring &&
+		!memcmp(was->ring, e->ring, sizeof(e->ring)) && !memcmp(was->lining, e->lining, sizeof(e->lining));
+	for (int i = 0; i < 4; i++) {
+		struct wlr_scene_buffer *node = toplevel->corner[i];
+		struct corner corner = {.right = i & 1, .bottom = i & 2, .under = e->under[i],
+			.round = e->round[i], .size = e->round[i], .thick = e->thick};
+		wlr_scene_node_set_enabled(&node->node, corner.round > 0);
+		if (!corner.round) {
+			show(node, &toplevel->held.corner[i], NULL);
+			continue;
+		}
+		if (corner.under) {
+			corner.size = APP_MOST + QOO_BORDER; // (it may be rounder than it seemed)
+		}
+		toplevel->corner_is[i].cut[0] = corner.round;
+		toplevel->corner_is[i].under = corner.under;
+		wlr_scene_node_set_position(&node->node,
+			corner.right ? e->width - QOO_BORDER - corner.size : -QOO_BORDER,
+			(corner.bottom ? e->height - corner.size : 0) - QOO_BORDER - toplevel->title_h);
+		if (!same || !toplevel->held.corner[i] || was->round[i] != e->round[i] ||
+				was->under[i] != e->under[i]) {
+			memcpy(corner.ring, e->ring[corner.right ? e->nring - 1 : 0], sizeof(corner.ring));
+			memcpy(corner.lining, e->lining, sizeof(corner.lining));
+			show(node, &toplevel->held.corner[i],
+				qoo_draw_with(corner.size, corner.size, corner_draw, &corner, sizeof(corner)));
+			wlr_scene_buffer_set_opacity(node, toplevel->hidden ? 0 : 1);
+			/* (Of one that lies over it only as much is in front as is not the app's.) */
+			if (corner.under) {
+				wlr_scene_node_place_below(&node->node, &toplevel->content_tree->node);
+			} else {
+				wlr_scene_node_place_above(&node->node, &toplevel->content_tree->node);
+			}
+		}
+	}
+}
+
+/* Everything around it that goes by how big it is, what state it is in, and who is there. */
+void qoo_frame_edges(struct qoo_toplevel *toplevel) {
+	struct qoo_edges edges, was = toplevel->edges;
+	edges_of(toplevel, &edges);
+	enum qoo_shade shade = !look.shadows || !edges.thick || toplevel->tile == QOO_TILE_MAXIMIZED ?
+		QOO_SHADE_NONE : toplevel->nring > 0 ? QOO_SHADE_HIGH : QOO_SHADE_LOW;
+	toplevel->shade.opacity = toplevel->hidden ? 0 : 1;
+	qoo_shade_set(&toplevel->shade, toplevel->tree, shade, edges.width, edges.height, edges.round);
+	if (!memcmp(&edges, &was, sizeof(edges))) {
+		return;
+	}
+	toplevel->edges = edges;
+	lines_put(toplevel);
+	corners_put(toplevel, &was);
+}
+
+/* Who is in it has changed: whose colours it has. */
+void qoo_frame_whose(struct qoo_toplevel *toplevel) {
+	struct qoo_cursor *cursor;
+	toplevel->nring = 0;
+	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
+		if (cursor->focus == toplevel && toplevel->nring < QOO_MARKS_MOST) {
+			memcpy(toplevel->ring[toplevel->nring++], cursor->color, sizeof(cursor->color));
+		}
+	}
+	part_paint(toplevel, toplevel->titlebar, toplevel->nring > 0 ? color_bar_active : color_bar);
+	qoo_frame_edges(toplevel);
+}
+
+/* It is not to be seen for a while (`hidden`), or it is again. */
+void qoo_frame_hide(struct qoo_toplevel *toplevel) {
+	for (int i = 0; i < 2 * QOO_MARKS_MOST + 2; i++) {
+		if (toplevel->line[i]) {
+			part_paint(toplevel, toplevel->line[i], toplevel->line_is[i].color);
+		}
+	}
+	for (int i = 0; i < 4; i++) {
+		part_paint(toplevel, toplevel->lining[i], toplevel->lining_is[i].color);
+	}
+	part_paint(toplevel, toplevel->titlebar, toplevel->bar_is.color);
+	/* (All of it: what is switched off just now may be on again when it is seen.) */
+	float opacity = toplevel->hidden ? 0 : 1;
+	for (int i = 0; i < 4; i++) {
+		wlr_scene_buffer_set_opacity(toplevel->corner[i], opacity);
+	}
+	wlr_scene_buffer_set_opacity(toplevel->marks, opacity);
+	wlr_scene_buffer_set_opacity(toplevel->title, opacity);
+	wlr_scene_buffer_set_opacity(toplevel->controls, opacity);
+	qoo_shade_opacity(&toplevel->shade, opacity);
+}
+
+/* ---- all of it ------------------------------------------------------------- */
+
+static struct wlr_scene_rect *face_make(struct qoo_toplevel *toplevel, struct qoo_part *is,
+		enum qoo_part_kind kind) {
+	*is = (struct qoo_part){.kind = kind, .color = color_bar};
+	struct wlr_scene_rect *rect = wlr_scene_rect_create(toplevel->tree, 0, 0, color_bar);
+	rect->node.data = is;
+	return rect;
 }
 
 /* (Before what the app draws is there: it goes over this.) */
 void qoo_frame_make(struct qoo_toplevel *toplevel) {
 	for (int i = 0; i < 4; i++) {
-		toplevel->corner[i] = wlr_scene_buffer_create(toplevel->tree, NULL);
+		toplevel->lining[i] = face_make(toplevel, &toplevel->lining_is[i], QOO_PART_LINING);
 	}
-	toplevel->marks = wlr_scene_buffer_create(toplevel->tree, NULL);
+	toplevel->titlebar = face_make(toplevel, &toplevel->bar_is, QOO_PART_FACE);
 	toplevel->title = wlr_scene_buffer_create(toplevel->tree, NULL);
 	toplevel->controls = wlr_scene_buffer_create(toplevel->tree, NULL);
 	wlr_scene_node_set_enabled(&toplevel->controls->node, false);
+}
+
+/* And its corners, and the marks, among what the app draws: they are over the window, and
+ * under its menus. */
+void qoo_frame_make_over(struct qoo_toplevel *toplevel) {
+	static const struct qoo_part marks = {.kind = QOO_PART_MARKS};
+	for (int i = 0; i < 4; i++) {
+		toplevel->corner_is[i] = (struct qoo_part){.kind = QOO_PART_CORNER, .side = i};
+		toplevel->corner[i] = wlr_scene_buffer_create(toplevel->surface_tree, NULL);
+		toplevel->corner[i]->node.data = &toplevel->corner_is[i];
+		toplevel->corner[i]->point_accepts_input = corner_hit;
+		wlr_scene_node_set_enabled(&toplevel->corner[i]->node, false);
+	}
+	toplevel->marks = wlr_scene_buffer_create(toplevel->surface_tree, NULL);
+	toplevel->marks->node.data = (void *)&marks;
 }
 
 void qoo_frame_free(struct qoo_toplevel *toplevel) {
@@ -506,27 +948,12 @@ void qoo_frame_free(struct qoo_toplevel *toplevel) {
 	for (int i = 0; i < 4; i++) {
 		wlr_buffer_unlock(toplevel->held.corner[i]);
 	}
-}
-
-/* (All of it: what is switched off just now may be on again when it is seen.) */
-void qoo_frame_opacity(struct qoo_toplevel *toplevel, float opacity) {
-	for (int i = 0; i < 4; i++) {
-		wlr_scene_buffer_set_opacity(toplevel->corner[i], opacity);
-	}
-	wlr_scene_buffer_set_opacity(toplevel->marks, opacity);
-	wlr_scene_buffer_set_opacity(toplevel->title, opacity);
-	wlr_scene_buffer_set_opacity(toplevel->controls, opacity);
-}
-
-/* Its bar is that colour while somebody is in it. */
-const float *qoo_frame_bar(struct qoo_toplevel *toplevel) {
-	return qoo_toplevel_focus_count(toplevel) > 0 ? color_bar_active : color_bar;
+	qoo_shade_forget(&toplevel->shade);
 }
 
 /* Who is in it, what is said of it, or how wide it is: something of that is new. */
 void qoo_frame_draw(struct qoo_toplevel *toplevel) {
 	marks_put(toplevel);
-	corners_put(toplevel);
 	qoo_frame_controls(toplevel);
 }
 

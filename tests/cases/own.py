@@ -807,6 +807,9 @@ def test_fit_the_whole_window(s):
     s.cmd("person", ben.who, "admin", "on")
     ben.cmd("desktop", "home", alex.who)
 
+    high = s.windows()[window]["height"]
+    assert high > 850
+
     def check(cursor, audience, width, height):
         def picture():
             view = s.cmd("audience", audience, "see")
@@ -816,7 +819,7 @@ def test_fit_the_whole_window(s):
         before = picture()
         s.cmd("view", cursor, "near", window)
         zoom, (x, y, w, h) = picture()
-        assert abs(zoom - min(1, (height - 34) / 864)) < .001, zoom
+        assert abs(zoom - min(1, (height - 34) / high)) < .001, zoom
         assert abs(2 * x + w - width) <= 2 and abs(2 * y + h - height - 34) <= 2, picture()
         assert y >= 34 and y + h <= height
         s.cmd("view", cursor, "back")
@@ -824,7 +827,8 @@ def test_fit_the_whole_window(s):
 
     inside = desk.visit()
     check(inside["id"], inside["own"]["audience"], 1920, 1080)
-    for width, height in ((1920, 1080), (1280, 800), (1280, 682)):
+    least = 34 + -(-high * 3 // 4)  # (where it is at three quarters, below the bar)
+    for width, height in ((1920, 1080), (1280, 800), (1280, least)):
         s.cmd("audience", ben.id, "size", f"{width}x{height}")
         check(ben.cursor, ben.id, width, height)
 

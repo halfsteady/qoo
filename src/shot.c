@@ -233,6 +233,10 @@ static void part_add(struct parts *parts, struct wlr_box box, int grow) {
 
 static void part_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
 	struct parts *parts = data;
+	const struct qoo_part *is = buffer->node.data;
+	if (is && is->kind == QOO_PART_SHADE) {
+		return; // (it says no more than that there is a window)
+	}
 	struct wlr_box box = {x, y, buffer->dst_width, buffer->dst_height};
 	if (box.width <= 0 && buffer->buffer) {
 		box.width = buffer->buffer->width;

@@ -78,6 +78,34 @@ def frame(s, w):
     return s.pixel("frame", x - 2, y + height // 2)
 
 
+def round_frame(s, label, w, app, behind, coarse=False):
+    """The frame goes along the corners of a window, however round they are. From outside
+    of it inwards there is what is behind the window, then the line and its lining, then the
+    window; and what is behind it nowhere again. (Over the first corner lies the pointer.)
+    `coarse`: its picture is so much smaller than the window that the corner of that is a
+    blur, a little of which is seen on the other side of the line as well."""
+    x, y, width, height = content(s, w)
+    with Image.open(s.screenshot(label)) as shot:
+        rgb = shot.convert("RGB")
+    line, lining = (rgb.getpixel((x - at, y + height // 2)) for at in (3, 1))
+    assert not near(line, behind, 40) and not near(line, app, 40), (line, behind, app)
+
+    def mixed(at, *of):
+        """Is it one of these, or something between them?"""
+        shares = [(i / 20, k / 20) for i in range(21) for k in range(21 - i if len(of) > 2 else 1)]
+        return any(near(at, [of[0][c] * i + (of[2][c] * k if k else 0) + of[1][c] * (1 - i - k) for c in range(3)], 14)
+                   for i, k in shares)
+    for right, bottom in (1, 1), (1, 0), (0, 1):
+        way = [rgb.getpixel((x + width + 2 - i if right else x - 3 + i, y + height + 2 - i if bottom else y - 3 + i))
+               for i in range(32)]
+        there = min(range(16), key=lambda i: sum(abs(p - q) for p, q in zip(way[i], line)))
+        assert near(way[there], line, 80), f"{label}: no line at {right, bottom}: {way}"
+        for i, at in enumerate(way):
+            assert mixed(at, *((line, lining, app) if i >= there else (behind, line, app) if coarse else (behind, line))), (
+                f"{label}: {at} at {i} from the corner {right, bottom}, the line {line} is at {there}, its lining is {lining}: {way}")
+        assert near(way[-1], app, 8), (label, way)
+
+
 def near(a, b, by=4):
     return all(abs(x - y) <= by for x, y in zip(a, b))
 
@@ -102,8 +130,11 @@ def test_mac_windows_are_windows(s):
     assert here["title"] == "Shopping" and here["app_id"] == "com.example.Notes", here
     x, y, w, h = content(s, notes)
     assert (w, h) == (500, 320), here
-    for px, py in ((x, y), (x + w - 1, y), (x, y + h - 1), (x + w - 1, y + h - 1)):
-        colour(s, "open", px, py, BLUE)
+    # (Its frame has round corners, also where the window has none: those of the window are
+    # under them. From three points in it is all there.)
+    for px, py in ((3, 3), (w - 4, 3), (3, h - 4), (w - 4, h - 4), (w // 2, 0), (w // 2, h - 1),
+                   (0, h // 2), (w - 1, h // 2)):
+        colour(s, "open", x + px, y + py, BLUE)
     # The Mac window brings a title bar, so qoo's frame has none.
     assert here["height"] - h < 12, here
     mac.change(notes, title="Shopping, edited", color=RED)
@@ -1072,6 +1103,7 @@ def test_mac_real_edges(s):
     """A real Mac's picture of a window with odd sides and round corners: sharp
     to the last column and row, and round where the window is."""
     mac = start(s)
+    s.cmd("set", "shadows", "off")
     s.cmd("move", 1, 5, 5)
     opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
     size, key, data = recorded()["edges"]
@@ -1092,8 +1124,12 @@ def test_mac_real_edges(s):
             assert min(light(at, 55)) > 190 and max(light(at + 1, 55)) < 65, at
         for last, before in (((602, 250), (601, 250)), ((300, 504), (300, 503))):
             assert min(light(*last)) > 190 and max(light(*before)) < 65, last
-        for at in (601, 1), (1, 503), (601, 503):  # (over the first lies the pointer)
-            assert near(light(*at), light(-2, 250), 40), (at, light(*at), light(-2, 250))
+        for right, bottom in (1, 0), (0, 1), (1, 1):  # (over the first lies the pointer)
+            # What is behind it is seen outside of its frame, and nowhere further in.
+            way = [light(605 - i if right else i - 3, 507 - i if bottom else i - 3) for i in range(20)]
+            there = min(range(9), key=lambda i: sum(abs(a - b) for a, b in zip(way[i], light(-3, 250))))
+            assert near(way[there], light(-3, 250), 80) and near(way[0], GREEN, 25), way
+            assert not any(near(at, GREEN, 60) for at in way[there + 1:]), way
 
 
 def test_mac_real_colours(s):
@@ -1137,9 +1173,10 @@ def test_mac_fewer_pixels(s):
     """A window with more pixels than the Mac's encoder takes comes with fewer.
     It is as large as before, and so are the places in it."""
     mac = start(s)
+    s.cmd("set", "shadows", "off")
+    under = opened(s, mac, 10, 1, title="Under", w=1500, h=800, color=WHITE)
     w = opened(s, mac, 11, 1, title="Large", w=600, h=400, color=BLUE, corner=20)
     s.cmd("move", 1, 5, 5)  # (or the pointer is what a look finds)
-    corners = []
     for most, tint in ((200, GREEN), (16384, RED), (90, BLUE)):
         w.most_pixels = most
         mac.change(w, color=tint)
@@ -1148,7 +1185,7 @@ def test_mac_fewer_pixels(s):
         assert size == [600, 400], (most, size)
         for at in ((12, 12), (300, 200), (588, 388)):
             colour(s, f"most-{most}", x + at[0], y + at[1], tint)
-        corners.append((s.pixel(f"most-{most}", x + 1, y + 1), frame(s, w)))
+        round_frame(s, f"most-{most}", w, tint, WHITE, coarse=most < 100)
         s.cmd("click", 1, x + 500, y + 300)
         up = wait_for(lambda: mac.said("button", 11, down=0), "the click")[-1]
         assert (up["x"], up["y"]) == (500, 300), (most, up)
@@ -1156,14 +1193,14 @@ def test_mac_fewer_pixels(s):
         assert not mac.said("redraw"), "a good picture was turned down"
         mac.heard.clear()
     mac.gone(w)
-    wait_for(lambda: not s.windows(), "it to go")
-    assert all(near(c, around, 20) for c, around in corners), f"{corners}: not as the frame there"
+    wait_for(lambda: list(s.windows()) == [under.here], "it to go")
 
 
 def test_mac_even_pictures(s):
     """A window with an odd side comes with a column or a row more, for the
     encoder. That is not shown, and nothing is stretched or blurred for it."""
     mac = start(s)
+    s.cmd("set", "shadows", "off")
     s.cmd("move", 1, 5, 5)
     opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
     w = opened(s, mac, 12, 1, title="Odd", w=401, h=301, color=(90,) * 3)
@@ -1175,13 +1212,13 @@ def test_mac_even_pictures(s):
         x, y, *_ = content(s, w)
         middle = width // 2 * 2 // 4 * 2  # (an even column)
         for at, want in (((width - 1, height // 2), w.color), ((width // 2, height - 1), w.color),
-                         ((width - 1, height - 1), frame(s, w) if corner else w.color),
+                         ((width - 4, height - 4), None if corner else w.color),
                          ((width, height // 2), None), ((middle, 50), (255,) * 3),
                          ((middle + 1, 50), (0,) * 3)):
             if want:
                 colour(s, f"even-{width}-{height}", x + at[0], y + at[1], want)
             else:
-                got = s.pixel("even", x + at[0], y + at[1])
+                got = s.pixel("even", x + at[0], y + at[1])  # (or at the corner)
                 assert not near(got, w.spare, 60), f"the spare column is seen: {got}"
     # The round corners are the window's, not those of the larger picture.
     with Image.open(s.screenshot("even-corners")) as shot:
@@ -1212,8 +1249,8 @@ def test_mac_even_pictures(s):
         mac.change(w, w=width, h=height)
         wait_for(lambda: content(s, w)[2:] == (width, height), "the stretched size")
         x, y, *_ = content(s, w)
-        for at, want in (286, RED), (300.5, BLUE), (270, BLUE):
-            colour(s, "even-stretched", x + int(at * width / 301), y + height - 1, want)
+        for at, down, want in (286, 1, RED), (300.5, 9, BLUE), (270, 1, BLUE):  # (not at the round corner)
+            colour(s, "even-stretched", x + int(at * width / 301), y + height - down, want)
     del w.draw
     # Nonsense: all but nothing of the two pixels would be the window's.
     thin = opened(s, mac, 13, 1, title="Thin", w=1, h=40)
@@ -1230,6 +1267,7 @@ def test_mac_round_corners(s):
     """The frame goes up to round corners, however round they are, without a gap for what is
     behind the window. The plain ground is only where the picture does not fill it."""
     mac = start(s)
+    s.cmd("set", "shadows", "off")
     s.cmd("move", 1, 5, 5)
     under = opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
     w = opened(s, mac, 12, 1, title="Round", w=400, h=300, color=RED, corner=24,
@@ -1241,23 +1279,18 @@ def test_mac_round_corners(s):
             colour(s, "corner", x + at[0], y + at[1], want)
     around = frame(s, w)
     assert not near(around, GREEN, 40) and not near(around, RED, 40), around
-    corners(around)
+    round_frame(s, "corner", w, RED, GREEN)
     for at in ((200, 2), (2, 150), (200, 150), (12, 12)):
         colour(s, "corner", x + at[0], y + at[1], RED)
     mac.change(under, color=BLUE)  # (behind it, something goes on)
     mac.change(w, corner=0)
-    corners(RED)
+    round_frame(s, "corner-0", w, RED, BLUE)
     for corner in 10, 16, 20, 26:
         mac.change(w, corner=corner)
-        corners(around)
-        with Image.open(s.screenshot(f"corner-{corner}")) as shot:
-            rgb = shot.convert("RGB")
-        way = [b - a for a, b in zip(around, RED)]
-        for i in range(corner):  # from the frame's corner into the window: only those two are seen
-            at = rgb.getpixel((x + i, y + 299 - i))
-            off = [b - a for a, b in zip(around, at)]
-            far = min(1, max(0, sum(a * b for a, b in zip(off, way)) / sum(a * a for a in way)))
-            assert near(off, [a * far for a in way], 25), f"round by {corner}, a gap at {i}: {at}"
+        wait_for(lambda: near(s.pixel(f"round-{corner}", x + 399 + 2 - (corner + 3) // 4, y + 299 + 2 - (corner + 3) // 4),
+                              BLUE, 40) or corner < 16, "the frame to follow")
+        time.sleep(0.6)  # (it looks again when all is still)
+        round_frame(s, f"corner-{corner}", w, RED, BLUE)
     s.cmd("fullscreen", w.here)
     x, y, width, height = wait_for(lambda: content(s, w)[2] > 1000 and content(s, w), "full screen")
     corners((30, 30, 30), width, height)

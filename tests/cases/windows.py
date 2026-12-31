@@ -85,7 +85,7 @@ def test_an_app_knows_how_much_room_there_is(s):
     s.cmd("move", 1, 800, 450)
     app = Told(s, 1)
     said = lambda *kinds: [line for line in app.said() if line.split()[0] in kinds]
-    inner = lambda a: (a["width"] - 6, a["height"] - 32)
+    inner = lambda a: (a["width"] - 6, a["height"] - 34)
     huge = app.new("SSD-huge", "size=4000x3000x")
     time.sleep(0.3)
     w, h = inner(area)
@@ -242,7 +242,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     wait_for(lambda: inner(s, f)[0] == 1594, "it to fill the screen")
     app.do("hide", "SSD-f")
     area = s.outputs()["HEADLESS-1"]["usable"]
-    whole = area["width"] - 6, area["height"] - 32
+    whole = area["width"] - 6, area["height"] - 34
     g = opens("SSD-g", size=whole, tile="maximized", restored=True)
     s.cmd("tile", g, "none")
     wait_for(lambda: inner(s, g) == (520, 360), "its own size")
@@ -274,7 +274,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     s.cmd("output-add", "1024x600")
     s.cmd("move", 1, 2000, 300)
     small = s.outputs()["HEADLESS-2"]["usable"]
-    opens("SSD-l", size=(1018, small["height"] - 32), restored=True)
+    opens("SSD-l", size=(1018, small["height"] - 34), restored=True)
     app.do("hide", "SSD-l")
 
     # It is kept beside the settings, for the next time; and not if that is turned off.

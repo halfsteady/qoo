@@ -57,10 +57,16 @@ void qoo_piece_set(struct qoo_piece *piece, struct wlr_scene_tree *parent,
 void qoo_piece_place(struct qoo_piece *piece, double x, double y, double scale,
 	float alpha, const struct wlr_box *clip);
 void qoo_piece_drop(struct qoo_piece *piece);
+/* How much of a window's frame a copy has. */
+enum qoo_copy {
+	QOO_COPY_ALL,
+	QOO_COPY_NEAR, // not its shadow
+	QOO_COPY_APP,  // nor anything that says who is in it: only what the app has drawn
+};
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
-	struct wlr_scene_node *of);
+	struct wlr_scene_node *of, enum qoo_copy what);
 struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
-	struct wlr_scene_node *of, double scale);
+	struct wlr_scene_node *of, double scale, enum qoo_copy what);
 void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 	double sy, float alpha, const struct wlr_box *clip);
 void qoo_mirror_raise(struct qoo_mirror *mirror);

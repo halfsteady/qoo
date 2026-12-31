@@ -56,7 +56,6 @@
 #include <xkbcommon/xkbcommon.h>
 
 #define QOO_BORDER 3
-#define QOO_TITLEBAR 26
 #define QOO_CONTROL_WIDTH 30  // one title bar button
 #define QOO_BESIDE 5 // from so far outside its frame a window can be resized
 #define QOO_PANEL_HEIGHT 34
@@ -1047,6 +1046,46 @@ struct qoo_cseat {
 	struct wl_listener request_start_drag;
 };
 
+/* What a leaf of a window's tree is, for whoever makes a copy of it (its node's `data`;
+ * NULL: something of the app's, or a picture of ours like any other). */
+enum qoo_part_kind {
+	QOO_PART_FACE,   // a plain surface
+	QOO_PART_LINE,   // the outer line of the frame: whose the window is
+	QOO_PART_LINING, // between that and what is in the window
+	QOO_PART_CORNER,
+	QOO_PART_MARKS,  // who is in it, and what was said of it
+	QOO_PART_SHADE,  // the shadow around it
+};
+
+struct qoo_part {
+	enum qoo_part_kind kind;
+	const float *color; // what it is meant to have, also while it is hidden behind a copy
+	int side;           // of a line: 0 to 3 for top, bottom, left and right; of a corner: which
+	int lining;         // how thick that is, within a line
+	int cut[2];         // and how much shorter the line is at either end, for the corners
+	                    // (-1: another part of it goes on there); or how round a corner is
+	bool under;         // that corner is behind one of the app's
+};
+
+/* The shadow of one thing (shade.c). */
+enum qoo_shade {
+	QOO_SHADE_NONE,
+	QOO_SHADE_LOW,
+	QOO_SHADE_HIGH, // of what is in front: somebody is in it, or it has just come up
+};
+
+struct qoo_shade_around {
+	struct wlr_scene_tree *tree;
+	struct wlr_scene_buffer **piece;
+	int n;
+	enum qoo_shade kind;
+	int width, height, round[4];
+	double scale;
+	float opacity;
+};
+
+#define QOO_MARKS_MOST 5 // so many people are told apart on one window; then "+3"
+
 struct qoo_toplevel {
 	enum qoo_node_kind kind; // must be first
 	struct wl_list link;
@@ -1093,9 +1132,28 @@ struct qoo_toplevel {
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
-	struct wlr_scene_rect *border[4];
+	/* The frame, from outside: its shadow; a line in the colour of whoever is in it
+	 * (top and bottom in as many parts as there are people, then the sides); the
+	 * lining; and the corners, which are pictures. */
+	struct qoo_shade_around shade;
+	struct wlr_scene_rect *line[2 * QOO_MARKS_MOST + 2];
+	struct wlr_scene_rect *lining[4];
 	struct wlr_scene_rect *titlebar;
-	struct wlr_scene_buffer *corner[4]; // of the frame, up to a round one of the app's
+	struct wlr_scene_buffer *corner[4];
+	struct qoo_part line_is[2 * QOO_MARKS_MOST + 2], lining_is[4], corner_is[4], bar_is;
+	float ring[QOO_MARKS_MOST][4]; // whose it is, from left to right
+	int nring;
+	struct qoo_edges {
+		double scale;
+		int width, height; // of all of it
+		int round[4], thick, nring; // how round each corner is, and how thick the line
+		int under[4]; // the app has a round one there: ours is behind it
+		float ring[QOO_MARKS_MOST][4], lining[4];
+	} edges; // what there is of those now
+	int app_round[4];         // how round the corners are that the app has drawn
+	uint32_t round_read;      // when that was looked at; 0: not yet
+	bool round_twice;         // and again, once it had settled
+	uint64_t round_shape;     // what it was made of then
 	struct wlr_scene_buffer *marks;     // who is in it
 	enum qoo_marks marks_way;
 	struct wlr_scene_buffer *title;
@@ -1103,8 +1161,6 @@ struct qoo_toplevel {
 	bool controls_plane;               // (without the middle one)
 	struct {
 		struct wlr_buffer *corner[4], *marks, *title, *controls;
-		float color[4]; // of the corners, and how they are drawn
-		double scale;
 	} held; // the pictures of those
 	int content_w, content_h; // size the frame was last laid out for
 	int most_w, most_h; // how large the app was last told that can be
@@ -2656,11 +2712,35 @@ void qoo_cursor_arrive(struct qoo_cursor *cursor);
 void qoo_cursor_park(struct qoo_cursor *cursor);
 void qoo_cursor_unpark(struct qoo_cursor *cursor);
 
+/* What windows look like: one choice for everybody (Settings, Appearance). */
+struct qoo_look {
+	int bar;      // how high the title bar is that qoo draws
+	int round;    // the corners of a window, where the app has not rounded them itself
+	int ring;     // how thick the line is in the colour of whoever is in it
+	int shadows;  // 1: there are
+	int left;     // 1: the buttons are at the left end of the title bar
+};
+const struct qoo_look *qoo_look(void);
+void qoo_look_read(void);
+void qoo_look_changed(struct qoo_server *server);
+void qoo_toplevel_relook(struct qoo_toplevel *toplevel);
+
+/* shade.c */
+void qoo_shade_reach(enum qoo_shade kind, int *side, int *top, int *bottom);
+void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent,
+	enum qoo_shade kind, int width, int height, const int round[4]);
+void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity);
+void qoo_shade_forget(struct qoo_shade_around *shade);
+
 /* frame.c */
+void qoo_frame_edges(struct qoo_toplevel *toplevel);
+void qoo_frame_whose(struct qoo_toplevel *toplevel);
+void qoo_frame_hide(struct qoo_toplevel *toplevel);
+enum qoo_control qoo_frame_control_at(struct qoo_toplevel *toplevel, double x);
 void qoo_frame_make(struct qoo_toplevel *toplevel);
 void qoo_frame_free(struct qoo_toplevel *toplevel);
 void qoo_frame_draw(struct qoo_toplevel *toplevel);
-void qoo_frame_opacity(struct qoo_toplevel *toplevel, float opacity);
+void qoo_frame_make_over(struct qoo_toplevel *toplevel);
 void qoo_frame_titled(struct qoo_toplevel *toplevel);
 void qoo_frame_moved(struct qoo_toplevel *toplevel);
 void qoo_frame_controls(struct qoo_toplevel *toplevel);
@@ -2668,7 +2748,6 @@ void qoo_frame_over(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_control control, bool pressed);
 bool qoo_frame_has_controls(struct qoo_toplevel *toplevel);
 bool qoo_frame_tab(struct qoo_toplevel *toplevel, struct wlr_box *box);
-const float *qoo_frame_bar(struct qoo_toplevel *toplevel);
 
 /* Right-click menus and the settings page (sheet.c). */
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);

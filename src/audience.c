@@ -282,7 +282,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 	if (audience->own) { // (all of it, just as it is)
 		item->border = item->bar = 0;
 		item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->tree->node,
-			audience->dense * aim(audience, item->pinned).zoom);
+			audience->dense * aim(audience, item->pinned).zoom, QOO_COPY_ALL);
 		return made;
 	}
 	uint64_t sum = title_sum(toplevel);
@@ -293,7 +293,8 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			qoo_draw_text(qoo_toplevel_title(toplevel), "Sans 10", name, NULL,
 				room, 0, 0));
 	}
-	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node, 1);
+	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node, 1,
+		QOO_COPY_APP);
 	return made;
 }
 
@@ -320,7 +321,8 @@ void qoo_audience_icon(struct qoo_audience *audience, struct qoo_cursor *by,
 	}
 	if (allowed && cs->pointer_owner == by && cs->drag_icon && cs->drag_icon->node.enabled &&
 			!audience->server->locked && !audience->paused) {
-		*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1);
+		*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1,
+			QOO_COPY_ALL);
 		qoo_mirror_place(*copy, x, y, 1, 1, 1, NULL);
 		return;
 	}

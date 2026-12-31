@@ -33,6 +33,7 @@
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME                   draw it twice as sharp
  *     opaque NAME [oversized|partial]  draw in ARGB and say which of it is opaque
+ *     round NAME R                 draw it with corners that are so round
  *     clear NAME [empty]           draw it see-through, with no region or an empty one
  *     viewport NAME                from the next frame, fit twice as many pixels each way
  *     spot NAME X Y W H RRGGBB [frame]  draw that much of it in another colour, and
@@ -105,7 +106,7 @@ struct surface {
 	int width, height;
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
-	int nspot, frames;
+	int nspot, frames, round;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
 	struct wp_viewport *viewport;
@@ -291,7 +292,7 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 }
 static const struct wl_buffer_listener buffer_listener = {buffer_release};
 
-enum fill { XRGB, OPAQUE, OVERSIZED, PARTIAL, EMPTY, CLEAR };
+enum fill { XRGB, OPAQUE, OVERSIZED, PARTIAL, EMPTY, CLEAR, ROUND };
 
 /* `scale` times as sharp: then its right half has another colour. With so many
  * `dots`, the last of which is said to be new. */
@@ -310,6 +311,11 @@ static void paint(struct surface *surface, int scale, int dots, enum fill fill) 
 		bool on = x >= 10 && y >= 10 && x < 290 && dot < dots;
 		bool clear = fill == CLEAR || fill == EMPTY ||
 			(fill == PARTIAL && x < corner * density && y < corner * density);
+		if (fill == ROUND) {
+			double r = surface->round * density, dx = r - 0.5 - (x < width / 2 ? x : width - 1 - x),
+				dy = r - 0.5 - (y < height / 2 ? y : height - 1 - y);
+			clear = dx > 0 && dy > 0 && dx * dx + dy * dy > r * r;
+		}
 		pixels[i] = clear ? 0 : on ? 0xffffffff - (uint32_t)dot * 0x000a0000 :
 			scale > 1 && x >= width / 2 ? 0xff996633 : surface->color;
 		for (int s = 0; s < surface->nspot; s++) {
@@ -328,7 +334,7 @@ static void paint(struct surface *surface, int scale, int dots, enum fill fill) 
 	close(fd);
 	wl_surface_attach(surface->wl, buffer, 0, 0);
 	wl_surface_set_buffer_scale(surface->wl, scale);
-	if (fill == CLEAR) {
+	if (fill == CLEAR || fill == ROUND) {
 		wl_surface_set_opaque_region(surface->wl, NULL);
 	} else if (fill != XRGB) {
 		struct wl_region *region = wl_compositor_create_region(compositor);
@@ -1281,6 +1287,9 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "opaque")) {
 		paint(it, 1, 0, !strcmp(word[2], "oversized") ? OVERSIZED :
 			!strcmp(word[2], "partial") ? PARTIAL : OPAQUE);
+	} else if (!strcmp(word[0], "round")) {
+		it->round = atoi(word[2]);
+		paint(it, 1, 0, ROUND);
 	} else if (!strcmp(word[0], "clear")) {
 		paint(it, 1, 0, !strcmp(word[2], "empty") ? EMPTY : CLEAR);
 	} else if (!strcmp(word[0], "frames")) {

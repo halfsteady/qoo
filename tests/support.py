@@ -959,6 +959,14 @@ def settled(s):
     wait_for(lambda: not overview(s)["moving"], "everything to come to rest")
 
 
+def same(one, other):
+    """Is it the same picture? (But for the clock in the bar.) If not, it says where not."""
+    from PIL import ImageChops
+    where = ImageChops.difference(one, other).crop((0, 34, *one.size)).getbbox()
+    assert not where, ("not the same, below the bar", where)
+    return True
+
+
 def running(pid):
     """Is that still a process? (One that is stopped is.)"""
     status = read(f"/proc/{pid}/status")

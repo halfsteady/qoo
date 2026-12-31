@@ -102,7 +102,7 @@ static void mini_add(struct qoo_mini *mini, struct wlr_scene_node *of, double x,
 	mini->windows = realloc(mini->windows,
 		(size_t)(mini->n + 1) * sizeof(*mini->windows));
 	mini->windows[mini->n++] = (struct mini_window){
-		qoo_mirror_create(mini->tree, of), x - mini->output->box.x,
+		qoo_mirror_create(mini->tree, of, QOO_COPY_NEAR), x - mini->output->box.x,
 		y - mini->output->box.y, scale};
 }
 
@@ -613,7 +613,8 @@ static void windows_fill(struct qoo_overview *ov) {
 			qoo_plane_map(output, toplevel->desktop, &map);
 			qoo_map_box(&map, &window->from);
 		}
-		window->mirror = qoo_mirror_create(ov->spread, &toplevel->tree->node);
+		window->mirror = qoo_mirror_create(ov->spread, &toplevel->tree->node,
+			QOO_COPY_ALL);
 	}
 	for (int d = 0; d < output->ndesktops; d++) {
 		struct ov_window *row[256];
@@ -917,7 +918,7 @@ static struct qoo_overview *overview_new(struct qoo_cursor *cursor,
 				layer->layer_surface->current.layer ==
 				ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND && ov->nbehind < 4) {
 			struct wlr_scene_node *node = &layer->scene->tree->node;
-			ov->behind[ov->nbehind] = qoo_mirror_create(ov->tree, node);
+			ov->behind[ov->nbehind] = qoo_mirror_create(ov->tree, node, QOO_COPY_ALL);
 			qoo_mirror_place(ov->behind[ov->nbehind++], node->x, node->y, 1, 1, 1,
 				&output->box);
 		}
