@@ -983,6 +983,10 @@ each panel lists only what is on the desktop its screen is showing.*
   maximized, as a browser does that was closed like that, opens so (on an
   infinite desktop at its own size), and one that asks to start minimized
   waits in the panel.
+- **Dialogs.** What a window asks opens in the middle of that window, on its
+  screen and desktop, wherever the pointer is by then. Its keys are for the
+  cursor that works in that window; who has gone on to something else keeps
+  typing there.
 - **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
   toggle whether it stays above other windows. To show window 5 on every desktop
   of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or

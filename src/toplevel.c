@@ -1831,8 +1831,8 @@ static bool occupied(struct qoo_toplevel *w, struct qoo_cursor *owner,
  * towards the corner with most room, one title bar at a time. */
 static void cascade(struct qoo_toplevel *w, struct qoo_cursor *owner,
 		struct wlr_box *frame, const struct wlr_box *area) {
-	if (w->hands || w->widget || w->xdg_toplevel->parent ||
-			w->xdg_toplevel->requested.fullscreen || !occupied(w, owner, frame)) return;
+	if (w->hands || w->widget || w->xdg_toplevel->requested.fullscreen ||
+			!occupied(w, owner, frame)) return;
 	int width = area->width > frame->width ? area->width - frame->width : 0;
 	int height = area->height > frame->height ? area->height - frame->height : 0;
 	int dx = frame->x - area->x > width / 2 ? -CASCADE : CASCADE;
@@ -1860,6 +1860,15 @@ static void cascade(struct qoo_toplevel *w, struct qoo_cursor *owner,
 			}
 		}
 	}
+}
+
+/* Is this cursor at work in that window, or in one that goes with it? Then what that
+ * asks is for them. (And one that is in no window at all is not taken away from
+ * anything.) */
+static bool at_work_in(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel), *in = cursor->focus;
+	return in ? in == whole || qoo_toplevel_belongs(in, whole) :
+		!cursor->layer_focus && qoo_toplevel_in_reach(toplevel, cursor);
 }
 
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
@@ -1947,6 +1956,18 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			qoo_window_opened(toplevel, home_by, 0);
 		}
 	}
+	/* What a window asks is where that window is, wherever whoever caused it has gone
+	 * since. (Something they have started is where they are.) */
+	struct qoo_toplevel *of = toplevel->widget ? NULL : qoo_toplevel_parent(toplevel);
+	if (of && (!of->mapped || !of->output || (start && (of->output != toplevel->output ||
+			drawn_on(of) != toplevel->desktop)))) {
+		of = NULL;
+	}
+	if (of) {
+		toplevel->output = of->output;
+		toplevel->desktop = drawn_on(of);
+		toplevel->sticky = of->sticky;
+	}
 	toplevel->nparked = 0;
 	qoo_toplevel_apply_view(toplevel);
 
@@ -1982,9 +2003,24 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			most_h = room.height;
 		}
 	}
-	int step = (int)(toplevel->id % 6) * CASCADE;
-	frame.x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
-	frame.y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
+	if (of) {
+		/* In the middle of it, and of an infinite desktop on the screenful there. */
+		struct wlr_box from;
+		qoo_toplevel_frame_box(of, &from);
+		if (qoo_toplevel_on_plane(toplevel)) {
+			area = (struct wlr_box){from.x + (from.width - most_w) / 2,
+				from.y + (from.height - most_h) / 2, most_w, most_h};
+		} else {
+			toplevel_area(toplevel, &area);
+			most_w = area.width;
+			most_h = area.height;
+		}
+		lx = from.x + from.width / 2;
+		ly = from.y + from.height / 2;
+	}
+	int step = of ? 0 : (int)(toplevel->id % 6) * CASCADE;
+	frame.x = owner || of ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
+	frame.y = owner || of ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
 	if (toplevel->hands) { // (where widgets are found: a large one, and it opens by itself)
 		frame.x = area.x + (area.width - frame.width) / 2;
 		frame.y = area.y + (area.height - frame.height) / 2;
@@ -2021,7 +2057,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_effect_drop(toplevel);
 	}
 	if (owner && !toplevel->widget && !(start && start->orphan && placed) &&
-			(!toplevel->minimized || placed)) {
+			(!toplevel->minimized || placed) && (!of || start || at_work_in(owner, of))) {
 		focus_opened(owner, toplevel, placed || restore);
 		if (start && start->cursor_id == owner->id && !start->orphan && !placed) {
 			qoo_own_opened(owner, toplevel);

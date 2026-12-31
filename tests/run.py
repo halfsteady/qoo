@@ -65,6 +65,7 @@ from cases.input import (
 )
 from cases.windows import (
     test_new_windows_at_an_edge, test_opens_as_it_asks, test_move_window_with_two_cursors,
+    test_a_dialog_is_on_its_window, test_a_dialog_on_an_infinite_desktop,
     test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
     test_windows_in_turn, test_windows_in_turn_on_a_phone, test_fit_then_go_back,
@@ -387,6 +388,8 @@ TESTS = [
     test_close_returns_focus,
     test_new_windows_at_an_edge,
     test_opens_as_it_asks,
+    test_a_dialog_is_on_its_window,
+    test_a_dialog_on_an_infinite_desktop,
     test_move_window_with_two_cursors,
     test_vnc_viewers_get_their_own_cursor,
     test_one_vnc_server_many_viewers,

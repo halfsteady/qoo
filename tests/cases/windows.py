@@ -75,6 +75,106 @@ def test_opens_as_it_asks(s):
     s.alive()
 
 
+def middle_of(w):
+    return w["x"] + w["width"] / 2, w["y"] + w["height"] / 2
+
+
+def on_it(dialog, parent):
+    """Is the one in the middle of the other?"""
+    (ax, ay), (bx, by) = middle_of(dialog), middle_of(parent)
+    return abs(ax - bx) <= 1 and abs(ay - by) <= 1
+
+
+def test_a_dialog_is_on_its_window(s):
+    """What a window asks is in the middle of that window, on its screen and desktop,
+    wherever the pointer is by then. Its keys are for who works in that window: who has
+    gone on to something else keeps typing there."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    s.cmd("move", 1, 400, 400)
+    app = Told(s, 1)
+    letter = app.new("SSD-letter", "size=500x400")
+    put(s, letter, 100, 120)
+    s.cmd("focus", 1, letter)
+    s.cmd("move", 1, 1500, 850)
+    w = lambda i: s.windows()[i]
+    first = app.new("SSD-first", "SSD-letter", "size=240x120")
+    assert on_it(w(first), w(letter)), (w(first), w(letter))
+    assert w(first)["focused_by"] == [1]
+    s.screenshot("dialog")
+    # Another one is not exactly over that, and one as large as the window leaves its edge.
+    second = app.new("SSD-second", "SSD-letter", "size=240x120")
+    assert (w(second)["x"], w(second)["y"]) == (w(first)["x"] + 28, w(first)["y"] + 28), w(second)
+    app.do("hide", "SSD-second")
+    app.do("hide", "SSD-first")
+
+    # By the edge of the screen it is all there, and never larger than that.
+    put(s, letter, area["width"] - 120, area["y"] + area["height"] - 100)
+    s.cmd("focus", 1, letter)
+    edge = app.new("SSD-edge", "SSD-letter", "size=640x480")
+    e = w(edge)
+    assert (e["x"] + e["width"], e["y"] + e["height"]) == \
+        (area["x"] + area["width"], area["y"] + area["height"]), e
+    app.do("hide", "SSD-edge")
+    s.cmd("focus", 1, letter)
+    huge = app.new("SSD-huge", "SSD-letter", "size=2400x1800")
+    wait_for(lambda: (w(huge)["width"], w(huge)["height"]) == (area["width"], area["height"]),
+             "it to be no larger than the screen")
+    app.do("hide", "SSD-huge")
+
+    # They have gone on to another screen, and type there.
+    other = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("move", 1, 2200, 300)
+    b = s.spawn_window(1, "foot -T notes sh -c 'sleep 1000'")["id"]
+    assert w(b)["output"] == other and s.cursors()[1]["focus"] == b
+    late = app.new("SSD-late", "SSD-letter", "size=240x120")
+    assert w(late)["output"] == w(letter)["output"] == "HEADLESS-1", w(late)
+    assert s.cursors()[1]["focus"] == b and not w(late)["focused_by"]
+    app.do("hide", "SSD-late")
+
+    # The same on another desktop, which does not come up for it.
+    s.cmd("move", 1, 700, 850)
+    s.cmd("desktop", 1, 3)
+    c = s.spawn_window(1, "foot -T more sh -c 'sleep 1000'")["id"]
+    late = app.new("SSD-late", "SSD-letter", "size=240x120")
+    assert w(late)["desktop"] == 1 and not w(late)["visible"], w(late)
+    assert s.outputs()["HEADLESS-1"]["desktop"] == 3 and s.cursors()[1]["focus"] == c
+    s.cmd("desktop", 1, 1)
+
+    # A window that is on every desktop has what it asks there too.
+    s.cmd("pin", letter, "desktops")
+    s.cmd("focus", 1, letter)
+    every = app.new("SSD-every", "SSD-letter", "size=240x120")
+    s.cmd("desktop", 1, 2)
+    assert w(every)["visible"] and w(letter)["visible"]
+    s.cmd("pin", letter, "desktops", "off")
+    s.alive()
+
+
+def test_a_dialog_on_an_infinite_desktop(s):
+    """There it is by its window too, out of sight or not, and as large as it is however
+    far away that is looked at from."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    letter = app.new("SSD-letter", "size=500x400")
+    b = s.spawn_window(1, "foot -T notes sh -c 'sleep 1000'")["id"]
+    w = lambda i: s.windows()[i]
+    s.cmd("place", letter, 5000, 3000)
+    s.cmd("focus", 1, b)
+    view = look(s)
+    late = app.new("SSD-late", "SSD-letter", "size=240x120")
+    assert on_it(w(late), w(letter)), (w(late), w(letter))
+    assert s.cursors()[1]["focus"] == b and look(s) == view
+    # Who works in that window goes to it.
+    app.do("hide", "SSD-late")
+    s.cmd("focus", 1, letter)
+    look(s, 1, "zoom", 0.4)
+    asks = app.new("SSD-asks", "SSD-letter", "size=900x500")
+    assert on_it(w(asks), w(letter)) and w(asks)["content"]["width"] == 360, w(asks)
+    assert s.cursors()[1]["focus"] == asks
+    s.alive()
+
+
 def test_move_window_with_two_cursors(s):
     """Two cursors drag two different windows at the same time."""
     two = s.new_cursor()
