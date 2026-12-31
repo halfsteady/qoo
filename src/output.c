@@ -7,7 +7,7 @@
 #include <wlr/backend/multi.h>
 #include <wlr/types/wlr_output_management_v1.h>
 
-#include "qoo.h"
+#include "shell.h"
 
 /* The furthest a screen may be put from the corner, either way. */
 #define OUTPUT_FAR 50000
@@ -76,6 +76,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, destroy);
 	struct qoo_server *server = output->server;
 	output->going = true; // (nothing starts to move on it from here)
+	qoo_screen_gone(output);
 	qoo_anim_output_gone(output);
 	/* Out of the desktop first: while it is part of it, a window being
 	 * dragged could be put back on it, and what a window uncovers would
@@ -288,51 +289,67 @@ static char *settings_word(char **rest) {
 
 /*
  * Change a screen's settings. `settings` is a list of words:
- *   mode WxH[@Hz]   scale N   pos X Y   transform normal|90|180|270|flipped...
- *   on | off
+ *   mode WxH[@Hz]   mode auto[@Hz]   scale N   pos X Y
+ *   transform normal|90|180|270|flipped...   on | off
  * Returns NULL on success, or what was wrong. Nothing changes on failure.
  */
-const char *qoo_output_configure(struct qoo_output *output,
-		const char *settings) {
+const char *qoo_output_change(struct qoo_output *output, const char *settings) {
 	struct qoo_server *server = output->server;
 	struct wlr_output *wlr_output = output->wlr_output;
 	char *copy = strdup(settings), *rest = copy;
 	const char *error = NULL;
 	bool positioned = false, enable = qoo_output_enabled(output);
+	bool sized = false, automatic = false, any = qoo_screen_any_size(output);
+	double hz = 0;
 	int x = 0, y = 0;
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 
 	for (char *word; !error && *(word = settings_word(&rest));) {
 		if (!strcmp(word, "mode")) {
-			int width = 0, height = 0;
-			double hz = 0;
-			if (sscanf(settings_word(&rest), "%dx%d@%lf", &width, &height, &hz) < 2 ||
-					width < 16 || height < 16 || width > 16384 || height > 16384 ||
-					!(hz >= 0 && hz <= 1000)) {
-				error = "mode wants WIDTHxHEIGHT or WIDTHxHEIGHT@HZ";
+			int width = 0, height = 0, theirs = 0;
+			char *size = settings_word(&rest);
+			automatic = !strncmp(size, "auto", 4) && (!size[4] || size[4] == '@');
+			hz = 0;
+			if (automatic ? size[4] && sscanf(size + 5, "%lf", &hz) != 1 :
+					sscanf(size, "%dx%d@%lf", &width, &height, &hz) < 2) {
+				error = "mode wants WIDTHxHEIGHT, WIDTHxHEIGHT@HZ or auto";
 				break;
 			}
+			if (automatic && !qoo_screen_asks(output, &width, &height, &theirs)) {
+				error = "this screen asks for no size of its own";
+				break;
+			}
+			if (width < 16 || height < 16 || width > 16384 || height > 16384 ||
+					!(hz >= 0 && hz <= 1000)) {
+				error = "mode wants WIDTHxHEIGHT, WIDTHxHEIGHT@HZ or auto";
+				break;
+			}
+			sized = true;
+			/* A window on another computer may ask for as many pictures a second as that
+			 * one shows. Here the processor draws them, so it is 60 unless they say. */
+			double near = hz > 0 ? hz : any ? 60 : theirs / 1000.0;
 			/* One of the screen's own modes if it has it; closest refresh. */
 			struct wlr_output_mode *mode, *best = NULL;
 			wl_list_for_each(mode, &wlr_output->modes, link) {
 				if (mode->width != width || mode->height != height) {
 					continue;
 				}
-				if (!best || (hz > 0 ?
-						fabs(mode->refresh / 1000.0 - hz) < fabs(best->refresh / 1000.0 - hz) :
+				if (!best || (near > 0 ?
+						fabs(mode->refresh / 1000.0 - near) < fabs(best->refresh / 1000.0 - near) :
 						mode->refresh > best->refresh)) {
 					best = mode;
 				}
 			}
-			if (best) {
-				wlr_output_state_set_mode(&state, best);
-			} else if (wl_list_empty(&wlr_output->modes) &&
-					!qoo_view_room(server, width, height, wlr_output)) {
+			if (best && any && fabs(best->refresh / 1000.0 - near) >= 1) {
+				best = NULL;
+			}
+			if (any && !qoo_view_room(server, width, height, wlr_output)) {
 				error = QOO_NO_ROOM;
-			} else if (wl_list_empty(&wlr_output->modes)) {
-				wlr_output_state_set_custom_mode(&state, width, height,
-					(int)((hz > 0 ? hz : 60) * 1000));
+			} else if (best) {
+				wlr_output_state_set_mode(&state, best);
+			} else if (any) {
+				wlr_output_state_set_custom_mode(&state, width, height, (int)(near * 1000));
 			} else {
 				error = "this screen has no such mode (see qooctl outputs)";
 			}
@@ -383,9 +400,13 @@ const char *qoo_output_configure(struct qoo_output *output,
 				!(state.committed & WLR_OUTPUT_STATE_MODE) &&
 				!wl_list_empty(&wlr_output->modes)) {
 			/* Coming back on: a real screen needs to be told its mode. */
-			struct wlr_output_mode *mode = output->sleeping && wlr_output->current_mode ?
+			struct wlr_output_mode *mode = (output->sleeping || output->fixed) &&
+				wlr_output->current_mode ?
 				wlr_output->current_mode : wlr_output_preferred_mode(wlr_output);
-			if (mode) {
+			if (any && !wlr_output->current_mode && wlr_output->width > 0) {
+				wlr_output_state_set_custom_mode(&state, wlr_output->width,
+					wlr_output->height, wlr_output->refresh);
+			} else if (mode) {
 				wlr_output_state_set_mode(&state, mode);
 			}
 		}
@@ -399,6 +420,11 @@ const char *qoo_output_configure(struct qoo_output *output,
 	if (error) {
 		return error;
 	}
+	if (sized) {
+		output->fixed = !automatic;
+		output->hz = hz;
+	}
+	output->was_off = false;
 	output->sleeping = false;
 	output->last_local = qoo_now_msec();
 	if (!enable) {
@@ -407,22 +433,42 @@ const char *qoo_output_configure(struct qoo_output *output,
 			!wlr_output_layout_get(server->output_layout, wlr_output)) {
 		output_place(output, positioned, x, y);
 	}
+	if (enable) {
+		qoo_screen_woke(output);
+	}
 	return NULL;
 }
 
+/* The same, said by a command or a program: that is how it is to be, and what was being
+ * tried on the Screens page does not go back. */
+const char *qoo_output_configure(struct qoo_output *output, const char *settings) {
+	const char *error = qoo_output_change(output, settings);
+	if (!error) {
+		qoo_screen_settle(output);
+	}
+	return error;
+}
+
 /* Settings from the config file for a screen with this name, if any. */
-static void output_apply_rules(struct qoo_output *output) {
+void qoo_output_rules(struct qoo_output *output) {
 	struct qoo_output_rule *rule;
 	wl_list_for_each(rule, &output->server->output_rules, link) {
 		if (strcmp(rule->name, output->wlr_output->name) && strcmp(rule->name, "*")) {
 			continue;
 		}
-		const char *error = qoo_output_configure(output, rule->settings);
+		const char *error = qoo_output_change(output, rule->settings);
 		if (error) {
 			wlr_log(WLR_ERROR, "config: output %s %s: %s", rule->name,
 				rule->settings, error);
 		}
 	}
+}
+
+const char *qoo_transform_name(enum wl_output_transform transform) {
+	size_t t, n = sizeof(transforms) / sizeof(transforms[0]);
+	for (t = 0; t < n - 1 && transforms[t].transform != transform; t++) {
+	}
+	return transforms[t].name;
 }
 
 void qoo_output_describe(struct qoo_server *server, FILE *out) {
@@ -436,19 +482,19 @@ void qoo_output_describe(struct qoo_server *server, FILE *out) {
 		struct wlr_output *o = output->wlr_output;
 		struct wlr_box box = {0};
 		wlr_output_layout_get_box(server->output_layout, o, &box);
-		size_t t, n = sizeof(transforms) / sizeof(transforms[0]);
-		for (t = 0; t < n - 1 && transforms[t].transform != o->transform; t++) {
-		}
 		fprintf(out, "%s{\"name\":\"%s\",\"enabled\":%s,\"x\":%d,\"y\":%d,"
 			"\"width\":%d,\"height\":%d,\"mode\":{\"width\":%d,\"height\":%d,"
 			"\"refresh\":%.3f},\"scale\":%.4g,\"transform\":\"%s\","
 			"\"usable\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d},"
-			"\"virtual\":%s,\"desktop\":%d,\"modes\":[",
+			"\"virtual\":%s,\"any_size\":%s,\"automatic\":%s,\"desktop\":%d,\"modes\":[",
 			first ? "" : ",", o->name, qoo_output_enabled(output) ? "true" : "false",
 			box.x, box.y, box.width, box.height, o->width, o->height, o->refresh / 1000.0,
-			o->scale, transforms[t].name, output->usable.x, output->usable.y,
+			o->scale, qoo_transform_name(o->transform), output->usable.x, output->usable.y,
 			output->usable.width, output->usable.height,
-			wlr_output_is_headless(o) ? "true" : "false", output->desktop + 1);
+			wlr_output_is_headless(o) ? "true" : "false",
+			qoo_screen_any_size(output) ? "true" : "false",
+			!output->fixed && qoo_screen_asks(output, NULL, NULL, NULL) ? "true" : "false",
+			output->desktop + 1);
 		first = false;
 		struct wlr_output_mode *mode;
 		bool first_mode = true;
@@ -524,12 +570,27 @@ static void output_manager_apply(struct qoo_server *server,
 			struct wlr_output_state state;
 			wlr_output_state_init(&state);
 			wlr_output_head_v1_state_apply(&head->state, &state);
+			/* (They say all of it each time, also when only something else is to change.) */
+			struct wlr_output_mode *mode = head->state.mode;
+			bool same = !head->state.enabled || (mode ? mode == wlr_output->current_mode :
+				head->state.custom_mode.width == wlr_output->width &&
+				head->state.custom_mode.height == wlr_output->height &&
+				head->state.custom_mode.refresh == wlr_output->refresh);
 			bool committed = wlr_output_commit_state(wlr_output, &state);
 			wlr_output_state_finish(&state);
 			ok = ok && committed;
 			if (!committed || !output) {
 				continue;
 			}
+			qoo_screen_settle(output);
+			if (!same) {
+				int width = 0, height = 0;
+				qoo_screen_asks(output, &width, &height, NULL);
+				output->fixed = !mode || !mode->preferred || mode->width != width ||
+					mode->height != height;
+				output->hz = wlr_output->refresh / 1000.0;
+			}
+			output->was_off = false;
 			output->sleeping = false;
 			output->last_local = qoo_now_msec();
 			if (head->state.enabled) {
@@ -578,7 +639,12 @@ static void output_update_draw_scale(struct qoo_server *server) {
 	qoo_draw_set_scale(scale);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		qoo_launcher_close(cursor);
+		if (qoo_settings_shown(cursor)) {
+			/* (That may be where it was chosen, and they are asked whether it is right.) */
+			cursor->launcher->area = (struct wlr_box){0}; // so it is drawn again, below
+		} else {
+			qoo_launcher_close(cursor);
+		}
 		qoo_cursor_redraw(cursor);
 	}
 	struct qoo_toplevel *toplevel;
@@ -641,6 +707,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	output->server = server;
 	output->serial = ++server->outputs_made;
 	output->last_local = qoo_now_msec();
+	output->any_size = qoo_screen_is_window(wlr_output);
 	wlr_output->data = output;
 	qoo_desktop_output_init(output);
 	output->again = wl_event_loop_add_timer(server->loop, output_again, output);
@@ -655,7 +722,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wl_list_insert(&server->outputs, &output->link);
 
 	output_place(output, false, 0, 0);
-	output_apply_rules(output);
+	qoo_screen_added(output);
 	qoo_desktop_output_added(output);
 }
 
@@ -731,6 +798,7 @@ void qoo_output_usable_box(struct qoo_server *server, double lx, double ly,
 void qoo_output_init(struct qoo_server *server) {
 	wl_list_init(&server->outputs);
 	wl_list_init(&server->homes);
+	wl_list_init(&server->screens_were);
 	server->output_layout = wlr_output_layout_create(server->display);
 	server->new_output.notify = server_new_output;
 	wl_signal_add(&server->backend->events.new_output, &server->new_output);

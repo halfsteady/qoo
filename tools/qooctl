@@ -43,8 +43,10 @@ Every command prints one line of JSON. Examples:
     qooctl locked                       is it locked?
     qooctl outputs                      list screens, their modes, scale and position
     qooctl output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
-                                        change a screen: mode, scale, pos, transform
-                                        (normal|90|180|270|flipped...), on, off
+                                        change a screen: mode (or mode auto: what it asks
+                                        for itself), scale, pos, transform
+                                        (normal|90|180|270|flipped...), on, off; until qoo
+                                        ends (kept: set output.HDMI-A-1 'scale 1.5')
     qooctl output-add 1920x1080 [NAME]  add a virtual screen (no monitor; view it remotely);
                                         called what one was that has gone, it gets that
                                         one's windows back

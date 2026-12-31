@@ -1116,13 +1116,23 @@ each panel lists only what is on the desktop its screen is showing.*
   screen the first key can start your password. Automatic locking follows
   its own schedule.
 - **Displays** have their own resolution, scale (HiDPI, fractional too),
-  rotation and position. You can switch a display off as long as one stays
-  on. Use `qooctl outputs` to find the name for a command like
-  `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Display settings programs
-  that speak the wlr-output-management protocol work as well (`wlr-randr`, and the
-  graphical *wdisplays*, which is in the launcher). The panel, title
-  bars, launcher and cursors are redrawn sharp at the new scale. To make a
-  setting stick, put it in the config file.
+  rotation and position. Choose the first three in *Settings → Screens*. A
+  change shows at once and goes back after ten seconds unless you press
+  *Keep it*; then it is there again after a restart. You can switch a display
+  off as long as one stays on. Use `qooctl outputs` to find the name for a
+  command like `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Display
+  settings programs that speak the wlr-output-management protocol work as well
+  (`wlr-randr`, and the graphical *wdisplays*, which is in the launcher). What
+  they and `qooctl output` change lasts until qoo ends. The panel, title
+  bars, launcher and cursors are redrawn sharp at the new scale.
+- **In a virtual machine the screen follows its window**: make the window
+  larger and there is more room, not a larger picture. The program that shows
+  the machine has to tell it about its size (in UTM, *Resize display to window
+  size automatically*, and a SPICE agent running in the machine). *Settings →
+  Screens* says whether the screen follows, and lets you choose a size of its
+  own instead. It is drawn 60 times a second, also where the window asks for
+  more. On a Mac with a sharp display, *Retina mode* in UTM and a scale of
+  200% here give the sharpest text.
 
 ![Notifications in two cursors' colours, a display-settings window, and a third-party bar](docs/pieces.png)
 
@@ -1169,12 +1179,16 @@ the cursor that opened it.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
+- *Screens*: the resolution, scale and rotation of each, and how often a
+  second it is drawn if there is a choice. On a screen of your own, the page
+  says that its size follows your browser.
 - *Desktops*: every screen's desktops, to name, colour, add and remove, and
   which of them are infinite.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
 - *Qooers* offers *Open Qooers* and *Lend a cursor to an agent…*.
-  Non-admins have just *Who is here* and *About*.
+  Non-admins have just *Who is here* and *About*, and *Screens* on a screen
+  of their own.
 - *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
 
 ![The Appearance page in an earlier build](docs/appearance.png)
@@ -1245,6 +1259,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     keyboard_options = grp:alt_shift_toggle
     output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
     output * scale 2             # every screen
+    output Virtual-1 mode auto   # what the screen asks for itself (mode auto@120)
     autostart = waybar           # one line per program
 
 `qoo -h` lists common environment variables. The environment
@@ -1252,6 +1267,9 @@ wins over what Settings kept, which wins over the config file, so
 `QOO_MOD=alt qoo` does what it says. A script that only means to propose
 something puts it in `QOO_DEFAULT_MOD` (or the same for any other setting),
 which counts where nobody has chosen; `./dev host` proposes Alt that way.
+For screens it goes by the word: with `scale` chosen in Settings, the `mode` of an
+`output` line still holds. `qooctl set output.HDMI-A-1 "scale 1.5"` keeps the same
+from a script, and without a value it is forgotten.
 
 **The terminal** is the one you choose in *Settings → General*, or any command
 you type there. If nobody has chosen, it is the first in your
@@ -1502,10 +1520,10 @@ for tests, screen capture and synthetic input. For more background, see
   or off are still read at startup only, from the config file. A picture
   background is a PNG or JPEG (no WebP or SVG), one for every screen and
   desktop.
-  Screens are set up with *wdisplays*, not the Settings page. No per-device
-  input settings yet (tap-to-click, natural scrolling, pointer speed), no
-  screen mirroring. A text box in Settings has no cursor keys or paste:
-  type, Backspace, Enter.
+  Screens are put beside each other and switched off with *wdisplays*, not
+  the Settings page. No per-device input settings yet (tap-to-click, natural
+  scrolling, pointer speed), no screen mirroring. A text box in Settings has
+  no cursor keys or paste: type, Backspace, Enter.
 - **Desktops**: no dragging a window onto a desktop in the panel (in the view
   of all desktops, yes), no reordering, and third-party bars cannot show or
   switch them (they can list the windows on the desktop that is showing).
@@ -1585,6 +1603,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/running.c    what is running: windows, agents, people, programs, the machine
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
+    src/screens.c    what is chosen for each screen, and following the window of a machine
     src/desktop.c    desktops, and which screen a window belongs to
     src/view.c       desktops kept going out of sight, for programs working there
     src/vkbd.c       keyboards that a program is, such as a VNC server's

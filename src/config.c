@@ -324,7 +324,7 @@ bool qoo_setting_known(const char *key) {
 			!strcmp(key, "widgets_ask") || !strcmp(key, "often")) {
 		return true;
 	}
-	if (qoo_desktop_setting_screen(key)) return true;
+	if (qoo_desktop_setting_screen(key) || qoo_screen_setting(key)) return true;
 	static const char *const families[] = {"agent.", "desktop_use.",
 		"people.", "person.", "installs", "kept"};
 	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
@@ -407,6 +407,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 			qoo_cursor_redraw(cursor);
 			qoo_cursor_update_pointer(cursor, qoo_now_msec());
 		}
+	} else if (qoo_screen_setting(key)) {
+		qoo_screen_obey(server, qoo_screen_setting(key));
 	} else if (!strcmp(key, "lock_after")) {
 		qoo_lock_set_after(server, value ? atof(value) : 0);
 	} else if (!strcmp(key, "sleep_after")) {

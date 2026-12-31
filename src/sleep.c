@@ -83,6 +83,7 @@ static bool wake(struct qoo_output *output) {
 		}
 	}
 	output->sleeping = false;
+	qoo_screen_woke(output);
 	return true;
 }
 

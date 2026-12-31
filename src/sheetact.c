@@ -642,6 +642,17 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_EARLIER:
 		sheet_run_setting(sheet, action, &row);
 		break;
+	case ACT_SCREEN_SIZES:
+	case ACT_SCREEN_BACK:
+	case ACT_SCREEN_SIZE:
+	case ACT_SCREEN_TYPED:
+	case ACT_SCREEN_SCALE:
+	case ACT_SCREEN_TURN:
+	case ACT_SCREEN_RATE:
+	case ACT_SCREEN_ON:
+	case ACT_SCREEN_KEEP:
+		sheet_run_screen(sheet, action, &row);
+		break;
 	default:
 		break;
 	}
@@ -660,6 +671,9 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	}
 	if (action == ACT_Q_FORGET) {
 		sheet->selected = 0; // Cancel
+	}
+	if (action >= ACT_SCREEN_SIZES && action <= ACT_SCREEN_KEEP) {
+		sheet_screen_ran(launcher, action, &row);
 	}
 	qoo_sheet_render(launcher);
 	return true;
