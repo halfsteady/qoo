@@ -1179,6 +1179,10 @@ void qoo_reopen_forget(struct qoo_cursor *cursor);
 bool qoo_launch_process(struct qoo_launch *launch, pid_t pid);
 void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id);
 void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
+
+/* often.c */
+void qoo_often_forget(struct qoo_server *server, struct qoo_person *who);
+
 void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
@@ -2178,6 +2182,7 @@ struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id);
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor);
 void qoo_child_signals(void);
 const char *qoo_program_of(const char *cmd, size_t *len);
+bool qoo_word_in(const char *list, const char *word, const char *between);
 pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *cmd);
 /* The same, for an app from the launcher: `names` is what its windows may

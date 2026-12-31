@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Apps has categories.** Beside the list are Internet, Utilities, Office and so on: click one, or press Left or Right. The apps you start most come first (*Settings → General* turns that off). Typing searches everything, as before.
+- **Fewer entries in Apps that nobody looks for.** Helpers such as *Foot Client* or *Bulk Rename* are found by typing only, and what is meant for another desktop is left out.
 - **App icons that are SVG files are shown**, if `rsvg-convert` is installed. They were letters before.
 - **The terminal is the best one installed**, Ghostty first, unless you choose: *Settings → General* has those there are. Apps that need a terminal run in it, each in the way that terminal wants. A new terminal starts in your home folder, and if there is none, qoo says so.
 - **Shut down and Restart the computer** are under *Quit*, and found by typing *shut down* or *reboot* in Apps. They ask first. Only admins have them, on the computer's own screen.

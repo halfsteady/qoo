@@ -527,7 +527,7 @@ def test_qoos_own_apps_are_one_press_away(s):
     # With keys: they are one row, before the first and after the last.
     last = len(told["results"]) - 1
     for key, tile, row in (("Up", 0, 0), ("Right", 1, 0), ("Left", 0, 0), ("Left", len(own) - 1, 0), ("Right", 0, 0), ("Down", -1, 0),
-                           ("Up", 0, 0), ("Up", -1, last), ("Down", 0, last), ("Down", -1, 0), ("Down", -1, 1), ("Right", -1, 1)):
+                           ("Up", 0, 0), ("Up", -1, last), ("Down", 0, last), ("Down", -1, 0), ("Down", -1, 1)):
         s.cmd("key", 1, key)
         assert (menu()["tile"], menu()["selected"]) == (tile, row), (key, menu())
     s.cmd("key", 1, "End")

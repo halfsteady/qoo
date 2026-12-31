@@ -127,6 +127,133 @@ bool qoo_program_exists(const char *name) {
 	return false;
 }
 
+/* Is that word in a list of them? ("GNOME;XFCE;", or "ubuntu:GNOME".) */
+bool qoo_word_in(const char *list, const char *word, const char *between) {
+	size_t len = strlen(word);
+	for (const char *p = list; *p;) {
+		size_t n = strcspn(p, between);
+		if (n == len && !strncasecmp(p, word, n)) {
+			return true;
+		}
+		p += n + (p[n] != '\0');
+	}
+	return false;
+}
+
+/* Is this desktop in it? (OnlyShowIn, NotShowIn. By what qoo says it is: see main.c.) */
+static bool names_this_desktop(const char *list) {
+	const char *said = getenv("XDG_CURRENT_DESKTOP");
+	char *names = strdup(said ? said : "qoo:wlroots"), *save = NULL;
+	bool found = false;
+	for (char *name = strtok_r(names, ":", &save); name && !found;
+			name = strtok_r(NULL, ":", &save)) {
+		found = qoo_word_in(list, name, ";");
+	}
+	free(names);
+	return found;
+}
+
+/* ---- categories ---------------------------------------------------------- */
+
+const char *const qoo_category_names[QOO_CATEGORIES] = {
+	"Internet", "Utilities", "Office", "Development", "Graphics", "Sound & video", "Games",
+	"Education", "System", "On a Mac", "Other", "In a terminal",
+};
+
+/* The words of the menu specification. An app can have many: the first of its own that is
+ * here says where it is. Those with a `last` are only looked at if none of the others is
+ * there: an app that has just these has left out the one it should have had. */
+static const struct {
+	const char *word;
+	enum qoo_category category;
+	bool last;
+} category_words[] = {
+	{"Network", QOO_INTERNET}, {"Utility", QOO_UTILITIES}, {"Office", QOO_OFFICE},
+	{"Development", QOO_DEVELOPMENT}, {"Graphics", QOO_GRAPHICS},
+	{"AudioVideo", QOO_SOUND_VIDEO}, {"Audio", QOO_SOUND_VIDEO}, {"Video", QOO_SOUND_VIDEO},
+	{"Education", QOO_EDUCATION}, {"Science", QOO_EDUCATION},
+	{"System", QOO_SYSTEM}, {"Settings", QOO_SYSTEM},
+	{"WebBrowser", QOO_INTERNET, true}, {"Email", QOO_INTERNET, true},
+	{"Chat", QOO_INTERNET, true}, {"InstantMessaging", QOO_INTERNET, true},
+	{"FileTransfer", QOO_INTERNET, true}, {"RemoteAccess", QOO_INTERNET, true},
+	{"TextEditor", QOO_UTILITIES, true}, {"Calculator", QOO_UTILITIES, true},
+	{"Archiving", QOO_UTILITIES, true}, {"Accessibility", QOO_UTILITIES, true},
+	{"WordProcessor", QOO_OFFICE, true}, {"Spreadsheet", QOO_OFFICE, true},
+	{"Presentation", QOO_OFFICE, true}, {"Calendar", QOO_OFFICE, true},
+	{"IDE", QOO_DEVELOPMENT, true}, {"Debugger", QOO_DEVELOPMENT, true},
+	{"RasterGraphics", QOO_GRAPHICS, true}, {"VectorGraphics", QOO_GRAPHICS, true},
+	{"Photography", QOO_GRAPHICS, true}, {"3DGraphics", QOO_GRAPHICS, true},
+	{"Player", QOO_SOUND_VIDEO, true}, {"Music", QOO_SOUND_VIDEO, true},
+	{"Recorder", QOO_SOUND_VIDEO, true}, {"Emulator", QOO_SYSTEM, true},
+	{"Monitor", QOO_SYSTEM, true}, {"PackageManager", QOO_SYSTEM, true},
+	{"HardwareSettings", QOO_SYSTEM, true},
+};
+
+static enum qoo_category category_of(const char *words) {
+	/* A game shop says Network first, and a file manager System. That is not where
+	 * people look for them; nor for a terminal. */
+	if (qoo_word_in(words, "Game", ";")) {
+		return QOO_GAMES;
+	} else if (qoo_word_in(words, "FileManager", ";") || qoo_word_in(words, "TerminalEmulator", ";")) {
+		return QOO_UTILITIES;
+	}
+	for (int last = 0; last < 2; last++) {
+		for (const char *p = words; *p;) {
+			size_t n = strcspn(p, ";");
+			for (size_t i = 0; i < sizeof(category_words) / sizeof(category_words[0]); i++) {
+				if (category_words[i].last == last && strlen(category_words[i].word) == n &&
+						!strncasecmp(category_words[i].word, p, n)) {
+					return category_words[i].category;
+				}
+			}
+			p += n + (p[n] != '\0');
+		}
+	}
+	return QOO_OTHER;
+}
+
+/* The part of its name that says which app it is: "thunar" of org.xfce.thunar. */
+static const char *last_part(const char *id) {
+	const char *dot = strrchr(id, '.');
+	return dot && dot[1] ? dot + 1 : id;
+}
+
+/* Some packages have an entry for each part of the app: its settings, a server, a tool
+ * that another program starts. Nobody who looks around for an app is after those. */
+static bool part_of(const char *id, const char *app) {
+	static const char *const parts[] = {"-settings", "-preferences", "-server", "-client",
+		"client", "-daemon", "-bulk-rename", "-url-handler", "-open"};
+	size_t len = strlen(app);
+	if (strncasecmp(id, app, len)) {
+		return false;
+	}
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		if (!strcasecmp(id + len, parts[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Put those aside, and the terminal that "Terminal" stands for. They are found by who
+ * searches for them. */
+static void set_aside(struct qoo_app_list *list, const char *terminal) {
+	const struct qoo_terminal *kind = qoo_terminal_kind(terminal);
+	for (int i = 0; i < list->count; i++) {
+		struct qoo_app *app = &list->apps[i];
+		if (!app->id) {
+			continue;
+		}
+		app->aside = qoo_terminal_is(kind, app->id) || !strcasecmp(app->id, "debian-uxterm");
+		for (int k = 0; k < list->count && !app->aside; k++) {
+			app->aside = k != i && list->apps[k].id &&
+				part_of(last_part(app->id), last_part(list->apps[k].id));
+		}
+	}
+}
+
+/* ---- reading them -------------------------------------------------------- */
+
 static struct qoo_app *list_add(struct qoo_app_list *list) {
 	list->apps = realloc(list->apps, (list->count + 1) * sizeof(*list->apps));
 	struct qoo_app *app = &list->apps[list->count++];
@@ -141,7 +268,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 	}
 	char line[2048];
 	char *name = NULL, *generic = NULL, *comment = NULL, *exec = NULL, *icon = NULL;
-	char *wm_class = NULL, *new_window = NULL;
+	char *wm_class = NULL, *new_window = NULL, *categories = NULL;
+	bool mac = false;
 	bool in_entry = false, hidden = false, terminal = false, is_app = false;
 	int in_action = 0, action = 0; // how well this group, and the one kept, fit
 	while (fgets(line, sizeof(line), f)) {
@@ -186,13 +314,22 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 			hidden = true;
 		} else if (!strcmp(key, "TryExec") && value[0] && !qoo_program_exists(value)) {
 			hidden = true; // what it starts is not installed
-		} else if (!strcmp(key, "OnlyShowIn")) {
+		} else if (!strcmp(key, "OnlyShowIn") && !names_this_desktop(value)) {
 			hidden = true; // belongs to some other desktop environment
+		} else if (!strcmp(key, "NotShowIn") && names_this_desktop(value)) {
+			hidden = true;
+		} else if (!strcmp(key, "Categories") && !categories) {
+			categories = strdup(value);
+		} else if (!strcmp(key, "X-Qoo-Mac")) {
+			mac = true;
 		}
 		free(key);
 		free(value);
 	}
 	fclose(f);
+	enum qoo_category category = mac ? QOO_ON_A_MAC : terminal ? QOO_IN_A_TERMINAL :
+		category_of(categories ? categories : "");
+	free(categories);
 
 	if (is_app && !hidden && name && name[0] && exec && exec[0] &&
 			(!list->contained || !strncmp(exec, "qoo-app ", 8)) &&
@@ -210,6 +347,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 		base = base ? base + 1 : path;
 		app->id = strndup(base, strlen(base) - strlen(".desktop"));
 		app->terminal = terminal;
+		app->category = category;
 		for (size_t i = 0; !new_window && i < sizeof(new_window_arguments) /
 				sizeof(new_window_arguments[0]); i++) {
 			if (!strcasecmp(app->id, new_window_arguments[i].id)) {
@@ -294,6 +432,7 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 	snprintf(detail, sizeof(detail), "Command line%s%s", kind ? ", in " : "", kind ? kind->name : "");
 	app->detail = strdup(terminal[0] ? detail : "None is installed");
 	app->exec = strdup(terminal);
+	app->category = QOO_UTILITIES;
 	/* Use the terminal program's own icon when it has one. */
 	size_t len;
 	const char *program = qoo_program_of(terminal, &len);
@@ -305,6 +444,7 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 
 	list->contained = contained;
 	each_data_dir(load_dir_cb, list);
+	set_aside(list, terminal);
 
 	/* The keyboard reference is also for those who may open no apps. */
 	app = list_add(list);
@@ -508,6 +648,21 @@ int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only
 		}
 		out[n++] = best;
 		list->apps[best].score = -1;
+	}
+	return n;
+}
+
+/* Those of one category, or (-1) all of them, category by category. The list is in the
+ * order of the alphabet. */
+int qoo_apps_browse(const struct qoo_app_list *list, int category, int *out, int max) {
+	int n = 0;
+	for (int c = category < 0 ? 0 : category; c <= (category < 0 ? QOO_CATEGORIES - 1 : category); c++) {
+		for (int i = 0; i < list->count && n < max; i++) {
+			const struct qoo_app *app = &list->apps[i];
+			if (app->builtin == QOO_APP_NORMAL && !app->aside && (int)app->category == c) {
+				out[n++] = i;
+			}
+		}
 	}
 	return n;
 }

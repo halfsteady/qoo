@@ -45,6 +45,184 @@ def start(s, cursor, name):
     assert menu(s, cursor) is None
 
 
+def test_apps_by_category(s):
+    """Beside the list are the categories there are. Keys and pointers choose one, each cursor for itself."""
+    some_apps(s)
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 500, 200)
+    s.cmd("move", two, 1100, 400)
+    told = menu(s, 1, "open")
+    names = [c["name"] for c in told["categories"]]
+    assert names == ["All apps", "Internet", "Utilities", "Office", "Graphics", "Games", "On a Mac", "Other",
+                     "In a terminal"], names
+    assert told["category"] == "All apps" and told["results"] == [
+        "Browser", "Calc", "Editor", "Files", "Terminal", "Mailer", "Sheets", "Paint", "Shop", "Notes", "Odd",
+        "Script", "Top"], told["results"]
+    assert [(c["name"], c["row"]) for c in told["sections"]] == [
+        ("Internet", 0), ("Utilities", 1), ("Office", 5), ("Graphics", 7), ("Games", 8), ("On a Mac", 9),
+        ("Other", 10), ("In a terminal", 12)], told["sections"]
+    whole = told["height"]
+
+    # With keys. The list of one begins at its first, and Apps stays as high as it is.
+    s.cmd("key", 1, "Down")
+    s.cmd("key", 1, "Right")
+    s.cmd("key", 1, "Right")
+    told = menu(s)
+    assert (told["category"], told["results"], told["selected"], told["tile"], told["height"]) == (
+        "Utilities", ["Calc", "Editor", "Files", "Terminal"], 0, -1, whole), told
+    assert told["sections"] == [], told
+    s.cmd("key", 1, "Left")
+    s.cmd("key", 1, "Left")
+    s.cmd("key", 1, "Left")
+    assert menu(s)["category"] == "In a terminal" and menu(s)["results"] == ["Top"], menu(s)  # (round)
+    s.cmd("key", 1, "Up")  # (to qoo's own, where the same keys go along them)
+    tile = menu(s)["tile"]
+    s.cmd("key", 1, "Right")
+    assert tile >= 0 and menu(s)["tile"] != tile and menu(s)["category"] == "In a terminal", menu(s)
+    s.cmd("key", 1, "Down")
+
+    # With a pointer. Being over one chooses nothing.
+    other = menu(s, two, "open")
+    assert other["category"] == "All apps", other
+    office = next(c for c in other["categories"] if c["name"] == "Office")
+    s.cmd("move", two, office["x"] + 20, office["y"] + office["height"] // 2)
+    assert menu(s, two)["category"] == "All apps" and menu(s, two)["selected"] == 0, menu(s, two)
+    s.screenshot("two")
+    s.cmd("button", two, "left")
+    assert menu(s, two)["results"] == ["Mailer", "Sheets"] and menu(s)["category"] == "In a terminal"
+    s.cmd("move", two, other["x"] + other["width"] - 60, other["first_row_y"] + other["row_height"] + 10)
+    assert menu(s, two)["selected"] == 1, menu(s, two)
+    # (Below the last one is nothing.)
+    s.cmd("move", two, other["x"] + other["width"] - 60, other["first_row_y"] + 4 * other["row_height"] + 10)
+    s.cmd("button", two, "left")
+    assert menu(s, two)["selected"] == 1, menu(s, two)
+
+    # What is typed is looked for in all of them; then the one that was chosen is back.
+    s.type(two, "brow")
+    assert menu(s, two)["results"][0] == "Browser" and menu(s, two)["categories"] == [], menu(s, two)
+    s.cmd("key", two, "ctrl+u")
+    assert menu(s, two)["category"] == "Office" and menu(s, two)["results"] == ["Mailer", "Sheets"], menu(s, two)
+    s.cmd("key", two, "Escape")
+    assert menu(s, two, "open")["category"] == "All apps"
+
+
+test_apps_by_category.env = ONLY_OURS
+
+
+def test_categories_where_there_is_room(s):
+    """A few apps are one list. So are many where the names would not fit beside them; on a phone they do."""
+    entry(s, "one", "One", "Network;")
+    entry(s, "two", "Two", "Office;")
+    told = menu(s, 1, "open")
+    assert told["categories"] == [] and len(told["results"]) == 3, told
+    s.cmd("key", 1, "Right")
+    assert menu(s)["results"] == told["results"], menu(s)
+    s.cmd("key", 1, "Escape")
+    some_apps(s)
+    phone = Own(s, "Alex", "390x750")
+    told = phone.cmd("launcher", "open")["launcher"]
+    assert len(told["categories"]) == 9 and all(c["height"] >= 20 for c in told["categories"]), told
+    last = told["categories"][-1]
+    assert last["y"] + last["height"] <= told["y"] + told["height"], told
+    phone.cmd("key", "Right")
+    phone.cmd("key", "Right")
+    assert sheet(s, phone.cursor)["category"] == "Utilities"
+    s.cmd("audience", phone.id, "size", "750x300")  # (it is turned: all of them again)
+    told = wait_for(lambda: not sheet(s, phone.cursor)["categories"] and sheet(s, phone.cursor), "the list")
+    assert len(told["results"]) >= 14 and told["category"] == "", told
+
+
+test_categories_where_there_is_room.env = ONLY_OURS
+
+
+def test_apps_that_are_not_for_here(s):
+    """What belongs to another desktop is not in Apps. Parts of an app are, for who looks for them by name."""
+    for id, more in (("gnomes", "OnlyShowIn=GNOME;XFCE;\n"), ("ours", "OnlyShowIn=GNOME;qoo;\n"),
+                     ("family", "OnlyShowIn=wlroots;\n"), ("not-ours", "NotShowIn=KDE;qoo;\n"),
+                     ("not-theirs", "NotShowIn=GNOME;\n"), ("hidden", "Hidden=true\n"),
+                     ("nodisplay", "NoDisplay=true\n"), ("missing", "TryExec=/nowhere/missing\n")):
+        entry(s, id, more=more)
+    entry(s, "org.example.thunar", "File Manager", "System;FileManager;")
+    for id, name in (("thunar-bulk-rename", "Bulk Rename"), ("thunar-settings", "File Manager Settings"),
+                     ("footclient", "Foot Client"), ("foot-server", "Foot Server"), ("foot", "Foot"),
+                     ("thunarbolt", "Bolt")):
+        entry(s, id, name)
+    found = menu(s, 1, "open")["results"]
+    assert sorted(found) == ["Bolt", "File Manager", "Terminal", "family", "not-theirs", "ours"], found
+    for typed, name in (("bulk", "Bulk Rename"), ("foot cl", "Foot Client"), ("foot", "Foot")):
+        s.type(1, typed)
+        assert name in menu(s)["results"], (typed, menu(s)["results"])
+        s.cmd("key", 1, "ctrl+u")
+    for typed in ("gnomes", "not-ours", "hidden", "nodisplay", "missing"):
+        s.type(1, typed)
+        assert typed not in menu(s)["results"], (typed, menu(s)["results"])
+        s.cmd("key", 1, "ctrl+u")
+    # (What it starts is told the same.)
+    s.cmd("key", 1, "Escape")
+    out = os.path.join(s.dir, "desktop")
+    s.cmd("spawn", 1, text=f"echo $XDG_CURRENT_DESKTOP > {out}")
+    wait_for(lambda: read(out).strip() == "qoo:wlroots", "the name of the desktop")
+
+
+test_apps_that_are_not_for_here.env = {**ONLY_OURS, "QOO_TERMINAL": "foot", "XDG_CURRENT_DESKTOP": None}
+
+
+def often(s, cursor):
+    told = menu(s, cursor, "open")
+    s.cmd("launcher", cursor, "close")
+    first = [c for c in told["sections"] if c["name"] == "Often used"]
+    end = next((c["row"] for c in told["sections"] if c["name"] != "Often used"), 0)
+    return told["results"][:end] if first else []
+
+
+def test_often_used_apps(s):
+    """What somebody starts most is first in their Apps, and in nobody else's. It can be turned off."""
+    some_apps(s)
+    kept = os.path.join(s.dir, ".config", "qoo", "settings.often")
+    two = s.new_cursor("Alex")
+    assert often(s, 1) == []
+    for name in ("Paint", "Calc", "Sheets", "Calc", "Browser", "Calc", "Sheets", "Mailer"):
+        start(s, 1, name)
+    assert often(s, 1)[:2] == ["Calc", "Sheets"] and len(often(s, 1)) == 4, often(s, 1)
+    assert often(s, two) == []
+    start(s, two, "Paint")
+    assert often(s, two) == ["Paint"] and "Calc" in often(s, 1)
+    assert os.stat(kept).st_mode & 0o777 == 0o600 and "|calc|" in read(kept), read(kept)
+    menu(s, 1, "open")
+    s.screenshot("often")
+    s.cmd("key", 1, "Return")  # (Enter in an Apps just opened: the first of them)
+    assert "|calc|4000|" in read(kept), read(kept)
+
+    # What an agent starts is not anybody's habit.
+    before = read(kept)
+    share, agent = lend(s, "all")
+    agent.cmd("launcher", share["cursor"], "open")
+    agent.cmd("type", share["cursor"], text="Paint")
+    agent.cmd("key", share["cursor"], "Return")
+    time.sleep(0.2)
+    assert read(kept) == before, read(kept)
+
+    # Whoever has that cursor next is somebody else.
+    assert f"c:{two}|paint|" in read(kept), read(kept)
+    s.cmd("cursor-remove", two)
+    assert f"c:{two}|" not in read(kept) and "|calc|" in read(kept), read(kept)
+
+    # An app that has gone is not in it. Off, and it is forgotten.
+    os.unlink(os.path.join(s.dir, ".local", "share", "applications", "calc.desktop"))
+    assert often(s, 1)[0] == "Sheets", often(s, 1)
+    s.cmd("move", 1, 700, 300)
+    s.cmd("key", 1, "alt+comma")
+    assert sheet_row(s, "often")["on"], sheet_row(s, "often")
+    click_row(s, "often")
+    wait_for(lambda: not os.path.exists(kept), "it to be forgotten")
+    s.cmd("key", 1, "Escape")
+    start(s, 1, "Paint")
+    assert often(s, 1) == [] and not os.path.exists(kept)
+
+
+test_often_used_apps.env = ONLY_OURS
+
+
 # ---- the terminal ------------------------------------------------------------
 
 @contextlib.contextmanager

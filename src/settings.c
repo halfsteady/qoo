@@ -86,6 +86,10 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
 		"Do not save the list of open apps" : row->pick ? "Show the list in Apps after a restart" :
 		"Ask which apps to reopen after a restart");
+	row = sheet_add_item(sheet, "often", "Often used apps first", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "often");
+	row->check = strcmp(sheet_setting_or_env(server, "often", NULL), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
 	row = sheet_add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	sheet_add_text(sheet, "Press Enter to save a text field. qoo saves changes in "

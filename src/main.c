@@ -102,6 +102,12 @@ int main(int argc, char *argv[]) {
 	server.ipc_fd = -1;
 	const char *restart = getenv("QOO_CAN_RESTART");
 	server.can_restart = restart && !strcmp(restart, "1");
+	/* What desktop files go by that are for some desktops only. (Started from within
+	 * another desktop, it is still not that one.) */
+	const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+	if (!desktop || !qoo_word_in(desktop, "qoo", ":")) {
+		setenv("XDG_CURRENT_DESKTOP", "qoo:wlroots", 1);
+	}
 	unsetenv("QOO_CAN_RESTART"); // Only this qoo has the launcher waiting for it.
 	wl_list_init(&server.pastes);
 	qoo_config_load(&server); // fills in environment variables not already set
