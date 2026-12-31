@@ -680,8 +680,8 @@ def test_shortcuts_on_my_screen(s):
     alex.cmd("click", menu["x"] + menu["width"] - 45, menu["y"] + 26)
     assert sheet(s, alex.cursor)["tiles"]  # no Shortcuts button at this width
     keys = shortcut_keys(find_shortcuts(s, alex.cursor, "keyboard"))
-    assert keys["Go home"] == "Super+Ctrl+0"
-    assert not {"Show all desktops", "Quit qoo", "Lock screen", "Take a screenshot",
+    assert keys["Go home"] == "Super+Ctrl+0" and keys["Take a screenshot"] == "Super+Shift+S"
+    assert not {"Show all desktops", "Quit qoo", "Lock screen",
                 "Bring this window with me", "Close window", "Minimize window"} & keys.keys()
     # The bottom of the Apps button is part of the same touch target.
     menu = sheet(s, alex.cursor)
