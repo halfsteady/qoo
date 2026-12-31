@@ -72,7 +72,11 @@ are crossed, `Super+2` sends that keyboard to cursor 2. See
 
 **Save your work first.** Quitting or restarting closes everyone's windows.
 
-- To quit, press `Super+Shift+E`. If windows are open, choose **Quit**.
+- To quit, press `Super+Shift+E`. If windows are open, choose **Quit qoo**.
+- To switch the computer off, choose **Apps → Quit → Shut down the computer**, or
+  type `shut down` or `reboot` in **Apps**. It asks first, and says how many
+  windows are open. Only admins have it, never agents, and only where qoo runs
+  on the computer's own screen and logind allows it.
 - To load a new bundle, choose **Apps → Quit → Restart qoo** (search for
   **Quit qoo**) or run `qooctl quit restart`.
 
@@ -1419,6 +1423,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/apps.c       installed apps (.desktop files), search, icons
     src/svg.c        icons that are drawings, made into pictures by another program
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
+    src/power.c      switching the computer off, by logind
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there
     src/own.c        a screen of somebody's own: where they look from, its bar

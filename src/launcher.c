@@ -674,7 +674,7 @@ static int tiles_take(struct qoo_launcher *launcher, int n) {
 	if (n > room) n = room;
 	if (launcher->rows <= 2 * TILE_ROWS) {
 		for (int i = first; i < count; i++) {
-			if (apps[i].builtin != QOO_APP_SHORTCUTS) launcher->results[n++] = i;
+			if (apps[i].builtin < QOO_APP_SHORTCUTS) launcher->results[n++] = i;
 		}
 		return n;
 	}
@@ -846,6 +846,9 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		if (app->builtin == QOO_APP_QUIT) {
 			qoo_menu_quit(cursor); // (which asks, if there is anything to lose)
 			return false;
+		} else if (app->builtin == QOO_APP_SHUT_DOWN || app->builtin == QOO_APP_REBOOT) {
+			qoo_menu_power(cursor, app->builtin == QOO_APP_REBOOT ? QOO_REBOOT : QOO_POWER_OFF);
+			return cursor->launcher == launcher;
 		} else if (app->builtin == QOO_APP_SETTINGS) {
 			qoo_settings_open(cursor, NULL); // (which takes this one's place)
 			return false;
@@ -1023,6 +1026,7 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 		server->layer_popups, NULL);
 	cursor->launcher = launcher;
 	launcher->rows = LAUNCHER_ROWS;
+	qoo_power_look(cursor->server); // (for the next time: this one goes by what it said last)
 	double x, y;
 	qoo_cursor_glass(cursor, &x, &y);
 	qoo_cursor_glass_area(cursor, x, y, &launcher->area);

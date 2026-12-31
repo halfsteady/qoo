@@ -91,6 +91,8 @@ enum qoo_app_builtin {
 	QOO_APP_DESKTOPS,
 	QOO_APP_MINE,
 	QOO_APP_SHORTCUTS,
+	QOO_APP_SHUT_DOWN,
+	QOO_APP_REBOOT,
 };
 
 struct qoo_app {

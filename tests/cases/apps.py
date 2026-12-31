@@ -256,3 +256,187 @@ def test_icons_without_the_tool(s):
         drawings(q, "aaa")
         menu(q, 1, "open")
         wait_for(lambda: is_red(q, "Aaa"), "the icon, by the real one")
+
+
+# ---- switching it off ----------------------------------------------------------
+
+class Logind:
+    """A stand-in for logind (tests/logind.c) on a bus of its own. It switches nothing off."""
+
+    def __init__(self, **answers):
+        self.dir = tempfile.mkdtemp(prefix="qoo-logind-")
+        self.address = f"unix:path={self.dir}/bus"
+        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "libsystemd"], capture_output=True, text=True,
+                               check=True).stdout.split()
+        subprocess.run(["cc", "-Wall", "-D_GNU_SOURCE", "-o", self.dir + "/logind",
+                        os.path.join(ROOT, "tests", "logind.c"), *flags], check=True)
+        self.say(**answers)
+        self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={self.address}"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait_for(lambda: os.path.exists(self.dir + "/bus"), "the bus")
+        self.proc = subprocess.Popen([self.dir + "/logind", self.address, self.dir], stdout=subprocess.PIPE, text=True)
+        assert self.proc.stdout.readline() == "ready\n"
+
+    def say(self, **answers):
+        with open(self.dir + "/answers.new", "w") as f:
+            f.writelines(f"{method} {word}\n" for method, word in answers.items())
+        os.rename(self.dir + "/answers.new", self.dir + "/answers")
+
+    def asked(self):
+        return read(self.dir + "/asked").splitlines()
+
+    def close(self):
+        for proc in (self.proc, self.bus):
+            proc.terminate()
+            proc.wait()
+        shutil.rmtree(self.dir)
+
+
+CAN = {"CanPowerOff": "yes", "CanReboot": "yes", "PowerOff": "yes", "Reboot": "yes"}
+
+
+@contextlib.contextmanager
+def with_logind(name, env=None, **answers):
+    logind = Logind(**answers)
+    q = Session(name, env={**ONLY_OURS, "QOO_TEST_POWER": logind.address, **(env or {})})
+    try:
+        yield q, logind
+    finally:
+        q.close()
+        logind.close()
+
+
+def quit_rows(s, cursor=1):
+    menu(s, cursor, "open")
+    s.type(cursor, "quit")
+    s.cmd("key", cursor, "Return")
+    told = sheet(s, cursor)
+    return [r["id"] for r in told["rows"] if r["id"]] if told and told["kind"] == "menu" else None
+
+
+def offered(s, *rows):
+    """Quit, once it offers just these. (logind answers when it does: open it until then.)"""
+    def look():
+        if quit_rows(s) == list(rows):
+            return True
+        s.cmd("key", 1, "Escape")
+    wait_for(look, f"{rows} in Quit")
+
+
+def chosen(s, cursor=1):
+    told = sheet(s, cursor)
+    return told["rows"][told["selected"]]["id"]
+
+
+def test_shut_down(s):
+    """Quit has the computer's own switch below it. It asks first, and logind does it."""
+    with with_logind("shut-down", **CAN) as (q, logind):
+        offered(q, "quit", "shut-down", "reboot", "stay")
+        assert chosen(q) == "quit", sheet(q)  # (Enter means what it always did)
+        q.screenshot("quit")
+        q.cmd("key", 1, "Escape")
+        # By its name in Apps, by the words people have for it. It is no program of that name that starts.
+        for typed, name, row in (("shut", "Shut down", "shut-down"), ("poweroff", "Shut down", "shut-down"),
+                                 ("power off", "Shut down", "shut-down"), ("reboot", "Restart the computer", "reboot"),
+                                 ("restart the", "Restart the computer", "reboot")):
+            menu(q, 1, "open")
+            q.type(1, typed)
+            assert menu(q)["results"][0] == name, (typed, menu(q)["results"])
+            q.cmd("key", 1, "Return")
+            assert chosen(q) == row and logind.asked() == [], (typed, sheet(q))
+            q.cmd("key", 1, "Escape")
+        entry(q, "powertop", "Powertop", "System;")
+        menu(q, 1, "open")
+        q.type(1, "power")  # (which is as much the beginning of something else)
+        assert menu(q)["results"][:2] == ["Powertop", "Shut down"], menu(q)["results"]
+        q.cmd("key", 1, "Escape")
+        told = menu(q, 1, "open")
+        listed = told["results"] + [t["name"] for t in told["tiles"]]
+        assert "Shut down" not in listed and "Restart the computer" not in listed, listed
+        q.cmd("key", 1, "Escape")
+        # The number of windows is said.
+        q.spawn_window(1, "foot")
+        q.cmd("key", 1, "alt+shift+e")
+        assert "One window will close for everyone." in [r["label"] for r in sheet(q)["rows"]], sheet(q)
+        assert chosen(q) == "quit"
+        click_row(q, "shut-down")
+        assert q.proc.wait(timeout=5) == 0
+        assert logind.asked() == ["PowerOff plain"], logind.asked()
+    with with_logind("reboot", env={"QOO_CAN_RESTART": "1"}, **CAN) as (q, logind):
+        offered(q, "restart", "quit", "shut-down", "reboot", "stay")
+        assert chosen(q) == "quit", sheet(q)
+        click_row(q, "reboot")
+        assert q.proc.wait(timeout=5) == 0  # (not 85, which would have qoo itself start again)
+        assert logind.asked() == ["Reboot plain"], logind.asked()
+
+
+def test_shut_down_is_refused(s):
+    """If logind says no after all, qoo goes on and says why. What it does not allow is not offered."""
+    with with_logind("refused", **{**CAN, "PowerOff": "no", "CanReboot": "challenge"}) as (q, logind):
+        offered(q, "quit", "shut-down", "stay")
+        click_row(q, "shut-down")
+        note = wait_for(lambda: q.notifications(), "why not")[0]
+        assert note["summary"] == "This computer was not shut down" and "being installed" in note["body"], note
+        q.alive()
+        logind.say(**{**CAN, "CanPowerOff": "no", "CanReboot": "no"})
+        menu(q, 1, "open")  # (it is asked again, each time)
+        q.cmd("key", 1, "Escape")
+        q.spawn_window(1, "foot")
+        offered(q, "quit", "stay")
+        logind.say(**CAN)
+        q.cmd("key", 1, "Escape")
+        offered(q, "quit", "shut-down", "reboot", "stay")
+        logind.proc.terminate()  # (and one that has gone is asked in vain)
+        logind.proc.wait()
+        q.cmd("key", 1, "Escape")
+        offered(q, "quit", "stay")
+
+
+def test_who_may_shut_down(s):
+    """Only who may quit qoo, and no agent by any way there is."""
+    with with_logind("who", env={"QOO_LOCK_PASSWORD": "x"}, **CAN) as (q, logind):
+        offered(q, "quit", "shut-down", "reboot", "stay")
+        q.cmd("key", 1, "Escape")
+        two = q.new_cursor("Alex")
+        q.cmd("person", person(q, two), "admin", "off")
+        share, agent = lend(q, "all")
+        for who, conn in ((two, q.q), (share["cursor"], agent)):
+            for typed in ("shut down", "reboot", "restart the"):
+                conn.cmd("launcher", who, "open")
+                conn.cmd("type", who, text=typed)
+                found = q.cmd("launcher", who)["launcher"]["results"]
+                assert "Shut down" not in found and "Restart the computer" not in found, (who, found)
+                conn.cmd("key", who, "Escape")
+            conn.cmd("key", who, "alt+shift+e")
+            assert q.cmd("launcher", who)["launcher"] is None, q.cmd("launcher", who)
+        # An agent on the sheet that a person has open.
+        quit_rows(q)
+        row = next(r for r in sheet(q)["rows"] if r["id"] == "shut-down")
+        agent.cmd("move", share["cursor"], row["x"] + row["width"] // 2, row["y"] + row["height"] // 2)
+        agent.cmd("button", share["cursor"], "left")
+        agent.cmd("key", 1, "Return")
+        # Somebody who is no admin any more by the time they press.
+        no_admin(q, 1)
+        q.cmd("move", 1, row["x"] + row["width"] // 2, row["y"] + row["height"] // 2)
+        q.cmd("button", 1, "left")
+        time.sleep(0.3)
+        assert logind.asked() == [], logind.asked()
+        q.alive()
+        # Nor over the lock screen.
+        q.cmd("lock")
+        q.cmd("key", 1, "alt+shift+e")
+        assert q.cmd("launcher", 1)["launcher"] is None and not q.q.cmd("launcher", 1, "open").get("launcher")
+
+
+def test_no_switch_without_logind(s):
+    """With no logind to ask, or one that cannot be reached, Quit is as it was."""
+    s.spawn_window(1, "foot")
+    assert quit_rows(s) == ["quit", "stay"], sheet(s)
+    s.cmd("key", 1, "Escape")
+    menu(s, 1, "open")
+    s.type(1, "shut down")
+    assert "Shut down" not in menu(s)["results"], menu(s)
+    s.cmd("key", 1, "Escape")
+
+
+test_no_switch_without_logind.env = {"QOO_TEST_POWER": "unix:path=/nowhere/bus"}

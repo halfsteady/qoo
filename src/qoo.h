@@ -1182,6 +1182,15 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
 void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
+
+/* power.c: this computer's own switch */
+enum qoo_power { QOO_POWER_OFF, QOO_REBOOT, QOO_POWERS };
+void qoo_power_init(struct qoo_server *server);
+void qoo_power_finish(void);
+void qoo_power_look(struct qoo_server *server);
+bool qoo_power_can(struct qoo_server *server, enum qoo_power what);
+void qoo_power_do(struct qoo_cursor *by, enum qoo_power what);
+
 /* svg.c */
 void qoo_svg_init(struct qoo_server *server);
 void qoo_svg_finish(void);
@@ -2273,6 +2282,7 @@ void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant);
 void qoo_loan_failed(struct qoo_server *server, uint32_t loan);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);
 void qoo_menu_quit(struct qoo_cursor *cursor);
+void qoo_menu_power(struct qoo_cursor *cursor, enum qoo_power what);
 void qoo_settings_open(struct qoo_cursor *cursor, const char *page);
 void qoo_agent_stop(struct qoo_server *server);
 bool qoo_agent_logs(struct qoo_server *server);

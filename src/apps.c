@@ -370,6 +370,23 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 		app->exec = strdup("");
 		app->icon = strdup("qoo-quit");
 		app->builtin = QOO_APP_QUIT;
+		/* (These two are not listed. Whoever types them finds them.) */
+		if (qoo_power_can(server, QOO_POWER_OFF)) {
+			app = list_add(list);
+			app->name = strdup("Shut down");
+			app->detail = strdup("Switch the computer off");
+			app->exec = strdup("");
+			app->icon = strdup("qoo-quit");
+			app->builtin = QOO_APP_SHUT_DOWN;
+		}
+		if (qoo_power_can(server, QOO_REBOOT)) {
+			app = list_add(list);
+			app->name = strdup("Restart the computer");
+			app->detail = strdup("Switch it off and on again");
+			app->exec = strdup("");
+			app->icon = strdup("qoo-restart");
+			app->builtin = QOO_APP_REBOOT;
+		}
 	}
 
 	qsort(list->apps, list->count, sizeof(*list->apps), compare_names);
@@ -429,6 +446,20 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	if (app->builtin == QOO_APP_SHORTCUTS && (!strcasecmp(query, "keys") ||
 			!strcasecmp(query, "keyboard") || (hit == app->name && strlen(query) >= 5))) {
 		return 110; // ahead of installed apps such as Keyboard Settings
+	}
+	/* (Not to be left to the programs of those names, which do not ask. Until the whole of
+	 * it is there, an app whose name begins like that comes first.) */
+	static const struct {
+		enum qoo_app_builtin builtin;
+		const char *word;
+	} others[] = {{QOO_APP_SHUT_DOWN, "shutdown"}, {QOO_APP_SHUT_DOWN, "poweroff"},
+		{QOO_APP_SHUT_DOWN, "power off"}, {QOO_APP_SHUT_DOWN, "turn off"},
+		{QOO_APP_SHUT_DOWN, "switch off"}, {QOO_APP_SHUT_DOWN, "halt"}, {QOO_APP_REBOOT, "reboot"}};
+	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+		if (app->builtin == others[i].builtin && strlen(query) >= 4 &&
+				!strncasecmp(others[i].word, query, strlen(query))) {
+			return others[i].word[strlen(query)] ? 90 : 110;
+		}
 	}
 	if (hit == app->name) {
 		return 100; // name starts with it
@@ -1009,6 +1040,16 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		cairo_line_to(cr, 7.4, 12);
 		cairo_stroke(cr);
 		qoo_rounded_rect(cr, 4, 10.6, 16, 11, 2.8);
+		cairo_fill(cr);
+	} else if (!strcmp(icon, "qoo-restart")) { // round, and an arrow where it ends
+		ink(cr, 0xf0787f);
+		cairo_set_line_width(cr, 2.7);
+		cairo_arc(cr, 12, 12.6, 7.6, -0.15 * M_PI, 1.5 * M_PI);
+		cairo_stroke(cr);
+		cairo_move_to(cr, 11.4, 0.6);
+		cairo_line_to(cr, 17.4, 5);
+		cairo_line_to(cr, 11.4, 9.4);
+		cairo_close_path(cr);
 		cairo_fill(cr);
 	} else if (!strcmp(icon, "qoo-quit")) {
 		ink(cr, 0xf0787f);
