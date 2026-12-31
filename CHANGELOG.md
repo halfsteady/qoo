@@ -82,6 +82,7 @@
 
 ### Fixes in this update
 
+- After you close a menu with Escape, the wheel scrolls what is under the pointer straight away. It did nothing until the mouse moved.
 - When a monitor is still busy with the picture before, qoo tries again after 2 milliseconds instead of 16. On some graphics cards that happens now and then while the pointer moves, and cost a whole frame each time.
 - A volume key no longer undoes a balance that someone else has just changed.
 - **Menus stay on screen** as they grow or move, including while you type. For windows spanning screens, menus open where you click and use the space on that screen. This also works at Home. Menus reach the edge even when the app draws a shadow.

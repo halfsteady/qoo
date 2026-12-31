@@ -2420,6 +2420,7 @@ void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	struct wlr_seat *seat, struct wl_resource *resource);
 void qoo_cursor_drop_buttons(struct qoo_cursor *cursor);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
+void qoo_cursor_menu_gone(struct qoo_server *server, struct wlr_surface *menu);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
 void qoo_cursor_app_image(struct qoo_cursor *cursor, struct wlr_surface *surface,

@@ -14,6 +14,7 @@ struct qoo_popup {
 	struct qoo_server *server;
 	struct wl_listener commit;
 	struct wl_listener reposition;
+	struct wl_listener unmap;
 	struct wl_listener destroy;
 };
 
@@ -2757,10 +2758,16 @@ static void popup_handle_reposition(struct wl_listener *listener, void *data) {
 	}
 }
 
+static void popup_handle_unmap(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, unmap);
+	qoo_cursor_menu_gone(popup->server, popup->xdg_popup->base->surface);
+}
+
 static void popup_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_popup *popup = wl_container_of(listener, popup, destroy);
 	wl_list_remove(&popup->commit.link);
 	wl_list_remove(&popup->reposition.link);
+	wl_list_remove(&popup->unmap.link);
 	wl_list_remove(&popup->destroy.link);
 	free(popup);
 }
@@ -2787,6 +2794,8 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
 	popup->reposition.notify = popup_handle_reposition;
 	wl_signal_add(&xdg_popup->events.reposition, &popup->reposition);
+	popup->unmap.notify = popup_handle_unmap; // (after its scene has gone)
+	wl_signal_add(&xdg_popup->base->surface->events.unmap, &popup->unmap);
 	popup->destroy.notify = popup_handle_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }

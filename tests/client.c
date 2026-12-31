@@ -25,6 +25,7 @@
  *                                  out to the bottom right of it, or as far that way
  *                                  as there is room
  *     menu-to NAME TOKEN X Y W H   have it come out there from now on, and be that large
+ *     shut NAME                    close that menu for good, as most apps do (hide keeps it)
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
  *     call NAME TITLE              have another title from now on (_ is a space)
@@ -718,6 +719,7 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
 	at_x = wl_fixed_to_int(x);
 	at_y = wl_fixed_to_int(y);
 	say("enter %s", name_of(pointed));
+	say("came %s %d %d", name_of(pointed), at_x, at_y);
 }
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *wl) {
@@ -1248,6 +1250,14 @@ static void obey(struct wl_display *display, char *line) {
 		it->hiding = true;
 		wl_display_roundtrip(display);
 		it->hiding = false;
+	} else if (!strcmp(word[0], "shut") && it->popup) {
+		xdg_popup_destroy(it->popup);
+		wl_display_roundtrip(display); // (who has left it is said by its name)
+		xdg_surface_destroy(it->xdg);
+		surface_drop(it);
+		it->popup = NULL;
+		it->xdg = NULL;
+		it->name[0] = '\0';
 	} else if (!strcmp(word[0], "show")) {
 		xdg_toplevel_set_title(it->toplevel, it->name);
 		xdg_toplevel_set_app_id(it->toplevel, app_id);
