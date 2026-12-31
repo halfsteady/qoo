@@ -798,20 +798,39 @@ class Widget(Runner):
             answer, more = await self.hub.maker.ask(self.words_now(words), progress)
             spent(more, 1)
             new = maker.apply(source, answer) if source else maker.clean(answer)
-            report = None
+            fallback = None
             for attempt in range(3):
                 self.show({**shown, "step": "Trying it out" if not attempt else "Putting it right", "lines": new.count("\n")})
                 report = await Check(self.hub, new, self.about, self.kept.data, allowed=self.allowed).run()
-                if not report["error"] and "it is higher than its place" in " ".join(report["layout"]):
-                    new = grown(new, report["needs"])
-                if not report["error"]:
+                problem = report["error"]
+                if fallback:
+                    if problem: # a repair to the layout should never lose a working widget
+                        new, report = fallback
                     break
-                if attempt == 2:
-                    raise maker.Failed("It did not work, and two repairs did not help. Try again, or say it another way.", report["error"])
-                log(f"{self}: {report['error'].splitlines()[0]}")
-                answer, more = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{report['error']}\n" + "\n".join(report["warnings"]))
-                spent(more, attempt + 2)
-                new = maker.apply(new, answer)
+                if not problem:
+                    if not report.get("sides") or attempt == 2:
+                        break
+                    fallback = new, report # try once to fit it, within the same two repairs
+                    problem = "\n".join(report["sides"]) + (
+                        "\nKeep every button and its whole label visible at both sizes. Count padding and gaps. "
+                        "When width is short, put buttons in a <Row wrap> or a <Col> instead of a single row. "
+                        "Scroll only scrolls vertically.")
+                elif attempt == 2:
+                    raise maker.Failed("It did not work, and two repairs did not help. Try again, or say it another way.", problem)
+                else:
+                    problem += "\n" + "\n".join(report["warnings"])
+                log(f"{self}: {problem.splitlines()[0]}")
+                try:
+                    answer, more = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{problem}")
+                    spent(more, attempt + 2)
+                    new = maker.apply(new, answer)
+                except (maker.Failed, OSError):
+                    if not fallback:
+                        raise
+                    new, report = fallback
+                    break
+            if "it is higher than its place" in " ".join(report["layout"]):
+                new = grown(new, report["needs"])
         except (maker.Failed, OSError) as e:
             log(f"{self}: {e} {getattr(e, 'detail', '')}")
             why = str(e) if isinstance(e, maker.Failed) else f"It could not be saved: {e.strerror or e}."

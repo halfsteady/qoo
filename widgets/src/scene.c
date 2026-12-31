@@ -26,7 +26,7 @@ extern struct scene *paint_scene;
 enum prop { P_NONE, P_W, P_H, P_MINW, P_MAXW, P_MINH, P_MAXH, P_FLEX, P_GROW, P_SHRINK, P_SELF, P_ALIGN,
 	P_JUSTIFY, P_GAP, P_GAPX, P_GAPY, P_P, P_PX, P_PY, P_PT, P_PR, P_PB, P_PL, P_M, P_MX, P_MY, P_MT, P_MR, P_MB, P_ML,
 	P_BG, P_ANGLE, P_RADIUS, P_BORDER, P_BORDERW, P_OPACITY, P_SHADOW, P_TOP, P_RIGHT, P_BOTTOM, P_LEFT, P_WRAP,
-	P_COLS, P_FLOW, P_SCROLL, P_CLIP, P_RATIO, P_ONCLICK, P_ONHOVER, P_ONDRAG, P_ONMOVE, P_ONCHANGE, P_ONSUBMIT,
+	P_COLS, P_FLOW, P_SCROLL, P_CLIP, P_CONTROL, P_RATIO, P_ONCLICK, P_ONHOVER, P_ONDRAG, P_ONMOVE, P_ONCHANGE, P_ONSUBMIT,
 	P_ONSCROLL, P_TIP, P_CURSOR, P_DISABLED, P_QUIET, P_LINES, P_LINEHEIGHT, P_NAME, P_SIZE, P_STROKE, P_FILL, P_SRC,
 	P_FIT, P_DRAW, P_VALUE, P_HINT, P_MANY, P_HUG, P_EACH, P_SECRET, P_HEAVY, P_MONO, P_FOCUS, P_FONTSIZE, P_COLOR, P_IGNORE, PROPS };
 
@@ -46,6 +46,7 @@ static const struct { const char *name; enum prop prop; int kinds; } props[] = {
 	{"borderWidth", P_BORDERW, ALL}, {"opacity", P_OPACITY, ALL}, {"shadow", P_SHADOW, ALL},
 	{"top", P_TOP, ALL}, {"right", P_RIGHT, ALL}, {"bottom", P_BOTTOM, ALL}, {"left", P_LEFT, ALL},
 	{"wrap", P_WRAP, ON(N_BOX)}, {"cols", P_COLS, ON(N_BOX)}, {"flow", P_FLOW, ON(N_BOX)}, {"scroll", P_SCROLL, ON(N_BOX)}, {"clip", P_CLIP, ON(N_BOX)},
+	{"control", P_CONTROL, ON(N_BOX)},
 	{"ratio", P_RATIO, ALL}, {"aspect", P_RATIO, ALL}, {"onClick", P_ONCLICK, ALL}, {"onHover", P_ONHOVER, ALL}, {"onDrag", P_ONDRAG, ALL},
 	{"onMove", P_ONMOVE, ALL}, {"onChange", P_ONCHANGE, ON(N_EDIT)}, {"onSubmit", P_ONSUBMIT, ON(N_EDIT)}, {"onScroll", P_ONSCROLL, ON(N_BOX)},
 	{"tip", P_TIP, ALL}, {"title", P_TIP, ALL}, {"cursor", P_CURSOR, ALL}, {"disabled", P_DISABLED, ALL}, {"quiet", P_QUIET, ALL},
@@ -636,6 +637,7 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 	case P_FLOW: n->flow = to_num(ctx, v); break;
 	case P_SCROLL: n->scroll = JS_ToBool(ctx, v); break;
 	case P_CLIP: n->clip = JS_ToBool(ctx, v); break;
+	case P_CONTROL: n->control = JS_ToBool(ctx, v); break;
 	case P_RATIO: n->ratio = to_num(ctx, v); break;
 	case P_ONCLICK: case P_ONHOVER: case P_ONDRAG: case P_ONMOVE: case P_ONCHANGE: case P_ONSUBMIT: case P_ONSCROLL: {
 		int which = p - P_ONCLICK;
@@ -1714,23 +1716,24 @@ char *scene_held(struct scene *scene) {
 
 /* ---- what a check finds ---- */
 
+static bool control_label(struct node *n) {
+	for (struct node *p = n->parent; p; p = p->parent) if (p->control) return true;
+	return false;
+}
+
 static void look_over(struct scene *scene, struct node *n, JSValue list, int *count) {
 	if (*count >= 12 || n->opacity <= 0) return;
 	char line[400] = "", what[80] = "";
 	const char *of = n->text && n->text[0] ? n->text : n->first && n->first->text ? n->first->text : "";
 	snprintf(what, sizeof(what), "%s%s%.40s%s", n->kind == N_TEXT ? "the text" : n->kind == N_BOX ? "a box" : kind_names[n->kind],
 		of[0] ? " \"" : "", of, of[0] ? "\"" : "");
-	bool scrolls = false;
-	for (struct node *p = n->parent; p; p = p->parent) scrolls |= p->scroll || p->clip;
-	if (n->w > 0 && n->h > 0 && !scrolls && (n->x + n->w > scene->w + 1.5f || n->x < -1.5f) && n->kind != N_BOX) {
-		snprintf(line, sizeof(line), "%s runs over the side: it ends at %.0f of %.0f", what, n->x + n->w, scene->w);
-	} else if (n->kind == N_TEXT && n->text[0]) {
+	if (n->kind == N_TEXT && n->text[0]) {
 		float w, h;
 		text_size(n, fmaxf(n->w - n->pad[1] - n->pad[3], 0) + 0.5f, &w, &h);
-		float seen = fminf(n->x + n->w, n->clip_x + n->clip_w) - n->x;
 		if (h > n->h - n->pad[0] - n->pad[2] + 2.5f) {
 			snprintf(line, sizeof(line), "%s is squeezed: it needs %.0f in height and has %.0f", what, h, n->h);
-		} else if (n->lines == 1 && pango_layout_is_ellipsized(n->layout) && strlen(n->text) < 14 && seen > 0) {
+		} else if (n->lines == 1 && pango_layout_is_ellipsized(n->layout) && strlen(n->text) < 14 &&
+				n->w > 0 && n->x < n->clip_x + n->clip_w && !control_label(n)) {
 			snprintf(line, sizeof(line), "%s is cut off: there are only %.0f points for it", what, n->w);
 		}
 	} else if (n->kind == N_BOX && !n->scroll && !n->clip && n != scene->root && n->parent != scene->root && n->full > n->h + 3) {
@@ -1742,10 +1745,54 @@ static void look_over(struct scene *scene, struct node *n, JSValue list, int *co
 	for (struct node *c = n->first; c; c = c->next) look_over(scene, c, list, count);
 }
 
-char *scene_report(struct scene *scene) {
+/* Scroll can reveal more below, never more at either side. Look at the actual
+ * words (a Text may have spare room) and whole controls, including their edges.
+ * Only measurements go back to the maker: the words can come from somebody's store. */
+static void check_sides(struct scene *scene, struct node *n, JSValue list, int *count, int limit) {
+	if (*count >= limit || n->opacity <= 0) return;
+	float left = n->x, right = left + n->w;
+	char why[200] = "";
+	if (n->kind == N_TEXT && n->text[0]) {
+		float room = fmaxf(n->w - n->pad[1] - n->pad[3], 0);
+		PangoLayout *layout = text_layout(n, room + 0.5f);
+		PangoRectangle box;
+		pango_layout_get_extents(layout, NULL, &box);
+		left += n->pad[3] + box.x / (float)PANGO_SCALE;
+		right = left + box.width / (float)PANGO_SCALE;
+		if (pango_layout_is_ellipsized(layout) && control_label(n)) {
+			float w, h;
+			text_size(n, -1, &w, &h);
+			snprintf(why, sizeof(why), "a button label is cut off with … (it needs %.0f points and has %.0f)", w, room);
+		}
+	}
+	bool button = n->control || !JS_IsUndefined(n->on[ON_CLICK]);
+	/* Some rows extend their hit area with padding and equal negative
+	 * margins. Losing just that padding still leaves the whole row in view. */
+	if (button && !n->control && n->kind == N_BOX) {
+		left += fminf(n->pad[3], fmaxf(0, -n->mar[3]));
+		right -= fminf(n->pad[1], fmaxf(0, -n->mar[1]));
+	}
+	if (!why[0] && (button || n->kind != N_BOX) && right > left && n->h > 0 &&
+			(left < n->clip_x - 1.5f || right > n->clip_x + n->clip_w + 1.5f)) {
+		if (!button && (n->kind == N_IMAGE || n->kind == N_CANVAS)) {
+			for (struct node *p = n->parent; p; p = p->parent) if (p->clip) return; // a deliberate crop
+		}
+		snprintf(why, sizeof(why), "%s is cut off at the %s (it spans %.0f to %.0f, the visible area %.0f to %.0f)",
+			button ? "a button" : kind_names[n->kind], left < n->clip_x - 1.5f ? "left" : "right",
+			left, right, n->clip_x, n->clip_x + n->clip_w);
+	}
+	if (why[0]) {
+		char line[320];
+		snprintf(line, sizeof(line), "At %.0f × %.0f, %.0f points from the top, %s.", scene->w, scene->h, n->y, why);
+		JS_SetPropertyUint32(scene->ctx, list, (*count)++, JS_NewString(scene->ctx, line));
+		return; // one finding for a button, not another for every child
+	}
+	for (struct node *c = n->first; c; c = c->next) check_sides(scene, c, list, count, limit);
+}
+
+char *scene_report(struct scene *scene, bool try_small) {
 	JSContext *ctx = scene->ctx;
-	JSValue o = JS_NewObject(ctx), warned = JS_NewArray(ctx), layout = JS_NewArray(ctx);
-	JS_SetPropertyStr(ctx, o, "error", scene->error ? JS_NewString(ctx, scene->error) : JS_NULL);
+	JSValue o = JS_NewObject(ctx), warned = JS_NewArray(ctx), layout = JS_NewArray(ctx), sides = JS_NewArray(ctx);
 	int n = 0;
 	for (const char *s = scene->warned.s; s && *s;) {
 		const char *end = strchrnul(s, '\n');
@@ -1762,11 +1809,26 @@ char *scene_report(struct scene *scene) {
 		}
 		look_over(scene, scene->root, layout, &n);
 	}
-	JS_SetPropertyStr(ctx, o, "warnings", warned);
-	JS_SetPropertyStr(ctx, o, "layout", layout);
 	JS_SetPropertyStr(ctx, o, "needs", JS_NewFloat64(ctx, scene->root ? scene->root->full : 0));
 	JS_SetPropertyStr(ctx, o, "ms", JS_NewFloat64(ctx, scene->spent));
 	JS_SetPropertyStr(ctx, o, "renders", JS_NewInt32(ctx, scene->renders));
+	int cuts = 0;
+	if (scene->root && !scene->error) {
+		check_sides(scene, scene->root, sides, &cuts, 4);
+		if (try_small) {
+			/* The picture and measurements above are of the opening size. Render
+			 * again so that components using width or useSize can change shape. */
+			scene->hooks.say = NULL;
+			scene_size(scene, floorf(scene->w * 0.75f), floorf(scene->h * 0.75f));
+			scene_update(scene);
+			if (!scene->error) check_sides(scene, scene->root, sides, &cuts, cuts + 4);
+		}
+	}
+	for (int i = 0; i < cuts; i++) JS_SetPropertyUint32(ctx, layout, n++, JS_GetPropertyUint32(ctx, sides, i));
+	JS_SetPropertyStr(ctx, o, "error", scene->error ? JS_NewString(ctx, scene->error) : JS_NULL);
+	JS_SetPropertyStr(ctx, o, "warnings", warned);
+	JS_SetPropertyStr(ctx, o, "layout", layout);
+	JS_SetPropertyStr(ctx, o, "sides", sides);
 	JSValue meta = scene->meta ? JS_ParseJSON(ctx, scene->meta, strlen(scene->meta), "meta") : JS_UNDEFINED;
 	if (JS_IsException(meta)) JS_FreeValue(ctx, JS_GetException(ctx));
 	else JS_SetPropertyStr(ctx, o, "widget", meta);

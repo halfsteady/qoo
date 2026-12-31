@@ -1742,6 +1742,54 @@ def gallery_of(q, cursor=1):
     return next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])
 
 
+def test_widget_sides():
+    """Even inside a Scroll the whole row must fit. Re-render at three quarters, and ask the fake maker to fix it."""
+    head = 'export const widget = {name: "Dice", size: [320, 160]};\nexport default function Dice({width}) { return '
+    row = '<Row gap={8}><Button w={96}>Yes</Button><Button w={96}>Normal</Button><Button w={96}>No</Button></Row>'
+    source = head + '<Scroll>' + row + '</Scroll>; }'
+    fixed = source.replace('<Row gap', '<Row wrap={width < 304} gap')
+    with Session("widget-sides") as q:
+        def check(jsx):
+            r = q.call(op="check", source=jsx)["report"]
+            assert not r["error"] and not r["warnings"], r
+            return r
+
+        r = check(source)
+        assert len(r["sides"]) == 1 and "240 × 120" in r["sides"][0] and "right" in r["sides"][0], r
+        assert r["sides"][0] in r["layout"] and r["widget"]["size"] == [320, 160], r
+        assert not check(fixed)["sides"]
+        # All three button backgrounds fit. The middle label does not, even at opening size.
+        r = check(head + '<Col><Choice w={184} options={["Yes", "Normal mode", "No"]} /></Col>; }')
+        assert len(r["sides"]) == 2 and all("label" in line and "needs" in line for line in r["sides"]), r
+        assert "320 × 160" in r["sides"][0] and "240 × 120" in r["sides"][1], r
+        r = check(head + '<Col><Button w={82}><Row><Text lines={1}>A very long custom label</Text></Row></Button></Col>; }')
+        assert any("label" in line for line in r["sides"]), r
+        r = check(head + '<Col><Box w={140} h={40} clip><Button left={-10} w={100}>Yes</Button></Box></Col>; }')
+        assert len(r["sides"]) == 2 and all("left" in line for line in r["sides"]), r
+        r = check(head + '<Col><Canvas w={400} h={40} draw={() => {}} /></Col>; }')
+        assert len(r["sides"]) == 2 and all("Canvas" in line for line in r["sides"]), r
+        # A clickable list row can extend its hit area beyond what is painted.
+        r = check(head + '<Scroll><Row px={8} mx={-8} onClick={() => {}}><Checkbox /><Text>Ready</Text></Row></Scroll>; }')
+        assert not r["sides"], r
+        # Cropped decoration, hidden controls, an ellipsized title and vertical overflow are intentional.
+        r = check(head + """<Scroll><Box clip h={60}><Canvas w={500} draw={() => {}} /></Box><Button opacity={0} w={500}>Away</Button>
+          <Text w={50} lines={1}>This title is meant to be short</Text><Box h={200} /><Button>OK</Button></Scroll>; }""")
+        assert not r["sides"], r
+
+        def ask(first, repair):
+            put(f"{q.answers}/{first}", source)
+            put(f"{q.answers}/{first + 1}", repair)
+            id = q.call(op="ask", text="a dice widget")["id"]
+            wait_for(lambda: one_of(q, id)["state"] == "trial", lambda: q.run("list"), timeout=12)
+            return q.call(op="source", id=id)["source"].strip()
+
+        assert ask(1, fixed) == fixed
+        prompt = open(q.answers + "/asked2").read()
+        assert "240 × 120" in prompt and "right" in prompt and "Row wrap" in prompt, prompt
+        assert ask(3, head + "missing(); }") == source
+        assert not os.path.exists(q.answers + "/asked5")
+
+
 def test_failed_widget_checks():
     """A missing renderer must not pin a check or prevent retrying the same preview."""
     import asyncio
