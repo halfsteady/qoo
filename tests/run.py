@@ -66,6 +66,8 @@ from cases.input import (
 from cases.devices import (
     test_a_virtual_machines_mice, test_two_mice_two_people, test_a_second_mouse_that_is_mine,
     test_a_mouse_comes_back, test_somebody_else_has_my_place, test_a_shortcut_makes_a_pointer,
+    test_remove_somebody_from_the_bar, test_the_first_one_can_be_removed, test_remove_somebody_in_qooers,
+    test_who_is_shown_out_and_how, test_two_who_look_by_one_program, test_there_is_always_an_admin,
 )
 from cases.windows import (
     test_new_windows_at_an_edge, test_move_window_with_two_cursors, test_gtk_app, test_window_controls,
@@ -420,6 +422,8 @@ TESTS = [
     test_move_a_keyboard_between_cursors,
     test_a_virtual_machines_mice, test_two_mice_two_people, test_a_second_mouse_that_is_mine,
     test_a_mouse_comes_back, test_somebody_else_has_my_place, test_a_shortcut_makes_a_pointer,
+    test_remove_somebody_from_the_bar, test_the_first_one_can_be_removed, test_remove_somebody_in_qooers,
+    test_who_is_shown_out_and_how, test_two_who_look_by_one_program, test_there_is_always_an_admin,
     test_panel,
     test_launcher_belongs_to_one_cursor,
     test_title_press, test_window_controls,

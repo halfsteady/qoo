@@ -66,13 +66,6 @@ bool sheet_may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 	return qoo_grant_check(server, grant->id, line, &code) == NULL;
 }
 
-/* A cursor nobody is holding, which can go without taking anything along. */
-bool sheet_qooer_removable(struct qoo_server *server, struct qoo_cursor *by,
-		struct qoo_cursor *about) {
-	return about != by && about->id != 1 && !qoo_cursor_has_devices(about) &&
-		!sheet_is_lent(about) && qoo_cursor_count(server) > 1;
-}
-
 static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_grant *grant, struct qoo_cursor *lent, bool self) {
 	struct sheet_row *row;
@@ -94,11 +87,26 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 				lent->fence ? lent->fence->wlr_output->name : "Any screen");
 		}
 	}
-	row = sheet_add_item(sheet, "end", self ? "Leave" : grant->guest ?
-		"Show them out" : "End the loan",
-		ACT_Q_END);
-	row->a = lent->who->id;
+	if (self) {
+		row = sheet_add_item(sheet, "end", "Leave", ACT_Q_END);
+		row->a = lent->who->id;
+		row->danger = true;
+	}
+}
+
+/* That they are to go, and what comes of it. */
+static void add_out_row(struct qoo_sheet *sheet, struct qoo_person *who, enum qoo_out how) {
+	bool here = how == QOO_OUT_REMOVE || how == QOO_OUT_LAST;
+	char note[96];
+	struct sheet_row *row = sheet_add_item(sheet, here ? "remove" : "end", qoo_out_label(who, how), ACT_Q_OUT);
+	row->a = who->id;
+	row->b = (int)how;
 	row->danger = true;
+	row->disabled = how == QOO_OUT_LAST;
+	qoo_out_note(who, how, note, sizeof(note));
+	if (note[0]) {
+		sheet_add_text(sheet, note);
+	}
 }
 
 /* ---- who may do what ------------------------------------------------------ */
@@ -1075,11 +1083,11 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		sheet_add_text(sheet, who->owner ? "This machine is theirs. They are always an admin, and "
 			"only they can join the main screen." : "The main screen of this machine. Only whoever "
 			"it belongs to can join it, and what is done there is an admin's doing.");
-	} else if (admin && !self && who->account[0] && !qoo_person_named(who)) {
-		row = sheet_add_item(sheet, "enter", "May come in", ACT_Q_ENTER);
+	} else if (admin && !self && who->account[0] && !qoo_person_named(who) &&
+			who->entry != QOO_ENTRY_IN) {
+		row = sheet_add_item(sheet, "enter", "Let in", ACT_Q_ENTER);
 		row->a = who->id;
 		row->stay = true;
-		row->check = who->entry == QOO_ENTRY_IN;
 	}
 	if (admin && !self && !head) {
 		sheet_add_header(sheet, who->agent ? "What it may do" : who->entry == QOO_ENTRY_IN ?
@@ -1198,13 +1206,14 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		snprintf(row->value, sizeof(row->value), "%s", said ? "" : why_words(why));
 	}
 	sheet_add_sep(sheet);
+	enum qoo_out how = by ? qoo_out_how(by, who) : QOO_OUT_NO;
 	if (grant && admin) {
 		add_grant_rows(sheet, server, grant, about, self);
-	} else if (about && admin && sheet_qooer_removable(server, by, about)) {
-		row = sheet_add_item(sheet, "remove", "Remove", ACT_Q_REMOVE);
-		row->a = who->id;
-		row->danger = true;
-	} else if (admin && !about && who->stays && !who->owner && !qoo_audience_of(who)) {
+	}
+	if (how != QOO_OUT_NO) {
+		add_out_row(sheet, who, how);
+	}
+	if (admin && !about && who->stays && !who->owner && !qoo_audience_of(who)) {
 		row = sheet_add_item(sheet, "forget", qoo_person_named(who) ? "Remove this account" : "Forget them",
 			ACT_Q_FORGET);
 		row->a = who->id;
@@ -1213,10 +1222,6 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		if (row->disabled) {
 			sheet_add_text(sheet, QOO_HOMES_STUCK);
 		}
-	} else if (admin && !about && qoo_audience_of(who)) {
-		row = sheet_add_item(sheet, "end", "End their view", ACT_Q_END);
-		row->a = who->id;
-		row->danger = true;
 	}
 	sheet_add_sep(sheet);
 	row = sheet_add_item(sheet, "settings", admin ? "All qooers…" : "Who is here…",

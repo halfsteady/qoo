@@ -1865,8 +1865,8 @@ def test_somebody_who_signs_in(s):
     # Shown out: their screen goes with it, and they are no admin any more.
     s.cmd("person", alex["id"], "admin", "on")
     s.cmd("sheet", 1, "person", alex["id"])
-    assert sheet_row(s, "enter")["on"]
-    click_row(s, "enter")
+    assert sheet_row(s, "end")["label"] == "Show out"
+    click_row(s, "end")
     who = person_of(alex["id"])
     assert (who["entry"], who["admin"], who["audience"]) == ("out", False, None), who
     assert not screen(alex["id"])["ok"]
@@ -1883,7 +1883,7 @@ def test_somebody_who_signs_in(s):
     assert not s.q.cmd("person", owner["id"], "forget")["ok"]
     s.cmd("sheet", 1, "person", owner["id"])
     rows = [row["id"] for row in sheet(s)["rows"]]
-    assert not {"enter", "admin", "level", "forget", "only"} & set(rows), rows
+    assert not {"enter", "end", "remove", "admin", "level", "forget", "only"} & set(rows), rows
     s.cmd("key", 1, "Escape")
     # The bar of the main screen says that it is the admin's, and has all qooers behind that.
     s.cmd("click", 1, *panel_item(s, "admin"))

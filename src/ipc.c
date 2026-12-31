@@ -948,16 +948,19 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "cursor-remove")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
-		if (!cursor->guest && qoo_cursor_count(server) <= 1) {
-			reply_error(out, "cannot remove the last cursor");
-			return;
-		}
-		uint32_t seat = cursor->who->seat;
+		const char *why = NULL;
 		if (cursor->own) {
 			qoo_audience_close(server, cursor->guest); // (their screen goes too)
+		} else if (qoo_cursor_local(cursor)) {
+			why = qoo_cursor_remove(cursor, NULL);
 		} else {
+			uint32_t seat = cursor->who->seat;
 			qoo_cursor_destroy(cursor);
 			qoo_person_removed(server, seat);
+		}
+		if (why) {
+			reply_error(out, why);
+			return;
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "move") || !strcmp(cmd, "move-rel")) {

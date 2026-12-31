@@ -1548,6 +1548,8 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 	struct qoo_output *output);
+void qoo_grant_next_fence(struct qoo_server *server, struct qoo_grant *grant);
+void qoo_grant_keep_only(struct qoo_cursor *cursor, struct qoo_output *output, int desktop);
 void qoo_grant_fence_sweep(struct qoo_server *server);
 /* What is in QOO_LOAN for the programs of a loan, and whose that is. */
 void qoo_grant_mark(struct qoo_server *server, struct qoo_grant *grant, char *mark,
@@ -2198,6 +2200,22 @@ void qoo_devices_give(struct qoo_cursor *from, struct qoo_cursor *to, bool windo
 struct qoo_cursor *qoo_device_alone(struct qoo_device *device);
 void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
 const char *qoo_device_called(struct qoo_device *device);
+
+/* showout.c: showing somebody out, whoever they are */
+enum qoo_out {
+	QOO_OUT_NO,     // it is not for them to do, or there is nobody there
+	QOO_OUT_REMOVE, // somebody at this machine
+	QOO_OUT_LAST,   // the same, and nobody else is
+	QOO_OUT_VIEWER, // at the main screen, from elsewhere
+	QOO_OUT_LOAN,   // an agent, or a cursor that was lent to a program
+	QOO_OUT_GUEST,  // by a link, or on a screen of their own
+	QOO_OUT_STAY,   // the same, signed in: they do not come back until they are let in
+};
+enum qoo_out qoo_out_how(struct qoo_cursor *by, struct qoo_person *who);
+const char *qoo_out_label(struct qoo_person *who, enum qoo_out how);
+void qoo_out_note(struct qoo_person *who, enum qoo_out how, char *text, size_t size);
+bool qoo_out_do(struct qoo_cursor *by, struct qoo_person *who, enum qoo_out how);
+const char *qoo_cursor_remove(struct qoo_cursor *about, struct qoo_cursor *by);
 
 /* toplevel.c */
 void qoo_toplevel_init(struct qoo_server *server);

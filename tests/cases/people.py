@@ -169,14 +169,12 @@ def test_nobody_is_stuck_on_a_closed_desktop(s):
     s.cmd("click", two, *panel_item(s, "desktop", 1))
     assert s.cmd("desktops")["screens"][0]["current"] == 2
     s.cmd("person", who, "desktop", out, 1, "default")
-    # Alone there: the screen turns.
-    s.cmd("person", who, "admin", "on")
+    # Alone there: the screen turns. (There is an admin somewhere else.)
+    s.cmd("person", Own(s, "Robin").who, "admin", "on")
     s.cmd("person", person(s, 1), "admin", "off")
     for cursor in (1, two):
         s.cmd("desktop", cursor, 2)
     s.cmd("cursor-remove", two)
-    other = s.new_cursor("Admin")
-    s.cmd("cursor-remove", other)
     s.cmd("person", person(s, 1), "desktop", out, 2, "nothing")
     wait_for(lambda: s.cmd("desktops")["screens"][0]["current"] != 2, "the screen to turn")
     assert s.cursors()[1]["here"]
@@ -1588,7 +1586,7 @@ def test_the_qooers_app_is_for_admins(s):
 
 
 def test_two_admins_check_the_same_box(s):
-    """Both see the same Admin, May come in or Paused switch. Two people
+    """Both see the same Admin or Paused switch, or Let in. Two people
     asking for it to change the same way must have that effect once."""
     alex = Own(s, "Alex")
     s.cmd("person", alex.who, "admin", "on")
@@ -1610,11 +1608,17 @@ def test_two_admins_check_the_same_box(s):
         return next(p for p in s.cmd("people")["people"] if p["id"] == robin)
 
     wrong = []
-    s.cmd("person", robin, "enter", "on")
-    both("person", robin, "enter")
-    if now()["entry"] != "out":
-        wrong.append("enter")
-    s.cmd("person", robin, "enter", "on")
+    for name, entry in (("end", "out"), ("enter", "in")):
+        s.cmd("person", robin, "enter", "off" if entry == "in" else "on")
+        for c in (1, alex.cursor):
+            s.cmd("sheet", c, "person", robin)
+        row_in_view(s, name, alex.cursor)
+        click_row(s, name)
+        assert now()["entry"] == entry
+        click_row(s, name, alex.cursor)  # (nothing moves in a menu that is open)
+        if now()["entry"] != entry:
+            wrong.append(name)
+        s.cmd("key", alex.cursor, "Escape")
     for menu in ("person", "qooers"):
         s.cmd("person", robin, "admin", "off")
         both(menu, robin, "admin")
@@ -1941,8 +1945,7 @@ def test_permissions_on_a_small_screen(s):
     assert sheet_row(s, "desk-1", c)["label"] == "Look only"
     s.cmd("person", robin, "desktop", screen_name(s), 1, "default")
     s.cmd("audience", alex.id, "size", "390x750")
-    s.cmd("sheet", c, "qooers", robin)
-    click_row(s, "more", c)
+    s.cmd("sheet", c, "person", robin)
     menu = wait_for(lambda: (lambda m: m if m and m["title"] == "Robin" else None)(sheet(s, alex.cursor)), "their menu")
     assert "cells" not in sheet_row(s, "level", alex.cursor)
     click_row(s, "level", alex.cursor)

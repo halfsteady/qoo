@@ -1476,7 +1476,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		}
 		SAY(qoo_lent(about) && !qoo_lent(cursor) && qoo_cursor_admin(cursor) ?
 			"\nClick to pause, right-click for more" : name_goes_to(cursor, about, &on) ?
-			"\nClick to go there, right-click for more" : "\nRight-click for more");
+			"\nClick to go there, right-click for more" : "\nClick for more");
 	} else if (cursor->hover_kind == PANEL_HOMES && !cursor->hover_id) {
 		SAY("Desktops that are somebody’s own\n%s", qoo_cursor_admin(cursor) ?
 			"As an admin you can go to each of them" : cursor->own ? "Those that are shared with you" :
@@ -2260,6 +2260,10 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			if (at && button == BTN_LEFT) {
 				tip_hide(cursor);
 				qoo_desktop_go(at, on, cursor, false);
+				return;
+			}
+			if (about && !grant && button == BTN_LEFT) {
+				qoo_menu_qooer(cursor, about->who); // (there is nothing else to do with it)
 				return;
 			}
 			if (!grant || !qoo_cursor_admin(cursor) ||

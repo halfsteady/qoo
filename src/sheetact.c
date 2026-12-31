@@ -500,11 +500,10 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_Q_COLOR:
 		qoo_cursor_next_color(about);
 		break;
-	case ACT_Q_REMOVE:
-		if (about && sheet_qooer_removable(server, cursor, about)) {
-			uint32_t seat = who->seat;
-			qoo_cursor_destroy(about);
-			qoo_person_removed(server, seat);
+	case ACT_Q_OUT:
+		if (!qoo_out_do(cursor, who, (enum qoo_out)row.b) && who->entry == QOO_ENTRY_IN &&
+				row.b == QOO_OUT_STAY) {
+			qoo_notify_show(server, cursor, "That was not done", "They are the only admin.");
 		}
 		break;
 	case ACT_Q_FORGET:
@@ -523,18 +522,8 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_SCREEN:
-		if (grant && grant->own_cursor) {
-			/* Any screen, then each screen in turn. */
-			struct qoo_output *next = NULL, *each;
-			bool after = about->fence == NULL;
-			wl_list_for_each(each, &server->outputs, link) {
-				if (after) {
-					next = each;
-					break;
-				}
-				after = each == about->fence;
-			}
-			qoo_grant_set_fence(server, grant, next);
+		if (grant) {
+			qoo_grant_next_fence(server, grant);
 		}
 		break;
 	case ACT_Q_LEVEL:
@@ -555,27 +544,17 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_Q_ONLY:
 		if (output && about) {
-			/* "Only that desktop" means no other screen's either. */
-			if (!qoo_desktop_keep_to(about, output, row.b)) {
-				break;
-			} else if (grant && grant->own_cursor && row.b >= 0 && !about->fence) {
-				qoo_grant_set_fence(server, grant, output);
-				grant->fence_kept = about->fence != NULL;
-			} else if (grant && row.b < 0 && grant->fence_kept) {
-				qoo_grant_set_fence(server, grant, NULL);
-			}
+			qoo_grant_keep_only(about, output, row.b);
 		}
 		break;
 	case ACT_Q_END:
 		if (grant) {
 			qoo_grant_end_by(cursor, grant);
-		} else {
-			qoo_audience_close(server, qoo_audience_of(who));
 		}
 		break;
 	case ACT_Q_ENTER:
-		if ((who->entry == QOO_ENTRY_IN) == row.check) {
-			qoo_person_enter(who, row.check ? QOO_ENTRY_OUT : QOO_ENTRY_IN);
+		if (who->entry != QOO_ENTRY_IN) {
+			qoo_person_enter(who, QOO_ENTRY_IN);
 		}
 		break;
 

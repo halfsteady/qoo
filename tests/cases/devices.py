@@ -249,3 +249,255 @@ def test_a_shortcut_makes_a_pointer(s):
 
 
 test_a_shortcut_makes_a_pointer.env = LOCAL
+
+
+def pair(s):
+    """Two people at one machine: the second has a mouse, a keyboard and a window."""
+    one, two = plugged(s, "Plain Mouse", 1), plugged(s, "Second Mouse", 2)
+    keys = plugged(s, "Second Keyboard", 3, keys=True)
+    one.nudge(-200, 0)
+    assert one.sync()
+    two.nudge(10, 0)
+    assert two.sync()
+    keys.key(30, 1), keys.key(30, 0)
+    assert keys.sync() and list(s.cursors()) == [1, 2] and len(driven(s)[2]) == 2, driven(s)
+    return one, two, keys, s.spawn_window(2, "foot -T theirs")["id"]
+
+
+def test_remove_somebody_from_the_bar(s):
+    """A right click on somebody's name in the bar has a way to remove them. What moves them is
+    at this machine, so it moves whoever did that; it is not back with the next movement."""
+    one, two, keys, window = pair(s)
+    answer(s, 1, asked(s)[0], "refuse")  # (said to be somebody else: that is no longer so)
+    me = person(s, 1)
+    pill = panel_item(s, "cursor", 2)
+    right_click(s, 1, *pill)
+    row = sheet_row(s, "remove")
+    assert row["label"] == "Remove" and row["enabled"], row
+    assert "gives you their mouse, keyboard and windows" in str(sheet(s)["rows"]), sheet(s)
+    s.screenshot("menu")
+    # They are in the middle of something: a window in their hand, and Apps open.
+    box = frame_of(s.windows()[window])
+    two.move(box[0] + 100, box[1] + 10)
+    two.button(1)
+    two.move(box[0] + 140, box[1] + 40)
+    assert two.sync()
+    s.cmd("launcher", 2, "open")
+    click_row(s, "remove")
+    assert list(s.cursors()) == [1] and len(driven(s)[1]) == 3, driven(s)
+    assert s.windows()[window]["opened_by"] == me and not asked(s)
+    note, = [n for n in s.notifications() if "removed" in n["summary"]]
+    assert note["summary"] == "2 was removed", note
+    two.button(0)
+    s.cmd("move", 1, 300, 300)
+    two.nudge(10, 0), one.nudge(0, 10)
+    assert two.sync() and one.sync() and spots(s) == {1: (310, 310)}, spots(s)
+    s.cmd("focus", 1, window)
+    keys.key(30, 1), keys.key(30, 0)
+    assert keys.sync() and list(s.cursors()) == [1]
+    # Nor when it is plugged in again; and nobody removes themselves.
+    two.line.close()
+    two = plugged(s, "Second Mouse", 2)
+    two.nudge(10, 0)
+    assert two.sync() and list(s.cursors()) == [1] and not asked(s)
+    s.cmd("click", 1, *panel_item(s, "cursor", 1))  # (a click will do, where there is nothing else for it)
+    assert sheet(s)["kind"] == "menu" and "remove" not in [r["id"] for r in sheet(s)["rows"]]
+    for wire in (one, two, keys):
+        wire.line.close()
+    s.alive()
+
+
+test_remove_somebody_from_the_bar.env = LOCAL
+
+
+def test_the_first_one_can_be_removed(s):
+    """Whoever it is that stays, somebody is at this machine whatever is unplugged."""
+    one, two, keys, _ = pair(s)
+    who = person(s, 1)
+    s.cmd("sheet", 2, "person", who)
+    # Only by an admin, and as things are when it is pressed.
+    row = sheet_row(s, "remove", 2)
+    s.cmd("person", person(s, 2), "admin", "off")
+    s.q.cmd("click", 2, row["x"] + 10, row["y"] + 10)
+    assert list(s.cursors()) == [1, 2]
+    s.cmd("sheet", 2, "person", who)
+    assert not {"remove", "end"} & {r["id"] for r in sheet(s, 2)["rows"]}
+    s.cmd("person", person(s, 2), "admin", "on")
+    s.cmd("sheet", 2, "person", who)
+    click_row(s, "remove", 2)
+    assert list(s.cursors()) == [2] and len(driven(s)[2]) == 3
+    one.nudge(5, 5)
+    assert one.sync() and list(s.cursors()) == [2]
+    for wire in (one, two, keys):
+        wire.line.close()
+    wait_for(lambda: not s.cmd("devices")["devices"], "them all to go")
+    time.sleep(0.5)
+    assert list(s.cursors()) == [2]
+    no = s.q.cmd("cursor-remove", 2)
+    assert not no["ok"] and "last" in no["error"], no
+    s.alive()
+
+
+test_the_first_one_can_be_removed.env = {**LOCAL, "QOO_LINGER_MS": "200"}
+
+
+def test_remove_somebody_in_qooers(s):
+    """Their page says which mouse and keyboard they have, and removes them. Mine has those I
+    was given so, and can give each a pointer of its own again."""
+    one, two, keys, window = pair(s)
+    mine, theirs = person(s, 1), person(s, 2)
+    page = qooers(s, theirs)
+    names = [r["label"] for i, r in page.items() if i.startswith("device-")]
+    assert names == ["Mouse  ·  Second Mouse", "Keyboard  ·  Second Keyboard"], names
+    assert page["door"]["label"] == "Remove" and "more" not in page and not any(i.startswith("alone-") for i in page)
+    assert any("gives you their mouse" in r["value"] for r in sheet(s)["rows"]), sheet(s)
+    s.screenshot("page")
+    click_row(s, "door")
+    wait_for(lambda: list(s.cursors()) == [1], "them to go")
+    page = qooers(s, mine)
+    assert "door" not in page and len([i for i in page if i.startswith("device-")]) == 3, page
+    s.screenshot("mine")
+    second = next(i for i, r in page.items() if r["label"] == "Mouse  ·  Second Mouse")
+    click_row(s, second.replace("device", "alone"))
+    assert list(s.cursors()) == [1, 2] and sheet(s)["person"] == person(s, 2) and not asked(s)
+    was = spots(s)
+    two.nudge(7, 0)
+    assert two.sync() and spots(s)[2][0] == was[2][0] + 7 and spots(s)[1] == was[1]
+    # On a phone's screen too.
+    s.cmd("output", "HEADLESS-1", "mode", "390x750")
+    page = qooers(s, person(s, 2))
+    assert page["door"]["x"] + page["door"]["width"] <= 390
+    s.screenshot("phone")
+    s.cmd("key", 1, "Escape")
+    s.cmd("sheet", 1, "person", person(s, 2))
+    sheet_row(s, "remove")
+    s.screenshot("phone-menu")
+    for wire in (one, two, keys):
+        wire.line.close()
+    s.alive()
+
+
+test_remove_somebody_in_qooers.env = LOCAL
+
+
+def test_who_is_shown_out_and_how(s):
+    """One word for each: a loan ends, somebody elsewhere is shown out, somebody here is
+    removed. The bar and Qooers say the same, and do it."""
+    def both(who):
+        """What the menu and the page call it. (The page stays.)"""
+        s.cmd("sheet", 1, "person", who)
+        row = next(r for r in sheet(s)["rows"] if r["id"] in ("end", "remove"))
+        s.cmd("key", 1, "Escape")
+        door = qooers(s, who)["door"]
+        assert door["label"] == row["label"], (door, row)
+        return row["label"]
+    share, _ = lend(s, "helper")
+    assert both(person(s, share["cursor"])) == "End the loan"
+    click_row(s, "door")
+    wait_for(lambda: share["cursor"] not in s.cursors(), "the loan to end")
+    alex = Own(s, "Alex")
+    assert both(alex.who) == "Show out" and any("same address" in r["value"] for r in sheet(s)["rows"])
+    click_row(s, "door")
+    wait_for(lambda: not alex.now(), "their screen to go")
+    bea = Guest(s)
+    s.cmd("move", 1, 800, 300)
+    who = person(s, bea.cursor)
+    assert both(who) == "Show out"
+    s.cmd("sheet", 1, "person", who)
+    assert "their link stops working" in str(sheet(s)["rows"]), sheet(s)
+    click_row(s, "end")
+    wait_for(lambda: bea.cursor not in s.cursors(), "the guest to go")
+    # By their account: they do not come back by themselves.
+    kim = s.cmd("person", "signed", "ts:9", "kim@example.com", "Kim")["person"]["id"]
+    s.cmd("person", kim, "enter", "on")
+    assert both(kim) == "Keep out"
+    s.cmd("sheet", 1, "person", kim)
+    click_row(s, "end")
+    entry = lambda: next(p for p in s.cmd("people")["people"] if p["id"] == kim)["entry"]
+    assert entry() == "out" and qooers(s, kim)["door"]["label"] == "Let in"
+    s.cmd("sheet", 1, "person", kim)
+    assert "end" not in [r["id"] for r in sheet(s)["rows"]]
+    click_row(s, "enter")
+    assert entry() == "in"
+    s.cmd("key", 1, "Escape")
+    # At the main screen from elsewhere: what shows it to them is hung up on.
+    viewer = Wire(os.path.join(s.runtime, "wayland-0"), "qoo-viewer-" + os.path.basename(s.dir).encode().hex()[-24:])
+    here = Wire(os.path.join(s.runtime, "wayland-0"))
+    here.mouse(), viewer.mouse(), viewer.keyboard()
+    here.move(300, 300)
+    assert here.sync()
+    viewer.move(900, 500)
+    assert viewer.sync() and list(s.cursors()) == [1, 2]
+    assert both(person(s, 2)) == "Show out"
+    click_row(s, "door")
+    wait_for(lambda: list(s.cursors()) == [1], "them to go")
+    with contextlib.suppress(OSError):
+        assert not viewer.sync()
+    here.move(320, 300)
+    assert here.sync() and spots(s) == {1: (320, 300)}
+    here.line.close()
+    s.alive()
+
+
+def test_two_who_look_by_one_program(s):
+    """One program can show the screen to several (qoo-share). One of them is shown out: the
+    others go on, and nothing that one does counts until they connect again."""
+    path = os.path.join(s.runtime, "wayland-0")
+    line = Wire(path)
+    line.mouse()
+    first = line.pointer
+    line.move(300, 300)
+    assert line.sync()
+    # (Each of its viewers has a seat of its own.)
+    seats = line.bind("ext_transient_seat_manager_v1", 1)
+    made = line.id()
+    line.say(seats, 0, "I", made)
+    assert line.sync()
+    seat = line.bind("wl_seat", 1)
+    manager, second = line.bind("zwlr_virtual_pointer_manager_v1", 2), line.id()
+    line.say(manager, 0, "II", seat, second)
+    line.pointer = second
+    line.move(900, 500)
+    assert line.sync() and list(s.cursors()) == [1, 2], s.cursors()
+    s.cmd("sheet", 1, "person", person(s, 2))
+    assert sheet_row(s, "end")["label"] == "Show out"
+    click_row(s, "end")
+    assert list(s.cursors()) == [1]
+    line.move(700, 500)
+    assert line.sync() and list(s.cursors()) == [1]
+    line.pointer = first
+    line.move(320, 300)
+    assert line.sync() and spots(s) == {1: (320, 300)}
+    line.line.close()
+    s.alive()
+
+
+def test_there_is_always_an_admin(s):
+    """Nobody is removed who is the last to say what others may do, or the last one here."""
+    two = s.new_cursor("Alex")
+    s.cmd("person", person(s, 1), "admin", "off")
+    no = s.q.cmd("cursor-remove", two)
+    assert not no["ok"] and "one admin" in no["error"] and two in s.cursors(), no
+    s.cmd("person", person(s, 1), "admin", "on")
+    s.cmd("cursor-remove", two)
+    # An agent's is nobody's to fall back on.
+    share, _ = lend(s, "helper")
+    no = s.q.cmd("cursor-remove", 1)
+    assert not no["ok"] and "last" in no["error"], no
+    other = s.new_cursor("Bea")
+    assert other > share["cursor"]
+    wire = Wire(os.path.join(s.runtime, "wayland-0"))
+    wire.mouse()
+    wire.move(300, 300)
+    assert wire.sync()
+    s.cmd("cursor-remove", 1)
+    wire.move(500, 300)
+    assert wire.sync() and spots(s)[other] == (500, 300) and set(s.cursors()) == {share["cursor"], other}, spots(s)
+    wire.line.close()
+    # From a screen of their own: the only one at the machine is not theirs to remove.
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("sheet", alex.cursor, "person", person(s, other))
+    row = sheet_row(s, "remove", alex.cursor)
+    assert not row["enabled"] and "only pointer at this machine" in str(sheet(s, alex.cursor)["rows"]), row
+    s.alive()
