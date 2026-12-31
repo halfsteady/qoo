@@ -9,6 +9,7 @@
  * through the control socket still work.
  */
 #include <linux/input-event-codes.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef HAVE_SDBUS
@@ -405,7 +406,8 @@ static void notify_emit_closed(struct notify_bus *bus, uint32_t id,
 		sd_bus_emit_signal(bus->bus, "/org/freedesktop/Notifications",
 			"org.freedesktop.Notifications", "NotificationClosed", "uu", id,
 			reason);
-		sd_bus_flush(bus->bus);
+		/* (What does not go out at once goes when there is room: notify_bus_ready.) */
+		wl_event_source_fd_update(bus->source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
 	}
 #endif
 }
@@ -1987,13 +1989,16 @@ static int notify_bus_ready(int fd, uint32_t mask, void *data) {
 	int r;
 	while ((r = sd_bus_process(bus->bus, NULL)) > 0) {
 	}
+	r = r < 0 ? r : sd_bus_get_events(bus->bus);
 	if (r < 0 || (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
 		wlr_log(WLR_INFO, "notifications: %s went away",
 			bus->path ? bus->path : "the session bus");
 		notify_bus_close(bus);
 		return 0;
 	}
-	sd_bus_flush(bus->bus);
+	/* (A bus that hangs must not have everybody's screen hang with it.) */
+	wl_event_source_fd_update(bus->source, WL_EVENT_READABLE |
+		(r & POLLOUT ? WL_EVENT_WRITABLE : 0));
 	return 0;
 }
 
