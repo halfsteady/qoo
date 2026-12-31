@@ -3,11 +3,13 @@
 
 Use --skip to leave out activities, e.g. --skip door clipboard. Each row
 samples the compositor alone after the same work, with the same one window
-and one private screen left. Compare round 5 with round 30. The last row
+and one private screen left. Compare round 5 with round 30. The settled row
 allows six seconds for retired Wayland globals to expire. Private memory
 includes clean file mappings that other processes may also use. The dirty
 column helps separate those effects. Settings are in bytes. Times include
 IPC and decoding the JSON (median of 15 listings and three 1024×640 PNGs).
+Use --idle SECONDS to sample the same process again without sending it any
+requests. CPU time counts all its threads and excludes its children.
 One timerfd can serve many timers. For an allocator comparison,
 repeat with MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=65536 on glibc.
 """
@@ -15,7 +17,7 @@ import argparse
 from contextlib import closing, suppress
 from pathlib import Path
 from statistics import median
-from time import monotonic, sleep
+from time import clock_gettime_ns, monotonic, sleep
 
 import run
 import soak
@@ -31,7 +33,7 @@ def elapsed(fn, count):
     return median(times)
 
 
-def exercise(s, rounds, skip):
+def exercise(s, rounds, skip, idle):
     tasks, base, _, _ = soak.workloads(s)
     out = screen_name(s)
     alex = Own(s, "Alex", "800x600", home=True)
@@ -116,7 +118,11 @@ def exercise(s, rounds, skip):
         assert not sheet(s) and not sheet(s, alex.cursor)
         windows = elapsed(s.windows, 15)
         picture = elapsed(lambda: s.cmd("shot", "screen", out), 3)
+        report(label, windows, picture)
+
+    def report(label, windows=None, picture=None):
         proc, mem, fds, timers, watches = soak.resources(s)
+        children = sum(len(p.read_text().split()) for p in proc.glob("task/*/children"))
         dirty = mem["Private_Dirty"]
         private = dirty + mem["Private_Clean"]
         threads = len(list((proc / "task").iterdir()))
@@ -125,11 +131,12 @@ def exercise(s, rounds, skip):
         for suffix in ("", ".homes", ".reopen", ".reopen.places", ".views"):
             with suppress(FileNotFoundError):
                 size += Path(s.env["QOO_SETTINGS"] + suffix).stat().st_size
-        print(f"{label:>7} {private:8} {dirty:9} {fds:4} {threads:7} {timers:7} {watches:5} {size:8} "
-              f"{windows:10.3f} {picture:8.2f}", flush=True)
+        times = "" if windows is None else f" {windows:10.3f} {picture:8.2f}"
+        print(f"{label:>7} {private:8} {dirty:9} {fds:4} {threads:7} {timers:7} {watches:5} {children:5} "
+              f"{size:8}{times}", flush=True)
 
     print("Activities", *(task.__name__ for task in tasks))
-    print("  round priv_KiB dirty_KiB  fds threads timerfd epoll   cfg_B  windows_ms  shot_ms")
+    print("  round priv_KiB dirty_KiB  fds threads timerfd epoll  kids    cfg_B  windows_ms  shot_ms")
     for i in range(1, rounds + 1):
         for task in tasks:
             task(i)
@@ -137,6 +144,17 @@ def exercise(s, rounds, skip):
         sample(i)
     sleep(6)
     sample("settled")
+    if idle:
+        sleep(2)  # the last capture can have work outstanding
+        report("before")
+        # Linux process CPU clock for another pid (CPUCLOCK_SCHED), at finer
+        # resolution than the 10 ms ticks in /proc/PID/stat.
+        clock = (~s.proc.pid << 3) | 2
+        start = clock_gettime_ns(clock)
+        sleep(idle)
+        ms = (clock_gettime_ns(clock) - start) / 1e6
+        report("idle")
+        print(f"Idle {idle}s: {ms:.3f} ms CPU ({ms / (10 * idle):.4f}% of one core)")
 
 
 if __name__ == "__main__":
@@ -144,13 +162,16 @@ if __name__ == "__main__":
     parser.add_argument("rounds", nargs="?", type=int, default=30)
     parser.add_argument("--skip", nargs="+", default=[],
                         help="omit windows, menus, notifications, clipboard, shots, people, share, desktops, widgets or door")
+    parser.add_argument("--idle", type=int, default=0, help="seconds at rest after the last round")
     args = parser.parse_args()
+    if args.idle < 0:
+        parser.error("idle time cannot be negative")
     if args.rounds < 1:
         parser.error("expected at least one round")
     Path(run.OUT).mkdir(exist_ok=True)
     session = Session("long-day", env={"QOO_HEADLESS_SIZE": "1024x640"},
                       config="fullscreen = window\n", settings="")
     try:
-        exercise(session, args.rounds, args.skip)
+        exercise(session, args.rounds, args.skip, args.idle)
     finally:
         session.close()
