@@ -740,7 +740,7 @@ def test_drag_text_between_editors(s):
     s.click_window(1, a, 200, 200)
     s.cmd("key", 1, "ctrl+a")
     time.sleep(0.3)
-    x, y = inside(s, a, 30, 78)
+    x, y = inside(s, a, 30, 41)
     s.cmd("move", 1, x, y)
     s.cmd("button", 1, "left", "down")
     for i in range(12):

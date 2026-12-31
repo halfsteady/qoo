@@ -188,13 +188,13 @@ def test_a_program_works_out_of_sight(s):
     content = window(editor)["content"]
     typed = shot_image(agent.cmd("shot", "window", editor))
     # A menu of the app's opens under its pointer, in its picture.
-    assert agent.cmd("click", cid, content["x"] + 25, content["y"] + 55)["ok"]
+    assert agent.cmd("click", cid, content["x"] + 25, content["y"] + 14)["ok"]
     time.sleep(0.6)
     opened = shot_image(agent.cmd("shot", "cursor", cid))
     assert agent.cmd("key", cid, "Escape")["ok"]
     time.sleep(0.4)
     closed = shot_image(agent.cmd("shot", "cursor", cid))
-    under = (content["x"] + 5, content["y"] + 75, content["x"] + 150, content["y"] + 260)
+    under = (content["x"] + 5, content["y"] + 35, content["x"] + 150, content["y"] + 220)
     assert ImageChops.difference(opened.crop(under), closed.crop(under)).getbbox(), "no menu"
     assert typed.size == (window(editor)["width"], window(editor)["height"])
     # While I typed where I am, and saw none of it.

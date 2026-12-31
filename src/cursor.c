@@ -804,6 +804,21 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
+/* The same for taking hold of something: that need not be quite on the frame of a window.
+ * (A program goes by a picture, to the point.) */
+static void cursor_hit_near(struct qoo_cursor *cursor, double lx, double ly,
+		struct qoo_hit *hit) {
+	cursor_hit_test(cursor, lx, ly, hit);
+	struct qoo_hit beside = *hit;
+	if (!qoo_cursor_program(cursor) && hit->part != QOO_HIT_OVERVIEW &&
+			(cursor->own ? qoo_own_beside(cursor, &beside) : !cursor->guest &&
+			qoo_hit_beside(cursor->server, qoo_cursor_view(cursor), lx, ly, &beside)) &&
+			!(cursor->fence && beside.toplevel->output != cursor->fence) &&
+			qoo_may(cursor, beside.toplevel, QOO_MOVE)) {
+		*hit = beside;
+	}
+}
+
 /* What it takes to do what that button does there, on a window's frame, if they may not. */
 static enum qoo_level frame_needs(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		uint32_t button) {
@@ -895,8 +910,9 @@ void qoo_cursor_keep_on(struct qoo_cursor *cursor, struct qoo_output *output) {
 	}
 }
 
-/* Work out what is under the cursor and deliver enter/motion to it. */
-void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
+/* Work out what is under the cursor and deliver enter/motion to it. (`over`: the button of
+ * a title bar that it is on, if it is on one.) */
+static void update_pointer(struct qoo_cursor *cursor, uint32_t time, struct qoo_hit *over) {
 	struct qoo_server *server = cursor->server;
 	if (cursor->guest) {
 		qoo_guest_place(cursor);
@@ -968,6 +984,16 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	} else if (cursor->mode == QOO_MODE_PAN) {
 		qoo_plane_drag(cursor);
 		return;
+	} else if (cursor->mode == QOO_MODE_CONTROL) {
+		/* (Off it again it does nothing, until it is back on it.) */
+		if (!server->locked) {
+			cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, over);
+		}
+		if (!over->toplevel || over->toplevel->id != cursor->held_window ||
+				over->control != cursor->held_control) {
+			*over = (struct qoo_hit){0};
+		}
+		return;
 	}
 
 	struct wlr_surface *surface = NULL;
@@ -997,9 +1023,14 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		sy -= ly;
 	} else if (!server->locked) {
 		struct qoo_hit hit;
-		cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+		(dragging ? cursor_hit_test : cursor_hit_near)(cursor, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y, &hit);
 		if (!view && !cursor->guest) {
 			qoo_plane_map_motion(cursor);
+		}
+		if (hit.control && !dragging && cursor->buttons_down == 0 &&
+				!frame_needs(cursor, &hit, BTN_LEFT)) {
+			*over = hit;
 		}
 		if (hit.part == QOO_HIT_SURFACE) {
 			surface = hit.surface;
@@ -1086,6 +1117,12 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 
 	wlr_seat_pointer_notify_enter(cs->seat, surface, sx, sy);
 	wlr_seat_pointer_notify_motion(cs->seat, time, sx, sy);
+}
+
+void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
+	struct qoo_hit over = {0};
+	update_pointer(cursor, time, &over);
+	qoo_frame_over(cursor, over.toplevel, over.control, cursor->mode == QOO_MODE_CONTROL);
 }
 
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
@@ -1409,6 +1446,27 @@ static bool fills_nothing(struct qoo_toplevel *toplevel) {
 	return qoo_toplevel_on_plane(toplevel) && toplevel->tile == QOO_TILE_NONE;
 }
 
+/* One of the buttons of a title bar does what it is for when it is let go of, on it. */
+static void control_release(struct qoo_cursor *cursor, uint32_t window,
+		enum qoo_control control, double x, double y) {
+	struct qoo_hit hit;
+	if (cursor->server->locked || !qoo_cursor_live(cursor)) {
+		return;
+	}
+	cursor_hit_test(cursor, x, y, &hit);
+	if (!hit.toplevel || hit.toplevel->id != window || hit.control != control ||
+			frame_needs(cursor, &hit, BTN_LEFT)) {
+		return;
+	}
+	if (control == QOO_CONTROL_CLOSE) {
+		wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);
+	} else if (control == QOO_CONTROL_MAXIMIZE) {
+		qoo_toplevel_toggle_maximize(hit.toplevel);
+	} else if (control == QOO_CONTROL_MINIMIZE) {
+		qoo_toplevel_set_minimized(hit.toplevel, true);
+	}
+}
+
 static void launcher_release(struct qoo_cursor *cursor, uint32_t button, double x, double y) {
 	struct qoo_launcher *launcher = cursor->launcher;
 	launcher->pressed = false;
@@ -1478,7 +1536,12 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			if (whole && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
 				qoo_panel_refused(cursor, whole, QOO_USE); // (it was to click in it)
 			}
+			enum qoo_control held = cursor->mode == QOO_MODE_CONTROL ? cursor->held_control :
+				QOO_CONTROL_NONE;
 			qoo_cursor_end_interactive(cursor);
+			if (held) {
+				control_release(cursor, cursor->held_window, held, x, y);
+			}
 			cursor_clear_grab(cursor);
 			qoo_overview_release(cursor);
 			qoo_own_pressed(cursor, false);
@@ -1515,7 +1578,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	double lx, ly;
 	qoo_cursor_glass(cursor, &lx, &ly);
 	struct qoo_hit hit;
-	cursor_hit_test(cursor, lx, ly, &hit);
+	(button == BTN_LEFT ? cursor_hit_near : cursor_hit_test)(cursor, lx, ly, &hit);
 	/* The shell first: launchers, notifications, the panel. */
 	if (hit.part == QOO_HIT_LAUNCHER) {
 		if (hit.launcher_owner == cursor && button == BTN_LEFT && cursor->buttons_down == 1) {
@@ -1647,13 +1710,14 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			time - cursor->title_click_time < 400;
 		cursor->title_click_toplevel = again || hit.whole ? NULL : hit.toplevel;
 		cursor->title_click_time = time;
-		if (hit.control == QOO_CONTROL_CLOSE) {
-			wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);
-		} else if (hit.control == QOO_CONTROL_MAXIMIZE ||
-				(again && !fills_nothing(hit.toplevel))) {
-			qoo_toplevel_toggle_maximize(hit.toplevel); // also on double-click
-		} else if (hit.control == QOO_CONTROL_MINIMIZE) {
-			qoo_toplevel_set_minimized(hit.toplevel, true);
+		if (hit.control) {
+			cursor->title_click_toplevel = NULL;
+			cursor->mode = QOO_MODE_CONTROL;
+			cursor->held_window = hit.toplevel->id;
+			cursor->held_control = hit.control;
+			qoo_frame_over(cursor, hit.toplevel, hit.control, true);
+		} else if (again && !fills_nothing(hit.toplevel)) {
+			qoo_toplevel_toggle_maximize(hit.toplevel); // by a double-click
 		} else {
 			qoo_cursor_begin_interactive(cursor, hit.toplevel, QOO_MODE_TITLE, 0);
 		}
@@ -2022,6 +2086,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	}
 	qoo_launcher_close(cursor);
 	qoo_cursor_end_interactive(cursor);
+	qoo_frame_over(cursor, NULL, QOO_CONTROL_NONE, false);
 	cursor_clear_grab(cursor);
 	qoo_cursor_leave_cseat(cursor);
 	qoo_widget_person(cursor, true);

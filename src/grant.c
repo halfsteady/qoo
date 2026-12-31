@@ -529,6 +529,7 @@ void qoo_arrange_changed_at(struct qoo_server *server, const struct wlr_box *box
 
 void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 	qoo_widget_moved(toplevel);
+	qoo_frame_moved(toplevel);
 	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
 	if (view) {
 		qoo_view_changed(view);

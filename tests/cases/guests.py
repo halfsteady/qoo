@@ -9,6 +9,7 @@ import time
 from support import (
     qooctl, wait_for, Vnc, read, expect_file, panel_item, sheet, sheet_row, person, press, pick, reset,
     click_row, right_click, shot_image, put, seen_by, steady, Guest, Wire, Told, titled,
+    own_bar,
 )
 
 
@@ -349,7 +350,7 @@ def test_an_audience_is_told_what_it_sees(s):
                     assert image.getpixel((x, y)) not in (edge, face), (sight, zoom, w, x, y)
 
     # An app with a title bar of its own gets none from qoo, here either.
-    c = s.spawn_window(1, "mousepad --disable-server")["id"]
+    c = s.spawn_window(1, own_bar(s))["id"]
     time.sleep(1)
     s.cmd("audience", bea["id"], "window", a, "hidden")
     s.cmd("audience", bea["id"], "view", "home")

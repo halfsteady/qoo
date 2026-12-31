@@ -46,6 +46,7 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_server_decoration.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -56,6 +57,7 @@
 #define QOO_BORDER 3
 #define QOO_TITLEBAR 26
 #define QOO_CONTROL_WIDTH 30  // one title bar button
+#define QOO_BESIDE 5 // from so far outside its frame a window can be resized
 #define QOO_PANEL_HEIGHT 34
 #define QOO_SCROLL_MS 350 // how long two steps can be part of one gesture
 #define QOO_PANEL_NARROW 640 // less than this, and there are lists only
@@ -142,6 +144,7 @@ enum qoo_cursor_mode {
 	QOO_MODE_MOVE,
 	QOO_MODE_RESIZE,
 	QOO_MODE_PAN, // an infinite desktop, or a place on its map, is in its hand
+	QOO_MODE_CONTROL, // it holds one of the buttons of a title bar down
 };
 
 enum qoo_hit_part {
@@ -163,6 +166,14 @@ enum qoo_control {
 	QOO_CONTROL_MINIMIZE,
 	QOO_CONTROL_MAXIMIZE,
 	QOO_CONTROL_CLOSE,
+};
+
+/* Where the marks of those who are in a window are (frame.c). */
+enum qoo_marks {
+	QOO_MARKS_NONE,
+	QOO_MARKS_BAR,  // in the title bar that qoo draws
+	QOO_MARKS_TAB,  // on a tab above the frame
+	QOO_MARKS_HANG, // at its very top, hanging down into it
 };
 
 /* Where a window sits when it is not floating freely. */
@@ -605,6 +616,8 @@ struct qoo_server {
 	struct wl_listener new_xdg_popup;
 	struct wlr_xdg_decoration_manager_v1 *decoration_mgr;
 	struct wl_listener new_decoration;
+	struct wlr_server_decoration_manager *old_decoration_mgr;
+	struct wl_listener new_old_decoration;
 	struct wl_list toplevels; // qoo_toplevel.link, topmost first
 	uint32_t next_toplevel_id;
 
@@ -825,6 +838,11 @@ struct qoo_cursor {
 	uint32_t refused, refused_till;
 	enum qoo_level refused_to; // what they may not do with it: use, move or close
 	uint32_t held_whole; // pressed as something to take, and not to click in
+	/* The title bar button it is on, or holds down (QOO_MODE_CONTROL), and of which
+	 * window (0: none). */
+	uint32_t over_window, held_window;
+	enum qoo_control over_control, held_control;
+	bool over_pressed;
 	double refused_x, refused_y;
 	struct wl_event_source *tip_timer;
 	/* Someone is pointing at its name in the panel: a ring shows where it is. */
@@ -1008,19 +1026,24 @@ struct qoo_toplevel {
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
 	struct wlr_scene_rect *border[4];
 	struct wlr_scene_rect *titlebar;
+	struct wlr_scene_buffer *corner[4]; // of the frame, up to a round one of the app's
+	struct wlr_scene_buffer *marks;     // who is in it
+	enum qoo_marks marks_way;
 	struct wlr_scene_buffer *title;
-	struct wlr_scene_tree *chips;
 	struct wlr_scene_buffer *controls; // minimize / maximize / close
 	bool controls_plane;               // (without the middle one)
+	struct {
+		struct wlr_buffer *corner[4], *marks, *title, *controls;
+		float color[4]; // of the corners, and how they are drawn
+		double scale;
+	} held; // the pictures of those
 	int content_w, content_h; // size the frame was last laid out for
 	/* The sides that stay put while it is resized from the others, and the
 	 * request whose answer will be the last to go by them. */
 	uint32_t anchored, anchor_serial;
 	int anchor_right, anchor_bottom;
 	int title_h, border_w;
-	struct wlr_buffer *title_buffer; // (held on to, so that it can be copied)
 	float frame_color[4];
-	float (*chip_colors)[4]; // one for each of the chips
 	bool hidden; // not drawn: a copy of it is, on its way here
 	bool planar; // it lies on an infinite desktop, perhaps far off the screen
 	int tile_x, tile_y; // tiled there: where the screenful is that it is part of
@@ -1028,7 +1051,7 @@ struct qoo_toplevel {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener decoration_destroy;
 	struct wl_listener decoration_request_mode;
-	bool ssd;
+	bool ssd; // qoo draws its title bar
 
 	bool minimized;
 	enum qoo_tile tile;
@@ -1075,6 +1098,7 @@ struct qoo_toplevel {
 	struct wl_listener request_maximize;
 	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
+	struct wl_listener request_menu;
 	struct wl_listener set_title;
 	struct wl_listener set_parent;
 
@@ -1923,6 +1947,7 @@ void qoo_cursor_glass_area(struct qoo_cursor *cursor, double x, double y,
 	struct wlr_box *area);
 void qoo_own_place(struct qoo_cursor *cursor);
 void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
+bool qoo_own_beside(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_own_moved(struct qoo_cursor *cursor);
 void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area);
 void qoo_own_area(struct qoo_cursor *cursor, bool now, struct wlr_box *area);
@@ -2253,6 +2278,8 @@ void qoo_frame_hit(struct qoo_toplevel *toplevel, double lx, double ly,
 	struct qoo_hit *hit);
 bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly, struct qoo_hit *hit);
+bool qoo_hit_beside(struct qoo_server *server, struct qoo_shadow *view,
+	double lx, double ly, struct qoo_hit *hit);
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
 void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
@@ -2310,6 +2337,20 @@ int qoo_cursor_desktop(struct qoo_cursor *cursor, struct qoo_output **output);
 void qoo_cursor_arrive(struct qoo_cursor *cursor);
 void qoo_cursor_park(struct qoo_cursor *cursor);
 void qoo_cursor_unpark(struct qoo_cursor *cursor);
+
+/* frame.c */
+void qoo_frame_make(struct qoo_toplevel *toplevel);
+void qoo_frame_free(struct qoo_toplevel *toplevel);
+void qoo_frame_draw(struct qoo_toplevel *toplevel);
+void qoo_frame_opacity(struct qoo_toplevel *toplevel, float opacity);
+void qoo_frame_titled(struct qoo_toplevel *toplevel);
+void qoo_frame_moved(struct qoo_toplevel *toplevel);
+void qoo_frame_controls(struct qoo_toplevel *toplevel);
+void qoo_frame_over(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+	enum qoo_control control, bool pressed);
+bool qoo_frame_has_controls(struct qoo_toplevel *toplevel);
+bool qoo_frame_tab(struct qoo_toplevel *toplevel, struct wlr_box *box);
+const float *qoo_frame_bar(struct qoo_toplevel *toplevel);
 
 /* Right-click menus and the settings page (sheet.c). */
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);

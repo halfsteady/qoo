@@ -1016,6 +1016,18 @@ each panel lists only what is on the desktop its screen is showing.*
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
   quarters. Double-click a title bar to maximize.
+- **Title bars.** qoo draws the same one on every app that leaves it to qoo:
+  terminals, Qt apps, GTK 3 apps such as *Mousepad* and *Galculator*, Ghostty,
+  Chromium. At its left is a mark for everybody who is in the window, in their
+  colour, and then what others should know of it: who started it, who may use
+  it, *On top*. An app that puts buttons and tabs of its own up there, as
+  GNOME's do, keeps its title bar. It has the marks and the words on a small
+  tab above its top left corner. A right-click on the tab opens the window's
+  menu; on the app's own bar it does too in GTK apps, while VS Code has a menu
+  of its own there. Some apps have a setting for it: `window-decoration` in Ghostty's
+  configuration (leave it at `auto`), *Use system title bar and borders* in
+  Chromium, and `"window.titleBarStyle": "native"` in VS Code, which draws a
+  bar of its own until you set that.
 - **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
   toggle whether it stays above other windows. To show window 5 on every desktop
   of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or
@@ -1427,8 +1439,9 @@ for tests, screen capture and synthetic input. For more background, see
   The automated tests drive cursors through the control socket and VNC,
   with virtual screens. They do not exercise physical mice, keyboards or
   multiple physical monitors.
-- Windows from apps that draw their own title bar (GTK) get a focus-coloured
-  border only; qoo draws the title bar and its buttons for apps that allow it.
+- The buttons on a title bar that an app draws are the app's, and look and lie as
+  it wants them (GNOME's apps, VS Code until it is told otherwise). qoo adds a
+  frame and a tab with who is in it; it cannot take the app's bar away.
 - With screens of different scales, the shell is drawn for the densest one
   and scaled down on the others.
 
@@ -1457,6 +1470,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/devices.c    which mouse is whose, and what comes back after it was unplugged
     src/showout.c    showing somebody out, or removing them, whoever they are
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
+    src/frame.c      title bars, and who is in a window whose app draws its own
     src/clipboard.c  per-cursor clipboards
     src/pointer.c    the pointer images, and the theme written from them
     src/grant.c      cursors lent to programs: what such a connection may do
