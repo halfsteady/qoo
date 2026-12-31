@@ -1,0 +1,161 @@
+/*
+ * Switching the computer off, or having it start again: asked of logind, the
+ * way it lends qoo the screen. It is offered only where qoo runs on the
+ * machine's own screen and logind says that this session may, and nothing here
+ * waits for an answer: what logind said last is what counts.
+ */
+#include <poll.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "qoo.h"
+
+#ifdef HAVE_SDBUS
+#include <systemd/sd-bus.h>
+
+#define LOGIND "org.freedesktop.login1", "/org/freedesktop/login1", \
+	"org.freedesktop.login1.Manager"
+
+static const char *const ways[QOO_POWERS] = {"PowerOff", "Reboot"};
+static const char *const may[QOO_POWERS] = {"CanPowerOff", "CanReboot"};
+
+static struct {
+	struct qoo_server *server;
+	sd_bus *bus;
+	struct wl_event_source *source;
+	char *address; // (for the tests: a logind that only says it does it)
+	bool can[QOO_POWERS];
+	bool asked;    // it has been told to, and has not answered
+	uint32_t by;   // whose doing that is
+} power;
+
+static void power_close(void) {
+	if (power.source) wl_event_source_remove(power.source);
+	power.source = NULL;
+	if (power.bus) {
+		sd_bus_close(power.bus);
+		sd_bus_unref(power.bus);
+	}
+	power.bus = NULL;
+	power.asked = false;
+	memset(power.can, 0, sizeof(power.can));
+}
+
+static int power_ready(int fd, uint32_t mask, void *data) {
+	int r;
+	while ((r = sd_bus_process(power.bus, NULL)) > 0) {
+	}
+	/* (What does not go out at once is sent when there is room: a system bus that hangs
+	 * must not have everybody's screen hang with it.) */
+	int events = r < 0 ? r : sd_bus_get_events(power.bus);
+	if (events < 0 || (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
+		power_close();
+		return 0;
+	}
+	wl_event_source_fd_update(power.source, WL_EVENT_READABLE |
+		(events & POLLOUT ? WL_EVENT_WRITABLE : 0));
+	return 0;
+}
+
+static int heard_can(sd_bus_message *m, void *data, sd_bus_error *e) {
+	const char *word = NULL;
+	/* ("challenge" is a password, asked for by a program that is not there.) */
+	*(bool *)data = !sd_bus_message_is_method_error(m, NULL) &&
+		sd_bus_message_read(m, "s", &word) > 0 && !strcmp(word, "yes");
+	return 0;
+}
+
+static int heard_done(sd_bus_message *m, void *data, sd_bus_error *e) {
+	struct qoo_server *server = power.server;
+	const sd_bus_error *error = sd_bus_message_get_error(m);
+	power.asked = false;
+	if (error) {
+		wlr_log(WLR_ERROR, "logind: %s", error->message ? error->message : error->name);
+		qoo_notify_show(server, qoo_cursor_by_id(server, power.by), data ?
+			"This computer was not restarted" : "This computer was not shut down",
+			error->message ? error->message : "The system refused.");
+		return 0;
+	}
+	wl_display_terminate(server->display); // (what is where is kept, as when it quits)
+	return 0;
+}
+
+static bool power_open(void) {
+	int r;
+	if (power.bus) {
+		return true;
+	} else if (power.address) {
+		r = sd_bus_new(&power.bus);
+		if (r >= 0) r = sd_bus_set_address(power.bus, power.address);
+		if (r >= 0) r = sd_bus_set_bus_client(power.bus, true);
+		if (r >= 0) r = sd_bus_start(power.bus);
+	} else {
+		r = sd_bus_open_system(&power.bus);
+	}
+	if (r < 0) {
+		wlr_log(WLR_INFO, "logind: cannot reach the system bus (%s)", strerror(-r));
+		power_close();
+		return false;
+	}
+	power.source = wl_event_loop_add_fd(power.server->loop, sd_bus_get_fd(power.bus),
+		WL_EVENT_READABLE, power_ready, NULL);
+	return true;
+}
+
+/* Others may have logged in since, or have something running that must not be cut short. */
+void qoo_power_look(struct qoo_server *server) {
+	if (!power.server || !power_open()) {
+		return;
+	}
+	for (int i = 0; i < QOO_POWERS; i++) {
+		sd_bus_call_method_async(power.bus, NULL, LOGIND, may[i], heard_can, &power.can[i], NULL);
+	}
+	power_ready(-1, 0, NULL);
+}
+
+bool qoo_power_can(struct qoo_server *server, enum qoo_power what) {
+	return power.bus && power.can[what];
+}
+
+void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
+	if (!qoo_power_can(by->server, what) || power.asked) {
+		return;
+	}
+	power.by = by->id;
+	power.asked = sd_bus_call_method_async(power.bus, NULL, LOGIND, ways[what], heard_done,
+		what == QOO_REBOOT ? &power : NULL, "b", 0) >= 0;
+	power_ready(-1, 0, NULL);
+}
+
+void qoo_power_init(struct qoo_server *server) {
+	const char *address = getenv("QOO_TEST_POWER");
+	if (address && address[0]) {
+		power.address = strdup(address);
+		unsetenv("QOO_TEST_POWER");
+	} else if (!server->session) {
+		return; // (a window on another desktop, or no screen at all)
+	}
+	power.server = server;
+	qoo_power_look(server);
+}
+
+void qoo_power_finish(void) {
+	power_close();
+}
+#else
+void qoo_power_look(struct qoo_server *server) {
+}
+
+bool qoo_power_can(struct qoo_server *server, enum qoo_power what) {
+	return false;
+}
+
+void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
+}
+
+void qoo_power_init(struct qoo_server *server) {
+}
+
+void qoo_power_finish(void) {
+}
+#endif

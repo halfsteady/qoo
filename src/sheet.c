@@ -998,14 +998,17 @@ void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about) {
 
 /* End the session: at once if nothing is open, else after asking. (Enter
  * says yes: it is a second press, and a chosen one.) */
-void qoo_menu_quit(struct qoo_cursor *cursor) {
+static void quit_menu(struct qoo_cursor *cursor, const char *chosen) {
 	struct qoo_server *server = cursor->server;
 	if (server->locked || sheet_is_lent(cursor) || !qoo_cursor_admin(cursor)) {
 		return;
 	}
+	qoo_power_look(server);
 	/* The launcher offers Restart even at an empty desk. The shortcut
 	 * still quits directly if there is nothing to lose. */
-	if (sheet_open_windows(server) == 0 && !(server->can_restart && cursor->launcher)) {
+	bool more = server->can_restart || qoo_power_can(server, QOO_POWER_OFF) ||
+		qoo_power_can(server, QOO_REBOOT);
+	if (sheet_open_windows(server) == 0 && !(more && cursor->launcher)) {
 		wl_display_terminate(server->display);
 		return;
 	}
@@ -1015,8 +1018,24 @@ void qoo_menu_quit(struct qoo_cursor *cursor) {
 		if (!sheet_rebuild(sheet->launcher)) {
 			return;
 		}
-		sheet->selected = sheet->nrows - 2; // Enter still means Quit
+		/* Enter does what was asked for, Quit or another, and never more than that. */
+		for (int i = 0; i < sheet->nrows; i++) {
+			if (!strcmp(sheet->rows[i].id, chosen) || !strcmp(sheet->rows[i].id, "stay")) {
+				sheet->selected = i;
+				break;
+			}
+		}
 		qoo_sheet_render(sheet->launcher);
+	}
+}
+
+void qoo_menu_quit(struct qoo_cursor *cursor) {
+	quit_menu(cursor, "quit");
+}
+
+void qoo_menu_power(struct qoo_cursor *cursor, enum qoo_power what) {
+	if (cursor->launcher && qoo_power_can(cursor->server, what)) { // (which has it ask first)
+		quit_menu(cursor, what == QOO_REBOOT ? "reboot" : "shut-down");
 	}
 }
 

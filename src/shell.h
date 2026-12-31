@@ -91,7 +91,17 @@ enum qoo_app_builtin {
 	QOO_APP_DESKTOPS,
 	QOO_APP_MINE,
 	QOO_APP_SHORTCUTS,
+	QOO_APP_SHUT_DOWN,
+	QOO_APP_REBOOT,
 };
+
+/* Where Apps has it, in the order they are listed. (Every app is in one of them.) */
+enum qoo_category {
+	QOO_INTERNET, QOO_UTILITIES, QOO_OFFICE, QOO_DEVELOPMENT, QOO_GRAPHICS, QOO_SOUND_VIDEO,
+	QOO_GAMES, QOO_EDUCATION, QOO_SYSTEM, QOO_ON_A_MAC, QOO_OTHER, QOO_IN_A_TERMINAL,
+	QOO_CATEGORIES,
+};
+extern const char *const qoo_category_names[QOO_CATEGORIES];
 
 struct qoo_app {
 	char *name;
@@ -102,6 +112,8 @@ struct qoo_app {
 	char *wm_class; // StartupWMClass, if the app declares one
 	char *new_window; // how to ask it for another window while it runs, if known
 	bool terminal;
+	enum qoo_category category;
+	bool aside; // part of another app, or there already: only for who searches for it
 	enum qoo_app_builtin builtin;
 	int score;
 };
@@ -119,6 +131,8 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,
 	int *out, int max, int *best_score);
+int qoo_apps_browse(const struct qoo_app_list *list, int category, int *out, int max);
+const char *qoo_app_key(const struct qoo_app *app);
 bool qoo_program_exists(const char *name);
 const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);
@@ -126,6 +140,29 @@ cairo_surface_t *qoo_icon(const char *name);
 void qoo_window_icon(cairo_t *cr, struct qoo_toplevel *w, double x, double y, double size);
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 	double x, double y, double size);
+
+/* svg.c: icons that are drawings */
+cairo_surface_t *qoo_svg_read(const char *name, const char *path);
+cairo_surface_t *qoo_icon_file(const char *path);
+void qoo_icon_arrived(const char *name);
+
+/* terminal.c: the terminal that qoo opens, and what runs in it */
+struct qoo_terminal {
+	const char *program, *name; // as it is started, and as people call it
+	const char *id;             // its desktop file
+	const char *run;            // what comes before a command that is to run in it
+	const char *alone;          // what gives a window a process of its own, if that must be said
+	const char *said;           // part of an option by which somebody decided about that
+};
+const struct qoo_terminal *qoo_terminal_kind(const char *command);
+bool qoo_terminal_is(const struct qoo_terminal *kind, const char *id);
+int qoo_terminals(const struct qoo_terminal **out, int most);
+char *qoo_terminal_run(struct qoo_server *server, struct qoo_cursor *cursor, const char *command);
+
+/* often.c: which apps somebody starts most from Apps */
+#define QOO_OFTEN 4
+void qoo_often_count(struct qoo_cursor *cursor, const char *app);
+int qoo_often(struct qoo_cursor *cursor, const char *apps[QOO_OFTEN]);
 
 /*
  * launcher.c: the thing a cursor has open in front of everything else. It
@@ -182,6 +219,10 @@ struct qoo_launcher {
 	bool contained; // it runs in a container, with what is in that
 	int selected;
 	int scroll;
+	int category; // the one that is listed (-1: all of them, one after the other)
+	int beside[QOO_CATEGORIES + 1]; // those to choose from, beside the list (-1 is all),
+	int nbeside, over;              // if there are any; and the one a pointer is at, or -1
+	int noften;   // so many of the first are the ones they start most
 	int tiles[LAUNCHER_TILES]; // qoo's own apps, over the list while nothing is typed
 	int ntiles, tile;          // and the one of them that is selected, or -1
 

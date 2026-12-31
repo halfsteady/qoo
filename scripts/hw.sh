@@ -54,7 +54,7 @@ export PATH=$D/bin:$PATH
 export XDG_DATA_DIRS=$D/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 # (Only where nothing else has been chosen: Settings and the config file come
 # first.)
-export QOO_DEFAULT_TERMINAL="foot -c $D/etc/foot.ini"
+export QOO_FOOT="foot -c $D/etc/foot.ini"
 unset WAYLAND_DISPLAY DISPLAY
 # Programs that the session bus starts by itself (a keyring's password
 # prompt, say) are not qoo's children, so they have to be told where the

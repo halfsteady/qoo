@@ -69,6 +69,13 @@ from cases.devices import (
     test_remove_somebody_from_the_bar, test_the_first_one_can_be_removed, test_remove_somebody_in_qooers,
     test_who_is_shown_out_and_how, test_two_who_look_by_one_program, test_there_is_always_an_admin,
 )
+from cases.apps import (
+    test_apps_by_category, test_categories_where_there_is_room, test_apps_that_are_not_for_here,
+    test_often_used_apps, test_the_terminal_there_is, test_no_terminal_at_all,
+    test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
+    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
+    test_who_may_shut_down, test_no_switch_without_logind,
+)
 from cases.windows import (
     test_new_windows_at_an_edge, test_move_window_with_two_cursors, test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
@@ -537,6 +544,11 @@ TESTS = [
     test_a_window_question_among_others, test_a_window_question_times_out, test_a_window_question_ends_with_the_loan_or_lock,
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
+    test_apps_by_category, test_categories_where_there_is_room, test_apps_that_are_not_for_here,
+    test_often_used_apps, test_the_terminal_there_is, test_no_terminal_at_all,
+    test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
+    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
+    test_who_may_shut_down, test_no_switch_without_logind,
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
     test_launcher_runs_commands, test_shortcuts_in_apps, test_shortcuts_on_my_screen,

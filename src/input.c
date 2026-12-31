@@ -279,7 +279,7 @@ void qoo_child_signals(void) {
 
 /* The program that a command runs: its first word, but for what only starts
  * another ("env A=b mousepad", "gtk-launch org.xfce.mousepad"). */
-static const char *program_of(const char *cmd, size_t *len) {
+const char *qoo_program_of(const char *cmd, size_t *len) {
 	static const char *const starters[] = {"env", "exec", "nohup", "setsid",
 		"qoo-app", "dbus-run-session", "gtk-launch", "gapplication", "launch",
 		"flatpak", "snap", "run", NULL};
@@ -337,12 +337,20 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 				wlr_xdg_activation_token_v1_get_name(made));
 		}
 	}
+	/* (In a container it is another terminal, see qoo_door_exec.) */
+	char *alone = door && qoo_door_boxed(door) ? NULL : qoo_terminal_alone(cmd);
+	const char *home = names ? getenv("HOME") : NULL;
 	pid_t pid = fork();
 	if (pid < 0) {
+		free(alone);
 		return -1;
 	}
 	if (pid == 0) {
 		setsid();
+		/* (What is picked from Apps begins at home, not where qoo was started.) */
+		if (home && chdir(home) == 0) {
+			setenv("PWD", home, 1);
+		}
 		if (token[0]) {
 			setenv("XDG_ACTIVATION_TOKEN", token, 1);
 			setenv("DESKTOP_STARTUP_ID", token, 1);
@@ -370,11 +378,12 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			setenv("QOO_LOAN", mark, 1);
 		}
 		if (door) {
-			qoo_door_exec(door, cmd);
+			qoo_door_exec(door, alone ? alone : cmd);
 		}
-		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+		execl("/bin/sh", "/bin/sh", "-c", alone ? alone : cmd, (char *)NULL);
 		_exit(127);
 	}
+	free(alone);
 	/* Remember who launched it, so its window gets that cursor's focus. That is in
 	 * place of the oldest one, but for those that are waited for. */
 	for (int i = 0; i < QOO_SPAWN_TABLE - 1 &&
@@ -396,7 +405,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 	 * have the next window of an app by that name.) */
 	size_t len = strlen(cmd);
 	const char *program = cursor && qoo_cursor_program(cursor) ?
-		program_of(cmd, &len) : cmd;
+		qoo_program_of(cmd, &len) : cmd;
 	snprintf(server->spawns[server->spawn_next].what,
 		sizeof(server->spawns[0].what), "%s %.*s", names ? names : "", (int)len,
 		program);

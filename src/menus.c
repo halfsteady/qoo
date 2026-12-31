@@ -1269,7 +1269,8 @@ int sheet_open_windows(struct qoo_server *server) {
 static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) {
 	int windows = sheet_open_windows(server);
 	char line[160];
-	snprintf(sheet->title, sizeof(sheet->title), "Quit qoo?");
+	bool off = qoo_power_can(server, QOO_POWER_OFF), again = qoo_power_can(server, QOO_REBOOT);
+	snprintf(sheet->title, sizeof(sheet->title), "%s", off ? "Quit or shut down?" : "Quit qoo?");
 	if (windows) {
 		const char *mode = qoo_setting_get(server, "reopen");
 		bool reopen = server->can_restart && server->reopen && (!mode || strcmp(mode, "off"));
@@ -1281,11 +1282,28 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 		}
 	}
 	if (server->can_restart) {
-		sheet_add_text(sheet, "Restart brings the screen back automatically.");
+		sheet_add_text(sheet, "Restart qoo brings the screen back automatically.");
 		sheet_add_item(sheet, "restart", "Restart qoo", ACT_RESTART)->danger = true;
 	}
-	struct sheet_row *row = sheet_add_item(sheet, "quit", "Quit", ACT_QUIT);
+	struct sheet_row *row = sheet_add_item(sheet, "quit", off || again ? "Quit qoo" : "Quit",
+		ACT_QUIT);
 	row->danger = true;
+	if (off || again) {
+		sheet_add_sep(sheet);
+	}
+	if (off) {
+		row = sheet_add_item(sheet, "shut-down", "Shut down the computer", ACT_POWER);
+		row->b = QOO_POWER_OFF;
+		row->danger = true;
+	}
+	if (again) {
+		row = sheet_add_item(sheet, "reboot", "Restart the computer", ACT_POWER);
+		row->b = QOO_REBOOT;
+		row->danger = true;
+	}
+	if (off || again) {
+		sheet_add_sep(sheet);
+	}
 	sheet_add_item(sheet, "stay", "Stay", ACT_NONE);
 	return true;
 }

@@ -9,6 +9,12 @@
 - A mouse or keyboard that was unplugged, or away while another console was in front, moves the same pointer when it is back. Before, two people could come back with their pointers swapped, and lose the window they were in.
 - Fixed: with a second screen, or one that is only looked at from elsewhere, the pointer in a virtual machine was not where the hand was.
 - `qooctl cursor-remove` refuses to remove the last admin, and the last cursor at the machine.
+- **Apps has categories.** Beside the list are Internet, Utilities, Office and so on: click one, or press Left or Right. The apps you start most come first (*Settings → General* turns that off). Typing searches everything, as before.
+- **Fewer entries in Apps that nobody looks for.** Helpers such as *Foot Client* or *Bulk Rename* are found by typing only, and what is meant for another desktop is left out.
+- **App icons that are SVG files are shown**, if `rsvg-convert` is installed. They were letters before.
+- **The terminal is the best one installed**, Ghostty first, unless you choose: *Settings → General* has those there are. Apps that need a terminal run in it, each in the way that terminal wants. A new terminal starts in your home folder, and if there is none, qoo says so.
+- **Shut down and Restart the computer** are under *Quit*, and found by typing *shut down* or *reboot* in Apps. They ask first. Only admins have them, on the computer's own screen.
+- Fixed: where one process has the terminal windows of several people, and `/bin/sh` is bash, what one of them typed could open as somebody else's window.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.
 - Lending one desktop to a task in Controlplaine works, and a loan that fails to start says so in *Qooers*, with *Clear*.

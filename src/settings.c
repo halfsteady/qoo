@@ -27,8 +27,32 @@ static const int sleep_steps[] = {0, 5, 10, 30};
 static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *row = sheet_add_item(sheet, "mod", "Shortcut key", ACT_SET_MOD);
 	snprintf(row->value, sizeof(row->value), "%s", sheet_mod_name(server));
-	row = sheet_add_field(sheet, "terminal", "Terminal",
-		sheet_setting_or_env(server, "terminal", "QOO_TERMINAL"), "foot", ACT_SET_KEY);
+	/* The terminals there are, to pick one; and any command, for whoever wants another or
+	 * has something to say to it. */
+	const char *chosen = sheet_setting_or_env(server, "terminal", "QOO_TERMINAL");
+	const struct qoo_terminal *all[CHOICES], *now = qoo_terminal_kind(qoo_terminal_now(server));
+	const char *names[CHOICES + 1] = {NULL};
+	int nterminals = qoo_terminals(all, CHOICES);
+	for (int i = 0; i < nterminals; i++) {
+		names[i] = all[i]->name;
+	}
+	if (nterminals > 1 || server->terminal_gone) {
+		row = sheet_add_choice(sheet, "terminal_app", "Terminal", ACT_SET_TERMINAL, names);
+		row->pick = -1;
+		for (int i = 0; i < nterminals; i++) {
+			row->pick = all[i] == now ? i : row->pick;
+		}
+		if (server->terminal_gone) {
+			snprintf(row->value, sizeof(row->value), "%.40s is not installed%s%s", chosen,
+				now ? ". Using " : "", now ? now->name : "");
+		} else {
+			snprintf(row->value, sizeof(row->value), "%s", chosen[strspn(chosen, " ")] ? "What Apps and the shortcut open" :
+				"qoo picks one. Choose another here");
+		}
+	}
+	row = sheet_add_field(sheet, "terminal", nterminals > 1 ? "Terminal command" : "Terminal",
+		chosen, nterminals > 1 ? "Optional: a command of your own" : now ? now->program :
+		"None is installed", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
 	char screenshot[64];
 	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s+Shift+S", sheet_mod_name(server));
@@ -62,6 +86,10 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
 		"Do not save the list of open apps" : row->pick ? "Show the list in Apps after a restart" :
 		"Ask which apps to reopen after a restart");
+	row = sheet_add_item(sheet, "often", "Often used apps first", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "often");
+	row->check = strcmp(sheet_setting_or_env(server, "often", NULL), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
 	row = sheet_add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	sheet_add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
@@ -528,6 +556,16 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		 * is kept, or the config file's would be back next time.) */
 		qoo_setting_set(server, row->ref, row->value);
 		break;
+	case ACT_SET_TERMINAL: {
+		const struct qoo_terminal *all[CHOICES];
+		int n = qoo_terminals(all, CHOICES);
+		for (int i = 0; i < n && row->cell >= 0 && row->cell < row->nchoices; i++) {
+			if (!strcmp(all[i]->name, row->choice[row->cell])) {
+				qoo_setting_set(server, "terminal", all[i]->program);
+			}
+		}
+		break;
+	}
 	case ACT_SET_REOPEN: {
 		static const char *const to[] = {"ask", "apps", "off"};
 		qoo_setting_set(server, "reopen", to[row->cell]);

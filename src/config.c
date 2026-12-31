@@ -3,7 +3,7 @@
  *
  *   # comment
  *   mod = super                  # or alt
- *   terminal = foot
+ *   terminal = ghostty           # (without this, the best there is)
  *   wallpaper = ~/Pictures/wall.png
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
@@ -319,7 +319,7 @@ static const char *setting_env(const char *key) {
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
 	if (!strcmp(key, "reopen") || !strcmp(key, "sleep_after") || !strcmp(key, "widgets") ||
-			!strcmp(key, "widgets_ask")) {
+			!strcmp(key, "widgets_ask") || !strcmp(key, "often")) {
 		return true;
 	}
 	if (qoo_desktop_setting_screen(key)) return true;
@@ -378,8 +378,7 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 			WLR_MODIFIER_LOGO;
 		qoo_panel_update(server);
 	} else if (!strcmp(key, "terminal")) {
-		const char *terminal = getenv("QOO_TERMINAL");
-		server->terminal_cmd = terminal && terminal[0] ? terminal : "foot";
+		qoo_terminal_now(server);
 	} else if (!strcmp(key, "screenshot")) {
 		const char *screenshot = getenv("QOO_SCREENSHOT");
 		server->screenshot_cmd = screenshot && screenshot[0] ? screenshot :
@@ -410,6 +409,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_sleep_changed(server);
 	} else if (!strcmp(key, "reopen")) {
 		qoo_reopen_changed(server);
+	} else if (!strcmp(key, "often") && value && !strcmp(value, "off")) {
+		qoo_often_forget(server, NULL);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
 	}

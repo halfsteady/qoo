@@ -48,7 +48,7 @@ static void usage(const char *argv0) {
 		"Settings live in ~/.config/qoo/config (see README); each of these\n"
 		"environment variables overrides its setting there:\n"
 		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
-		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default foot)\n"
+		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default: the best there is)\n"
 		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
 		"  QOO_WALLPAPER=FILE        desktop background: a PNG or JPEG picture\n"
 		"  QOO_BACKDROP=NAME         or a generated one: dusk (default) ocean forest ember\n"
@@ -102,13 +102,18 @@ int main(int argc, char *argv[]) {
 	server.ipc_fd = -1;
 	const char *restart = getenv("QOO_CAN_RESTART");
 	server.can_restart = restart && !strcmp(restart, "1");
+	/* What desktop files go by that are for some desktops only. (Started from within
+	 * another desktop, it is still not that one.) */
+	const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+	if (!desktop || !qoo_word_in(desktop, "qoo", ":")) {
+		setenv("XDG_CURRENT_DESKTOP", "qoo:wlroots", 1);
+	}
 	unsetenv("QOO_CAN_RESTART"); // Only this qoo has the launcher waiting for it.
 	wl_list_init(&server.pastes);
 	qoo_config_load(&server); // fills in environment variables not already set
 	const char *mod = getenv("QOO_MOD");
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
-	const char *terminal = getenv("QOO_TERMINAL");
-	server.terminal_cmd = terminal && terminal[0] ? terminal : "foot";
+	qoo_terminal_now(&server);
 	const char *screenshot = getenv("QOO_SCREENSHOT");
 	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot :
 		QOO_SCREENSHOT_DEFAULT;
@@ -241,6 +246,8 @@ int main(int argc, char *argv[]) {
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
 	qoo_sleep_init(&server);
+	qoo_power_init(&server);
+	qoo_svg_init(&server);
 	struct popup_fonts fonts = {0};
 	fonts.timer = wl_event_loop_add_timer(server.loop, prepare_font, &fonts);
 	if (fonts.timer) {
@@ -251,6 +258,8 @@ int main(int argc, char *argv[]) {
 		wl_event_source_remove(fonts.timer);
 	}
 	qoo_sleep_finish(&server);
+	qoo_power_finish();
+	qoo_svg_finish();
 	qoo_reopen_finish(&server);
 	qoo_homes_finish(&server);
 

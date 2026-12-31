@@ -163,6 +163,7 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 	struct qoo_person *who, *next;
 	wl_list_for_each_safe(who, next, &server->people, link) {
 		if (seat && who->seat == seat && !qoo_person_cursor(who)) {
+			qoo_often_forget(server, who);
 			who->seat = 0;
 			qoo_person_gone(who);
 			struct qoo_output *output;
@@ -364,6 +365,7 @@ bool qoo_person_forget(struct qoo_person *who) {
 		qoo_notify_dismiss(server, who->asked);
 	}
 	uint32_t id = who->id;
+	qoo_often_forget(server, who);
 	qoo_home_forget(who);
 	who->stays = false;
 	qoo_person_gone(who);

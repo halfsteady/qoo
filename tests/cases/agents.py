@@ -676,7 +676,7 @@ def test_an_agents_container(s):
     wait_for(lambda: [c for c in calls("exec") if c[-1] == "foot"], "the terminal")
     assert len(calls("run")) == 1
     agent.cmd("launcher", cid, "open")
-    assert s.cmd("launcher", cid)["launcher"]["results"] == ["Inside", "Terminal"]
+    assert s.cmd("launcher", cid)["launcher"]["results"] == ["Terminal", "Inside"]
     agent.cmd("launcher", cid, "close")
     s.cmd("launcher", 1, "open")
     assert "Outside" in s.cmd("launcher", 1)["launcher"]["results"]

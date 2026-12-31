@@ -21,13 +21,16 @@ mkdir -p "$D/share/qoo/door"
 for file in index.html page.css page.js mac.html mac.css mac.js; do
 	cp "/src/collaboration/door/page/$file" "$D/share/qoo/door/"
 done
-for tool in foot grim; do
+tools="foot grim"
+# (What draws the icons that are SVG files, see src/svg.c. Without it they are letters.)
+! command -v rsvg-convert >/dev/null || tools="$tools rsvg-convert"
+for tool in $tools; do
 	cp "$(command -v $tool)" "$D/bin/$tool"
 done
 
 # Every dependency except glibc itself, which must come from the host.
-for bin in "$D"/bin/qoo "$D"/bin/foot "$D"/bin/grim; do
-	ldd "$bin" | awk '/=> \// {print $3}'
+for bin in qoo $tools; do
+	ldd "$D/bin/$bin" | awk '/=> \// {print $3}'
 done | sort -u | grep -Ev '/(libc|libm|libdl|libpthread|librt|libresolv|ld-linux[^/]*)\.so' |
 	# PAM and systemd too: the machine's own match its modules and its bus.
 	grep -Ev '/(libpam|libsystemd)\.so' |
@@ -35,11 +38,11 @@ while read -r lib; do
 	cp -L "$lib" "$D/lib/"
 done
 
-# The three programs find the bundled libraries by themselves (an rpath
+# These programs find the bundled libraries by themselves (an rpath
 # relative to where they sit), so nothing has to be put in the environment:
 # whatever qoo starts, a program installed on the machine included, runs with
 # the machine's own libraries and not these.
-for bin in qoo foot grim; do
+for bin in qoo $tools; do
 	patchelf --force-rpath --set-rpath '$ORIGIN/../lib' "$D/bin/$bin"
 done
 
@@ -79,9 +82,13 @@ for desktop in /usr/share/applications/*.desktop; do
 		if [ -f "/usr/share/icons/hicolor/$size/apps/$icon.png" ]; then
 			cp "/usr/share/icons/hicolor/$size/apps/$icon.png" \
 				"$D/share/icons/hicolor/48x48/apps/"
-			break
+			continue 2
 		fi
 	done
+	if [ -f "/usr/share/icons/hicolor/scalable/apps/$icon.svg" ]; then
+		mkdir -p "$D/share/icons/hicolor/scalable/apps"
+		cp "/usr/share/icons/hicolor/scalable/apps/$icon.svg" "$D/share/icons/hicolor/scalable/apps/"
+	fi
 done
 
 cp /usr/share/icons/hicolor/48x48/apps/foot.png "$D/share/icons/hicolor/48x48/apps/"

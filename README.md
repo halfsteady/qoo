@@ -89,7 +89,11 @@ the machine stays.
 
 **Save your work first.** Quitting or restarting closes everyone's windows.
 
-- To quit, press `Super+Shift+E`. If windows are open, choose **Quit**.
+- To quit, press `Super+Shift+E`. If windows are open, choose **Quit qoo**.
+- To switch the computer off, choose **Apps → Quit → Shut down the computer**, or
+  type `shut down` or `reboot` in **Apps**. It asks first, and says how many
+  windows are open. Only admins have it, never agents, and only where qoo runs
+  on the computer's own screen and logind allows it.
 - To load a new bundle, choose **Apps → Quit → Restart qoo** (search for
   **Quit qoo**) or run `qooctl quit restart`.
 
@@ -992,6 +996,15 @@ each panel lists only what is on the desktop its screen is showing.*
   people can each have theirs open at once.
   Over the list are qoo's own apps, until you type: Widgets, Desktops, Mine,
   Qooers, Settings, Lock and Quit (those that you may use).
+  Beside the list are **categories** (Internet, Utilities, Office and so on), if there
+  are more apps than fit. Click one, or press Left or Right. *All apps* has them one
+  after the other, and first the four you start most: each person has their
+  own, in `settings.often` beside the settings, and *Often used apps first* in
+  *Settings → General* turns that off and forgets them. Programs that run in a terminal are
+  under *In a terminal*. Parts of another app (*Foot Client*, *Bulk Rename*) are found
+  by typing, and so is the terminal that *Terminal* already stands for. An app
+  that is for some desktops only (`OnlyShowIn`, `NotShowIn`) counts qoo as
+  `qoo` or `wlroots`.
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
@@ -1108,7 +1121,7 @@ that clicked. To use a third-party bar instead of the built-in panel:
 the cursor that opened it.
 
 - *General* has the shortcut key, terminal, screenshot command, *Lock when
-  nobody is here*, *Monitor sleep* and *Reopen apps*.
+  nobody is here*, *Monitor sleep*, *Reopen apps* and *Often used apps first*.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -1160,7 +1173,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment
     mod = super                  # or alt
-    terminal = foot
+    terminal = ghostty           # without this: the best that is installed
     wallpaper = ~/Pictures/wall.jpg   # a PNG or JPEG; or, without one:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
     clock = 24                   # or 12
@@ -1192,6 +1205,15 @@ wins over what Settings kept, which wins over the config file, so
 something puts it in `QOO_DEFAULT_MOD` (or the same for any other setting),
 which counts where nobody has chosen; `./dev host` proposes Alt that way.
 
+**The terminal** is the one you choose in *Settings → General*, or any command
+you type there. If nobody has chosen, it is the first in your
+`~/.config/xdg-terminals.list`, or else the first of these that is installed:
+Ghostty, kitty, Alacritty, WezTerm, foot, Ptyxis, GNOME Terminal, Console, Konsole,
+Xfce Terminal. The same one runs apps that need a terminal. Where the terminal
+has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
+qoo opens is a process of its own: one process has one keyboard, so two people could not type
+in two windows of it at once.
+
 ## Keys and mouse
 
 `Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
@@ -1213,8 +1235,10 @@ A row stays put if a window changes name. If it closes, the row reads
 *This window is not there any more* and does nothing.
 
 In `qooctl launcher CURSOR`, `windows` has them (`gone` for a closed window) and
-`results` the apps. `first_window` is the row of the first of them (−1: there is
-none); it, `selected` and `run_row` count all rows from zero.
+`results` the apps. `categories` are those beside the list, `category` the one that is
+chosen, and `sections` says at which row each begins in *All apps*. `first_window` is
+the row of the first window (−1: there is none); it, `selected` and `run_row`
+count all rows from zero.
 
 | | |
 |---|---|
@@ -1363,7 +1387,9 @@ for tests, screen capture and synthetic input. For more background, see
   Use [a screen of your own](#5-everybody-with-a-screen-of-their-own) for
   separate views. Those screens have their own notifications and panel but
   lack third-party bars and drag-and-drop between desktops.
-- **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
+- **Icons** that are only there as SVG are drawn by `rsvg-convert` (`librsvg2-bin`),
+  once each, into `~/.cache/qoo/icons`. Without that program, those apps
+  get a lettered tile.
 - **Software rendering** is the default for `./dev hw`. It uses Pixman
   unless you set `WLR_RENDERER`. With `gles2` on an Intel card, opening the
   overview took less than half the processor time. But people watching a
@@ -1430,7 +1456,11 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
     src/foreign.c    window list for taskbars, focus requests, idle inhibition
     src/config.c     the config file
-    src/apps.c       installed apps (.desktop files), search, icons
+    src/apps.c       installed apps (.desktop files), categories, search, icons
+    src/svg.c        icons that are drawings, made into pictures by another program
+    src/often.c      which apps somebody starts most
+    src/terminal.c   the terminal that qoo opens, and how each is told what to run
+    src/power.c      switching the computer off, by logind
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there
     src/own.c        a screen of somebody's own: where they look from, its bar

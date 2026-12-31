@@ -341,6 +341,13 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_reopen_one(cursor, &one); // (which has the bar, and this, follow)
 		return cursor->launcher == launcher;
 	}
+	case ACT_POWER:
+		if (server->locked || !admin || sheet_is_lent(cursor)) {
+			return false;
+		}
+		qoo_launcher_close(cursor);
+		qoo_power_do(cursor, row.b == QOO_REBOOT ? QOO_REBOOT : QOO_POWER_OFF);
+		return false;
 	case ACT_RESTART:
 	case ACT_QUIT:
 		if (server->locked || !admin || sheet_is_lent(cursor) ||
@@ -584,6 +591,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_SET_KEY:
 	case ACT_SET_REOPEN:
 	case ACT_SET_TO:
+	case ACT_SET_TERMINAL:
 	case ACT_SET_BACKDROP:
 	case ACT_SET_PICTURE:
 	case ACT_SET_FLAG:
