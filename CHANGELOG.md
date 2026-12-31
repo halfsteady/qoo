@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One title bar for all apps that can take it.** GTK apps such as *Galculator*, *Mousepad* and *Thunar* have qoo's now, like terminals; so does Ghostty. An app that insists on its own (GNOME's, VS Code) has only that one, where some had two, and a tab above its corner says who is in it, who started it and that it is on top. A right-click on the tab opens the window's menu, and in GTK apps one on their own bar does.
+- **Title bars say more, and are easier to hit.** Whoever is in a window is marked with their letter or number, not only a coloured square. A button lights up under your pointer in your colour, and does what it is for when you let go of it: slide off it and nothing happens. A long title keeps both ends. The edge of a window can be taken from just outside it.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.
 - Lending one desktop to a task in Controlplaine works, and a loan that fails to start says so in *Qooers*, with *Clear*.
