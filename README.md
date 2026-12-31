@@ -1820,6 +1820,22 @@ Import it in [tests/run.py](tests/run.py) and add it to `TESTS` there, in
 the order it should run. Keep helpers beside the tests that use them.
 Helpers used by several subjects go in [tests/support.py](tests/support.py).
 
+Before and after a change to how something is drawn, or to what is kept:
+
+- [tests/speed.py](tests/speed.py) does the same scenes each time (typing, carrying a
+  window, the view of all desktops, lists) and says what they cost: processor time, how
+  many pictures, how much of each was new, how much went to the graphics card. Keep the
+  numbers with `--save`, and see them beside the next ones with `--against`.
+- [tests/scenes.py](tests/scenes.py) takes pictures of the same scenes and says how they
+  differ from those of another version, or of another renderer.
+- [tests/growth.py](tests/growth.py) lets everything come and go hundreds of times and
+  says what is left of it. With `ASAN_OPTIONS=detect_leaks=1` and
+  `LSAN_OPTIONS=suppressions=tests/leaks.supp`, every test on the sanitizer build also
+  fails if memory was lost.
+
+All three go by `qooctl stats`. Whoever sets something in motion can ask
+`qoo_output_slow()` whether that screen keeps up.
+
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
@@ -1886,6 +1902,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/widget.c     widgets: windows that lie on the desktop, and the door they come by
     src/draw.c       text, canvases
     src/buffers.c    memory for the pictures of screens
+    src/stats.c      what there is of everything, and what drawing costs (qooctl stats)
     src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)
     tools/qoo-spice  in a virtual machine: the size, the pointer and the clipboard of its window

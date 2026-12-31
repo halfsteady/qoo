@@ -412,6 +412,10 @@ from cases.pick import (
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
 )
+from cases.cost import (
+    test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
+)
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
@@ -897,6 +901,8 @@ TESTS = [
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
     test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,
+    test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
 ]
 
 

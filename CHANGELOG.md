@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **An infinite desktop moves with less work**: its map is drawn once for each picture, and not for each step of the hand.
+- `qooctl stats` says how much there is of everything qoo keeps, and for each screen what drawing costs. Three programs in `tests/` go by it: `speed.py` (what each kind of movement costs), `growth.py` (is anything left of what comes and goes?) and `scenes.py` (do two versions draw the same?).
 ### In the bar and in Apps
 
 - **The bell opens Notifications.** It counts unread messages in your colour. The clock still opens the same list.

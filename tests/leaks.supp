@@ -1,0 +1,3 @@
+# What LeakSanitizer takes for lost and is not. (LSAN_OPTIONS=suppressions=tests/leaks.supp)
+# Fontconfig keeps how far away something is, and not where: nothing seems to point to it.
+leak:libfontconfig

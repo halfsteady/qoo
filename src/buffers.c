@@ -50,6 +50,8 @@ struct picture {
 	bool behind; // the one there lacks what was drawn last: qoo_given_add() is to follow
 };
 
+struct qoo_held qoo_pictures_held;
+static uint64_t copied; // bytes that went to the card, ever
 static bool holding; // what is drawn now is given to the card by qoo_given_add()
 
 static void picture_destroy(struct wlr_buffer *base) {
@@ -59,6 +61,8 @@ static void picture_destroy(struct wlr_buffer *base) {
 	wlr_drm_format_set_finish(&picture->as);
 	munmap(picture->data, picture->size);
 	close(picture->shm.fd);
+	qoo_pictures_held.n--;
+	qoo_pictures_held.bytes -= picture->size;
 	free(picture);
 }
 
@@ -88,6 +92,7 @@ static bool picture_copy(struct picture *picture, struct wlr_buffer *to,
 		for (int y = y1; x2 > x1 && y < y2; y++) {
 			memcpy((char *)data + (size_t)y * stride + (size_t)x1 * 4,
 				(char *)picture->data + (size_t)y * line + (size_t)x1 * 4, (size_t)(x2 - x1) * 4);
+			copied += (size_t)(x2 - x1) * 4;
 		}
 	}
 	wlr_buffer_end_data_ptr_access(to);
@@ -198,6 +203,8 @@ static struct wlr_buffer *create(struct wlr_allocator *allocator, int width,
 	picture->shm = (struct wlr_shm_attributes){.fd = fd, .format = format->format,
 		.width = width, .height = height, .stride = width * 4};
 	wlr_buffer_init(&picture->base, &picture_impl, width, height);
+	qoo_pictures_held.n++;
+	qoo_pictures_held.bytes += picture->size;
 	return &picture->base;
 }
 
@@ -373,12 +380,14 @@ static bool give_only(struct qoo_given *given, struct picture *picture,
 }
 
 /* A picture has been drawn since qoo_given_wait(), and is to be shown (`state` says which,
- * and what is new in it; NULL: that came to nothing). Give the card what it lacks of it. */
-void qoo_given_add(struct qoo_given *given, struct wlr_output_state *state) {
+ * and what is new in it; NULL: that came to nothing). Give the card what it lacks of it.
+ * How many bytes that was. */
+uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state) {
+	uint64_t before = copied;
 	holding = false;
 	if (!state) {
 		given->whole = true;
-		return;
+		return 0;
 	}
 	struct picture *picture = state->buffer && state->buffer->impl == &picture_impl ?
 		wl_container_of(state->buffer, picture, base) : NULL;
@@ -403,6 +412,7 @@ void qoo_given_add(struct qoo_given *given, struct wlr_output_state *state) {
 		check(picture, picture->shown);
 	}
 	given->last = state->buffer;
+	return copied - before;
 }
 
 /* This is on the screen now. */

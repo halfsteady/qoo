@@ -286,6 +286,7 @@ bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output) {
  * saying that they are away.
  */
 void qoo_active(struct qoo_cursor *cursor) {
+	qoo_stats_since(QOO_HAND);
 	struct qoo_server *server = cursor->server;
 	uint32_t now = qoo_now_msec();
 	if (!server->idle_notify || now - cursor->active_at < ACTIVE_EVERY_MS ||

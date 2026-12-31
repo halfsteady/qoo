@@ -680,6 +680,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 		}
 		fputs("]}", out);
+	} else if (!strcmp(cmd, "stats")) {
+		/* stats [leaks]: how much there is of everything, and what drawing costs. (Not for
+		 * a lent cursor: it says how busy everybody is.) */
+		qoo_stats_describe(server, !strcmp(qoo_next_word(&rest), "leaks"), out);
 	} else if (!strcmp(cmd, "running")) {
 		/* running [CURSOR]: what is in the list of that name for them; or for an agent
 		 * itself, and else for who is at the main screen. */

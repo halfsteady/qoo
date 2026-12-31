@@ -44,10 +44,13 @@ bool qoo_output_draw(struct qoo_output *output) {
 	if (!scene_output || !wlr_scene_output_needs_frame(scene_output)) {
 		return true;
 	}
+	uint64_t began = qoo_now_usec(), points = 0;
 	qoo_hw_settle(output);
 	bool still = output->hw && output->shown && !qoo_output_changed(output);
 	if (still && qoo_hw_move(output)) {
 		output->wlr_output->needs_frame = false;
+		output->cost.pointers++;
+		qoo_stats_seen(output);
 		return true;
 	}
 	struct wlr_output_state state;
@@ -60,11 +63,13 @@ bool qoo_output_draw(struct qoo_output *output) {
 	} else {
 		qoo_given_wait();
 		ok = wlr_scene_output_build_state(scene_output, &state, NULL);
-		qoo_given_add(output->given, ok ? &state : NULL);
+		points = ok ? qoo_region_points(&state.damage) : 0;
+		output->cost.copied += qoo_given_add(output->given, ok ? &state : NULL);
 	}
 	ok = ok && wlr_output_commit_state(output->wlr_output, &state);
 	wlr_output_state_finish(&state);
 	if (ok) {
+		qoo_stats_drawn(output, began, points);
 		qoo_hw_shown(output);
 	}
 	return ok;
@@ -77,6 +82,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (!scene_output || output->sleeping) {
 		return; // switched off
 	}
+	output->cost.due++;
 	qoo_anim_tick(output->server);
 	qoo_plane_tick(output);
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen

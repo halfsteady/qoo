@@ -18,6 +18,9 @@ import urllib.parse
 import urllib.request
 
 
+# With the sanitizer build and ASAN_OPTIONS=detect_leaks=1, qoo says as it ends what memory it has
+# lost, and a test in which it did fails.
+LEAKS = "detect_leaks=1" in os.environ.get("ASAN_OPTIONS", "")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -313,11 +316,15 @@ class Session:
             except Exception:
                 pass
             try:
-                self.proc.wait(timeout=5)
+                self.proc.wait(timeout=60 if LEAKS else 5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         self.log.close()
         shutil.rmtree(self.dir, ignore_errors=True)
+        if LEAKS:
+            from run import OUT
+            lost = read(os.path.join(OUT, f"{self.name}.log"))
+            assert "LeakSanitizer" not in lost, lost[lost.index("LeakSanitizer") - 40:][:3000]
 
 
 def read(path):
@@ -612,7 +619,7 @@ def card(**env):
     """What a session is started with to have a monitor on a graphics card: tests/card.c,
     which says more."""
     made = tempfile.mkdtemp(prefix="qoo-card-")
-    paths = {name: os.path.join(made, name.lower()) for name in ("TOLD", "FULL", "HAND")}
+    paths = {name: os.path.join(made, name.lower()) for name in ("TOLD", "FULL", "HAND", "SLOW")}
     library = os.path.join(made, "card.so")
     flags = subprocess.run(["pkg-config", "--cflags", "wlroots-0.19", "libdrm"],
                            capture_output=True, text=True, check=True).stdout.split()
