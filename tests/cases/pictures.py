@@ -152,7 +152,6 @@ def test_names_in_somebody_elses_picture(s):
         s.cmd("desktop-name", out, 2, name)
         app.do("call", "NONO", name)
         titled(s, name)
-        time.sleep(0.5)
 
     def told(what, show, hide=lambda: None):
         """The agent's picture with one name and with the other, and that these are in it."""
@@ -160,7 +159,6 @@ def test_names_in_somebody_elses_picture(s):
         for name in ("NONO", "ONON"):  # (as wide as each other)
             called(name)
             show()
-            time.sleep(0.5)
             seen.append(agent.cmd("shot", "cursor", c))
             real.append(whole())
             hide()
@@ -175,7 +173,7 @@ def test_names_in_somebody_elses_picture(s):
     closed = lambda: s.cmd("sheet", 1, "close")
     called("NONO")
     s.cmd("move", 1, 700, 500)
-    time.sleep(0.4)
+    settled(s)
     theirs, all_of_it = shot_image(agent.cmd("shot", "cursor", c)), whole()
     bell = next(i for i in s.cmd("panel")["items"] if i["kind"] == "bell")
     at = (bell["x"], bell["y"], bell["x"] + bell["width"], bell["y"] + bell["height"])
@@ -185,12 +183,16 @@ def test_names_in_somebody_elses_picture(s):
     s.cmd("desktop-open", out, 2, c, "off")
     assert told("the bar", lambda: None)
     assert told("a menu", lambda: s.cmd("sheet", 1, "desktop", out, 2), closed)
-    told("beside the pointer", lambda: s.cmd("move", 1, *panel_item(s, "desktop", 2)),
-         lambda: s.cmd("move", 1, 700, 500))
+
+    def point():
+        s.cmd("move", 1, *panel_item(s, "desktop", 2))
+        wait_for(lambda: any(t["id"] == 1 and t["showing"] and t["on"] == {"kind": "desktop", "id": 2}
+                             for t in s.cmd("tips")["cursors"]), "the note about desktop 2")
+
+    told("beside the pointer", point, lambda: s.cmd("move", 1, 700, 500))
     grey = (51, 56, 69)
 
     def covered(row_id):
-        time.sleep(0.4)
         row = sheet_row(s, row_id)
         return shot_pixel(agent.cmd("shot", "cursor", c), row["x"] + 6, row["y"] + 6) == grey
     # The menu of a window that is theirs to use, but not there: and once they may go there.
@@ -204,7 +206,6 @@ def test_names_in_somebody_elses_picture(s):
     # On a small screen there is a list of them.
     s.cmd("send", there, "desktop", 3)
     s.cmd("output", out, "mode", "500x600")
-    time.sleep(0.5)
     listed = lambda: s.cmd("click", 1, *panel_item(s, "desktops", 1))
     assert told("the list of them", listed, closed)
     # Nor how many windows there are, of which they do not know them all.
