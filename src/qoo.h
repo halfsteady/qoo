@@ -692,6 +692,7 @@ struct qoo_output {
 	bool full_top;         // (...unless a pointer at the top edge is asking for it)
 	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
+	struct qoo_given *given;  // what of it the graphics card has (buffers.c)
 	struct wl_event_source *again; // the screen refused a picture: it is tried again
 	int refused;              // ... so many times in a row
 	uint32_t arrange;         // counts changes to what is where on it
@@ -1240,6 +1241,7 @@ void qoo_sleep_schedule(struct qoo_output *output);
 
 /* output.c */
 bool qoo_output_enabled(struct qoo_output *output);
+bool qoo_output_draw(struct qoo_output *output);
 void qoo_output_init(struct qoo_server *server);
 /* Personal desktops. The server's homes are qoo_outputs on a separate
  * list. An archived home has a nonzero home but no current owner. */
@@ -1928,6 +1930,11 @@ void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 struct wlr_allocator *qoo_allocator_create(struct wlr_backend *backend,
 	struct wlr_renderer *renderer);
 struct wlr_allocator *qoo_allocator_over(struct wlr_allocator *card);
+struct qoo_given *qoo_given_create(struct wlr_output *output);
+void qoo_given_destroy(struct qoo_given *given);
+void qoo_given_wait(void);
+void qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
+void qoo_given_shown(struct qoo_given *given, const struct wlr_buffer *buffer);
 
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);

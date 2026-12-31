@@ -24,6 +24,23 @@ static int output_again(void *data) {
 	return 0;
 }
 
+/* Show what is new on this screen, if anything is. False: it was refused. */
+bool qoo_output_draw(struct qoo_output *output) {
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
+		output->server->scene, output->wlr_output);
+	if (!scene_output || !wlr_scene_output_needs_frame(scene_output)) {
+		return true;
+	}
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	qoo_given_wait();
+	bool ok = wlr_scene_output_build_state(scene_output, &state, NULL);
+	qoo_given_add(output->given, ok ? &state : NULL);
+	ok = ok && wlr_output_commit_state(output->wlr_output, &state);
+	wlr_output_state_finish(&state);
+	return ok;
+}
+
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
@@ -36,7 +53,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
 	 * is not lost, but nothing else asks for a frame until something changes again. Not
 	 * for ever: on another console every one is refused, until this one is back. */
-	if (wlr_scene_output_commit(scene_output, NULL)) {
+	if (qoo_output_draw(output)) {
 		output->refused = 0;
 	} else if (output->refused < REFUSED_MOST) {
 		wl_event_source_timer_update(output->again, 16 << output->refused++);
@@ -55,6 +72,7 @@ static void output_commit(struct wl_listener *listener, void *data) {
 	if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) {
 		return;
 	}
+	qoo_given_shown(output->given, event->state->buffer);
 	if (output->shown) {
 		wlr_buffer_unlock(output->shown);
 	}
@@ -104,6 +122,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	if (output->shown) {
 		wlr_buffer_unlock(output->shown);
 	}
+	qoo_given_destroy(output->given);
 	if (output->wallpaper) {
 		wlr_scene_node_destroy(&output->wallpaper->node);
 	}
@@ -639,6 +658,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = calloc(1, sizeof(*output));
 	output->wlr_output = wlr_output;
 	output->server = server;
+	output->given = qoo_given_create(wlr_output);
 	output->serial = ++server->outputs_made;
 	output->last_local = qoo_now_msec();
 	wlr_output->data = output;

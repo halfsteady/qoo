@@ -601,6 +601,21 @@ def shot_image(reply):
     return Image.open(io.BytesIO(base64.b64decode(reply["png"]))).convert("RGB")
 
 
+def card(**env):
+    """What a session is started with to have a monitor on a graphics card: tests/card.c,
+    which says more."""
+    made = tempfile.mkdtemp(prefix="qoo-card-")
+    paths = {name: os.path.join(made, name.lower()) for name in ("TOLD", "FULL", "HAND")}
+    library = os.path.join(made, "card.so")
+    flags = subprocess.run(["pkg-config", "--cflags", "wlroots-0.19", "libdrm"],
+                           capture_output=True, text=True, check=True).stdout.split()
+    subprocess.run(["cc", "-g", "-Wall", "-shared", "-fPIC", "-DWLR_USE_UNSTABLE", *flags, "-o", library,
+                    os.path.join(ROOT, "tests", "card.c"), "-ldl"], check=True)
+    os.mkfifo(paths["HAND"])
+    return {"LD_PRELOAD": library, **paths, **env,
+            "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
+
+
 class Reopening:
     """A home that outlasts a session, with a few desktop entries of its own."""
 

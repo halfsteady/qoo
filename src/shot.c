@@ -430,6 +430,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 		if (output->sleeping) {
 			return qoo_sleep_picture(output);
 		}
+		return qoo_output_draw(output);
 	}
 	return wlr_scene_output_commit(scene_output, NULL);
 }

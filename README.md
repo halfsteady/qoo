@@ -1346,6 +1346,9 @@ for tests, screen capture and synthetic input. For more background, see
   overview took less than half the processor time. But people watching a
   changing window on screens of their own got 32 pictures a second instead
   of 57, and the limit on memory for pictures does not count there.
+  The graphics card is given only what is new in each picture. In a virtual
+  machine (virtio-gpu) Linux before 7.4 still sends all of it on to the
+  host each time.
 - **Hardware coverage.** qoo has run on a real monitor from a console login.
   The automated tests drive cursors through the control socket and VNC,
   with virtual screens. They do not exercise physical mice, keyboards or

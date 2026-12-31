@@ -44,7 +44,7 @@ from support import (
     ROOT, script, qooctl, wait_for, Vnc, Session, read, expect_file, answer, inside, panel_item, sheet,
     sheet_row, person, press, CAN, MAY, may, pick, switch, reset, row_in_view, click_row, qooers,
     chosen_of, right_click, desktop_names, frame_of, panel_windows, arrange_and_carry,
-    drawing_and_palette, recent_dot, desktops, desktops_of, near, shot_pixel, shot_image, Reopening,
+    drawing_and_palette, recent_dot, desktops, desktops_of, near, shot_pixel, shot_image, card, Reopening,
     one_replacement, delayed_scribble, ask_as, take, put, seen_by, steady, Guest, Wire, overview,
     settled, middle, start_carry, ICON, drag_picture, has_icon, drop_carried, infinite, look, place, RED,
     red_terminal, Image_open, at_once, lend, screen_name, Told, titled, usable, refused, no_admin, level,
@@ -221,6 +221,7 @@ from cases.lock import (
     test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen, test_told_to_stop,
     test_a_session_that_dies, test_programs_get_ordinary_signals,
 )
+from cases.monitor import test_only_what_is_new_goes_to_the_card
 from cases.people import (
     test_what_is_said_of_whom, test_who_is_here_on_a_phone, test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop, test_an_admin_is_not_limited, test_what_sleeps_is_not_told,
@@ -571,6 +572,7 @@ TESTS = [
     test_a_screen_goes_from_under_an_agent,
     test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor,
+    test_only_what_is_new_goes_to_the_card,
     test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
