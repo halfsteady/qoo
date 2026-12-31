@@ -189,6 +189,11 @@ def test_the_login_is_told(s):
     assert read(f"{there}/active").split() == ["qoo-session.target", "graphical-session.target"]
     unit = read(f"{runtime}/systemd/user/qoo-session.target")
     assert "BindsTo=graphical-session.target" in unit, unit
+    # The portals that die with the screen come with it, once it is known where that is: one
+    # that was asked for in vain in between would hold up every app for two minutes.
+    assert "Wants=xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service\n" in unit, unit
+    asked = [line.split()[0] for line in read(f"{there}/asked").splitlines()]
+    assert asked[-2:] == ["start", "try-restart"] and "set-environment" in asked, asked
     # (It would be started with that, and put one more pointer on the screen.)
     assert "=!XDG_SESSION_DESKTOP=qoo" in read(f"{runtime}/systemd/user/spice-vdagent.service.d/qoo.conf")
     assert not run("other", check=False), "its own is not another"

@@ -29,12 +29,18 @@ begin() {
 	fi
 	bus --systemd $NAMES
 	mkdir -p "$UNITS" || exit 0
-	# Portals start only in a "graphical session", and stop with it.
+	# Portals start only in a "graphical session", and stop with it. The two that talk to the
+	# screen start here, and not when they are first asked for: they die with the screen, and
+	# whoever still wants something of them then (an app that goes, too, has the portal close
+	# what it had open) makes the bus wait two minutes for one that cannot start. All who ask
+	# in that time wait as well, an app that opens in the next qoo too, unless one comes by
+	# itself. (Where they are not installed this does nothing.)
 	cat > "$UNITS/qoo-session.target" <<-'UNIT'
 		[Unit]
 		Description=qoo
 		BindsTo=graphical-session.target
 		Wants=graphical-session-pre.target
+		Wants=xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service
 		After=graphical-session-pre.target
 	UNIT
 	# That starts this too, where it is installed. It makes a pointer of its own, which
@@ -63,6 +69,8 @@ begin() {
 	ctl daemon-reload
 	ctl stop qoo-session.target   # (what is left of one that was cut short)
 	ctl start qoo-session.target
+	# (Asked for while there was no qoo, it does not know which desktop this is.)
+	ctl try-restart xdg-desktop-portal.service
 }
 
 end() {
