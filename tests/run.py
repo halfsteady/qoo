@@ -80,6 +80,7 @@ from cases.apps import (
 from cases.keys import (
     test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
     test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
+    test_the_key_of_a_shortcut_is_nobodys,
     test_a_macs_shortcuts_in_apps, test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
     test_a_macs_shortcuts_for_qoo, test_a_macs_keys_for_a_picture, test_a_macs_shortcuts_and_the_mouse,
     test_a_macs_shortcuts_of_a_guest, test_a_macs_shortcuts_in_the_bar,
@@ -575,6 +576,7 @@ TESTS = [
     test_shortcuts_on_other_alphabets,
     test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
     test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
+    test_the_key_of_a_shortcut_is_nobodys,
     test_a_macs_shortcuts_in_apps, test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
     test_a_macs_shortcuts_for_qoo, test_a_macs_keys_for_a_picture, test_a_macs_shortcuts_and_the_mouse,
     test_a_macs_shortcuts_of_a_guest, test_a_macs_shortcuts_in_the_bar,

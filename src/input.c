@@ -1204,14 +1204,19 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		/* Every keyboard types the password and nothing else: no bindings,
 		 * no switching to another virtual terminal. (But for the layout: it may
 		 * have none of the letters in that password.) */
+		swallow(device, event->keycode);
 		if (!qoo_layout_chord(device, event->keycode)) {
 			qoo_lock_key(cursor, kb, event);
 		}
-		swallow(device, event->keycode);
 		return;
-	} else if (handle_binding(device, event->keycode)) {
+	} else {
+		/* (First, for what it does may be to have them type in another window: that is
+		 * told which keys are down there, and would never hear that this one comes up.) */
 		swallow(device, event->keycode);
-		return;
+		if (handle_binding(device, event->keycode)) {
+			return;
+		}
+		unswallow(device, event->keycode);
 	}
 
 	/* The binding may have moved this keyboard to another cursor. */
@@ -1225,13 +1230,13 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	}
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && qoo_overview_at(cursor)) {
 		/* All desktops are in view: the keys are for finding a way about. */
+		swallow(device, event->keycode);
 		const xkb_keysym_t *syms;
 		int nsyms = xkb_state_key_get_syms(kb->xkb_state, event->keycode + 8, &syms);
 		if (nsyms > 0) {
 			qoo_overview_key(cursor, syms[0],
 				wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_SHIFT);
 		}
-		swallow(device, event->keycode);
 		return;
 	}
 	key_to_app(device, cursor, event);

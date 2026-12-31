@@ -6,7 +6,7 @@ import time
 
 from support import (
     Guest, Image_open, Own, Told, Typist, desktops, expect_file, lend, level, no_admin, overview, pick, row_in_view, screen_name,
-    sheet, sheet_row, shot_pixel, titled, wait_for,
+    settled, sheet, sheet_row, shot_pixel, titled, wait_for,
 )
 
 
@@ -446,6 +446,95 @@ def test_a_macs_shortcuts_in_apps(s):
 
 
 test_a_macs_shortcuts_in_apps.env = {"QOO_MOD": "super"}
+
+
+def held_down(app):
+    """The keys that this app believes are down, by all it has been told since it was asked to
+    say so. No key goes down twice, and none comes up that is not down."""
+    down = None
+    for line in app.said():
+        what, *rest = line.split()
+        if what == "typing":
+            down = set()
+        elif what == "nottyping":
+            down = None
+        elif what == "struck":
+            code, how = int(rest[1]), rest[2]
+            assert down is not None and (code in down) == (how == "up"), (line, down, app.said()[-20:])
+            (down.remove if how == "up" else down.add)(code)
+    return down
+
+
+def test_the_key_of_a_shortcut_is_nobodys(s):
+    """It takes them to another window at once, and is still down then. That window does not
+    hear that it is: nor would it ever hear that it comes up."""
+    app = Told(s, 1)
+    one, two = app.new("one"), app.new("two")
+    app.do("keys", "-")
+    me = typist(s, app, 60, 800)
+    focus = lambda: s.cursors()[1]["focus"]
+    code = lambda key: str(me.CODES[key])
+
+    def goes(to, key, *held):
+        app.listen()
+        me.down(*held, key)
+        wait_for(lambda: focus() == to and app.heard("typing"), f"to be in another window by {key}")
+        me.up(key, *reversed(held))
+        me.tap("o")
+        wait_for(lambda: app.heard("struck")[-1:] == [f"struck {app.heard('typing')[-1].split()[1]} 24 up 0"], "the next key")
+        assert code(key) not in [k.split()[2] for k in app.heard("struck")], app.heard("struck", "typing")
+        assert held_down(app) == set(), app.said()[-12:]
+
+    goes(one, "m", "super")  # (minimized)
+    s.cmd("focus", 1, two)
+    s.cmd("focus", 1, one)
+    goes(two, "m", "super")
+    me.tap("super+l")
+    assert s.cmd("locked")["locked"]
+    for letter in "test":
+        me.tap(letter)
+    goes(two, "enter")
+    # All desktops in view: the window that is picked there, and one on the next desktop.
+    s.cmd("focus", 1, one)
+    s.cmd("focus", 1, two)
+    overview(s, 1, "on")
+    settled(s)
+    for _ in range(2):
+        if overview(s)["selected"] != one:
+            me.tap("down")
+    assert overview(s)["selected"] == one, overview(s)
+    goes(one, "enter")
+    s.cmd("desktop", 1, 2)
+    three = app.new("three")
+    s.cmd("desktop", 1, 1)
+    s.cmd("focus", 1, one)
+    overview(s, 1, "on")
+    app.listen()
+    me.down("right")
+    wait_for(lambda: "typing three" in app.heard("typing"), "to be on the next desktop")
+    me.up("right")
+    me.tap("esc")
+    assert not overview(s)["open"] and focus() == three
+    me.tap("o")
+    wait_for(lambda: app.heard("struck")[-1:] == ["struck three 24 up 0"], "the next key")
+    assert {k.split()[2] for k in app.heard("struck")} == {code("o")}, app.heard("struck", "typing")
+    s.cmd("desktop", 1, 1)
+    s.cmd("focus", 1, two)
+    # The switcher, and they stay where they are.
+    me.down("super", "tab")
+    me.up("tab")
+    switcher(s)
+    wait_for(lambda: held_down(app) is None, "the app not to be typed in")
+    app.listen()
+    me.down("esc")
+    wait_for(lambda: app.heard("typing") == ["typing two"], "to be back")
+    me.up("esc", "super")
+    wait_for(lambda: held_down(app) == set(), "nothing to be down")
+    assert code("esc") not in [k.split()[2] for k in app.heard("struck")], app.heard("struck", "typing")
+    s.alive()
+
+
+test_the_key_of_a_shortcut_is_nobodys.env = {"QOO_LOCK_PASSWORD": "test", "QOO_MOD": "super", "QOO_AGENT_WINDOWS": None}
 
 
 TERMINAL = {

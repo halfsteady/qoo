@@ -82,6 +82,7 @@
 
 ### Fixes in this update
 
+- When a shortcut takes you to another window, the app there no longer believes that the shortcut's last key is still held down.
 - After you close a menu with Escape, the wheel scrolls what is under the pointer straight away. It did nothing until the mouse moved.
 - When a monitor is still busy with the picture before, qoo tries again after 2 milliseconds instead of 16. On some graphics cards that happens now and then while the pointer moves, and cost a whole frame each time.
 - A volume key no longer undoes a balance that someone else has just changed.
