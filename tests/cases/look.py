@@ -305,6 +305,51 @@ def test_how_high_a_title_bar_is(s):
     s.alive()
 
 
+def test_title_bars_while_it_fills_the_screen(s):
+    """A window that fills a part of the screen, or all of it, while title bars get higher or
+    lower is as large as it was once it floats again. So is one whose screen was away then."""
+    window = Told(s, 1).new("SSD-one")
+    s.cmd("place", window, 300, 200)
+    content = lambda: s.windows()[window]["content"]
+    size = lambda: (content()["width"], content()["height"])
+    was = size()
+    bar = lambda word: s.cmd("set", "title_bars", word)
+
+    def fills(how):
+        if how == "fullscreen":
+            s.cmd("fullscreen", window, "on")
+        else:
+            s.cmd("tile", window, how)
+        wait_for(lambda: size()[1] > was[1] + 100, f"it to be larger: {how}")
+
+    def floats(how):
+        for words in (("fullscreen", window, "off"), ("tile", window, "none")):
+            s.cmd(*words)
+        wait_for(lambda: size()[0] == was[0], f"it to float again: {how}")
+        assert size() == was, (how, size(), was)
+
+    for how in ("max", "left", "fullscreen"):
+        for words in (("large",), ("compact",), ("regular",), ("compact", "large", "regular", "large")):
+            fills(how)
+            for word in words:
+                bar(word)
+            floats((how, words))
+    fills("left")
+    fills("fullscreen")
+    bar("compact")
+    floats("both")
+    s.cmd("output-add", "1280x800", "SIDE")
+    s.cmd("send", window, "screen", "SIDE")
+    fills("left")
+    s.cmd("output-remove", "SIDE")
+    bar("large")
+    s.cmd("output-add", "1280x800", "SIDE")
+    wait_for(lambda: s.windows()[window]["output"] == "SIDE", "it to be back there")
+    bar("regular")
+    floats("its screen is back")
+    s.alive()
+
+
 def test_title_buttons_at_the_left(s):
     """The buttons of a title bar can be at its left end, as on a Mac: first the one that
     closes it. The name comes after them."""

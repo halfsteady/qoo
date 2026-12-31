@@ -2749,7 +2749,7 @@ struct qoo_look {
 const struct qoo_look *qoo_look(void);
 void qoo_look_read(void);
 void qoo_look_changed(struct qoo_server *server);
-void qoo_toplevel_relook(struct qoo_toplevel *toplevel);
+void qoo_toplevel_relook(struct qoo_toplevel *toplevel, int taller);
 
 /* shade.c */
 void qoo_shade_reach(enum qoo_shade kind, int *side, int *top, int *bottom);

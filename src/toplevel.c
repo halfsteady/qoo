@@ -458,11 +458,25 @@ void qoo_toplevel_redraw(struct qoo_toplevel *toplevel) {
 
 static void toplevel_layout(struct qoo_toplevel *toplevel);
 
-/* What frames look like is another now, and how high a title bar is: what is in it stays
- * as large as it was, unless it fills a part of the screen. */
-void qoo_toplevel_relook(struct qoo_toplevel *toplevel) {
+/* What frames look like is another now, and a title bar is so much taller: what is in it stays
+ * as large as it was, unless it fills a part of the screen. Then it is once it floats again,
+ * also where it goes when the screen it had is back. */
+void qoo_toplevel_relook(struct qoo_toplevel *toplevel, int taller) {
 	if (!toplevel->mapped) {
 		return;
+	}
+	if (toplevel->ssd && !toplevel->widget) {
+		/* (Full screen and tiled, it goes back to its tile first, which is as large as ever.) */
+		if (toplevel->tile != QOO_TILE_NONE) {
+			toplevel->saved.height += taller;
+		} else if (toplevel->fullscreen) {
+			toplevel->unfull.height += taller;
+		}
+		if (toplevel->home.tile != QOO_TILE_NONE) {
+			toplevel->home.saved.height += taller;
+		} else if (toplevel->home.fullscreen) {
+			toplevel->home.unfull.height += taller;
+		}
 	}
 	if (toplevel->ssd && toplevel->title_h != titlebar_height(toplevel) &&
 			toplevel->tile != QOO_TILE_NONE) {
