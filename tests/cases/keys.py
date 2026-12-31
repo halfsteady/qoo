@@ -316,6 +316,14 @@ def mac(s, cursor=1, style="mac"):
     s.cmd("person", next(p["id"] for p in s.cmd("people")["people"] if p["cursor"] == cursor), "shortcuts", style)
 
 
+def typist(s, app, *where, **more):
+    """Somebody with a keyboard and a mouse, once the app has heard of the key that they press to
+    begin with: it is none of those that come after this."""
+    me = Typist(s, *where, **more)
+    app.do("remember", "one")  # (for that it asks the compositor what else there is)
+    return me
+
+
 def struck(app, act):
     """The keys that an app hears of while that is done, and what is held with each: [(46, 4)].
     Each of them has to come up again, and with nothing held in the end."""
@@ -362,7 +370,7 @@ def test_a_macs_shortcuts_in_apps(s):
     app = Told(s, 1)
     app.new("one")
     app.do("keys", "-")
-    me = Typist(s, 60, 800)
+    me = typist(s, app, 60, 800)
     # As long as nobody has said so, all is as it was.
     plain = {"super+c": (46, SUPER), "super+left": None, "alt+left": (LEFT, ALT), "alt+backspace": (14, ALT),
              "super+shift+[": (26, SUPER | SHIFT)}
@@ -534,7 +542,7 @@ def test_a_macs_shortcuts_for_qoo(s):
     app = Told(s, 1)
     one, two = app.new("one"), app.new("two")
     app.do("keys", "-")
-    me = Typist(s, 60, 800)
+    me = typist(s, app, 60, 800)
     window = lambda: s.windows()[two]
     focus = lambda: s.cursors()[1]["focus"]
     kind = lambda: (s.cmd("launcher", 1)["launcher"] or {}).get("kind", "apps") if s.cmd("launcher", 1)["launcher"] else None
@@ -615,7 +623,7 @@ def test_a_macs_shortcuts_and_the_mouse(s):
     mac(s)
     app = Told(s, 1)
     one = app.new("one")
-    me = Typist(s, 60, 800)
+    me = typist(s, app, 60, 800)
     w = lambda: s.windows()[one]
     was = w()
     x, y = was["x"] + was["width"] // 2, was["y"] + was["height"] // 2
@@ -637,6 +645,7 @@ def test_a_macs_shortcuts_and_the_mouse(s):
     assert heard[heard.index("button one down") - 1] == "held 4", heard
     drag("alt")  # (that is Mod here, for those with qoo's shortcuts)
     assert (w()["x"], w()["y"]) == (was["x"], was["y"])
+    wait_for(lambda: app.heard("button").count("button one up") == 2, "the click with Alt")
     app.listen()
     drag("ctrl", "super")
     assert (w()["x"], w()["y"]) == (was["x"] + 60, was["y"] + 40) and not app.heard("button")
@@ -702,7 +711,7 @@ def test_each_with_their_own_shortcuts(s):
     app = Told(s, 1)
     window = app.new("one")
     app.do("keys", "-")
-    first, second = Typist(s, 700, 700), Typist(s, 900, 700)
+    first, second = typist(s, app, 700, 700), typist(s, app, 900, 700)
     assert (first.cursor, second.cursor) == (1, 2)
     s.cmd("focus", 2, window)
     s.cmd("sheet", 1, "settings")
@@ -766,13 +775,13 @@ def test_a_macs_shortcuts_from_the_start(s):
     app = Told(s, 1)
     one = app.new("one")
     app.do("keys", "-")
-    me = Typist(s, 60, 800)
+    me = typist(s, app, 60, 800)
     hears(app, me, {"super+c": (46, CTRL)})
     alex = Own(s, "Alex", "390x844")
     level(s, "Alex", "window", one, "use")
     no_admin(s, alex.cursor)
     s.cmd("focus", alex.cursor, one)
-    theirs = Typist(s, 100, 400, own=alex)
+    theirs = typist(s, app, 100, 400, own=alex)
     hears(app, theirs, {"super+v": (47, CTRL), "super+left": (HOME, 0)})
     s.cmd("sheet", alex.cursor, "settings")
     page = sheet(s, alex.cursor)
