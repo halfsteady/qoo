@@ -61,6 +61,14 @@ void qoo_shade_reach(enum qoo_shade kind, int *side, int *top, int *bottom) {
 	}
 }
 
+/* All that there can be a shadow of `box` on. */
+static struct wlr_box reaches(enum qoo_shade kind, const struct wlr_box *box) {
+	int side, top, bottom;
+	qoo_shade_reach(kind, &side, &top, &bottom);
+	return (struct wlr_box){box->x - side, box->y - top, box->width + 2 * side,
+		box->height + top + bottom};
+}
+
 /* And from a corner inwards, until it is as along the rest of the side. */
 static int inwards(const struct piece *piece, bool down) {
 	double far = kinds[piece->kind].of[0].reach, lower = kinds[piece->kind].of[0].down;
@@ -169,22 +177,16 @@ bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
 }
 
-/* The next piece of it, as much of its picture as `of` says, at (x, y). */
+/* The next piece of it, as much of its picture as `of` says, at (x, y); or what is to be
+ * seen of that. */
 static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piece, int x,
 		int y, const struct wlr_box *of) {
 	static const struct qoo_part is = {.kind = QOO_PART_SHADE};
-	struct wlr_box cut = *of, *part = &cut;
-	int side, top, bottom;
-	qoo_shade_reach(piece->kind, &side, &top, &bottom);
-	int above = shade->cut > 0 ? shade->cut - top - y : 0;
-	if (above > 0) {
-		part->y += above;
-		part->height -= above;
-		y += above;
-	}
-	if (part->width <= 0 || part->height <= 0) {
+	struct wlr_box at = {x, y, of->width, of->height};
+	if (!wlr_box_intersection(&at, &at, &shade->seen)) {
 		return;
 	}
+	struct wlr_box part = {of->x + at.x - x, of->y + at.y - y, at.width, at.height};
 	if (*n == shade->n) {
 		struct wlr_scene_buffer **more = realloc(shade->piece,
 			(size_t)(shade->n + 1) * sizeof(*more));
@@ -208,21 +210,22 @@ static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piec
 		return;
 	}
 	double sx = (double)buffer->width / whole.width, sy = (double)buffer->height / whole.height;
-	struct wlr_fbox src = {part->x * sx, part->y * sy, part->width * sx, part->height * sy};
+	struct wlr_fbox src = {part.x * sx, part.y * sy, part.width * sx, part.height * sy};
 	if (node->buffer != buffer) {
 		wlr_scene_buffer_set_buffer(node, buffer);
 	}
 	wlr_scene_buffer_set_source_box(node, &src);
-	wlr_scene_buffer_set_dest_size(node, part->width, part->height);
+	wlr_scene_buffer_set_dest_size(node, part.width, part.height);
 	wlr_scene_buffer_set_opacity(node, shade->opacity);
-	wlr_scene_node_set_position(&node->node, x, y);
+	wlr_scene_node_set_position(&node->node, at.x, at.y);
 	wlr_scene_node_set_enabled(&node->node, true);
 }
 
 /* The shadow of something that is as big as that, with corners as round (top left, top
- * right, bottom left, bottom right), at (0, 0) of `parent` and behind all that is there. */
+ * right, bottom left, bottom right), at (0, 0) of `parent` and behind all that is there. There
+ * is none of it outside of `room` (from there on as well; NULL: it may be anywhere). */
 void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent,
-		enum qoo_shade kind, int width, int height, const int round[4]) {
+		enum qoo_shade kind, int width, int height, const int round[4], const struct wlr_box *room) {
 	if (kind == QOO_SHADE_NONE || width < 8 || height < 8) {
 		if (shade->tree) {
 			wlr_scene_node_set_enabled(&shade->tree->node, false);
@@ -230,9 +233,13 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 		shade->kind = QOO_SHADE_NONE;
 		return;
 	}
+	struct wlr_box seen = reaches(kind, &(struct wlr_box){0, 0, width, height});
+	if (room) {
+		wlr_box_intersection(&seen, &seen, room);
+	}
 	if (shade->tree && shade->kind == kind && shade->width == width &&
 			shade->height == height && shade->scale == qoo_draw_scale() &&
-			shade->cut == shade->was_cut &&
+			wlr_box_equal(&shade->seen, &seen) &&
 			!memcmp(shade->round, round, sizeof(shade->round))) {
 		return;
 	}
@@ -252,7 +259,7 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 	shade->width = width;
 	shade->height = height;
 	shade->scale = qoo_draw_scale();
-	shade->was_cut = shade->cut;
+	shade->seen = seen;
 	memcpy(shade->round, round, sizeof(shade->round));
 	int n = 0, across[4], along[4]; // how much of each side its corners have
 	for (int i = 0; i < 4; i++) {
@@ -309,6 +316,41 @@ void qoo_shade_forget(struct qoo_shade_around *shade) {
 	*shade = (struct qoo_shade_around){0};
 }
 
+/* ---- where it may be -------------------------------------------------------- */
+
+/* Something is at `box` on the screens: there its shadow is as well, and not on one beside
+ * them. (On several, it is on all that is between them too.) That is from its corner on.
+ * NULL: there is no other that it would fall on. */
+const struct wlr_box *qoo_shade_room(struct qoo_server *server, enum qoo_shade kind,
+		const struct wlr_box *box, struct wlr_box *room) {
+	struct wlr_box all = reaches(kind, box), part;
+	bool on = false, beside = false;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->home) {
+			continue; // (it is beside nothing)
+		} else if (!wlr_box_intersection(&part, box, &output->box)) {
+			beside = beside || wlr_box_intersection(&part, &all, &output->box);
+		} else if (!on) {
+			*room = output->box;
+			on = true;
+		} else {
+			int right = room->x + room->width, bottom = room->y + room->height;
+			int x = output->box.x + output->box.width, y = output->box.y + output->box.height;
+			room->x = room->x < output->box.x ? room->x : output->box.x;
+			room->y = room->y < output->box.y ? room->y : output->box.y;
+			room->width = (right > x ? right : x) - room->x;
+			room->height = (bottom > y ? bottom : y) - room->y;
+		}
+	}
+	if (!on || !beside) {
+		return NULL;
+	}
+	room->x -= box->x;
+	room->y -= box->y;
+	return room;
+}
+
 /* ---- under a picture of qoo's own ------------------------------------------- */
 
 static struct wl_list lifts; // all there are
@@ -348,40 +390,49 @@ static struct lift *lift_of(struct wlr_scene_buffer *node) {
 }
 
 /* It is as large as that is by now, where that is, and as much to be seen. */
-void qoo_lift_follow(struct wlr_scene_buffer *node) {
-	struct lift *lift = lift_of(node);
-	if (!lift) {
-		return;
-	}
-	struct wlr_scene_tree *in = node->node.parent;
+static void lift_follow(struct qoo_server *server, struct lift *lift) {
+	struct wlr_scene_buffer *node = lift->node;
+	struct wlr_scene_tree *in = node->node.parent, *root = in;
 	bool seen = node->node.enabled && node->buffer && qoo_look()->shadows;
 	if (seen && lift->shade.tree && lift->shade.tree->node.parent != in) {
 		wlr_scene_node_reparent(&lift->shade.tree->node, in);
 	}
 	const int round[4] = {lift->round, lift->round, lift->round, lift->round};
+	struct wlr_box box = {node->node.x, node->node.y, node->dst_width, node->dst_height}, room;
+	const int far = 1 << 20;
+	struct wlr_box below = {-far, lift->from > -far ? lift->from - box.y : -far, 2 * far, 2 * far};
+	while (root->node.parent) {
+		root = root->node.parent;
+	}
+	if (seen && root == &server->scene->tree) { // (and not on a screen of somebody's own)
+		int x, y;
+		wlr_scene_node_coords(&node->node, &x, &y);
+		const struct wlr_box *on = qoo_shade_room(server, lift->kind,
+			&(struct wlr_box){x, y, box.width, box.height}, &room);
+		if (on && !wlr_box_intersection(&below, &below, on)) {
+			seen = false;
+		}
+	}
 	bool first = !lift->shade.tree;
-	int side, top, bottom;
-	qoo_shade_reach(lift->kind, &side, &top, &bottom);
-	int above = node->node.y - top; // (where it begins)
-	lift->shade.cut = lift->from > above ? lift->from - above : 0;
-	qoo_shade_set(&lift->shade, in, seen ? lift->kind : QOO_SHADE_NONE, node->dst_width,
-		node->dst_height, round);
+	qoo_shade_set(&lift->shade, in, seen ? lift->kind : QOO_SHADE_NONE, box.width, box.height,
+		round, &below);
 	if (first && lift->shade.tree) {
 		lift->gone.notify = lift_gone;
 		wl_signal_add(&lift->shade.tree->node.events.destroy, &lift->gone);
 	}
 	if (seen && lift->shade.tree) {
 		wlr_scene_node_place_below(&lift->shade.tree->node, &node->node);
-		wlr_scene_node_set_position(&lift->shade.tree->node, node->node.x, node->node.y);
+		wlr_scene_node_set_position(&lift->shade.tree->node, box.x, box.y);
 		if (lift->shade.opacity != node->opacity) {
 			qoo_shade_opacity(&lift->shade, node->opacity);
 		}
 	}
 }
 
-/* That comes up over the rest: it has a shadow from now on, and goes with it. To be called
- * again whenever it was drawn anew or put elsewhere. The shadow is on what is below `from`:
- * what comes up right under the bar hangs from that, and leaves it as it is. */
+/* That comes up over the rest: it has a shadow from now on. Nothing more is to be said of
+ * that: wherever it is put, hidden or drawn anew, the next picture has its shadow there as
+ * well. It is on what is below `from`: what comes up right under the bar hangs from that, and
+ * leaves it as it is. */
 void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round, int from) {
 	struct lift *lift = lift_of(node);
 	if (!lift) {
@@ -399,7 +450,6 @@ void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round, int
 	lift->kind = kind;
 	lift->round = round;
 	lift->from = from;
-	qoo_lift_follow(node);
 }
 
 /* What `node` has is that one's from now on. */
@@ -409,16 +459,21 @@ void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to) {
 		wlr_addon_finish(&lift->addon);
 		wlr_addon_init(&lift->addon, &to->node.addons, &lift_is, &lift_is);
 		lift->node = to;
-		qoo_lift_follow(to);
 	}
 }
 
-/* There are to be shadows from now on, or none. */
-void qoo_lifts_again(void) {
+/* A picture is about to be drawn: every shadow goes to where what casts it is by now, or goes
+ * with it. (So nobody who moves or hides something has to think of that. If none has, this is
+ * a few numbers that are compared.) */
+void qoo_shades_follow(struct qoo_server *server) {
 	struct lift *lift;
 	if (lifts.next) {
 		wl_list_for_each(lift, &lifts, link) {
-			qoo_lift_follow(lift->node);
+			lift_follow(server, lift);
 		}
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		qoo_frame_shade(toplevel);
 	}
 }

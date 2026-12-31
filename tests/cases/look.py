@@ -3,7 +3,7 @@ for that."""
 import os
 
 from support import (
-    wait_for, near, shot_image, settled, put, Told, frame_of, titled, right_click, sheet,
+    wait_for, near, shot_image, settled, put, Told, Own, frame_of, titled, right_click, sheet,
     same,
 )
 
@@ -122,6 +122,70 @@ def test_no_line_between_a_window_and_its_shadow(s):
                 a, b = (list(image.crop(box).getdata(1)) for box in (near_it, next_to_that))
                 lighter = [k for k in range(len(a)) if a[k] > b[k] + 3]
                 assert not lighter, (scale, (left, top), side, len(lighter), len(a), a[lighter[0]], b[lighter[0]])
+    s.alive()
+
+
+def test_a_shadow_stays_on_its_screen(s):
+    """What is on one screen casts no shadow onto the one beside it. It has one there if it is
+    there itself."""
+    plain_desktop(s)
+    s.cmd("output-add", "1600x900", "SIDE")
+    one, two = ("HEADLESS-1", "SIDE") if s.outputs()["SIDE"]["x"] else ("SIDE", "HEADLESS-1")
+    edge = s.outputs()[two]["x"]
+    window = Told(s, 1).new("SSD-one")
+    free = lambda name: colours(screen(s, name), (0, 36, 1600, 900)) == {GREY}
+    for name, at, away in ((two, edge + 5, edge + 900), (one, edge - 5, edge - 900)):
+        s.cmd("send", window, "screen", name)
+        s.cmd("focus", 1, window)
+        s.cmd("move", 1, away, 890)
+        other = one if name == two else two
+        w = s.windows()[window]
+        s.cmd("place", window, at if name == two else at - w["width"], 300)
+        assert free(other), f"beside {name}, near its edge"
+        x, y, width, height = frame_of(s.windows()[window])
+        seen = screen(s, name)
+        assert seen.getpixel((x - s.outputs()[name]["x"] + width // 2, y + height + 6))[0] < 110, "it has none at all"
+        s.cmd("tile", window, "left" if name == two else "right")
+        wait_for(lambda: s.windows()[window]["width"] == 800, "it to fill a half")
+        assert free(other), f"beside {name}, in the half at its edge"
+        seen = screen(s, name)
+        assert seen.getpixel((806 if name == two else 793, 450))[0] < 118, "none on the other half"
+        s.cmd("tile", window, "none")
+        wait_for(lambda: s.windows()[window]["width"] < 800, "it as it was")
+    # Over the edge, it is on both.
+    s.cmd("place", window, edge - 100, 300)
+    x, y, width, height = frame_of(s.windows()[window])
+    for name, at in ((one, 1600 - 50), (two, 50)):
+        assert screen(s, name).getpixel((at, y + height + 6))[0] < 110, f"none on {name}"
+    s.cmd("place", window, edge - 900, 300)
+    assert free(two)
+    # And so it is with what comes up over them, at the right of a screen.
+    s.cmd("move", 1, edge - 900, 890)
+    s.cmd("notify", 1, text="One")
+    note = wait_for(lambda: [n for n in s.notifications() if n["visible"]], "a note")[0]
+    assert note["output"] == one, note
+    assert free(two), "beside a note"
+    s.alive()
+
+
+def test_nothing_is_left_of_a_note(s):
+    """A card on the monitor that is taken back, as what it says is for one screen only from now
+    on, takes its shadow along."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    s.cmd("place", window, 100, 200)
+    around = (1100, 36, 1590, 260)
+    assert colours(picture(s, "before"), around) == {GREY}
+    app.do("tell", "self:told", "public")
+    wait_for(lambda: any(n["visible"] for n in s.notifications()), "the card")
+    assert len(colours(picture(s, "card"), around)) > 20
+    alex = Own(s, "Alex", home=True)
+    s.cmd("send", window, "screen", f"home:{alex.who}")
+    app.do("tell", "self:told", "private")
+    wait_for(lambda: not any(n["visible"] for n in s.notifications()), "the card to go")
+    left = colours(picture(s, "after"), around)
+    assert left == {GREY}, f"{len(left)} shades of something"
     s.alive()
 
 

@@ -1037,8 +1037,10 @@ static void effect_step(void *data, double t) {
 	}
 	/* (Not around what is small by now: there it would be as large as that.) */
 	bool shaded = at->width * 2 > effect->frame.width || effect->kind == EFFECT_RESHAPE;
+	const struct wlr_box *screen = &effect->output->box;
 	qoo_shade_set(&effect->shade, effect->tree, shaded ? effect->shaded : QOO_SHADE_NONE,
-		at->width, at->height, effect->round);
+		at->width, at->height, effect->round, &(struct wlr_box){screen->x - at->x,
+			screen->y - at->y, screen->width, screen->height});
 	if (effect->shade.tree) {
 		wlr_scene_node_set_position(&effect->shade.tree->node, at->x, at->y);
 		qoo_shade_opacity(&effect->shade, effect->kind != EFFECT_RESHAPE ? effect->alpha :
@@ -1280,7 +1282,6 @@ static void motion_step(void *data, double t) {
 			(int)round(between(motion->x[0], motion->x[1], t)),
 			(int)round(between(motion->y[0], motion->y[1], t)));
 	}
-	qoo_lift_follow(motion->node);
 }
 
 static void motion_done(void *data) {
@@ -1361,7 +1362,6 @@ void qoo_glide(struct qoo_output *output, struct wlr_scene_buffer *node, int x, 
 		wlr_scene_buffer_set_opacity(node, 1);
 	}
 	wlr_scene_node_set_position(&node->node, x, y);
-	qoo_lift_follow(node);
 }
 
 /* ---- a screen that turns to another desktop -------------------------------- */

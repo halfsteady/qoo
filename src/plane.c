@@ -920,6 +920,7 @@ void qoo_plane_sync(struct qoo_output *output) {
 		} else {
 			copies_clear(plane);
 		}
+		qoo_shades_follow(plane->server); // (they end elsewhere now, and are copied as they are)
 	}
 	bool moved = false;
 	struct qoo_toplevel *toplevel;

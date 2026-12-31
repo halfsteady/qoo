@@ -527,6 +527,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 		/* (A pointer that the monitor draws itself is painted in as it is now.) */
 		return (output->hw && !qoo_output_changed(output)) || qoo_output_draw(output);
 	}
+	qoo_shades_follow(server);
 	return wlr_scene_output_commit(scene_output, NULL);
 }
 
@@ -561,6 +562,7 @@ static struct wlr_buffer *drawn_apart(struct qoo_server *server,
 	if (!swapchain) {
 		return NULL;
 	}
+	qoo_shades_follow(server);
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	struct wlr_buffer *drawn = NULL;

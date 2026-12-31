@@ -6,7 +6,7 @@ import time
 
 from support import (
     wait_for, near, settled, overview, put, Told, frame_of, sheet, sheet_row, press, click_row,
-    same,
+    same, shot_image,
 )
 
 GREY, PINK = (128, 128, 128), (255, 0, 170)
@@ -274,6 +274,20 @@ def test_notes_come_in_from_the_side(s):
     both = picture(s, "both")
     for x, y, width, height in boxes:
         assert both.getpixel((x + width // 2, y + height - 6)) != GREY and both.getpixel((x + width // 2, y - 1)) != both.getpixel((x + width // 2, y + 3))
+    # It does not come from the screen beside that one.
+    for n in notes():
+        s.cmd("dismiss", n["id"])
+    s.cmd("output-add", "1600x900", "SIDE")
+    one = "HEADLESS-1" if s.outputs()["SIDE"]["x"] else "SIDE"
+    edge = s.outputs()[one]["x"]
+    s.cmd("move", 1, edge + 800, 890)
+    settled(s)
+    beside = next(name for name in s.outputs() if name != one)
+    s.cmd("notify", 1, text="Three")
+    for i in range(4):
+        left = shot_image(s.cmd("shot", "screen", beside)).convert("RGB").crop((0, 36, 60, 300))
+        assert [c for _, c in left.getcolors(9999)] == [GREY], i
+    assert notes()[0]["output"] == one and picture(s, "beside")
     s.alive()
 
 

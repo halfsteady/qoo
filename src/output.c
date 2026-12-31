@@ -44,6 +44,7 @@ bool qoo_output_draw(struct qoo_output *output) {
 	if (!scene_output || !wlr_scene_output_needs_frame(scene_output)) {
 		return true;
 	}
+	qoo_shades_follow(output->server);
 	qoo_hw_settle(output);
 	bool still = output->hw && output->shown && !qoo_output_changed(output);
 	if (still && qoo_hw_move(output)) {

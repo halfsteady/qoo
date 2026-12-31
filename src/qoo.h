@@ -1087,7 +1087,7 @@ struct qoo_shade_around {
 	int n;
 	enum qoo_shade kind;
 	int width, height, round[4];
-	int cut, was_cut; // so much of it is left out at the top
+	struct wlr_box seen; // the part of it that there is, from the corner of what casts it
 	double scale;
 	float opacity;
 };
@@ -2754,13 +2754,14 @@ void qoo_toplevel_relook(struct qoo_toplevel *toplevel);
 /* shade.c */
 void qoo_shade_reach(enum qoo_shade kind, int *side, int *top, int *bottom);
 void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent,
-	enum qoo_shade kind, int width, int height, const int round[4]);
+	enum qoo_shade kind, int width, int height, const int round[4], const struct wlr_box *room);
+const struct wlr_box *qoo_shade_room(struct qoo_server *server, enum qoo_shade kind,
+	const struct wlr_box *box, struct wlr_box *room);
+void qoo_shades_follow(struct qoo_server *server);
 void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity);
 void qoo_shade_forget(struct qoo_shade_around *shade);
 bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy);
 void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round, int from);
-void qoo_lift_follow(struct wlr_scene_buffer *node);
-void qoo_lifts_again(void);
 void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to);
 
 /* ring.c */
@@ -2773,6 +2774,7 @@ void qoo_ring_hide(struct qoo_ring *ring);
 
 /* frame.c */
 void qoo_frame_edges(struct qoo_toplevel *toplevel);
+void qoo_frame_shade(struct qoo_toplevel *toplevel);
 void qoo_frame_whose(struct qoo_toplevel *toplevel);
 void qoo_frame_hide(struct qoo_toplevel *toplevel);
 enum qoo_control qoo_frame_control_at(struct qoo_toplevel *toplevel, double x);

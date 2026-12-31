@@ -111,7 +111,6 @@ void qoo_look_changed(struct qoo_server *server) {
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		qoo_toplevel_relook(toplevel);
 	}
-	qoo_lifts_again();
 	qoo_plane_touch_all(server); // (and whoever looks at a copy of them)
 	qoo_audience_touch(server);
 }
@@ -880,18 +879,35 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 	}
 }
 
+/* Its shadow, as it and the screens are. None of it is on a screen that the window is not on.
+ * (Of an infinite desktop there may be copies to be seen, which are elsewhere and cut off
+ * where their screen ends.) */
+void qoo_frame_shade(struct qoo_toplevel *toplevel) {
+	const struct qoo_edges *e = &toplevel->edges;
+	struct qoo_output *output = toplevel->output;
+	enum qoo_shade shade = !look.shadows || !e->thick || toplevel->tile == QOO_TILE_MAXIMIZED ?
+		QOO_SHADE_NONE : toplevel->nring > 0 ? QOO_SHADE_HIGH : QOO_SHADE_LOW;
+	struct wlr_box box = {toplevel->tree->node.x, toplevel->tree->node.y, e->width, e->height}, room;
+	bool copied = false;
+	if (qoo_toplevel_on_plane(toplevel)) {
+		struct qoo_map map;
+		qoo_plane_map(output, toplevel->desktop, &map);
+		copied = map.zoom != 1 || (toplevel->desktop == output->desktop && qoo_plane_copying(output));
+	}
+	toplevel->shade.opacity = toplevel->hidden ? 0 : 1;
+	qoo_shade_set(&toplevel->shade, toplevel->tree, shade, e->width, e->height, e->round,
+		!output || output->home || copied ? NULL :
+			qoo_shade_room(toplevel->server, shade, &box, &room));
+}
+
 /* Everything around it that goes by how big it is, what state it is in, and who is there. */
 void qoo_frame_edges(struct qoo_toplevel *toplevel) {
-	struct qoo_edges edges, was = toplevel->edges;
-	edges_of(toplevel, &edges);
-	enum qoo_shade shade = !look.shadows || !edges.thick || toplevel->tile == QOO_TILE_MAXIMIZED ?
-		QOO_SHADE_NONE : toplevel->nring > 0 ? QOO_SHADE_HIGH : QOO_SHADE_LOW;
-	toplevel->shade.opacity = toplevel->hidden ? 0 : 1;
-	qoo_shade_set(&toplevel->shade, toplevel->tree, shade, edges.width, edges.height, edges.round);
-	if (!memcmp(&edges, &was, sizeof(edges))) {
+	struct qoo_edges was = toplevel->edges;
+	edges_of(toplevel, &toplevel->edges);
+	qoo_frame_shade(toplevel);
+	if (!memcmp(&toplevel->edges, &was, sizeof(was))) {
 		return;
 	}
-	toplevel->edges = edges;
 	lines_put(toplevel);
 	corners_put(toplevel, &was);
 }

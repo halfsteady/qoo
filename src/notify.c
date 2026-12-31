@@ -386,8 +386,12 @@ static void notify_layout(struct qoo_notify *notify) {
 				} else if (!toast->shown) {
 					changed_at(toast, &toast->box); // replaced in place
 				}
-				/* (It comes in from the side it is at, and makes room for others.) */
-				qoo_glide(output, toast->node, toast->box.x, toast->box.y, !was, 28, 0);
+				/* (It comes in from the side it is at, and makes room for others. If there
+				 * is a screen on that side it is not on it meanwhile.) */
+				struct qoo_output *beside = qoo_output_at(server, area.x + area.width + 1,
+					toast->box.y);
+				qoo_glide(output, toast->node, toast->box.x, toast->box.y, !was,
+					beside && beside != output ? TOAST_MARGIN : 28, 0);
 				y += toast->box.height + TOAST_GAP;
 				shown++;
 				if (!toast->shown && toast->timeout_ms > 0 && !toast->question) {
