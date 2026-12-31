@@ -145,7 +145,7 @@ int main(int argc, char *argv[]) {
 	}
 	qoo_people_init(&server);
 	qoo_desktop_init(&server);
-	server.renderer = wlr_renderer_autocreate(server.backend);
+	server.renderer = qoo_renderer_create(server.backend);
 	if (!server.renderer) {
 		wlr_log(WLR_ERROR, "failed to create renderer");
 		return 1;

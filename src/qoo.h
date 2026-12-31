@@ -2215,6 +2215,12 @@ bool qoo_output_slow(const struct qoo_output *output);
 bool qoo_stats_leaks(void);
 void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out);
 
+/* paint.c: drawing them with the processor, on several of its cores */
+struct wlr_renderer *qoo_renderer_create(struct wlr_backend *backend);
+bool qoo_paints(const struct wlr_renderer *renderer);
+void qoo_texture_pad(struct wlr_texture *texture);
+void qoo_share_work(void (*work)(void *data, int i), void *data, int n);
+
 /* buffers.c: memory for the pictures of screens */
 extern struct qoo_held {
 	int n;
@@ -2226,7 +2232,12 @@ struct wlr_allocator *qoo_allocator_create(struct wlr_backend *backend,
 struct wlr_allocator *qoo_allocator_over(struct wlr_allocator *card);
 struct qoo_given *qoo_given_create(struct wlr_output *output);
 void qoo_given_destroy(struct qoo_given *given);
-void qoo_given_wait(void);
+void qoo_given_wait(struct qoo_given *given, const pixman_region32_t *fresh);
+const pixman_region32_t *qoo_given_need(struct wlr_buffer *base);
+bool qoo_pictures_checked(void);
+bool qoo_given_strips(struct wlr_buffer *base, const pixman_region32_t *drawn);
+void qoo_given_strip(int top, int bottom);
+void qoo_given_strips_end(void);
 void qoo_damage_nothing(struct wlr_output_state *state);
 uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
 void qoo_given_shown(struct qoo_given *given, const struct wlr_buffer *buffer);

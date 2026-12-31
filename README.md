@@ -1788,6 +1788,7 @@ for tests, screen capture and synthetic input. For more background, see
   overview took less than half the processor time. But people watching a
   changing window on screens of their own got 32 pictures a second instead
   of 57, and the limit on memory for pictures does not count there.
+  A large picture is drawn by two cores; `QOO_CORES` says how many there are to be.
   The graphics card is given only what is new in each picture. In a virtual
   machine (virtio-gpu) Linux before 7.4 still sends all of it on to the
   host each time.
@@ -1902,6 +1903,7 @@ All three go by `qooctl stats`. Whoever sets something in motion can ask
     src/widget.c     widgets: windows that lie on the desktop, and the door they come by
     src/draw.c       text, canvases
     src/buffers.c    memory for the pictures of screens
+    src/paint.c      drawing them with the processor, on several of its cores
     src/stats.c      what there is of everything, and what drawing costs (qooctl stats)
     src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)

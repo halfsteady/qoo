@@ -43,6 +43,7 @@ struct picture {
 	struct wlr_shm_attributes shm;
 	void *data;
 	size_t size;
+	uint64_t number; // no other has it, nor had
 	struct memory *memory;
 	struct wlr_drm_format_set as; // what it can be on the card
 	struct wlr_buffer *shown;     // the one there, once a monitor has asked for it
@@ -52,7 +53,7 @@ struct picture {
 
 struct qoo_held qoo_pictures_held;
 static uint64_t copied; // bytes that went to the card, ever
-static bool holding; // what is drawn now is given to the card by qoo_given_add()
+static struct qoo_given *holding; // what is drawn now is given to the card by qoo_given_add()
 
 static void picture_destroy(struct wlr_buffer *base) {
 	struct picture *picture = wl_container_of(base, picture, base);
@@ -66,37 +67,68 @@ static void picture_destroy(struct wlr_buffer *base) {
 	free(picture);
 }
 
-/* Give the card what has been drawn: what of it is in `fresh` (NULL: all of it, which takes
- * 0.3 ms for 1920x1080, and four times that for the screen of a good laptop). */
+/* Lines of a picture that go to the card, in strips: with much to copy each core takes some. */
+#define STRIP 64
+#define ALONE 1000000 // so many points are copied before another core is awake
+
+struct copying {
+	char *to;
+	const char *from;
+	size_t to_line, from_line;
+	const pixman_box32_t *box;
+	int boxes, top;
+};
+
+static void copy_lines(const struct copying *copy, int top, int bottom) {
+	for (int k = 0; k < copy->boxes; k++) {
+		const pixman_box32_t *box = &copy->box[k];
+		int y = box->y1 < top ? top : box->y1, end = box->y2 > bottom ? bottom : box->y2;
+		size_t left = (size_t)box->x1 * 4, size = (size_t)(box->x2 - box->x1) * 4;
+		for (; y < end; y++) {
+			memcpy(copy->to + (size_t)y * copy->to_line + left,
+				copy->from + (size_t)y * copy->from_line + left, size);
+		}
+	}
+}
+
+static void copy_strip(void *data, int i) {
+	const struct copying *copy = data;
+	copy_lines(copy, copy->top + i * STRIP, copy->top + (i + 1) * STRIP);
+}
+
+/* Give the card what has been drawn: what of it is in `fresh` (NULL: all of it). */
 static bool picture_copy(struct picture *picture, struct wlr_buffer *to,
 		const pixman_region32_t *fresh) {
 	void *data;
 	uint32_t format;
-	size_t stride, line = (size_t)picture->shm.stride;
-	const pixman_box32_t all = {0, 0, picture->base.width, picture->base.height}, *box = &all;
-	int boxes = 1;
+	struct copying copy = {.from = picture->data, .from_line = (size_t)picture->shm.stride};
+	pixman_region32_t what; // (only what there is of it)
+	pixman_region32_init_rect(&what, 0, 0, (unsigned)picture->base.width,
+		(unsigned)picture->base.height);
 	if (fresh) {
-		box = pixman_region32_rectangles(fresh, &boxes);
+		pixman_region32_intersect(&what, &what, fresh);
 	}
-	if (boxes == 0) {
-		return true;
-	}
-	if (!wlr_buffer_begin_data_ptr_access(to, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data,
-			&format, &stride)) {
-		return false;
-	}
-	for (; boxes-- > 0; box++) {
-		/* (Only what there is of it.) */
-		int x1 = box->x1 < 0 ? 0 : box->x1, x2 = box->x2 > all.x2 ? all.x2 : box->x2;
-		int y1 = box->y1 < 0 ? 0 : box->y1, y2 = box->y2 > all.y2 ? all.y2 : box->y2;
-		for (int y = y1; x2 > x1 && y < y2; y++) {
-			memcpy((char *)data + (size_t)y * stride + (size_t)x1 * 4,
-				(char *)picture->data + (size_t)y * line + (size_t)x1 * 4, (size_t)(x2 - x1) * 4);
-			copied += (size_t)(x2 - x1) * 4;
+	copy.box = pixman_region32_rectangles(&what, &copy.boxes);
+	const pixman_box32_t *around = pixman_region32_extents(&what);
+	uint64_t points = qoo_region_points(&what);
+	bool ok = points == 0 || wlr_buffer_begin_data_ptr_access(to, WLR_BUFFER_DATA_PTR_ACCESS_WRITE,
+		&data, &format, &copy.to_line);
+	if (ok && points) {
+		copy.to = data;
+		copy.top = around->y1;
+		int strips = (around->y2 - around->y1 + STRIP - 1) / STRIP;
+		if (points >= ALONE) {
+			qoo_share_work(copy_strip, &copy, strips);
+		} else {
+			for (int i = 0; i < strips; i++) {
+				copy_strip(&copy, i);
+			}
 		}
+		wlr_buffer_end_data_ptr_access(to);
+		copied += points * 4;
 	}
-	wlr_buffer_end_data_ptr_access(to);
-	return true;
+	pixman_region32_fini(&what);
+	return ok;
 }
 
 static bool picture_dmabuf(struct wlr_buffer *base, struct wlr_dmabuf_attributes *dmabuf) {
@@ -178,6 +210,8 @@ static struct wlr_buffer *create(struct wlr_allocator *allocator, int width,
 	if (!picture) {
 		return NULL;
 	}
+	static uint64_t made;
+	picture->number = ++made;
 	picture->memory = memory;
 	picture->size = (size_t)width * 4 * (size_t)height;
 	int fd = memfd_create("qoo-picture", MFD_CLOEXEC), trouble = fd < 0 ? errno : 0;
@@ -269,6 +303,15 @@ struct qoo_given {
 	struct wlr_buffer *only;
 	const struct wlr_buffer *last; // what was to be shown last (only to tell it from others)
 	bool whole;                  // what the card has is not to be relied on
+	uint64_t drawn;              // the picture that was drawn last, by its number
+	pixman_region32_t fresh;     // what is new since then
+	int passes;                  // so often the one now has been drawn on
+	/* Of the picture that is being drawn, what has gone there already, and where that is. */
+	pixman_region32_t gone;
+	const struct picture *gone_of;
+	struct wlr_buffer *gone_to;
+	struct copying going;
+	uint64_t before; // `copied`, when it was begun
 };
 
 static bool virtio_has(int fd, uint64_t what, bool *yes) {
@@ -295,32 +338,125 @@ static bool screen_is_copy(struct wlr_output *output) {
 struct qoo_given *qoo_given_create(struct wlr_output *output) {
 	struct qoo_given *given = calloc(1, sizeof(*given));
 	wlr_damage_ring_init(&given->ring);
+	pixman_region32_init(&given->gone);
+	pixman_region32_init(&given->fresh);
 	given->one = screen_is_copy(output);
 	return given;
 }
 
 void qoo_given_destroy(struct qoo_given *given) {
 	wlr_damage_ring_finish(&given->ring);
+	pixman_region32_fini(&given->gone);
+	pixman_region32_fini(&given->fresh);
 	wlr_buffer_drop(given->only);
 	free(given);
 }
 
-/* From here to the next qoo_given_add() pictures are drawn that it will give the card. */
-void qoo_given_wait(void) {
-	holding = true;
+/* From here to the next qoo_given_add() a picture is drawn that it will give the card. `fresh`
+ * is what is new in it since the one before. */
+void qoo_given_wait(struct qoo_given *given, const pixman_region32_t *fresh) {
+	holding = given;
+	given->passes = 0;
+	pixman_region32_copy(&given->fresh, fresh);
+	given->before = copied;
+	given->gone_of = NULL;
+	given->gone_to = NULL;
+	pixman_region32_clear(&given->gone);
 }
 
-/* (To make sure of all this, at the cost of reading the card's memory: QOO_CHECK_PICTURES=1.) */
-static void check(struct picture *picture, struct wlr_buffer *there) {
+/* Somebody draws in this picture. NULL, or all that is to be drawn: the rest of it is there. (It
+ * is the picture before, then, with what was new in that. wlroots goes by that too, but where
+ * the new is in more than 20 places it draws all that is between them once more: that was over
+ * half of what was drawn on an infinite desktop.) */
+const pixman_region32_t *qoo_given_need(struct wlr_buffer *base) {
+	if (!holding || base->impl != &picture_impl) {
+		return NULL;
+	}
+	struct picture *picture = wl_container_of(base, picture, base);
+	return holding->passes++ == 0 && picture->number == holding->drawn ? &holding->fresh : NULL;
+}
+
+/*
+ * A large picture is drawn strip by strip, and each can go to the card as soon as there is
+ * nothing more to come in it. It is in the reach of the core that drew it then. Later all of
+ * it would have to be read from memory again, and that takes longer than anything else here.
+ *
+ * This much of the picture is about to be drawn so. False: it goes there when it is done, as
+ * ever. Else each strip is to be followed by qoo_given_strip(), and the last by
+ * qoo_given_strips_end().
+ */
+bool qoo_given_strips(struct wlr_buffer *base, const pixman_region32_t *drawn) {
+	struct qoo_given *given = holding;
+	if (!given || base->impl != &picture_impl) {
+		return false;
+	}
+	struct picture *picture = wl_container_of(base, picture, base);
+	struct wlr_buffer *to = given->one ? given->only : picture->shown;
+	struct wlr_dmabuf_attributes is;
+	void *data;
+	uint32_t format;
+	if (given->passes > 1) { // (it is drawn on once more: what went there was not all)
+		given->gone_to = NULL;
+		pixman_region32_clear(&given->gone);
+		return false;
+	}
+	given->gone_of = picture;
+	if (given->whole || !to || to->width != base->width || to->height != base->height ||
+			!wlr_buffer_get_dmabuf(to, &is) || is.format != picture->shm.format ||
+			!wlr_buffer_begin_data_ptr_access(to, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &format,
+				&given->going.to_line)) {
+		return false;
+	}
+	given->gone_to = to;
+	pixman_region32_intersect_rect(&given->gone, drawn, 0, 0, (unsigned)base->width,
+		(unsigned)base->height);
+	given->going.to = data;
+	given->going.from = picture->data;
+	given->going.from_line = (size_t)picture->shm.stride;
+	given->going.box = pixman_region32_rectangles(&given->gone, &given->going.boxes);
+	return true;
+}
+
+/* Those lines of it are done. (Any thread may say so.) */
+void qoo_given_strip(int top, int bottom) {
+	copy_lines(&holding->going, top, bottom);
+}
+
+void qoo_given_strips_end(void) {
+	wlr_buffer_end_data_ptr_access(holding->gone_to);
+	copied += qoo_region_points(&holding->gone) * 4;
+}
+
+/* What of `fresh` (NULL: all of it) has not gone to the card's one yet. */
+static bool give_rest(struct qoo_given *given, struct picture *picture, struct wlr_buffer *to,
+		const pixman_region32_t *fresh) {
+	if (given->gone_of != picture || given->gone_to != to || !fresh) {
+		return picture_copy(picture, to, fresh);
+	}
+	pixman_region32_t rest;
+	pixman_region32_init(&rest);
+	pixman_region32_subtract(&rest, fresh, &given->gone);
+	bool ok = picture_copy(picture, to, &rest);
+	pixman_region32_fini(&rest);
+	return ok;
+}
+
+/* (To make sure of all this, at the cost of reading the card's memory, and of drawing each
+ * picture twice: QOO_CHECK_PICTURES=1.) */
+bool qoo_pictures_checked(void) {
 	static int wanted = -1;
 	if (wanted < 0) {
 		const char *said = getenv("QOO_CHECK_PICTURES");
 		wanted = said && !strcmp(said, "1");
 	}
+	return wanted;
+}
+
+static void check(struct picture *picture, struct wlr_buffer *there) {
 	void *data;
 	uint32_t format;
 	size_t stride;
-	if (!wanted || !there || !wlr_buffer_begin_data_ptr_access(there,
+	if (!qoo_pictures_checked() || !there || !wlr_buffer_begin_data_ptr_access(there,
 			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
 		return;
 	}
@@ -364,7 +500,7 @@ static bool give_only(struct qoo_given *given, struct picture *picture,
 			base->height, wlr_drm_format_set_get(&picture->as, picture->shm.format));
 		whole = true;
 	}
-	if (!given->only || !picture_copy(picture, given->only, whole ? NULL : &state->damage)) {
+	if (!given->only || !give_rest(given, picture, given->only, whole ? NULL : &state->damage)) {
 		wlr_buffer_drop(given->only);
 		given->only = NULL;
 		return false;
@@ -383,14 +519,15 @@ static bool give_only(struct qoo_given *given, struct picture *picture,
  * and what is new in it; NULL: that came to nothing). Give the card what it lacks of it.
  * How many bytes that was. */
 uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state) {
-	uint64_t before = copied;
-	holding = false;
+	holding = NULL;
+	given->drawn = 0;
 	if (!state) {
 		given->whole = true;
 		return 0;
 	}
 	struct picture *picture = state->buffer && state->buffer->impl == &picture_impl ?
 		wl_container_of(state->buffer, picture, base) : NULL;
+	given->drawn = picture ? picture->number : 0;
 	bool whole = given->whole || !(state->committed & WLR_OUTPUT_STATE_DAMAGE);
 	given->whole = false;
 	if (!picture || !picture->memory->card) {
@@ -404,7 +541,7 @@ uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state) 
 		pixman_region32_t fresh;
 		pixman_region32_init(&fresh);
 		wlr_damage_ring_rotate_buffer(&given->ring, &picture->base, &fresh);
-		if (picture->shown && picture->behind && !picture_copy(picture, picture->shown, &fresh)) {
+		if (picture->shown && picture->behind && !give_rest(given, picture, picture->shown, &fresh)) {
 			wlr_log(WLR_ERROR, "a picture could not be given to the graphics card");
 		}
 		picture->behind = false;
@@ -412,7 +549,7 @@ uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state) 
 		check(picture, picture->shown);
 	}
 	given->last = state->buffer;
-	return copied - before;
+	return copied - given->before;
 }
 
 /* This is on the screen now. */

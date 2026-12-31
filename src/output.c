@@ -61,7 +61,7 @@ bool qoo_output_draw(struct qoo_output *output) {
 		wlr_output_state_set_buffer(&state, output->shown);
 		qoo_damage_nothing(&state);
 	} else {
-		qoo_given_wait();
+		qoo_given_wait(output->given, &scene_output->damage_ring.current);
 		ok = wlr_scene_output_build_state(scene_output, &state, NULL);
 		points = ok ? qoo_region_points(&state.damage) : 0;
 		output->cost.copied += qoo_given_add(output->given, ok ? &state : NULL);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Large screens are drawn by several cores.** When all of a picture is new (a page that scrolls, an infinite desktop, the view of all desktops), two cores share it, and what goes to the graphics card too. It looks the same, point for point. `QOO_CORES` says how many (1: as before).
 - **An infinite desktop moves with less work**: its map is drawn once for each picture, and not for each step of the hand.
 - `qooctl stats` says how much there is of everything qoo keeps, and for each screen what drawing costs. Three programs in `tests/` go by it: `speed.py` (what each kind of movement costs), `growth.py` (is anything left of what comes and goes?) and `scenes.py` (do two versions draw the same?).
 ### In the bar and in Apps

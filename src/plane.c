@@ -1071,12 +1071,8 @@ static void pad_edge(struct wlr_surface *surface) {
 		return;
 	}
 	struct wlr_texture *texture = wlr_surface_get_texture(surface);
-	if (!texture || !wlr_texture_is_pixman(texture)) {
-		return;
-	}
-	pixman_image_t *image = wlr_pixman_texture_get_image(texture);
-	if (image && pixman_image_get_format(image) == PIXMAN_x8r8g8b8) {
-		pixman_image_set_repeat(image, PIXMAN_REPEAT_PAD);
+	if (texture) {
+		qoo_texture_pad(texture);
 	}
 }
 

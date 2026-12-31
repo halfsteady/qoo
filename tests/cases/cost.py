@@ -5,7 +5,7 @@ import tempfile
 import time
 
 from pulse import Pulse
-from support import Session, card, lend, refused, settled, wait_for
+from support import Session, Told, card, lend, refused, settled, shot_pixel, titled, wait_for
 
 
 def of_screen(s, name=None):
@@ -100,3 +100,50 @@ def test_nothing_is_left_behind(s):
         finally:
             q.close()
             sound.close()
+
+
+def test_drawn_by_several_cores(s):
+    """A picture drawn in strips by several cores is, point for point, what wlroots' own painter
+    makes of it: windows, see-through things, live copies, larger and smaller, at any scale, and on
+    a screen that is turned."""
+    import scenes
+    from PIL import ImageChops
+    for size, scale, turned, names in (
+            ("1920x1200", 1.5, "normal", ("people", "infinite_small", "infinite_large", "notices")),
+            ("2560x1600", 2, "normal", ("overview", "infinite_whole", "menu")),
+            ("1600x1000", 1, "90", ("overview",)), ("1600x1000", 1.25, "flipped-270", ("infinite_small",))):
+        for name in names:
+            made = []
+            for env in ({"QOO_PAINT": "wlroots"}, {"QOO_CORES": "4"}, {"QOO_CORES": "1"}):
+                q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": size, "QOO_ANIMATIONS": "off", **env},
+                            config="fullscreen = window\n")
+                try:
+                    q.cmd("output", "HEADLESS-1", "scale", str(scale), "transform", turned)
+                    box = q.outputs()["HEADLESS-1"]
+                    scenes.scenes(q, box["width"], box["height"])[name]()
+                    made.append(scenes.quiet(q, scale))
+                finally:
+                    q.close()
+            for other in made[1:]:
+                assert not ImageChops.difference(made[0], other).getbbox(), (size, turned, name)
+
+
+def test_a_window_whose_memory_goes(s):
+    """A program that takes the memory of its picture away before it is drawn does not take qoo
+    along, whichever core was drawing it."""
+    q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": "1600x900", "QOO_CORES": "4"})
+    try:
+        app = Told(q, 1)
+        app.new("large", "size=1400x700")
+        c = titled(q, "large")["content"]
+        spot = c["x"] + 700, c["y"] + 600
+        color = lambda: shot_pixel(q.cmd("shot", "screen", "HEADLESS-1"), *spot)
+        whole = color()
+        assert whole != (0, 0, 0), whole
+        for _ in range(5):
+            app.do("torn", "large")
+            assert color() == (0, 0, 0), color()
+        app.do("plain", "large")
+        assert color() == whole, color()
+    finally:
+        q.close()
