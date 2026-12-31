@@ -65,10 +65,11 @@ with that console on screen. qoo uses `loginctl` and logind to borrow the
 display and input devices from your login, without root.
 
 With two mice and keyboards, **move your mouse, then type**. Repeat with
-the other pair. Each mouse gets a cursor when it first moves. A keyboard
+the other pair. A new mouse can have its own cursor or share yours. A keyboard
 joins the most recently moved cursor without a keyboard. If the pairings
 are crossed, `Super+2` sends that keyboard to cursor 2, and
-`Ctrl+Alt+Super+2` does so even if there is no cursor 2 yet. See
+`Ctrl+Alt+Super+2` does so even if there is no cursor 2 yet. If a shortcut
+creates a pointer by mistake, choose *Put it back* on the card. See
 [Keys and mouse](#keys-and-mouse).
 
 With a second mouse a card asks **whether that is yours too**. *It is mine*:
@@ -1200,13 +1201,19 @@ listing qoo's windows.*
 ### Widgets
 
 A clock, a to-do list, the news or a drawing can lie on the desktop itself, under the windows.
-Right-click the desktop button in the bar and choose *Add a widget…*. Pick an
-existing widget or describe one to make. Try it, have it changed, and keep it or dismiss it. Everybody
-on that desktop can use a widget at the same time, each with a pointer of their own.
+Open *Apps → Widgets* or right-click the desktop button in the bar and choose
+*Add a widget…*. Pick an existing widget or describe one to make. Try it, have it
+changed, and keep it or dismiss it. Everybody on that desktop can use a widget at
+the same time, each with a pointer of their own.
 
-They are built apart from qoo: `./dev widgets bundle` puts them where qoo finds them at its next
-start. Making new ones, and having one changed, uses the `claude` command: without it, or while
-nobody is signed in to it, the Widgets app says so and the ready ones work all the same. See [`widgets/README.md`](widgets/README.md).
+Making and changing widgets requires Claude Code (the `claude` command). If it
+is missing or signed out, Widgets explains what to do. Ready-made widgets still
+work. Once setup is complete, you can make one without restarting qoo. If a
+change fails, choose *Try again* when offered, or *Leave it* to keep the widget
+you were trying.
+
+Widgets are built separately. `./dev widgets bundle` puts them where qoo finds
+them at its next start. See [`widgets/README.md`](widgets/README.md).
 
 ### Using other people's desktop pieces
 
