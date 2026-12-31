@@ -64,7 +64,7 @@ from cases.input import (
     test_a_pointer_that_an_app_hides, test_the_keys_go_to_what_is_in_front,
 )
 from cases.windows import (
-    test_new_windows_at_an_edge, test_opens_as_it_asks,
+    test_new_windows_at_an_edge, test_opens_as_it_asks, test_an_app_knows_how_much_room_there_is,
     test_move_window_with_two_cursors,
     test_a_dialog_is_on_its_window, test_a_dialog_on_an_infinite_desktop,
     test_a_question_comes_first, test_gtk_app, test_window_controls,
@@ -390,6 +390,7 @@ TESTS = [
     test_close_returns_focus,
     test_new_windows_at_an_edge,
     test_opens_as_it_asks,
+    test_an_app_knows_how_much_room_there_is,
     test_a_dialog_is_on_its_window,
     test_a_dialog_on_an_infinite_desktop,
     test_a_question_comes_first,

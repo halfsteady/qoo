@@ -1006,6 +1006,7 @@ struct qoo_toplevel {
 	struct wlr_scene_buffer *controls; // minimize / maximize / close
 	bool controls_plane;               // (without the middle one)
 	int content_w, content_h; // size the frame was last laid out for
+	int most_w, most_h; // how large the app was last told that can be
 	/* The sides that stay put while it is resized from the others, and the
 	 * request whose answer will be the last to go by them. */
 	uint32_t anchored, anchor_serial;

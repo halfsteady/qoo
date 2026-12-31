@@ -10,7 +10,7 @@ from support import (
     qooctl, wait_for, read, expect_file, inside, panel_item, sheet, sheet_row, person, pick, click_row,
     right_click, desktop_names, frame_of, panel_windows, arrange_and_carry, drawing_and_palette,
     desktops, near, shot_image, Reopening, put, settled, look, lend, screen_name, Told, titled, usable,
-    refused, level, Own, tap, in_picture,
+    refused, level, Own, tap, in_picture, wait_for_home_size,
 )
 
 
@@ -72,6 +72,48 @@ def test_opens_as_it_asks(s):
     time.sleep(0.3)
     w = s.windows()[free]
     assert w["tile"] == "none" and (w["content"]["width"], w["content"]["height"]) == (640, 400), w
+    s.alive()
+
+
+def test_an_app_knows_how_much_room_there_is(s):
+    """Before its window is there an app hears how large that can be, on the screen where
+    it will be. So one that would like more opens a window that fits, frame and all, and
+    is not made smaller afterwards. It hears of it again when that is something else."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    other = s.cmd("output-add", "1024x600")["name"]
+    small = s.outputs()[other]["usable"]
+    s.cmd("move", 1, 800, 450)
+    app = Told(s, 1)
+    said = lambda *kinds: [line for line in app.said() if line.split()[0] in kinds]
+    inner = lambda a: (a["width"] - 6, a["height"] - 32)
+    huge = app.new("SSD-huge", "size=4000x3000x")
+    time.sleep(0.3)
+    w, h = inner(area)
+    # (And then what it has: the keys. It never hears of another size.)
+    assert said("most", "size")[:2] == [f"most SSD-huge {w} {h}", "size SSD-huge 0 0"], said("most", "size")
+    assert said("most") == [f"most SSD-huge {w} {h}"]
+    assert all(line == "size SSD-huge 0 0" for line in said("size")), said("size")
+    box = s.windows()[huge]
+    assert {k: box[k] for k in area} == area, box
+
+    # A plain one has no title bar: there is that much more.
+    app.new("plain")
+    assert said("most")[-1] == f"most plain {w} {area['height'] - 6}", said("most")
+
+    # On the smaller screen, and what a window there asks from anywhere.
+    s.cmd("move", 1, 2000, 300)
+    there = app.new("SSD-there", "size=4000x3000x")
+    w, h = inner(small)
+    assert said("most")[-1] == f"most SSD-there {w} {h}", said("most")
+    box = s.windows()[there]
+    assert box["output"] == other and {k: box[k] for k in small} == small, box
+    s.cmd("move", 1, 800, 450)
+    app.new("SSD-asks", "SSD-there")
+    assert said("most")[-1] == f"most SSD-asks {w} {h}", said("most")
+
+    app.listen()
+    s.cmd("send", there, "screen", "HEADLESS-1")
+    wait_for(lambda: app.heard("most") == ["most SSD-there %d %d" % inner(area)], "it to hear of the other one")
     s.alive()
 
 

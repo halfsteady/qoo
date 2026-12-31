@@ -12,7 +12,8 @@
  *                                  SSD- asks for a frame, FULL for full screen,
  *                                  MAX- to maximize as soon as it maps; first=max
  *                                  asks for that before it is there, first=min to
- *                                  be minimized; size= is what it takes by itself
+ *                                  be minimized; size= is what it takes by itself,
+ *                                  or less with a third x, if that does not fit
  *     modal NAME [off]             it has to be answered before its parent is used
  *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
@@ -82,6 +83,7 @@ struct surface {
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
 	struct xdg_dialog_v1 *dialog;
+	bool fits; // it takes no more than it is told there is
 	int width, height;
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
@@ -408,11 +410,23 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
 	}
 	say("size %s %d %d%s", surface->name, width, height, resizing ? " resizing" : "");
 }
+static void toplevel_bounds(void *data, struct xdg_toplevel *toplevel, int32_t width,
+		int32_t height) {
+	struct surface *surface = data;
+	say("most %s %d %d", surface->name, width, height);
+	if (surface->fits) {
+		surface->width = surface->width > width ? width : surface->width;
+		surface->height = surface->height > height ? height : surface->height;
+	}
+}
+static void toplevel_can(void *data, struct xdg_toplevel *toplevel, struct wl_array *what) {
+}
 static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
 	say("close %s", name_of(data));
 }
 static const struct xdg_toplevel_listener toplevel_listener = {
 	.configure = toplevel_configure, .close = toplevel_close,
+	.configure_bounds = toplevel_bounds, .wm_capabilities = toplevel_can,
 };
 
 /* What is said of a window with KEY=, or NULL. */
@@ -433,6 +447,7 @@ static void window_new(const char *name, const char *parent, const char *token,
 		sscanf(size, "%dx%d", &width, &height);
 	}
 	struct surface *surface = surface_new(name, width, height), *of = by_name(parent);
+	surface->fits = size && size[strlen(size) - 1] == 'x';
 	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
 	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
 	surface->toplevel = xdg_surface_get_toplevel(surface->xdg);
@@ -885,7 +900,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 	} else if (!strcmp(what, xdg_wm_dialog_v1_interface.name)) {
 		dialogs = wl_registry_bind(registry, number, &xdg_wm_dialog_v1_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
-		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 1);
+		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface,
+			version < 5 ? version : 5);
 		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
 	} else if (!strcmp(what, wl_seat_interface.name)) {
 		seat = wl_registry_bind(registry, number, &wl_seat_interface, 5);
