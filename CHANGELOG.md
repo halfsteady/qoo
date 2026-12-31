@@ -4,13 +4,13 @@
 
 ### How it looks and moves
 
-- **Windows look better.** They have round corners and a soft shadow, and the line in your colour is finer. A window that nobody is in has a quiet grey line instead of a thick dark one. Two people in one window share its line, each with a part of it: before, it had the colour of whoever came last. Where an app draws its own title bar, qoo's line goes along that app's own corners, however round they are, and the tab above it is a part of the frame. Notifications, the level display and tips have a shadow too.
-- **Cleaner text.** What qoo writes itself has no coloured edges any more, and its letters are evenly spaced, also on a screen with more pixels than points. *Not responding* on a window is in amber.
-- **Rounder lines** around the window and the desktop that are chosen in the view of all of them, and around where a window goes when you let go of it at an edge of the screen.
-- **Choose how windows look**, in *Settings*, *Appearance*: lower or higher title bars, their buttons at the left as on a Mac, square corners, a thinner or stronger line, no shadows. It is seen at once, and everybody on the machine gets it.
-- **Movement is of one piece.** What appears, what goes away and what goes somewhere else each take the same time everywhere. A window that you maximize or snap keeps its letters sharp on the way, a minimized one goes into its button without being squashed, and notifications come in from the side and make room for each other. Change your mind half-way, and a window turns around where it is.
-- **Movement faster, slower or less of it**, on the same page: *Fast*, *Normal*, *Relaxed* or *Off*, and *Reduce motion* has things fade in place. A screen that cannot keep up has less movement by itself for a minute.
-- **Settings are easier to read.** What belongs together is on one ground, a choice of a few words shows all of them, and the background, with its list of pictures, comes last on *Appearance*.
+- **Windows look better.** They have round corners, a soft shadow and a finer line in your colour. A window that nobody is in has a quiet grey line. Two people in one window share its line, each with a part of it. Around an app’s own title bar, the line follows that app’s corners. Notifications, tips and the level display have a shadow too.
+- **Choose how windows look** in *Settings → Appearance*: the height of title bars, buttons on the left as on a Mac, the corners, the line in your colour and shadows. You see each change at once, and it counts for everybody on the machine.
+- **Movement is smoother.** Opening, closing and moving each take the same time everywhere. When you maximize or snap a window, its letters stay sharp on the way. Change your mind and it turns around where it is. Notifications come in from the side and make room for each other.
+- **Move faster, slower or less.** On the same page, choose *Fast*, *Normal*, *Relaxed* or *Off*. *Reduce motion* makes things fade in place. A screen that cannot keep up has less movement for a minute.
+- **Text is cleaner.** What qoo writes has no coloured edges any more, and its letters are evenly spaced, on sharp screens too.
+- **Rounder lines** show the window and desktop chosen in the overview, and where a window goes when you drop it at an edge of the screen.
+- **Settings are easier to read.** What belongs together is in one group, and a choice of a few words shows them all.
 
 ### In the bar and in Apps
 
