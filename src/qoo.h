@@ -451,6 +451,7 @@ struct qoo_hit {
 
 struct qoo_server {
 	struct qoo_reopen *reopen;
+	struct qoo_sizes *sizes;
 	struct wl_display *display;
 	struct wl_event_loop *loop;
 	struct wlr_backend *backend;
@@ -1007,6 +1008,10 @@ struct qoo_toplevel {
 	bool controls_plane;               // (without the middle one)
 	int content_w, content_h; // size the frame was last laid out for
 	int most_w, most_h; // how large the app was last told that can be
+	/* How large it was at first, by itself, and once it was open (sizes.c); and whether
+	 * there was no other of that app. */
+	int own_w, own_h, opened_w, opened_h;
+	bool opened_maximized, alone;
 	/* The sides that stay put while it is resized from the others, and the
 	 * request whose answer will be the last to go by them. */
 	uint32_t anchored, anchor_serial;
@@ -1166,10 +1171,26 @@ void qoo_settings_describe(struct qoo_server *server, FILE *out);
 
 void qoo_settings_path(char *path, size_t size);
 
+/* sizes.c */
+void qoo_sizes_init(struct qoo_server *server, const char *base);
+void qoo_sizes_finish(struct qoo_server *server);
+void qoo_sizes_save(struct qoo_server *server);
+void qoo_sizes_changed(struct qoo_server *server);
+void qoo_sizes_forgotten(struct qoo_server *server, uint32_t who, const char *person);
+bool qoo_sizes_find(struct qoo_toplevel *w, bool first, int *width, int *height,
+	bool *maximized);
+void qoo_sizes_note(struct qoo_toplevel *w);
+
 /* reopen.c */
 struct qoo_app;
 void qoo_reopen_init(struct qoo_server *server);
 void qoo_reopen_finish(struct qoo_server *server);
+bool qoo_reopen_key(char key[44], struct qoo_person *who);
+bool qoo_reopen_known(struct qoo_server *server, char *key, uint32_t *id);
+bool qoo_reopen_word(const char *s, size_t size);
+bool qoo_reopen_ordinary(struct qoo_toplevel *w);
+bool qoo_reopen_read(const char *path, char *text, size_t size);
+bool qoo_reopen_write(const char *path, const char *tmp, const char *text);
 void qoo_reopen_changed(struct qoo_server *server);
 void qoo_reopen_renumber(struct qoo_output *out, int index, int by);
 void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on);

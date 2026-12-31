@@ -189,6 +189,154 @@ def test_a_menu_on_a_screen_of_ones_own(s):
     s.alive()
 
 
+def inner(s, window):
+    """How large what its app draws is, on an ordinary desktop."""
+    w = s.windows()[window]["content"]
+    return w["width"], w["height"]
+
+
+def test_an_app_opens_as_large_as_it_was(s):
+    """A window that was made larger, or filled the screen, comes back like that: where
+    it is asked for, not where it was. An app with a size of its own in mind has that,
+    and what comes beside a window, asks something or is an agent's is no matter here."""
+    kept = os.path.join(s.dir, ".config", "qoo", "settings.sizes")
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+
+    def opens(name, *more, size, tile="none", to=app):
+        window = to.new(name, *more)
+        time.sleep(0.4)
+        assert (*inner(s, window), s.windows()[window]["tile"]) == (*size, tile), s.windows()[window]
+        return window
+    # Nobody has done anything to it: there is nothing to keep.
+    opens("SSD-a", size=(300, 200))
+    app.do("hide", "SSD-a")
+    b = opens("SSD-b", size=(300, 200))
+    w = s.windows()[b]
+    corner = w["x"] + w["width"] - 1, w["y"] + w["height"] - 1
+    s.cmd("drag", 1, *corner, corner[0] + 220, corner[1] + 160)
+    wait_for(lambda: inner(s, b) == (520, 360), "it to be larger")
+    # Another one beside it is as large as its app wants. And so is a dialog.
+    opens("SSD-c", size=(300, 200))
+    app.do("hide", "SSD-c")
+    opens("SSD-asks", "SSD-b", size=(300, 200))
+    app.do("hide", "SSD-asks")
+    app.do("hide", "SSD-b")
+    s.cmd("move", 1, 1100, 500)
+    d = opens("SSD-d", size=(520, 360))
+    w = s.windows()[d]
+    assert abs(middle_of(w)[0] - 1100) < 170 and abs(middle_of(w)[1] - 500) < 170, w
+    s.screenshot("again")
+    # It has asked for another size by itself, as an app does that remembers it.
+    app.do("hide", "SSD-d")
+    opens("SSD-e", "size=640x300", size=(640, 300))
+    app.do("hide", "SSD-e")
+
+    # It fills the screen, and comes back like that; and can go back to its own size.
+    f = opens("SSD-f", size=(520, 360))
+    s.cmd("tile", f, "maximized")
+    wait_for(lambda: inner(s, f)[0] == 1594, "it to fill the screen")
+    app.do("hide", "SSD-f")
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    whole = area["width"] - 6, area["height"] - 32
+    g = opens("SSD-g", size=whole, tile="maximized")
+    s.cmd("tile", g, "none")
+    wait_for(lambda: inner(s, g) == (520, 360), "its own size")
+    s.cmd("tile", g, "maximized")
+    app.do("hide", "SSD-g")
+    # There is nothing to fill on an infinite desktop. (Nor is anything learnt from that.)
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    s.cmd("desktop", 1, 2)
+    opens("SSD-h", size=(520, 360))
+    app.do("hide", "SSD-h")
+    s.cmd("desktop", 1, 1)
+    opens("SSD-i", size=whole, tile="maximized")
+
+    # What an agent opens is no matter of anybody's.
+    share, agent = lend(s, "claude")
+    its = Told(s, share["cursor"], agent=agent)
+    j = opens("SSD-j", size=(300, 200), to=its)
+    its.do("size", "SSD-j", 700, 500)
+    its.do("hide", "SSD-j")
+    app.do("hide", "SSD-i")
+    s.cmd("unshare", share["id"])
+
+    # A smaller screen: no larger than that.
+    k = opens("SSD-k", size=whole, tile="maximized")
+    s.cmd("tile", k, "none")
+    wait_for(lambda: inner(s, k) == (520, 360), "its own size")
+    app.do("size", "SSD-k", 1400, 700)
+    app.do("hide", "SSD-k")
+    s.cmd("output-add", "1024x600")
+    s.cmd("move", 1, 2000, 300)
+    small = s.outputs()["HEADLESS-2"]["usable"]
+    opens("SSD-l", size=(1018, small["height"] - 32))
+    app.do("hide", "SSD-l")
+
+    # It is kept beside the settings, for the next time; and not if that is turned off.
+    s.cmd("move", 1, 500, 400)
+    wait_for(lambda: os.path.exists(kept), "the sizes to be saved")
+    assert os.stat(kept).st_mode & 0o777 == 0o600
+    wait_for(lambda: read(kept) == "300 200 1400 700 0 told|c:1\n", "what is kept to be right")
+    s.cmd("set", "window_sizes", "off")
+    assert not os.path.exists(kept)
+    m = opens("SSD-m", size=(300, 200))
+    app.do("size", "SSD-m", 700, 500)
+    app.do("hide", "SSD-m")
+    s.cmd("set", "window_sizes", "on")
+    opens("SSD-n", size=(300, 200))
+    s.alive()
+
+
+def test_sizes_outlast_a_restart(s):
+    """They are there the next time, by person, also of what was still open. What comes
+    back by itself is where and as large as it was. A file that is no good is left aside."""
+    home = Reopening(s)
+    kept = home.env["QOO_SETTINGS"] + ".sizes"
+
+    def larger(q, window, by=140):
+        w = q.windows()[window]
+        corner = w["x"] + w["width"] - 1, w["y"] + w["height"] - 1
+        was = inner(q, window)
+        q.cmd("drag", 1, *corner, corner[0] + by, corner[1] + 60)
+        wait_for(lambda: inner(q, window)[0] > was[0] + by - 30, "it to be larger")
+        return inner(q, window)
+    with home.session("first") as q:
+        own = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")
+        natural = inner(q, own["id"])
+        size = larger(q, own["id"])
+        q.cmd("close", own["id"])
+        wait_for(lambda: not q.windows(), "it to close")
+        # One more, still open at the end, with a size it was started with.
+        again = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")["id"]
+        wait_for(lambda: inner(q, again) == size, "it to be as it was")
+        size = larger(q, again, 200)
+        said = q.spawn_window(1, "foot -a pad -w 400x300 sh -c 'sleep 1000'")["id"]
+        time.sleep(0.5)
+        assert inner(q, said)[0] <= 400, q.windows()[said]
+        q.cmd("close", said)
+        wait_for(lambda: said not in q.windows(), "it to close")
+    assert read(kept) == "%d %d %d %d 0 pad|c:1\n" % (*natural, *size), read(kept)
+    with home.session("second", asks=True) as q:
+        q.cmd("move", 1, 400, 300)
+        one = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")["id"]
+        wait_for(lambda: inner(q, one) == size, "the size from before the restart")
+        # Somebody else has not made it larger.
+        two = q.new_cursor("Robin")
+        q.cmd("move", two, 900, 500)
+        theirs = q.spawn_window(two, "foot -a pad sh -c 'sleep 1000'")["id"]
+        time.sleep(0.5)
+        assert inner(q, theirs) == natural, q.windows()[theirs]
+    for text in ("300 200 no\n", "300 200 1 1 0 pad\n", "0 0 0 0 0 pad|c:1\n", "x" * 60000):
+        with open(kept, "w") as f:
+            f.write(text)
+        with home.session("third") as q:
+            q.cmd("move", 1, 400, 300)
+            one = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")["id"]
+            time.sleep(0.5)
+            assert inner(q, one) == natural, (text[:40], q.windows()[one])
+
+
 def middle_of(w):
     return w["x"] + w["width"] / 2, w["y"] + w["height"] / 2
 

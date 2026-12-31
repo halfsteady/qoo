@@ -305,6 +305,13 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	sheet_add_text(sheet, "The new desktop takes the app’s name and disappears when you leave "
 		"full screen. Turn this off to stay on the current desktop. Move the pointer "
 		"to the top edge to show the bar.");
+	row = sheet_add_item(sheet, "window_sizes", "Apps open at the size they last had", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "window_sizes");
+	row->check = strcmp(sheet_setting_or_env(server, "window_sizes", NULL), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	sheet_add_text(sheet, "That goes for windows you have made larger or smaller, or that filled "
+		"the screen, but not at Home or on a phone. An app that remembers its own size is "
+		"left alone.");
 	sheet_add_header(sheet, "Snapping");
 	snprintf(line, sizeof(line), "Drag a window to a side to fill half the screen, "
 		"to a corner for a quarter or to the top to fill the screen. "

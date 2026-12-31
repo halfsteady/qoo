@@ -1141,6 +1141,15 @@ their views separately in `settings.views` (`settings.homes` for Home),
 even with the offer to reopen apps turned off. If you move before an app comes back, its window returns
 to its place on the desktop and your view stays where you put it.
 
+An app opens as large as you last had it: with the size you gave its window, or
+filling the screen. It opens where you ask for it, as ever. An app that remembers
+its own size, or was started with one (`foot -w 900x600`), has that, and what
+*Welcome back* brings goes to its old place. The sizes are in `settings.sizes`, by
+person and app ID, for the last 200. Windows of agents and guests, dialogs, and
+windows at Home or on a phone have no part in it. Turn off *Apps open at the size
+they last had* in *Settings → Windows* (`qooctl set window_sizes off`) to stop that
+and clear the list.
+
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment

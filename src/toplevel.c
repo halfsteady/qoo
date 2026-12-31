@@ -2002,6 +2002,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			launch->used = true;
 		}
 	}
+	bool first = !toplevel->cseat->had_window;
 	toplevel->cseat->had_window = true;
 	uint32_t came_of = owner && launch ? launch->number : 0;
 	struct qoo_launch *start = came_of ? launch : direct;
@@ -2100,6 +2101,15 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		ly = from.y + from.height / 2;
 	}
 	tell_most(toplevel, most_w, most_h);
+	/* (Placed by the size it is to have. It draws that a moment later.) */
+	const struct wlr_xdg_toplevel_requested *asks = &toplevel->xdg_toplevel->requested;
+	int width, height;
+	bool full = false, sized = qoo_sizes_find(toplevel, first, &width, &height, &full) &&
+		!asks->fullscreen;
+	if (sized) {
+		frame.width += width - toplevel->content_w;
+		frame.height += height - toplevel->content_h;
+	}
 	int step = of ? 0 : (int)(toplevel->id % 6) * CASCADE;
 	frame.x = owner || of ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
 	frame.y = owner || of ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
@@ -2113,14 +2123,20 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	}
 	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
 	qoo_arrange_changed_of(toplevel);
-	if (area.width > 0 && area.height > 0 &&
-			(frame.width > most_w || frame.height > most_h)) {
-		/* It asked for more room than there is: it gets what there is. */
+	if (area.width > 0 && area.height > 0) {
+		/* If it asks for more room than there is, it gets what there is. */
 		struct wlr_box fit = {frame.x, frame.y,
 			frame.width > most_w ? most_w : frame.width,
 			frame.height > most_h ? most_h : frame.height};
-		qoo_toplevel_set_frame_box(toplevel, &fit);
+		if (sized || fit.width != frame.width || fit.height != frame.height) {
+			qoo_toplevel_set_frame_box(toplevel, &fit);
+		}
+		frame = fit;
 	}
+	toplevel->own_w = toplevel->content_w;
+	toplevel->own_h = toplevel->content_h;
+	toplevel->opened_w = frame.width - 2 * border_width(toplevel);
+	toplevel->opened_h = frame.height - 2 * border_width(toplevel) - titlebar_height(toplevel);
 	qoo_toplevel_apply_view(toplevel);
 	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
@@ -2132,7 +2148,6 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	/* What it has asked for before it was there: to fill the screen (as an app does that
 	 * did so when it was closed), or to begin in the panel. Where it was put back, that
 	 * says how it is; and one that came by the widgets' door does not ask for that. */
-	const struct wlr_xdg_toplevel_requested *asks = &toplevel->xdg_toplevel->requested;
 	bool heard = !placed && !users_doing(toplevel) && !toplevel->hands;
 	if (heard && asks->minimized && !toplevel->xdg_toplevel->parent) {
 		qoo_toplevel_set_minimized(toplevel, true);
@@ -2145,9 +2160,10 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			qoo_own_opened(owner, toplevel);
 		}
 	}
-	if (heard && asks->maximized && !qoo_toplevel_on_plane(toplevel)) {
+	if (heard && (asks->maximized || (sized && full)) && !qoo_toplevel_on_plane(toplevel)) {
 		qoo_toplevel_set_tile(toplevel, QOO_TILE_MAXIMIZED);
 	}
+	toplevel->opened_maximized = toplevel->tile == QOO_TILE_MAXIMIZED;
 	if (heard && asks->fullscreen) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
@@ -2305,6 +2321,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
 	qoo_reopen_gone(toplevel);
+	qoo_sizes_note(toplevel);
 	qoo_window_cancel(toplevel->server, 0, toplevel->id);
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;

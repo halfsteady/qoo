@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Windows open the way an app asks.** One that was maximized when you closed it opens maximized again, if the app remembers that, and one that is to start minimized waits in the bar. Until now both came up small.
+- **Apps open as large as you last had them**, or filling the screen if they did, also after a restart. An app that remembers its own size is left alone. *Settings*, *Windows* has a switch for it, which clears what was kept.
 - **Dialogs open on their window.** They were wherever the pointer was, even on another screen or desktop, and took the keys of whoever had moved on. Now they come up in the middle of the window that asks, and only who works there goes to them. That holds on an infinite desktop too. A click in a window that waits for an answer brings up the question.
 - The lock screen has the time as the bar does: with 12 hours, if you chose that.
 - Apps hear how much room there is before their window opens, so one that would like more than the screen has opens at a size that fits, instead of being made smaller afterwards.
