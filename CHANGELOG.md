@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **In a virtual machine, the screen follows its window.** Resize the window and the desktop has that many points, with the bar and the windows where they belong.
+- **Screens, in Settings**: choose the resolution, the scale and the rotation of each screen, and how often a second it is drawn. It says how much room a scale gives before you choose it. A change goes back by itself after ten seconds unless you press *Keep it*, and what you keep is there again after a restart. On a screen of your own, the page says that its size follows your browser.
+- **In a virtual machine, the screen follows its window.** Resize the window and the desktop has that many points, with the bar and the windows where they belong. Or give it a resolution of its own in *Settings*, *Screens*.
 - What `qooctl output` or *wdisplays* changed is no longer lost when you switch to another console and back.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.

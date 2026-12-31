@@ -12,7 +12,7 @@
 #include "sheet.h"
 
 const char *const sheet_page_ids[PAGE_COUNT] = {"general", "appearance",
-	"desktops", "windows", "qooers", "about"};
+	"screens", "desktops", "windows", "qooers", "about"};
 
 static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
 	const unsigned char *bytes = of;
@@ -166,6 +166,11 @@ static bool sheet_commit(struct qoo_launcher *launcher) {
 	if (row->kind != ROW_FIELD || !row->dirty || sheet->kind == SHEET_PROMPT) {
 		return true;
 	}
+	if (row->action == ACT_SCREEN_TYPED) { // (Enter says that the size is all there)
+		qoo_text_copy(sheet->typed, sizeof(sheet->typed), row->value);
+		sheet->no_size = row->dirty = false;
+		return true;
+	}
 	row->dirty = false;
 	return sheet_run(launcher, row->action, row);
 }
@@ -258,6 +263,9 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		if (sym == XKB_KEY_Right) {
 			return true;
 		}
+	}
+	if (sheet->sizes[0] && (sym == XKB_KEY_Escape || (sym == XKB_KEY_Left && !field))) {
+		return sheet_run(launcher, ACT_SCREEN_BACK, &sheet->rows[0]);
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:
@@ -810,6 +818,9 @@ void qoo_sheet_free(struct qoo_sheet *sheet) {
 	if (sheet->install) {
 		sheet_lend_leave(sheet->launcher->cursor->server, sheet);
 	}
+	if (sheet->kind == SHEET_SETTINGS) {
+		sheet_screens_left(sheet->launcher->cursor);
+	}
 	if (sheet->timer) {
 		wl_event_source_remove(sheet->timer);
 	}
@@ -817,11 +828,21 @@ void qoo_sheet_free(struct qoo_sheet *sheet) {
 	free(sheet);
 }
 
+bool qoo_settings_shown(struct qoo_cursor *cursor) {
+	return cursor->launcher && cursor->launcher->sheet &&
+		cursor->launcher->sheet->kind == SHEET_SETTINGS;
+}
+
 /* The settings page keeps up with what changes under it. */
 static int sheet_handle_timer(void *data) {
 	struct qoo_sheet *sheet = data;
-	struct qoo_launcher *launcher = sheet->launcher;
 	wl_event_source_timer_update(sheet->timer, 1500);
+	sheet_catch_up(sheet);
+	return 0;
+}
+
+void sheet_catch_up(struct qoo_sheet *sheet) {
+	struct qoo_launcher *launcher = sheet->launcher;
 	bool typing = sheet->selected >= 0 && sheet->selected < sheet->nrows &&
 		sheet->rows[sheet->selected].dirty;
 	if (!typing) {
@@ -837,7 +858,6 @@ static int sheet_handle_timer(void *data) {
 			qoo_sheet_render(launcher);
 		}
 	}
-	return 0;
 }
 
 /* ---- opening ------------------------------------------------------------- */

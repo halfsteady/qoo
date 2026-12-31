@@ -7,7 +7,7 @@
 #include <wlr/backend/multi.h>
 #include <wlr/types/wlr_output_management_v1.h>
 
-#include "qoo.h"
+#include "shell.h"
 
 /* The furthest a screen may be put from the corner, either way. */
 #define OUTPUT_FAR 50000
@@ -293,8 +293,7 @@ static char *settings_word(char **rest) {
  *   transform normal|90|180|270|flipped...   on | off
  * Returns NULL on success, or what was wrong. Nothing changes on failure.
  */
-const char *qoo_output_configure(struct qoo_output *output,
-		const char *settings) {
+const char *qoo_output_change(struct qoo_output *output, const char *settings) {
 	struct qoo_server *server = output->server;
 	struct wlr_output *wlr_output = output->wlr_output;
 	char *copy = strdup(settings), *rest = copy;
@@ -440,6 +439,16 @@ const char *qoo_output_configure(struct qoo_output *output,
 	return NULL;
 }
 
+/* The same, said by a command or a program: that is how it is to be, and what was being
+ * tried on the Screens page does not go back. */
+const char *qoo_output_configure(struct qoo_output *output, const char *settings) {
+	const char *error = qoo_output_change(output, settings);
+	if (!error) {
+		qoo_screen_settle(output);
+	}
+	return error;
+}
+
 /* Settings from the config file for a screen with this name, if any. */
 void qoo_output_rules(struct qoo_output *output) {
 	struct qoo_output_rule *rule;
@@ -447,7 +456,7 @@ void qoo_output_rules(struct qoo_output *output) {
 		if (strcmp(rule->name, output->wlr_output->name) && strcmp(rule->name, "*")) {
 			continue;
 		}
-		const char *error = qoo_output_configure(output, rule->settings);
+		const char *error = qoo_output_change(output, rule->settings);
 		if (error) {
 			wlr_log(WLR_ERROR, "config: output %s %s: %s", rule->name,
 				rule->settings, error);
@@ -573,6 +582,7 @@ static void output_manager_apply(struct qoo_server *server,
 			if (!committed || !output) {
 				continue;
 			}
+			qoo_screen_settle(output);
 			if (!same) {
 				int width = 0, height = 0;
 				qoo_screen_asks(output, &width, &height, NULL);
@@ -629,7 +639,12 @@ static void output_update_draw_scale(struct qoo_server *server) {
 	qoo_draw_set_scale(scale);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		qoo_launcher_close(cursor);
+		if (qoo_settings_shown(cursor)) {
+			/* (That may be where it was chosen, and they are asked whether it is right.) */
+			cursor->launcher->area = (struct wlr_box){0}; // so it is drawn again, below
+		} else {
+			qoo_launcher_close(cursor);
+		}
 		qoo_cursor_redraw(cursor);
 	}
 	struct qoo_toplevel *toplevel;

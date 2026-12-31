@@ -318,7 +318,7 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 	if (session) {
 		app = list_add(list);
 		app->name = strdup("Settings");
-		app->detail = strdup(ends ? "Desktops, qooers, agents and the rest of qoo" :
+		app->detail = strdup(ends ? "Display resolution, desktops, qooers and agents" :
 			"Who is here, and about qoo") /* (which is all there is of it for others) */;
 		app->exec = strdup("");
 		app->icon = strdup("qoo-settings");

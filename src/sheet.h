@@ -13,7 +13,7 @@ enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
 	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES };
 enum page {
-	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
+	PAGE_GENERAL, PAGE_LOOK, PAGE_SCREENS, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
 };
 
@@ -45,6 +45,8 @@ enum action {
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
 	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
+	ACT_SCREEN_SIZES, ACT_SCREEN_BACK, ACT_SCREEN_SIZE, ACT_SCREEN_TYPED, ACT_SCREEN_SCALE,
+	ACT_SCREEN_TURN, ACT_SCREEN_RATE, ACT_SCREEN_ON, ACT_SCREEN_KEEP,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -115,7 +117,7 @@ struct qoo_sheet {
 	bool narrow;        // and there is no room for anything beside them,
 	bool stacked;       // or in them for what there is to choose beside its name
 	bool touch;         // a narrow screen, or a phone held sideways
-	int page_h;
+	int page_h, page_y; // the names of the pages: how high each is, and where the first is
 	int ax, ay;         // where a menu was asked for
 	bool placed;
 	uint32_t permissions; // whose defaults are open in the list
@@ -146,6 +148,9 @@ struct qoo_sheet {
 	int nback;
 	uint32_t since;  // when that was asked,
 	bool returned;   // and whether it was, or they came to look
+	char sizes[40];  // the screen whose resolutions are open in the list,
+	char typed[24];  // what was typed there and has not been chosen yet,
+	bool no_size;    // and that it is none
 };
 
 extern const char *const sheet_page_ids[PAGE_COUNT];
@@ -165,6 +170,7 @@ void sheet_add_sep(struct qoo_sheet *sheet);
 bool sheet_row_selectable(const struct sheet_row *row);
 bool sheet_rebuild(struct qoo_launcher *launcher);
 void sheet_show(struct qoo_launcher *launcher, int index);
+void sheet_catch_up(struct qoo_sheet *sheet);
 void sheet_prompt(struct qoo_cursor *cursor, const char *title,
 		const char *value, const char *hint, const char *note,
 		const struct sheet_row *like);
@@ -200,6 +206,16 @@ void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor);
 void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		const struct sheet_row *row);
 void sheet_set_page(struct qoo_launcher *launcher, int page);
+
+/* screens.c */
+void sheet_build_screens(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by);
+const char *sheet_scale_note(const struct qoo_sheet *sheet, const struct sheet_row *row);
+void sheet_run_screen(struct qoo_sheet *sheet, int action,
+		const struct sheet_row *row);
+void sheet_screen_ran(struct qoo_launcher *launcher, int action,
+		const struct sheet_row *row);
+void sheet_screens_left(struct qoo_cursor *cursor);
 
 /* lend.c */
 void sheet_lend_leave(struct qoo_server *server, struct qoo_sheet *sheet);

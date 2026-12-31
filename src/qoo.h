@@ -684,6 +684,7 @@ struct qoo_output {
 	bool was_off;          // and is to be again, when there is another one
 	struct wl_event_source *follow;
 	struct wl_listener card_change;
+	struct qoo_trial *trial; // it goes back to how it was, unless they say "Keep it"
 	struct wlr_box usable; // what the panel and layer-shell bars leave free
 	int desktop;           // the one it is showing, from 0
 	int ndesktops;         // how many it has
@@ -1299,6 +1300,7 @@ struct qoo_output *qoo_output_by_name(struct qoo_server *server,
 	const char *name);
 const char *qoo_output_configure(struct qoo_output *output,
 	const char *settings);
+const char *qoo_output_change(struct qoo_output *output, const char *settings);
 void qoo_output_rules(struct qoo_output *output);
 const char *qoo_transform_name(enum wl_output_transform transform);
 void qoo_output_describe(struct qoo_server *server, FILE *out);
@@ -1313,13 +1315,17 @@ const char *qoo_output_add_virtual(struct qoo_server *server, int width,
 	int height, const char *name, struct qoo_output **added);
 const char *qoo_output_remove_virtual(struct qoo_output *output);
 
-/* screens.c: how each screen is when it comes back, and what it asks for itself */
+/* screens.c: what is chosen for each screen, and what it asks for itself */
 void qoo_screen_added(struct qoo_output *output);
 void qoo_screen_gone(struct qoo_output *output);
 void qoo_screen_woke(struct qoo_output *output);
+void qoo_screen_settle(struct qoo_output *output);
 bool qoo_screen_is_window(struct wlr_output *wlr_output);
 bool qoo_screen_any_size(struct qoo_output *output);
 bool qoo_screen_asks(struct qoo_output *output, int *width, int *height, int *mhz);
+/* The screen that a setting is about ("output.NAME"), or NULL. */
+const char *qoo_screen_setting(const char *key);
+void qoo_screen_obey(struct qoo_server *server, const char *name);
 
 /* desktop.c: desktops, and which screen a window belongs to */
 void qoo_desktop_init(struct qoo_server *server);

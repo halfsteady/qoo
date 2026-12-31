@@ -1747,6 +1747,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		unescape(rest);
+		const char *screen = qoo_screen_setting(key);
+		struct qoo_output *output = screen ? qoo_output_by_name(server, screen) : NULL;
+		const char *refused = output && rest[0] ? qoo_output_configure(output, rest) : NULL;
+		if (refused) {
+			reply_error(out, refused);
+			return;
+		}
 		qoo_setting_set(server, key, rest[0] ? rest : NULL);
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "settings")) {

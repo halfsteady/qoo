@@ -42,7 +42,7 @@ static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
 static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
-	"Desktops", "Windows", "Qooers", "About"};
+	"Screens", "Desktops", "Windows", "Qooers", "About"};
 
 const char *sheet_notice_label(struct qoo_sheet *sheet, struct sheet_row *row) {
 	const char *text = qoo_notice_read(sheet->launcher->cursor, row->notice, NULL);
@@ -94,7 +94,7 @@ bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
 	int w = sheet->cw / 3;
 	int h = sheet->page_h;
 	*box = sheet->narrow ? (struct wlr_box){sheet->cx + n % 3 * w, 46 + n / 3 * h,
-		w, h} : (struct wlr_box){10, 50 + n * h, SIDEBAR_W - 14, h};
+		w, h} : (struct wlr_box){10, sheet->page_y + n * h, SIDEBAR_W - 14, h};
 	return sheet_page_for(cursor, page);
 }
 
@@ -224,8 +224,12 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			pages += sheet_page_for(cursor, p);
 		}
 		sheet->page_h = sheet->touch ? ITEM_TALL : ITEM_H;
+		sheet->page_y = 50;
 		if (sheet->touch && !sheet->narrow && pages * ITEM_TALL > h - 54) {
-			sheet->page_h = (h - 54) / pages;
+			/* A phone held sideways: their names need the room of the title too. */
+			sheet->page_y = pages * 36 > h - 54 ? 8 : 50;
+			sheet->page_h = (h - sheet->page_y - 4) / pages;
+			if (sheet->page_h > ITEM_TALL) sheet->page_h = ITEM_TALL;
 		}
 		sheet->cx = sheet->narrow ? 6 : SIDEBAR_W + 14;
 		sheet->cy = sheet->narrow ? 54 + (pages + 2) / 3 * sheet->page_h : 50;
@@ -451,7 +455,8 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	const char *says = sheet_choice_note(sheet, row);
 	if (selected && row->cell >= 0 && row->cell < row->nchoices) {
 		says = row->not & (1u << row->cell) ? row->never[0] ? row->never : says :
-			row->levels ? qoo_cans[row->cans[row->cell]].says : says;
+			row->levels ? qoo_cans[row->cans[row->cell]].says :
+			row->action == ACT_SCREEN_SCALE ? sheet_scale_note(sheet, row) : says;
 	}
 	if (selected) {
 		qoo_rounded_rect(cr, x + 2, y + 1, sheet->cw - 4, row->h - 2, 7);
@@ -948,8 +953,10 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 	int tw, th;
 	if (sheet->kind == SHEET_SETTINGS) {
 		qoo_text_size(FONT_TITLE, "Ag", 0, &tw, &th);
-		qoo_text_draw(cr, FONT_TITLE, sheet->title, 20, (46 - th) / 2.0 + 2,
-			SIDEBAR_W - 20, text_color);
+		if (sheet->narrow || sheet->page_y == 50) {
+			qoo_text_draw(cr, FONT_TITLE, sheet->title, 20, (46 - th) / 2.0 + 2,
+				SIDEBAR_W - 20, text_color);
+		}
 		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
 			"Lend to an agent" : page_label(cursor, sheet->page), sheet->narrow ? 100 :
 			sheet->cx + 12, (46 - th) / 2.0 + 2, w - 220, text_color);

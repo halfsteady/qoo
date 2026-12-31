@@ -1285,7 +1285,7 @@ def test_sheets_on_a_phone(s):
 
     for width, height in ((390, 750), (750, 330)):
         s.cmd("audience", alex.id, "size", f"{width}x{height}")
-        for page in ("general", "appearance", "desktops", "windows", "about"):
+        for page in ("general", "appearance", "screens", "desktops", "windows", "about"):
             s.cmd("sheet", c, "settings", page)
             last()
         s.cmd("sheet", c, "settings", "qooers")

@@ -64,6 +64,8 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		"Ask which apps to reopen after a restart");
 	row = sheet_add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
+	row = sheet_add_item(sheet, "size", "Resolution and scale…", ACT_OPEN_SETTINGS);
+	row->b = PAGE_SCREENS;
 	sheet_add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
 		"~/.config/qoo/settings. You can still use ~/.config/qoo/config. "
 		"Environment variables set at startup override both files.");
@@ -460,7 +462,8 @@ static void build_about(struct qoo_sheet *sheet) {
 
 /* Is that page for them? */
 bool sheet_page_for(struct qoo_cursor *cursor, int page) {
-	return qoo_cursor_admin(cursor) || page == PAGE_QOOERS || page == PAGE_ABOUT;
+	return qoo_cursor_admin(cursor) || page == PAGE_QOOERS || page == PAGE_ABOUT ||
+		(page == PAGE_SCREENS && cursor->own);
 }
 
 void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
@@ -477,6 +480,7 @@ void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		sheet->lend = false;
 	}
 	switch (sheet->page) {
+	case PAGE_SCREENS: sheet_build_screens(sheet, server, cursor); break;
 	case PAGE_DESKTOPS: build_desktops(sheet, server); break;
 	case PAGE_WINDOWS: build_windows(sheet, server); break;
 	case PAGE_QOOERS:
@@ -569,6 +573,8 @@ void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->permissions = 0;
 	sheet->earlier = false;
+	sheet->sizes[0] = sheet->typed[0] = '\0';
+	sheet_screens_left(launcher->cursor);
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
 	if (sheet->install) {
 		sheet_lend_leave(launcher->cursor->server, sheet);

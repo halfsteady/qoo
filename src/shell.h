@@ -278,6 +278,7 @@ void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y);
 bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader);
 void qoo_sheet_follow(struct qoo_launcher *launcher);
 void qoo_sheet_refit(struct qoo_launcher *launcher);
+bool qoo_settings_shown(struct qoo_cursor *cursor);
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out);
 
 /* What an agent is being lent, before it is here or if it does not come. */

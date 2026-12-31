@@ -204,6 +204,10 @@ from cases.reopen import (
     test_reopen_somebody_forgotten, test_reopen_people, test_reopen_asks, test_reopen_card_follows,
     test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
 )
+from cases.screens import (
+    test_screens_page, test_screen_sizes, test_screens_are_kept, test_who_sets_screens,
+    test_screens_on_a_phone, test_watching_a_screen_change, test_screens_side_by_side,
+)
 from cases.settings import (
     test_settings_remove_keys, test_settings_paging, test_settings_page, test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
@@ -438,7 +442,9 @@ TESTS = [
     test_banner_follows_the_apps_windows, test_banner_action_needs_permission_to_use_the_app,
     test_recent_several_windows,
     test_lock_screen,
-    test_display_settings,
+    test_display_settings, test_screens_page, test_screen_sizes, test_screens_are_kept,
+    test_who_sets_screens, test_screens_on_a_phone, test_watching_a_screen_change,
+    test_screens_side_by_side,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_config_file,
     test_two_screens,
