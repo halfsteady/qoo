@@ -185,6 +185,30 @@ def test_an_apps_own_round_corners(s):
     s.alive()
 
 
+def test_a_low_window_with_corners_of_its_own(s):
+    """What is behind an app's own round corners does not reach beyond its window, however low
+    or narrow that is."""
+    plain_desktop(s)
+    s.cmd("set", "shadows", "off")
+    app = Told(s, 1)
+    app.new("SSD-OWN-bar")
+    for width, height in ((160, 15), (160, 20), (160, 28), (160, 40), (90, 60)):
+        app.do("round", "SSD-OWN-bar", 4)
+        app.do("size", "SSD-OWN-bar", width, height)
+        window = titled(s, "SSD-OWN-bar")["id"]
+        s.cmd("focus", 1, window)
+        s.cmd("place", window, 300, 300)
+        app.do("round", "SSD-OWN-bar", 4)
+        x, y, w, h = frame_of(s.windows()[window])
+        image = picture(s, f"low-{height}")
+        for side, box in (("below", (x - 9, y + h, x + w + 9, y + h + 50)), ("left", (x - 9, y, x, y + h)),
+                          ("right", (x + w, y - 40, x + w + 9, y + h)), ("above", (x + w - 45, y - 40, x + w, y))):
+            assert colours(image, box) == {GREY}, (width, height, side)
+        if h >= 21:  # (as round as the app's)
+            assert image.getpixel((x, y + h - 1)) == GREY == image.getpixel((x + w - 1, y + h - 1)), (width, height)
+    s.alive()
+
+
 def test_how_high_a_title_bar_is(s):
     """Title bars are lower or higher for whoever wants that. What is in a window stays as
     large as it is; one that fills the screen goes on doing that."""

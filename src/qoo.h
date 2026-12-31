@@ -1156,6 +1156,7 @@ struct qoo_toplevel {
 		int width, height; // of all of it
 		int round[4], thick, nring; // how round each corner is, and how thick the line
 		int under[4]; // the app has a round one there: ours is behind it
+		int size[4];  // of the picture of that corner
 		float ring[QOO_MARKS_MOST][4], lining[4];
 	} edges; // what there is of those now
 	int app_round[4];         // how round the corners are that the app has drawn

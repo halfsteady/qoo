@@ -763,6 +763,11 @@ static void edges_of(struct qoo_toplevel *toplevel, struct qoo_edges *edges) {
 			edges->round[i] = 0;
 			edges->under[i] = false;
 		}
+		/* (It may be rounder than it seemed. But what is behind one is not to be seen at
+		 * the next one, or beyond the window.) */
+		int half = (edges->width < edges->height ? edges->width : edges->height) / 2;
+		edges->size[i] = !edges->under[i] ? edges->round[i] :
+			half < APP_MOST + QOO_BORDER ? half : APP_MOST + QOO_BORDER;
 	}
 }
 
@@ -831,15 +836,18 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 		!memcmp(was->ring, e->ring, sizeof(e->ring)) && !memcmp(was->lining, e->lining, sizeof(e->lining));
 	for (int i = 0; i < 4; i++) {
 		struct wlr_scene_buffer *node = toplevel->corner[i];
-		struct corner corner = {.right = i & 1, .bottom = i & 2, .under = e->under[i],
-			.round = e->round[i], .size = e->round[i], .thick = e->thick};
+		struct corner corner;
+		memset(&corner, 0, sizeof(corner)); // (they are compared as they are in memory)
+		corner.right = i & 1;
+		corner.bottom = i & 2;
+		corner.under = e->under[i];
+		corner.round = e->round[i];
+		corner.size = e->size[i];
+		corner.thick = e->thick;
 		wlr_scene_node_set_enabled(&node->node, corner.round > 0);
 		if (!corner.round) {
 			show(node, &toplevel->held.corner[i], NULL);
 			continue;
-		}
-		if (corner.under) {
-			corner.size = APP_MOST + QOO_BORDER; // (it may be rounder than it seemed)
 		}
 		toplevel->corner_is[i].cut[0] = corner.round;
 		toplevel->corner_is[i].under = corner.under;
@@ -847,7 +855,7 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 			corner.right ? e->width - QOO_BORDER - corner.size : -QOO_BORDER,
 			(corner.bottom ? e->height - corner.size : 0) - QOO_BORDER - toplevel->title_h);
 		if (!same || !toplevel->held.corner[i] || was->round[i] != e->round[i] ||
-				was->under[i] != e->under[i]) {
+				was->under[i] != e->under[i] || was->size[i] != e->size[i]) {
 			memcpy(corner.ring, e->ring[corner.right ? e->nring - 1 : 0], sizeof(corner.ring));
 			memcpy(corner.lining, e->lining, sizeof(corner.lining));
 			show(node, &toplevel->held.corner[i],
