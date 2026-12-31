@@ -1062,7 +1062,8 @@ existing widget or describe one to make. Try it, have it changed, and keep it or
 on that desktop can use a widget at the same time, each with a pointer of their own.
 
 They are built apart from qoo: `./dev widgets bundle` puts them where qoo finds them at its next
-start. Making new ones uses the `claude` command. See [`widgets/README.md`](widgets/README.md).
+start. Making new ones, and having one changed, uses the `claude` command: without it, or while
+nobody is signed in to it, the Widgets app says so and the ready ones work all the same. See [`widgets/README.md`](widgets/README.md).
 
 ### Using other people's desktop pieces
 
