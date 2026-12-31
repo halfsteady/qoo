@@ -446,9 +446,9 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 			qoo_cursor_roams(cursor));
 		break;
 	case ACT_WIN_TILE:
-		if (row.b >= 0 && row.b < SNAP_CELLS) {
-			qoo_toplevel_set_tile(window, window->tile == snap_cells[row.b] ?
-				QOO_TILE_NONE : snap_cells[row.b]);
+		if (row.b >= 0 && row.b < sheet_snaps(&row)) {
+			enum qoo_tile tile = sheet_snap(&row, row.b);
+			qoo_toplevel_set_tile(window, window->tile == tile ? QOO_TILE_NONE : tile);
 		}
 		break;
 	case ACT_WIN_TOP:

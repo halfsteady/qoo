@@ -174,6 +174,12 @@ enum qoo_tile {
 	QOO_TILE_TOP_RIGHT,
 	QOO_TILE_BOTTOM_LEFT,
 	QOO_TILE_BOTTOM_RIGHT,
+	/* (settings.reopen has them by number: more of them go here.) */
+	QOO_TILE_TOP,
+	QOO_TILE_BOTTOM,
+	QOO_TILE_LEFT_THIRD,
+	QOO_TILE_MIDDLE_THIRD,
+	QOO_TILE_RIGHT_THIRD,
 	QOO_TILE_COUNT,
 };
 
@@ -2231,7 +2237,8 @@ void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
 	struct wlr_box *box);
 const char *qoo_tile_name(enum qoo_tile tile);
 enum qoo_tile qoo_tile_by_name(const char *name);
-enum qoo_tile qoo_tile_step(enum qoo_tile tile, int dx, int dy);
+bool qoo_toplevel_thirds(struct qoo_toplevel *toplevel);
+enum qoo_tile qoo_toplevel_step(struct qoo_toplevel *toplevel, int dx, int dy);
 void qoo_desktop_sweep(struct qoo_server *server);
 void qoo_desktop_drop_strays(struct qoo_server *server);
 void qoo_desktop_output_added(struct qoo_output *output);

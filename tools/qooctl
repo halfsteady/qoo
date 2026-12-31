@@ -24,8 +24,10 @@ Every command prints one line of JSON. Examples:
     qooctl attach 3 2                   make input device 3 drive cursor 2
     qooctl close 5                      ask window 5 to close
     qooctl minimize 5                   hide window 5 (focusing it brings it back)
-    qooctl tile 5 left                  left | right | top-left | top-right |
-                                        bottom-left | bottom-right | max | none
+    qooctl tile 5 left                  left | right | top | bottom | top-left |
+                                        top-right | bottom-left | bottom-right |
+                                        left-third | middle-third | right-third |
+                                        max | none
     qooctl pin 5 top [on|off]           keep window 5 above the others
     qooctl pin 5 desktops [on|off]      show it on every desktop of its screen
     qooctl fullscreen 5 [on|off]        the whole screen, no frame or panel (no word: toggle)

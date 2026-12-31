@@ -287,7 +287,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			row->cell = row->tail_action && sym == XKB_KEY_Right ? 0 : -1;
 		} else if (row && row->kind == ROW_SNAP) {
 			row->b = ((row->b < 0 ? 0 : row->b) +
-				(sym == XKB_KEY_Right ? 1 : SNAP_CELLS - 1)) % SNAP_CELLS;
+				(sym == XKB_KEY_Right ? 1 : sheet_snaps(row) - 1)) % sheet_snaps(row);
 		} else if (row && row->kind == ROW_CHOICE && (row->nchoices > 0 ||
 				(row->tail_action && (sym == XKB_KEY_Right || row->cell == 0)))) {
 			/* (Past the last of them is the small button.) */
@@ -420,11 +420,11 @@ static bool tail_at(struct qoo_sheet *sheet, struct sheet_row *row, double x, do
 
 static int snap_cell_at(struct qoo_sheet *sheet, struct sheet_row *row, double x,
 		double y) {
-	for (int cell = 0; cell < SNAP_CELLS; cell++) {
-		struct wlr_box b = sheet_snap_cell_box(sheet, cell);
+	for (int cell = 0; cell < sheet_snaps(row); cell++) {
+		struct wlr_box b = sheet_snap_cell_box(sheet, row, cell);
 		double rx = x - sheet->cx, ry = y - sheet->cy + sheet->scroll - row->y;
 		if (rx >= b.x - 2 && rx < b.x + b.width + 3 && ry >= b.y - 4 &&
-				ry < b.y + b.height + 4) {
+				ry < b.y + b.height + 3) {
 			return cell;
 		}
 	}
@@ -1205,11 +1205,11 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		}
 		if (row->kind == ROW_SNAP) {
 			fputs(",\"cells\":[", out);
-			for (int cell = 0; cell < SNAP_CELLS; cell++) {
-				struct wlr_box b = sheet_snap_cell_box(sheet, cell);
+			for (int cell = 0; cell < sheet_snaps(row); cell++) {
+				struct wlr_box b = sheet_snap_cell_box(sheet, row, cell);
 				fprintf(out, "%s{\"tile\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
 					"\"height\":%d}", cell ? "," : "",
-					qoo_tile_name(snap_cells[cell]), launcher->x + sheet->cx + b.x,
+					qoo_tile_name(sheet_snap(row, cell)), launcher->x + sheet->cx + b.x,
 					launcher->y + y + b.y, b.width, b.height);
 			}
 			fputc(']', out);

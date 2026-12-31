@@ -815,6 +815,81 @@ def test_full_screen(s):
 test_full_screen.config = "fullscreen = window\n"
 
 
+def test_top_bottom_and_thirds(s):
+    """All of the top or bottom, with the key that gave a quarter; and on a wide screen
+    thirds, with the key that gave a half. Pulled away it is as large as it was before."""
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def steps(window, *all_of_them):
+        for key, tile, want in all_of_them:
+            s.cmd("key", 1, key)
+            wait_for(lambda: s.windows()[window]["tile"] == tile, f"{key} to give {tile}")
+            if want:
+                wait_for(lambda: box(window) == want, f"it to be the {tile}")
+
+    def snaps(window):
+        w = s.windows()[window]
+        right_click(s, 1, w["x"] + 80, (w["y"] + w["content"]["y"]) // 2)
+        return sheet_row(s, "snap")["cells"]
+    s.cmd("move", 1, 700, 400)
+    app = Told(s, 1)
+    window = app.new("SSD-notes", "size=500x300")
+    floating = box(window)
+    top = s.cmd("panel")["height"]
+    half = (900 - top) // 2
+    upper, lower = (0, top, 1600, half), (0, top + half, 1600, 900 - top - half)
+    steps(window, ("alt+Left", "left", None), ("alt+Up", "top-left", None),
+          ("alt+Up", "top", upper), ("alt+Right", "top-right", None), ("alt+Up", "top", upper),
+          ("alt+Up", "maximized", None), ("alt+Down", "none", floating),
+          ("alt+Right", "right", None), ("alt+Down", "bottom-right", None),
+          ("alt+Down", "bottom", lower), ("alt+Left", "bottom-left", None),
+          ("alt+Down", "bottom", lower), ("alt+Down", "none", floating),
+          # No thirds on this screen: they would be narrow.
+          ("alt+Left", "left", None), ("alt+Left", "none", floating))
+
+    # From the menu, and pulled away.
+    cells = {c["tile"]: c for c in snaps(window)}
+    assert list(cells) == ["left", "right", "top", "bottom", "maximized", "top-left", "top-right",
+                           "bottom-left", "bottom-right"], cells
+    menu = sheet(s)
+    assert len({c["y"] for c in cells.values()}) == 1 and all(
+        menu["x"] <= c["x"] and c["x"] + c["width"] <= menu["x"] + menu["width"] for c in cells.values()), menu
+    s.screenshot("menu")
+    cell = cells["bottom"]
+    s.cmd("click", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+    wait_for(lambda: box(window) == lower, "the bottom half")
+    s.cmd("drag", 1, 400, lower[1] + 14, 500, 300)
+    wait_for(lambda: box(window)[2:] == floating[2:], "it to be as large as it was")
+    assert s.windows()[window]["tile"] == "none"
+
+    # A wide screen.
+    s.cmd("output-add", "2560x1080")
+    wide = s.outputs()["HEADLESS-2"]["usable"]
+    x, y, w, h = (wide[k] for k in ("x", "y", "width", "height"))
+    s.cmd("send", window, "screen", "HEADLESS-2")
+    s.cmd("focus", 1, window)
+    s.cmd("move", 1, x + 1200, 500)
+    floating = box(window)
+    first, second, third = (x, y, 853, h), (x + 853, y, 853, h), (x + 1706, y, 854, h)
+    steps(window, ("alt+Left", "left", (x, y, 1280, h)), ("alt+Left", "left-third", first),
+          ("alt+Right", "middle-third", second), ("alt+Right", "right-third", third),
+          ("alt+Right", "none", floating),
+          ("alt+Right", "right", None), ("alt+Right", "right-third", third),
+          ("alt+Left", "middle-third", second), ("alt+Left", "left-third", first),
+          ("alt+Left", "none", floating))
+    cells = {c["tile"]: c for c in snaps(window)}
+    assert len(cells) == 12 and len({c["y"] for c in cells.values()}) == 2, cells
+    s.screenshot("menu-wide")
+    cell = cells["middle-third"]
+    s.cmd("click", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+    wait_for(lambda: box(window) == second, "the middle third")
+    s.cmd("tile", window, "right-third")
+    wait_for(lambda: box(window) == third, "the right third")
+    s.alive()
+
+
 def test_snap_and_pin(s):
     """Windows snap to quarters as well as halves, and can be pinned: on top
     of the others, or to every desktop. All of it is in the menu a right
@@ -879,7 +954,7 @@ def test_snap_and_pin(s):
         {r["id"] for r in menu["rows"]} and "every-desktop" not in {r["id"] for r in menu["rows"]}, menu
     s.screenshot("window-menu")
     cells = {c["tile"]: c for c in sheet_row(s, "snap")["cells"]}
-    assert set(cells) == set(quarters) | {"left", "right", "maximized"}
+    assert set(cells) == set(quarters) | {"left", "right", "top", "bottom", "maximized"}
     cell = cells["top-right"]
     s.cmd("move", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
     s.cmd("button", 1, "left")

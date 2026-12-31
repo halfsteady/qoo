@@ -298,7 +298,7 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 
 static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	const char *mod = sheet_mod_name(server);
-	char line[320];
+	char line[480];
 	struct sheet_row *row = sheet_add_item(sheet, "fullscreen",
 		"A full-screen app gets a desktop of its own", ACT_SET_FULLSCREEN);
 	row->check = server->fullscreen_desktop;
@@ -315,8 +315,9 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	sheet_add_header(sheet, "Snapping");
 	snprintf(line, sizeof(line), "Drag a window to a side to fill half the screen, "
 		"to a corner for a quarter or to the top to fill the screen. "
-		"Press %s+Left or %s+Right for a half, then %s+Up or %s+Down for a quarter.",
-		mod, mod, mod, mod);
+		"Press %s+Left or %s+Right for a half, then %s+Up or %s+Down for a quarter, and "
+		"again for all of the top or bottom. On a wide screen, Left or Right again gives "
+		"a third. All of them are in the window’s menu too.", mod, mod, mod, mod);
 	sheet_add_text(sheet, line);
 	sheet_add_text(sheet, "Snapping is unavailable on infinite desktops.");
 	sheet_add_header(sheet, "Pinning");

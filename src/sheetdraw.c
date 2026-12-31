@@ -17,7 +17,9 @@
 #define LABEL_H 18 // the name of a field, or what is said of somebody, above it
 #define SNAP_H 44
 #define SNAP_CELL_W 30
+#define SNAP_CELL_SMALL 24 // nine in a line
 #define SNAP_CELL_H 22
+#define SNAP_GAP 4
 #define TAIL_W 76
 #define CHOICE_H 46 // what there is to choose from, beside what it is about
 #define CHOICE_TALL 60 // or under it
@@ -43,6 +45,11 @@ static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
 	"Desktops", "Windows", "Qooers", "About"};
+
+/* The snaps of a window are in one line, or in two where there are more or it is touched. */
+static int snap_lines(const struct qoo_sheet *sheet, const struct sheet_row *row) {
+	return sheet->touch || row->thirds ? 2 : 1;
+}
 
 const char *sheet_notice_label(struct qoo_sheet *sheet, struct sheet_row *row) {
 	const char *text = qoo_notice_read(sheet->launcher->cursor, row->notice, NULL);
@@ -305,7 +312,8 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			row->h = field_height(sheet) + (sheet->stacked && row->label[0] ? LABEL_H : 0);
 			break;
 		case ROW_SNAP:
-			row->h = sheet->touch ? 48 : SNAP_H;
+			row->h = (sheet->touch ? 48 : SNAP_H) + (snap_lines(sheet, row) - 1) *
+				((sheet->touch ? ITEM_TALL : SNAP_CELL_H) + SNAP_GAP);
 			break;
 		case ROW_CHOICE:
 			if (row->levels == LEVELS_OWN) {
@@ -364,11 +372,17 @@ static void field_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 	*w = sheet->cw - *x - 10 - (row->tail[0] ? TAIL_W + 8 : 0);
 }
 
-struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet, int cell) {
-	int width = sheet->touch ? (sheet->cw - (SNAP_CELLS - 1) * 5) / SNAP_CELLS : SNAP_CELL_W;
-	int total = SNAP_CELLS * width + (SNAP_CELLS - 1) * 5;
-	return (struct wlr_box){(sheet->cw - total) / 2 + cell * (width + 5),
-		sheet->touch ? 4 : (SNAP_H - SNAP_CELL_H) / 2, width, sheet->touch ? ITEM_TALL : SNAP_CELL_H};
+struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet,
+		const struct sheet_row *row, int cell) {
+	int lines = snap_lines(sheet, row), all = sheet_snaps(row), each = (all + lines - 1) / lines;
+	int line = cell / each, count = line < lines - 1 ? each : all - line * each;
+	int height = sheet->touch ? ITEM_TALL : SNAP_CELL_H;
+	int width = sheet->touch ? (sheet->cw - (each - 1) * SNAP_GAP) / each :
+		lines > 1 ? SNAP_CELL_W : SNAP_CELL_SMALL;
+	int total = count * width + (count - 1) * SNAP_GAP;
+	return (struct wlr_box){(sheet->cw - total) / 2 + cell % each * (width + SNAP_GAP),
+		(sheet->touch ? 4 : (SNAP_H - SNAP_CELL_H) / 2) + line * (height + SNAP_GAP),
+		width, height};
 }
 
 /* Where one of the things to choose from is within its row: at the right, or in
@@ -733,15 +747,15 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		return;
 	}
 	if (row->kind == ROW_SNAP) {
-		for (int cell = 0; cell < SNAP_CELLS; cell++) {
-			struct wlr_box b = sheet_snap_cell_box(sheet, cell);
+		for (int cell = 0; cell < sheet_snaps(row); cell++) {
+			struct wlr_box b = sheet_snap_cell_box(sheet, row, cell);
 			bool on = selected && cell == row->b;
 			qoo_rounded_rect(cr, x + b.x, y + b.y, b.width, b.height, 4);
 			cairo_set_source_rgba(cr, 1, 1, 1, on ? 0.20 : 0.09);
 			cairo_fill(cr);
 			struct wlr_box whole = {(int)(x + b.x) + 2, (int)(y + b.y) + 2,
 				b.width - 4, b.height - 4}, part;
-			qoo_tile_box(&whole, snap_cells[cell], &part);
+			qoo_tile_box(&whole, sheet_snap(row, cell), &part);
 			qoo_rounded_rect(cr, part.x, part.y, part.width, part.height, 2.5);
 			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2],
 				on || cell == row->b ? 1.0 : 0.55);

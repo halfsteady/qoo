@@ -895,8 +895,9 @@ static void add_window_actions(struct qoo_sheet *sheet, struct qoo_server *serve
 		row = sheet_add_row(sheet, ROW_SNAP, "snap", "");
 		row->action = ACT_WIN_TILE;
 		row->b = -1;
-		for (int i = 0; i < SNAP_CELLS; i++) {
-			if (snap_cells[i] == toplevel->tile) {
+		row->thirds = qoo_toplevel_thirds(toplevel);
+		for (int i = 0; i < sheet_snaps(row); i++) {
+			if (sheet_snap(row, i) == toplevel->tile) {
 				row->b = i;
 			}
 		}

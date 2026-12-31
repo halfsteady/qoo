@@ -979,10 +979,13 @@ each panel lists only what is on the desktop its screen is showing.*
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
-  quarters. Double-click a title bar to maximize. An app that asks to open
-  maximized, as a browser does that was closed like that, opens so (on an
-  infinite desktop at its own size), and one that asks to start minimized
-  waits in the panel.
+  quarters, and pressed again **all of the top or bottom**. On a wide screen
+  (twice as wide as high, and at least 1800 pixels) the key that gave a half
+  makes that **a third**, and `Mod+Left/Right` then go from third to third. The
+  menu of a window has all of them as one click. Double-click a title bar to
+  maximize. An app that asks to open maximized, as a browser does that was
+  closed like that, opens so (on an infinite desktop at its own size), and one
+  that asks to start minimized waits in the panel.
 - **Dialogs.** What a window asks opens in the middle of that window, on its
   screen and desktop, wherever the pointer is by then. Its keys are for the
   cursor that works in that window; who has gone on to something else keeps
@@ -1230,7 +1233,8 @@ none); it, `selected` and `run_row` count all rows from zero.
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
-| `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side; back the other way |
+| `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side, then all of the top / bottom; back the other way |
+| `Mod+Left`, `Mod+Right` again, on a wide screen | a third instead of the half, then the next one |
 | `Mod+P` | keep my window on top of the others; again to stop |
 | `Mod+Shift+P` | stop showing my window on every desktop |
 | `Mod+,` | Settings |

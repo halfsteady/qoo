@@ -779,7 +779,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		} else if (window) {
 			/* From a half, Up takes the top quarter. */
 			enum qoo_tile step = sym == XKB_KEY_Up ?
-				qoo_tile_step(window->tile, 0, -1) : window->tile;
+				qoo_toplevel_step(window, 0, -1) : window->tile;
 			if (step != window->tile) {
 				qoo_toplevel_set_tile(window, step);
 			} else {
@@ -793,7 +793,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			qoo_toplevel_set_tile(window, QOO_TILE_NONE);
 		} else if (window) {
 			enum qoo_tile side = sym == XKB_KEY_Left ? QOO_TILE_LEFT : QOO_TILE_RIGHT;
-			enum qoo_tile step = qoo_tile_step(window->tile,
+			enum qoo_tile step = qoo_toplevel_step(window,
 				sym == XKB_KEY_Left ? -1 : 1, 0);
 			qoo_toplevel_set_tile(window,
 				step != window->tile ? step :
@@ -806,9 +806,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		if (sym == XKB_KEY_Down &&
-				qoo_tile_step(window->tile, 0, 1) != window->tile) {
+				qoo_toplevel_step(window, 0, 1) != window->tile) {
 			qoo_toplevel_set_tile(window,
-				qoo_tile_step(window->tile, 0, 1));
+				qoo_toplevel_step(window, 0, 1));
 		} else if (sym == XKB_KEY_Down && window->tile != QOO_TILE_NONE) {
 			qoo_toplevel_set_tile(window, QOO_TILE_NONE);
 		} else {

@@ -966,10 +966,11 @@ void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky) {
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
-/* ---- tiles: halves and quarters of a screen ----------------------------- */
+/* ---- tiles: halves, quarters and thirds of a screen --------------------- */
 
 static const char *const tile_names[QOO_TILE_COUNT] = {"none", "maximized",
-	"left", "right", "top-left", "top-right", "bottom-left", "bottom-right"};
+	"left", "right", "top-left", "top-right", "bottom-left", "bottom-right",
+	"top", "bottom", "left-third", "middle-third", "right-third"};
 
 const char *qoo_tile_name(enum qoo_tile tile) {
 	return tile < QOO_TILE_COUNT ? tile_names[tile] : "none";
@@ -996,11 +997,15 @@ static bool tile_is_right(enum qoo_tile t) {
 }
 
 static bool tile_is_top(enum qoo_tile t) {
-	return t == QOO_TILE_TOP_LEFT || t == QOO_TILE_TOP_RIGHT;
+	return t == QOO_TILE_TOP_LEFT || t == QOO_TILE_TOP_RIGHT || t == QOO_TILE_TOP;
 }
 
 static bool tile_is_bottom(enum qoo_tile t) {
-	return t == QOO_TILE_BOTTOM_LEFT || t == QOO_TILE_BOTTOM_RIGHT;
+	return t == QOO_TILE_BOTTOM_LEFT || t == QOO_TILE_BOTTOM_RIGHT || t == QOO_TILE_BOTTOM;
+}
+
+static bool tile_is_third(enum qoo_tile t) {
+	return t >= QOO_TILE_LEFT_THIRD && t <= QOO_TILE_RIGHT_THIRD;
 }
 
 /* The part of `area` a tile takes. */
@@ -1012,6 +1017,10 @@ void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
 	} else if (tile_is_right(tile)) {
 		box->x += area->width / 2;
 		box->width -= area->width / 2;
+	} else if (tile_is_third(tile)) {
+		int which = tile - QOO_TILE_LEFT_THIRD;
+		box->x += area->width * which / 3;
+		box->width = area->width * (which + 1) / 3 - area->width * which / 3;
 	}
 	if (tile_is_top(tile)) {
 		box->height = area->height / 2;
@@ -1021,23 +1030,46 @@ void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
 	}
 }
 
+/* Is there room for three windows side by side on its screen? (On an ordinary one a third
+ * is too narrow for most of what is in a window.) */
+bool qoo_toplevel_thirds(struct qoo_toplevel *toplevel) {
+	const struct wlr_box *area = toplevel->output ? &toplevel->output->usable : NULL;
+	return area && area->width >= 1800 && area->width >= 2 * area->height;
+}
+
 /*
  * Where an arrow key takes a tiled window. A half goes to its quarters with
  * Up and Down, a quarter goes back to its half, or across to the other
- * side. Returns the same tile where the arrow means something else.
+ * side; and from a quarter the same key once more gives the whole of the top or
+ * bottom. Where there is room for thirds a half becomes one with the key that made it,
+ * and that goes from side to side, and back to what the window was. Returns the same
+ * tile where the arrow means something else.
  */
-enum qoo_tile qoo_tile_step(enum qoo_tile tile, int dx, int dy) {
+enum qoo_tile qoo_toplevel_step(struct qoo_toplevel *toplevel, int dx, int dy) {
+	enum qoo_tile tile = toplevel->tile;
 	bool left = tile_is_left(tile), right = tile_is_right(tile);
 	bool top = tile_is_top(tile), bottom = tile_is_bottom(tile);
+	if (dx && tile_is_third(tile)) {
+		tile += dx;
+		return tile_is_third(tile) ? tile : QOO_TILE_NONE;
+	}
+	if (dx && qoo_toplevel_thirds(toplevel) &&
+			tile == (dx < 0 ? QOO_TILE_LEFT : QOO_TILE_RIGHT)) {
+		return dx < 0 ? QOO_TILE_LEFT_THIRD : QOO_TILE_RIGHT_THIRD;
+	}
+	if (dx && (tile == QOO_TILE_TOP || tile == QOO_TILE_BOTTOM)) {
+		return top ? (dx < 0 ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT) :
+			(dx < 0 ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
+	}
 	if (!left && !right) {
 		return tile;
 	}
 	if (dy < 0) {
 		return bottom ? (left ? QOO_TILE_LEFT : QOO_TILE_RIGHT) :
-			top ? tile : (left ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT);
+			top ? QOO_TILE_TOP : (left ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT);
 	} else if (dy > 0) {
 		return top ? (left ? QOO_TILE_LEFT : QOO_TILE_RIGHT) :
-			bottom ? tile : (left ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
+			bottom ? QOO_TILE_BOTTOM : (left ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
 	} else if ((dx < 0 && right) || (dx > 0 && left)) {
 		if (top) {
 			return left ? QOO_TILE_TOP_RIGHT : QOO_TILE_TOP_LEFT;
@@ -1063,10 +1095,13 @@ static void toplevel_send_tile_state(struct qoo_toplevel *toplevel) {
 	wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel,
 		tile == QOO_TILE_MAXIMIZED);
 	uint32_t edges = 0;
-	if (tile_is_left(tile) || tile_is_right(tile)) {
-		edges = (tile_is_left(tile) ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) |
-			(tile_is_top(tile) ? WLR_EDGE_TOP : tile_is_bottom(tile) ?
-				WLR_EDGE_BOTTOM : WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
+	if (tile != QOO_TILE_NONE && tile != QOO_TILE_MAXIMIZED) {
+		/* (The sides of the screen that it is against.) */
+		edges = (tile_is_right(tile) || tile == QOO_TILE_RIGHT_THIRD ||
+				tile == QOO_TILE_MIDDLE_THIRD ? 0 : WLR_EDGE_LEFT) |
+			(tile_is_left(tile) || tile == QOO_TILE_LEFT_THIRD ||
+				tile == QOO_TILE_MIDDLE_THIRD ? 0 : WLR_EDGE_RIGHT) |
+			(tile_is_bottom(tile) ? 0 : WLR_EDGE_TOP) | (tile_is_top(tile) ? 0 : WLR_EDGE_BOTTOM);
 	}
 	wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, edges);
 }

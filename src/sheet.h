@@ -47,10 +47,14 @@ enum action {
 	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
 };
 
-static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
-	QOO_TILE_TOP_LEFT, QOO_TILE_TOP_RIGHT, QOO_TILE_BOTTOM_LEFT,
-	QOO_TILE_BOTTOM_RIGHT, QOO_TILE_MAXIMIZED};
-#define SNAP_CELLS ((int)(sizeof(snap_cells) / sizeof(snap_cells[0])))
+/* What a ROW_SNAP offers; on a wide screen the thirds too, in two lines of six. */
+static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT, QOO_TILE_TOP,
+	QOO_TILE_BOTTOM, QOO_TILE_MAXIMIZED, QOO_TILE_TOP_LEFT, QOO_TILE_TOP_RIGHT,
+	QOO_TILE_BOTTOM_LEFT, QOO_TILE_BOTTOM_RIGHT};
+static const enum qoo_tile snap_cells_wide[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
+	QOO_TILE_LEFT_THIRD, QOO_TILE_MIDDLE_THIRD, QOO_TILE_RIGHT_THIRD, QOO_TILE_MAXIMIZED,
+	QOO_TILE_TOP, QOO_TILE_BOTTOM, QOO_TILE_TOP_LEFT, QOO_TILE_TOP_RIGHT,
+	QOO_TILE_BOTTOM_LEFT, QOO_TILE_BOTTOM_RIGHT};
 
 struct sheet_row {
 	enum row_kind kind;
@@ -76,6 +80,7 @@ struct sheet_row {
 	 * the pointer or the keys are at. */
 	char choice[CHOICES][24];
 	int nchoices, pick, cell;
+	bool thirds;      // a ROW_SNAP: with those
 	int edge[CHOICES + 1]; // where each begins, from the first
 	bool implied;     // nobody has said so: it follows from something else
 	/* Or its choices are switches, each on or off: those of `level`. In general there is a
@@ -214,7 +219,15 @@ bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box);
 int sheet_foot_height(const struct qoo_sheet *sheet);
 const char *sheet_choice_note(const struct qoo_sheet *sheet, const struct sheet_row *row);
 void sheet_layout(struct qoo_launcher *launcher, int *width, int *height);
-struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet, int cell);
+struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet,
+	const struct sheet_row *row, int cell);
+static inline int sheet_snaps(const struct sheet_row *row) {
+	return row->thirds ? (int)(sizeof(snap_cells_wide) / sizeof(snap_cells_wide[0])) :
+		(int)(sizeof(snap_cells) / sizeof(snap_cells[0]));
+}
+static inline enum qoo_tile sheet_snap(const struct sheet_row *row, int cell) {
+	return row->thirds ? snap_cells_wide[cell] : snap_cells[cell];
+}
 void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		int cell, struct wlr_box *box);
 void sheet_tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
