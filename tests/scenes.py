@@ -8,7 +8,8 @@ With --against (what an earlier run left, of another version or with another ren
 each how many points differ, and by how much at most; and it ends with 1 if any does by more than
 N of 255 (0 if not said: the very same). OUT then also has NAME-differs.png, white where it does.
 
-QOO_BIN is the qoo to look at, and WLR_RENDERER what it draws with. Nothing moves, and the clock of
+QOO_BIN is the qoo to look at, and WLR_RENDERER what it draws with (what really did is said at the
+end: without a graphics card that works it is the processor). Nothing moves, and the clock of
 the bar is painted over: a scene is the same each time.
 """
 import argparse
@@ -169,14 +170,15 @@ def main():
     args = parser.parse_args()
     os.makedirs(run.OUT, exist_ok=True)
     os.makedirs(args.out, exist_ok=True)
-    wrong = []
+    wrong, drew = [], set()
     names = list(scenes(None, 1, 1))
     if not set(args.scene) <= set(names):
         parser.error("one of " + " ".join(names))
     for size in args.size:
         points, scale = size.split("@") if "@" in size else (size, "1")
         for name in args.scene or names:
-            s = Session("scenes", env={"QOO_HEADLESS_SIZE": points, "QOO_ANIMATIONS": "off",}, config="fullscreen = window\n")
+            s = Session("scenes", env={"QOO_HEADLESS_SIZE": points, "QOO_ANIMATIONS": "off",
+                                         "WLR_RENDERER": os.environ.get("WLR_RENDERER", "pixman")}, config="fullscreen = window\n")
             try:
                 out = next(iter(s.outputs()))
                 s.cmd("output", out, "scale", scale)
@@ -184,6 +186,7 @@ def main():
                 scenes(s, box["width"], box["height"])[name]()
                 picture = Path(args.out, f"{size}-{name}.png")
                 quiet(s, float(scale)).save(picture)
+                drew.add(s.cmd("stats")["drawn_by"])
                 s.alive()
             finally:
                 s.close()
@@ -194,6 +197,7 @@ def main():
                 print(f"{'DIFFERS' if bad else 'ok     '} {picture.stem}: {said}", flush=True)
             else:
                 print(picture.stem, flush=True)
+    print("drawn by the", " and the ".join(drew))
     print(f"{len(wrong)} differ: {' '.join(wrong)}" if wrong else "all as they were" if args.against else "saved")
     return 1 if wrong else 0
 

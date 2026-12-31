@@ -157,6 +157,7 @@ def test_without_a_graphics_card(s):
         shot = q.cmd("shot", "screen", "HEADLESS-1")
         assert shot_pixel(shot, 400, 300) != (0, 0, 0)
         assert "gles2 does not work here" in open(q.log.name).read()
+        assert q.cmd("stats")["drawn_by"] == "processor"
     finally:
         q.close()
 

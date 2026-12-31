@@ -45,7 +45,8 @@ class Stage:
     def __init__(self, size, kind, seconds):
         self.seconds = seconds
         points, scale = size.split("@") if "@" in size else (size, "1")
-        env = {"QOO_HEADLESS_SIZE": points, "QOO_ANIMATIONS": "on", "QOO_AGENT_WINDOWS": "all"}
+        env = {"QOO_HEADLESS_SIZE": points, "QOO_ANIMATIONS": "on", "QOO_AGENT_WINDOWS": "all",
+               "WLR_RENDERER": os.environ.get("WLR_RENDERER", "pixman")}
         if kind != "none":
             env = card(DRIVER=kind, TOLD="", **env)
         self.s = Session("speed", env=env, config="fullscreen = window\n")
