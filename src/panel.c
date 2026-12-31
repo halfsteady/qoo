@@ -1761,6 +1761,9 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			return;
 		}
 		SAY("%.120s", qoo_toplevel_title(toplevel));
+		if (!qoo_responds(toplevel)) {
+			SAY("\nNot responding");
+		}
 		if (toplevel->minimized) {
 			SAY("\nMinimized");
 			if (qoo_may_use(cursor, toplevel) || qoo_may(cursor, toplevel, QOO_MOVE)) {

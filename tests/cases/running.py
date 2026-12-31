@@ -7,7 +7,7 @@ import time
 
 from support import (
     Session, wait_for, panel_item, sheet, sheet_row, person, click_row, right_click, row_in_view, lend,
-    middle, refused, Own, shot_image, items,
+    middle, refused, Own, shot_image, items, Told, running, stopped,
 )
 
 
@@ -130,6 +130,44 @@ def test_what_is_running(s):
     click_row(s, "mine")
     assert sheet(s)["kind"] == "mine"
     s.alive()
+
+
+def test_an_app_that_hangs_in_what_is_running(s):
+    """The list says of it that it does not respond. Its cross asks whether to force it to
+    quit, in place of the list, and says how much goes with it."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one, two = app.new("SSD-one"), app.new("SSD-two")
+    Told(s, 1, "other").new("SSD-other")
+    pid = s.windows()[one]["pid"]
+    with stopped(pid):
+        s.cmd("focus", 1, one)
+        wait_for(lambda: not s.windows()[one]["responding"], "it to be missed")
+        s.cmd("move", 1, *panel_item(s, "window", two))
+        tip = wait_for(lambda: s.cmd("tips")["cursors"][0]["text"], "what its button in the bar says")
+        assert tip.startswith("SSD-two\nNot responding"), tip
+        s.cmd("move", 1, 500, 300)
+        s.cmd("sheet", 1, "running")
+        assert [(label, value) for _, label, value in shown(s)[0][1]] == [
+            ("SSD-one", "not responding"), ("SSD-two", "not responding"), ("SSD-other", "")], shown(s)
+        assert {w["id"]: w["state"] for w in s.cmd("running")["windows"]}[two] == "not responding"
+        s.screenshot("list")
+        s.cmd("click", 1, *middle(sheet_row(s, f"window-{two}")["tail"]))
+        asks = sheet(s)
+        assert asks["title"] == "Told is not responding" and "both windows" in asks["rows"][0]["label"], asks
+        time.sleep(0.6)
+        click_row(s, "wait")
+        assert not sheet(s) and running(pid)
+        s.cmd("sheet", 1, "running")
+        s.cmd("click", 1, *middle(sheet_row(s, f"window-{two}")["tail"]))
+        time.sleep(0.6)
+        click_row(s, "force-quit")
+        wait_for(lambda: [w["title"] for w in s.windows().values()] == ["SSD-other"], "its windows to go")
+        wait_for(lambda: not running(pid), "it to quit")
+    s.alive()
+
+
+test_an_app_that_hangs_in_what_is_running.env = {"QOO_NOT_RESPONDING_MS": "600"}
 
 
 def test_running_is_for_who_asks(s):

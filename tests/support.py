@@ -943,6 +943,23 @@ def settled(s):
     wait_for(lambda: not overview(s)["moving"], "everything to come to rest")
 
 
+def running(pid):
+    """Is that still a process? (One that is stopped is.)"""
+    status = read(f"/proc/{pid}/status")
+    return bool(status) and "\nState:\tZ" not in status
+
+
+@contextlib.contextmanager
+def stopped(pid):
+    """It does nothing meanwhile, as an app that hangs."""
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        yield
+    finally:
+        if running(pid):
+            os.kill(pid, signal.SIGCONT)
+
+
 def middle(box):
     return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
 

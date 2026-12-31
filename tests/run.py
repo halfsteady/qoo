@@ -146,7 +146,7 @@ from cases.notices import (
 from cases.running import (
     test_what_is_running, test_running_is_for_who_asks, test_running_with_many_windows,
     test_ways_to_what_is_running, test_the_machine_is_left_alone, test_what_runs_without_a_window,
-    test_a_battery_in_the_bar,
+    test_a_battery_in_the_bar, test_an_app_that_hangs_in_what_is_running,
 )
 from cases.menus import (
     test_panel, test_launcher_belongs_to_one_cursor, test_desktop_menu, test_taskbar_window_actions,
@@ -504,6 +504,7 @@ TESTS = [
     test_recent_notifications,
     test_the_bell, test_do_not_disturb, test_put_one_message_away, test_messages_of_nobody_here,
     test_what_is_running, test_running_is_for_who_asks, test_running_with_many_windows,
+    test_an_app_that_hangs_in_what_is_running,
     test_ways_to_what_is_running, test_the_machine_is_left_alone, test_what_runs_without_a_window,
     test_a_battery_in_the_bar,
     test_two_notice_actions, test_recent_from_apps,

@@ -3,7 +3,6 @@ import contextlib
 import json
 import os
 import select
-import signal
 import tempfile
 import time
 
@@ -11,7 +10,7 @@ from support import (
     qooctl, wait_for, read, expect_file, inside, panel_item, sheet, sheet_row, person, pick, click_row,
     right_click, desktop_names, frame_of, panel_windows, arrange_and_carry, drawing_and_palette,
     desktops, near, shot_image, Reopening, put, settled, look, lend, screen_name, Told, titled, usable,
-    refused, level, Own, tap, in_picture, own_bar, wait_for_home_size,
+    refused, level, Own, tap, in_picture, own_bar, wait_for_home_size, running, stopped,
 )
 
 
@@ -815,23 +814,6 @@ def test_full_screen(s):
 
 
 test_full_screen.config = "fullscreen = window\n"
-
-
-def running(pid):
-    """Is that still a process? (One that is stopped is.)"""
-    status = read(f"/proc/{pid}/status")
-    return bool(status) and "\nState:\tZ" not in status
-
-
-@contextlib.contextmanager
-def stopped(pid):
-    """It does nothing meanwhile, as an app that hangs."""
-    os.kill(pid, signal.SIGSTOP)
-    try:
-        yield
-    finally:
-        if running(pid):
-            os.kill(pid, signal.SIGCONT)
 
 
 def responding(s):
