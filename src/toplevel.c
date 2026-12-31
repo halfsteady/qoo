@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_xdg_dialog_v1.h>
 
 #include "shell.h"
 #include "xdg-toplevel-tag-v1-protocol.h"
@@ -684,6 +685,30 @@ static int drawn_on(struct qoo_toplevel *toplevel) {
 static bool together(struct qoo_toplevel *one, struct qoo_toplevel *two) {
 	return one->mapped && two->mapped && !one->minimized && !two->minimized &&
 		one->output == two->output && drawn_on(one) == drawn_on(two);
+}
+
+/* What has to be answered before anything else is done in that window, if it is there
+ * with it for this cursor to answer: a dialog that says so of itself, or what that asks
+ * in turn. NULL: nothing. */
+struct qoo_toplevel *qoo_toplevel_asks(struct qoo_toplevel *toplevel,
+		struct qoo_cursor *cursor) {
+	struct qoo_toplevel *asks = NULL, *each;
+	for (int depth = 0; depth < 16; depth++) {
+		struct qoo_toplevel *of = asks ? asks : toplevel;
+		wl_list_for_each(each, &toplevel->server->toplevels, link) {
+			struct wlr_xdg_dialog_v1 *dialog = each->xdg_toplevel->parent == of->xdg_toplevel ?
+				wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(each->xdg_toplevel) : NULL;
+			if (dialog && dialog->modal && together(each, of) &&
+					!qoo_cursor_kept_from(cursor, each)) {
+				break;
+			}
+		}
+		if (&each->link == &toplevel->server->toplevels) {
+			break;
+		}
+		asks = each;
+	}
+	return asks;
 }
 
 /* Is it above the windows that are not pinned on top: is it pinned itself, or a
@@ -2616,6 +2641,7 @@ static void tag_bind(struct wl_client *client, void *data, uint32_t version, uin
 void qoo_toplevel_init(struct qoo_server *server) {
 	wl_list_init(&server->toplevels);
 	server->xdg_shell = wlr_xdg_shell_create(server->display, 5);
+	wlr_xdg_wm_dialog_v1_create(server->display, 1);
 	wl_global_create(server->display, &xdg_toplevel_tag_manager_v1_interface, 1, NULL, tag_bind);
 	server->new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server->xdg_shell->events.new_toplevel,

@@ -13,6 +13,7 @@
  *                                  MAX- to maximize as soon as it maps; first=max
  *                                  asks for that before it is there, first=min to
  *                                  be minimized; size= is what it takes by itself
+ *     modal NAME [off]             it has to be answered before its parent is used
  *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
@@ -57,6 +58,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "activation.h"
+#include "dialog.h"
 #include "fractional.h"
 #include "idle.h"
 #include "layer.h"
@@ -79,6 +81,7 @@ struct surface {
 	struct wp_fractional_scale_v1 *fractional;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
+	struct xdg_dialog_v1 *dialog;
 	int width, height;
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
@@ -96,6 +99,7 @@ static struct wl_subcompositor *parts;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scales;
 static struct xdg_wm_base *shell;
+static struct xdg_wm_dialog_v1 *dialogs;
 static struct zxdg_decoration_manager_v1 *decorations;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
@@ -878,6 +882,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 		scales = wl_registry_bind(registry, number, &wp_fractional_scale_manager_v1_interface, 1);
 	} else if (!strcmp(what, wp_viewporter_interface.name)) {
 		viewporter = wl_registry_bind(registry, number, &wp_viewporter_interface, 1);
+	} else if (!strcmp(what, xdg_wm_dialog_v1_interface.name)) {
+		dialogs = wl_registry_bind(registry, number, &xdg_wm_dialog_v1_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
 		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
@@ -957,6 +963,11 @@ static void obey(struct wl_display *display, char *line) {
 		return;
 	} else if (!strcmp(word[0], "tag") && tags && it->toplevel) {
 		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, it->toplevel, word[2]);
+	} else if (!strcmp(word[0], "modal") && dialogs && it->toplevel) {
+		if (!it->dialog) {
+			it->dialog = xdg_wm_dialog_v1_get_xdg_dialog(dialogs, it->toplevel);
+		}
+		(*word[2] ? xdg_dialog_v1_unset_modal : xdg_dialog_v1_set_modal)(it->dialog);
 	} else if (!strcmp(word[0], "activate")) {
 		xdg_activation_v1_activate(activation, word[2], it->wl);
 	} else if (!strcmp(word[0], "next")) {

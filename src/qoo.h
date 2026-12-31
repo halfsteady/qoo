@@ -2183,6 +2183,8 @@ void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to);
 bool qoo_toplevel_over(struct qoo_toplevel *toplevel);
+struct qoo_toplevel *qoo_toplevel_asks(struct qoo_toplevel *toplevel,
+	struct qoo_cursor *cursor);
 int qoo_toplevels_in_order(struct qoo_server *server, struct qoo_toplevel **order);
 void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere);
 struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel);

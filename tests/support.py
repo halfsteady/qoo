@@ -1042,6 +1042,7 @@ class Told:
                               ("viewporter", f"{shared}/stable/viewporter/viewporter.xml"),
                               ("decoration", f"{shared}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"),
                               ("tag", f"{shared}/staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml"),
+                              ("dialog", f"{shared}/staging/xdg-dialog/xdg-dialog-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
                               ("idle", f"{shared}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"),
                               ("primary", f"{shared}/unstable/primary-selection/primary-selection-unstable-v1.xml"),

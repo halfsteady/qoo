@@ -60,7 +60,7 @@ struct qoo_door {
 bool qoo_door_lets(const struct wl_global *global) {
 	static const char *const needed[] = {"wl_compositor", "wl_subcompositor",
 		"wl_shm", "wl_output", "wl_data_device_manager", "xdg_wm_base",
-		"xdg_activation_v1", "zxdg_decoration_manager_v1",
+		"xdg_activation_v1", "xdg_wm_dialog_v1", "zxdg_decoration_manager_v1",
 		"wp_viewporter", "wp_fractional_scale_manager_v1",
 		"wp_single_pixel_buffer_manager_v1", "wp_cursor_shape_manager_v1",
 		"zwp_primary_selection_device_manager_v1", NULL};

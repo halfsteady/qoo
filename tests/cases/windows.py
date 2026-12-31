@@ -175,6 +175,62 @@ def test_a_dialog_on_an_infinite_desktop(s):
     s.alive()
 
 
+def test_a_question_comes_first(s):
+    """An app can say of a dialog that it has to be answered before anything else is done
+    in its window. A click in that window leads to it then, and nowhere else. The frame
+    is qoo's: that works as ever. Whoever may not use the dialog is not led there."""
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    letter = app.new("SSD-letter", "size=500x400")
+    asks = app.new("SSD-asks", "SSD-letter", "size=240x120")
+    sure = app.new("SSD-sure", "SSD-asks", "size=160x60")
+    focus = lambda cursor=1: s.cursors()[cursor]["focus"]
+    heard = lambda: app.heard("button")
+
+    def click(cursor=1, window=letter):
+        s.cmd("focus", 1, letter)
+        app.listen()
+        s.cmd("move", cursor, *inside(s, window, 20, 60))
+        s.cmd("button", cursor, "left")
+        time.sleep(0.2)
+    click()
+    assert focus() == letter and heard() == ["button SSD-letter down", "button SSD-letter up"], heard()
+    app.do("modal", "SSD-asks")
+    b = s.spawn_window(1, "foot -T over -w 700x600 sh -c 'sleep 1000'")["id"]
+    put(s, b, 700, 100)
+    click()
+    assert focus() == asks and not heard(), (focus(), heard())
+    front = [w["id"] for w in s.cmd("windows")["windows"]]
+    assert abs(front.index(asks) - front.index(letter)) < 3 > abs(front.index(sure) - front.index(letter)), front
+    app.do("modal", "SSD-sure")
+    click()
+    assert focus() == sure and not heard()
+
+    # By its title bar the window is moved all the same.
+    was = s.windows()[letter]
+    s.cmd("drag", 1, was["x"] + 60, was["y"] + 10, was["x"] + 90, was["y"] + 30)
+    now = s.windows()[letter]
+    assert (now["x"], now["y"]) == (was["x"] + 30, was["y"] + 20), now
+
+    # Out of sight, it is in nobody's way.
+    s.cmd("minimize", asks)
+    click()
+    assert focus() == letter and len(heard()) == 2
+    s.cmd("focus", 1, asks)
+    two = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    level(s, two, "admin", "off")
+    level(s, two, "window", asks, "see")
+    click(two)
+    assert focus(two) == letter and len(heard()) == 2
+    level(s, two, "window", asks, "use")
+    click(two)
+    assert focus(two) == sure and not heard() and focus() == letter
+    app.do("modal", "SSD-asks", "off")
+    click()
+    assert focus() == letter and len(heard()) == 2
+    s.alive()
+
+
 def test_move_window_with_two_cursors(s):
     """Two cursors drag two different windows at the same time."""
     two = s.new_cursor()

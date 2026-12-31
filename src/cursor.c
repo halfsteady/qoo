@@ -1617,6 +1617,15 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor->desktop_click_time = 0;
 	/* Clicking a window focuses it for this cursor, and only this cursor. */
 	cursor_take(cursor, hit.toplevel);
+	/* (While an app waits for an answer, that is where a click in its window leads. Its
+	 * frame is qoo's, and goes on as ever; so does a menu.) */
+	struct qoo_toplevel *asks = hit.part == QOO_HIT_SURFACE && !(mods & server->mod) &&
+		wlr_surface_get_root_surface(hit.surface) == hit.toplevel->xdg_toplevel->base->surface ?
+		qoo_toplevel_asks(hit.toplevel, cursor) : NULL;
+	if (asks) {
+		qoo_cursor_set_focus(cursor, asks);
+		return;
+	}
 	enum qoo_level what = hit.part == QOO_HIT_SURFACE ? QOO_UNSAID :
 		frame_needs(cursor, &hit, button);
 	cursor->held_whole = hit.whole && button == BTN_LEFT ? hit.toplevel->id : 0;

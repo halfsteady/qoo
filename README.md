@@ -986,7 +986,8 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Dialogs.** What a window asks opens in the middle of that window, on its
   screen and desktop, wherever the pointer is by then. Its keys are for the
   cursor that works in that window; who has gone on to something else keeps
-  typing there.
+  typing there. If the app says that it has to be answered first
+  (`xdg-dialog`), a click in the window leads to it.
 - **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
   toggle whether it stays above other windows. To show window 5 on every desktop
   of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or
