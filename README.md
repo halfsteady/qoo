@@ -1235,7 +1235,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
 
 ### Pictures of the screen
 
-To look up the keys, open *Apps → Shortcuts* and type `screenshot` there.
+In *Apps*, type `screenshot` and choose *Take a screenshot…* to do the same as
+`Print`. Apps closes before you take the picture. To look up the keys, type
+`screenshot` in *Apps → Shortcuts*.
 
 `Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
 click a window, or press Enter for all of it. Esc cancels. The picture goes on your own

@@ -394,7 +394,8 @@ from cases.home import (
     test_tab_at_home,
 )
 from cases.pick import (
-    test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen, test_choosing_no_picture,
+    test_screenshot_from_apps, test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen,
+    test_choosing_no_picture,
     test_a_picture_without_a_viewer,
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
@@ -870,7 +871,8 @@ TESTS = [
     test_one_address, test_a_smaller_picture_by_the_door, test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
-    test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen, test_choosing_no_picture,
+    test_screenshot_from_apps, test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen,
+    test_choosing_no_picture,
     test_a_picture_without_a_viewer,
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,

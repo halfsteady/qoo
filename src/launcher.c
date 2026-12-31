@@ -989,6 +989,10 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 	} else if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_SOUND) {
 		qoo_menu_sound(cursor, launcher->x, launcher->y);
 		return false;
+	} else if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_SCREENSHOT) {
+		qoo_launcher_close(cursor); // leave Apps out of the picture
+		qoo_screenshot(cursor, false);
+		return false;
 	}
 	if (launcher->find_only || !qoo_may_open(cursor)) {
 		return true;

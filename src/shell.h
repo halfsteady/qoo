@@ -96,6 +96,7 @@ enum qoo_app_builtin {
 	QOO_APP_RUNNING,
 	QOO_APP_NOTICES,
 	QOO_APP_SOUND,
+	QOO_APP_SCREENSHOT,
 	QOO_APP_PAGE, // of Settings
 };
 

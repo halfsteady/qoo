@@ -486,6 +486,14 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 		app->exec = strdup("");
 		app->icon = strdup("qoo-notices");
 		app->builtin = QOO_APP_NOTICES;
+		static const char *const capture[] = {"screenshot", "screen capture", NULL};
+		app = list_add(list);
+		app->name = strdup("Take a screenshot…");
+		app->detail = strdup("The same as pressing Print");
+		app->exec = strdup("");
+		app->icon = strdup("camera-photo");
+		app->builtin = QOO_APP_SCREENSHOT;
+		app->words = capture;
 		int level;
 		bool muted;
 		if (locks && qoo_sound_now(&level, &muted)) { // (for who hears it: see qoo_sound_may)
@@ -708,11 +716,11 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	return strlen(query) >= 3 && is_subsequence(app->name, query) ? 10 : 0;
 }
 
-/* Is it only there to be looked at? Those are for everybody, and found by searching: they
- * have no picture among the apps. */
+/* Also available when they may open no apps, and only by searching. */
 bool qoo_app_looks(const struct qoo_app *app) {
 	return app->builtin == QOO_APP_SHORTCUTS || app->builtin == QOO_APP_RUNNING ||
-		app->builtin == QOO_APP_NOTICES || app->builtin == QOO_APP_SOUND;
+		app->builtin == QOO_APP_NOTICES || app->builtin == QOO_APP_SOUND ||
+		app->builtin == QOO_APP_SCREENSHOT;
 }
 
 /* Fill out[] with indices of the apps matching query, best first. *best_score
