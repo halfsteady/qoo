@@ -72,6 +72,12 @@ def content(s, w):
     return c["x"], c["y"], c["width"], c["height"]
 
 
+def frame(s, w):
+    """The colour of the frame round it. It goes up to the round corners of a window, too."""
+    x, y, _, height = content(s, w)
+    return s.pixel("frame", x - 2, y + height // 2)
+
+
 def near(a, b, by=4):
     return all(abs(x - y) <= by for x, y in zip(a, b))
 
@@ -1087,7 +1093,7 @@ def test_mac_real_edges(s):
         for last, before in (((602, 250), (601, 250)), ((300, 504), (300, 503))):
             assert min(light(*last)) > 190 and max(light(*before)) < 65, last
         for at in (601, 1), (1, 503), (601, 503):  # (over the first lies the pointer)
-            assert near(light(*at), GREEN, 40), (at, light(*at))
+            assert near(light(*at), light(-2, 250), 40), (at, light(*at), light(-2, 250))
 
 
 def test_mac_real_colours(s):
@@ -1142,7 +1148,7 @@ def test_mac_fewer_pixels(s):
         assert size == [600, 400], (most, size)
         for at in ((12, 12), (300, 200), (588, 388)):
             colour(s, f"most-{most}", x + at[0], y + at[1], tint)
-        corners.append(s.pixel(f"most-{most}", x + 1, y + 1))
+        corners.append((s.pixel(f"most-{most}", x + 1, y + 1), frame(s, w)))
         s.cmd("click", 1, x + 500, y + 300)
         up = wait_for(lambda: mac.said("button", 11, down=0), "the click")[-1]
         assert (up["x"], up["y"]) == (500, 300), (most, up)
@@ -1151,8 +1157,7 @@ def test_mac_fewer_pixels(s):
         mac.heard.clear()
     mac.gone(w)
     wait_for(lambda: not s.windows(), "it to go")
-    desktop = s.pixel("gone", x + 1, y + 1)
-    assert all(near(c, desktop, 20) for c in corners), f"{corners}, but behind them is {desktop}"
+    assert all(near(c, around, 20) for c, around in corners), f"{corners}: not as the frame there"
 
 
 def test_mac_even_pictures(s):
@@ -1170,7 +1175,7 @@ def test_mac_even_pictures(s):
         x, y, *_ = content(s, w)
         middle = width // 2 * 2 // 4 * 2  # (an even column)
         for at, want in (((width - 1, height // 2), w.color), ((width // 2, height - 1), w.color),
-                         ((width - 1, height - 1), GREEN if corner else w.color),
+                         ((width - 1, height - 1), frame(s, w) if corner else w.color),
                          ((width, height // 2), None), ((middle, 50), (255,) * 3),
                          ((middle + 1, 50), (0,) * 3)):
             if want:
@@ -1222,8 +1227,8 @@ def test_mac_even_pictures(s):
 
 
 def test_mac_round_corners(s):
-    """Round corners show what is behind the window, and the plain ground only
-    where the picture does not fill it."""
+    """The frame goes up to round corners, however round they are, without a gap for what is
+    behind the window. The plain ground is only where the picture does not fill it."""
     mac = start(s)
     s.cmd("move", 1, 5, 5)
     under = opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
@@ -1234,15 +1239,25 @@ def test_mac_round_corners(s):
     def corners(want, width=400, height=300):
         for at in ((1, 1), (width - 2, 1), (1, height - 2), (width - 2, height - 2)):
             colour(s, "corner", x + at[0], y + at[1], want)
-    corners(GREEN)
+    around = frame(s, w)
+    assert not near(around, GREEN, 40) and not near(around, RED, 40), around
+    corners(around)
     for at in ((200, 2), (2, 150), (200, 150), (12, 12)):
         colour(s, "corner", x + at[0], y + at[1], RED)
     mac.change(under, color=BLUE)  # (behind it, something goes on)
-    corners(BLUE)
     mac.change(w, corner=0)
     corners(RED)
-    mac.change(w, corner=24)
-    corners(BLUE)
+    for corner in 10, 16, 20, 26:
+        mac.change(w, corner=corner)
+        corners(around)
+        with Image.open(s.screenshot(f"corner-{corner}")) as shot:
+            rgb = shot.convert("RGB")
+        way = [b - a for a, b in zip(around, RED)]
+        for i in range(corner):  # from the frame's corner into the window: only those two are seen
+            at = rgb.getpixel((x + i, y + 299 - i))
+            off = [b - a for a, b in zip(around, at)]
+            far = min(1, max(0, sum(a * b for a, b in zip(off, way)) / sum(a * a for a in way)))
+            assert near(off, [a * far for a in way], 25), f"round by {corner}, a gap at {i}: {at}"
     s.cmd("fullscreen", w.here)
     x, y, width, height = wait_for(lambda: content(s, w)[2] > 1000 and content(s, w), "full screen")
     corners((30, 30, 30), width, height)

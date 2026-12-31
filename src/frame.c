@@ -19,7 +19,7 @@
 #define MARKS_MOST 5 // then "+3"
 #define TAB_ABOVE 22 // as much of a tab as is above the frame
 #define TAB_HANGS 6  // and of a mark that hangs down into the window, where nothing is above it
-#define CORNER 16    // no app rounds off more than that
+#define CORNER 32    // no app rounds off more than that (a window of a Mac comes near it)
 
 static const float color_bar[4] = {0.16f, 0.17f, 0.20f, 1.0f};
 static const float color_bar_active[4] = {0.21f, 0.22f, 0.27f, 1.0f};
@@ -441,7 +441,8 @@ bool qoo_frame_tab(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 /* ---- all of it ------------------------------------------------------------- */
 
 /* An app that draws its own title bar has round corners, as a rule. The frame goes up to
- * them, instead of around a gap. */
+ * them, instead of around a gap. (How round they are nobody says. But the app is drawn over
+ * this, so it may be too much, and not too little.) */
 struct corner {
 	float color[4];
 	bool right, bottom;
