@@ -14,7 +14,10 @@
 set -eu
 PROGRAM=/usr/local/bin/qoo-spice
 UNIT=/etc/systemd/system/qoo-spice.service
-RULE=/etc/udev/rules.d/70-qoo-spice.rules
+# (After spice-vdagent's 70-spice-vdagentd.rules, which says what is to be started for that line and
+# nothing else: the last one counts. It was called 70 once, and came before it.)
+RULE=/etc/udev/rules.d/71-qoo-spice.rules
+OLD_RULE=/etc/udev/rules.d/70-qoo-spice.rules
 OTHERS="spice-vdagentd.service spice-vdagentd.socket"
 fail() { echo "install-spice: $*" >&2; exit 1; }
 # (An image can be made where no systemd runs. Then there is nothing to tell.)
@@ -23,7 +26,7 @@ if [ -d /run/systemd/system ]; then runs=1; else runs=; fi
 [ "$(id -u)" = 0 ] || fail "this has to be root: sudo $0 $*"
 if [ "${1:-}" = --remove ]; then
 	[ -z "$runs" ] || systemctl stop qoo-spice.service 2>/dev/null || true
-	rm -f "$PROGRAM" "$UNIT" "$RULE"
+	rm -f "$PROGRAM" "$UNIT" "$RULE" "$OLD_RULE"
 	[ -z "$runs" ] || systemctl daemon-reload
 	for other in $OTHERS; do
 		[ "$(readlink "/etc/systemd/system/$other")" != /dev/null ] || systemctl unmask -q "$other"
@@ -69,9 +72,10 @@ CapabilityBoundingSet=
 ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX
 CONF
+rm -f "$OLD_RULE"
 cat >"$RULE" <<'CONF'
-# From qoo: scripts/install-spice. (As spice-vdagent's own rule does it.)
-ACTION=="add", SUBSYSTEM=="virtio-ports", ATTR{name}=="com.redhat.spice.0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="qoo-spice.service"
+# From qoo: scripts/install-spice. (As spice-vdagent's own rule does it, and instead of that.)
+ACTION=="add", SUBSYSTEM=="virtio-ports", ATTR{name}=="com.redhat.spice.0", TAG+="systemd", ENV{SYSTEMD_WANTS}="qoo-spice.service"
 CONF
 [ -n "$runs" ] || exit 0
 for other in $OTHERS; do
