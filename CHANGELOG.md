@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Copy on the Mac, paste in qoo, and the other way round.** In a virtual machine, text and pictures go between qoo and the computer that shows it. It is the clipboard of whoever has the keyboard and mouse of that window: nobody else's copies go there, an agent's neither, and what comes from there is not on theirs. Passwords that a password manager marks as such stay here. *Settings → General* turns it off. It needs `tools/qoo-spice` in the machine.
 - **Settings by what you look for.** Type *resolution*, *trackpad*, *wallpaper* or the name of a page in *Apps*, and Enter goes straight to that page of Settings.
 - **Mouse and keyboard, in Settings.** Each mouse and touchpad has its own pointer speed, acceleration, natural scrolling, scroll speed, left-handed and middle click, and a touchpad *Tap to click*, where a right click is, and *Off while typing*. Only what a device can do is offered, it counts at once, and it is remembered for each. Touchpads now scroll the way your fingers go, as on a Mac, and take a tap for a click.
 - **More than one keyboard layout.** Find them by country or language, up to four. *Super+Shift+Space* turns to the next (*Ctrl+Cmd+Shift+Space* with a Mac's shortcuts), and so does another key if you choose one. The bar says which one you type with, and so does the lock screen. Each keyboard is at its own. Caps Lock can be Ctrl, Escape or off, and a key can be *Compose*.

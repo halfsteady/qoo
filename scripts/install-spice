@@ -1,0 +1,82 @@
+#!/bin/sh
+# For a virtual machine that is shown in a SPICE window (UTM, virt-manager, GNOME Boxes), and to be
+# run in it: has tools/qoo-spice run whenever there is such a window. Then qoo's screen follows
+# the size of the window, the pointer goes where the hand is, and what is copied in qoo can be
+# pasted on the computer around it, and the other way round.
+#
+#   sudo scripts/install-spice [USER]     USER runs qoo in this machine (left out: who asks sudo).
+#                                         Again after an update: it is a copy that runs
+#   sudo scripts/install-spice --remove
+#
+# It takes the place of spice-vdagent, which is kept from starting: only one program can have that
+# line. It needs Python 3 and systemd 254 or later.
+set -eu
+PROGRAM=/usr/local/bin/qoo-spice
+UNIT=/etc/systemd/system/qoo-spice.service
+RULE=/etc/udev/rules.d/70-qoo-spice.rules
+OTHERS="spice-vdagentd.service spice-vdagentd.socket"
+fail() { echo "install-spice: $*" >&2; exit 1; }
+# (An image can be made where no systemd runs. Then there is nothing to tell.)
+if [ -d /run/systemd/system ]; then runs=1; else runs=; fi
+
+[ "$(id -u)" = 0 ] || fail "this has to be root: sudo $0 $*"
+if [ "${1:-}" = --remove ]; then
+	[ -z "$runs" ] || systemctl stop qoo-spice.service 2>/dev/null || true
+	rm -f "$PROGRAM" "$UNIT" "$RULE"
+	[ -z "$runs" ] || systemctl daemon-reload
+	for other in $OTHERS; do
+		[ "$(readlink "/etc/systemd/system/$other")" != /dev/null ] || systemctl unmask -q "$other"
+	done
+	echo "qoo-spice is gone."
+	exit 0
+fi
+user=${1:-${SUDO_USER:-}}
+[ -n "$user" ] && [ "$user" != root ] && id "$user" >/dev/null 2>&1 ||
+	fail "for whom? sudo $0 USER, with the name of who runs qoo"
+[ -x /usr/bin/python3 ] || fail "it needs python3"
+
+install -m 755 "$(dirname "$(readlink -f "$0")")/../tools/qoo-spice" "$PROGRAM"
+cat >"$UNIT" <<CONF
+# From qoo: scripts/install-spice. What it is for: $PROGRAM. udev starts it when there
+# is such a line ($RULE).
+[Unit]
+Description=qoo in a SPICE window: its size, the pointer and the clipboard
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=$user
+# Both belong to root. The program does not run as root: systemd opens them for it.
+OpenFile=/dev/virtio-ports/com.redhat.spice.0:port
+OpenFile=/dev/uinput:uinput
+ExecStart=/usr/bin/python3 -I $PROGRAM
+# The tablet outlives the program, so that qoo never sees it go and come back.
+FileDescriptorStoreMax=1
+# While it does not run, the pointer is QEMU's own tablet. One that hangs has to go, too.
+WatchdogSec=6
+Restart=always
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=60
+TimeoutStopSec=3
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+CONF
+cat >"$RULE" <<'CONF'
+# From qoo: scripts/install-spice. (As spice-vdagent's own rule does it.)
+ACTION=="add", SUBSYSTEM=="virtio-ports", ATTR{name}=="com.redhat.spice.0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="qoo-spice.service"
+CONF
+[ -n "$runs" ] || exit 0
+for other in $OTHERS; do
+	! systemctl cat "$other" >/dev/null 2>&1 || systemctl mask -q --now "$other"
+done
+systemctl daemon-reload
+udevadm control --reload
+if [ -e /dev/virtio-ports/com.redhat.spice.0 ]; then
+	systemctl restart qoo-spice.service
+	echo "qoo-spice runs, for $user."
+else
+	echo "qoo-spice is there, for $user. This machine has no SPICE window now: it starts when there is one."
+fi

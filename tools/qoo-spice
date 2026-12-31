@@ -1,0 +1,829 @@
+#!/usr/bin/env python3
+"""qoo-spice: this machine's end of the line to the program that shows its screen (SPICE: UTM,
+virt-manager, GNOME Boxes). It lets the screen follow that program's window, and gives the two
+computers one clipboard. Python alone. Why it is there, and not spice-vdagent:
+
+- The size of the window is only sent while somebody in the guest holds the port
+  com.redhat.spice.0 open and has said that it takes sizes. spice-gtk refuses to send otherwise
+  (src/channel-main.c, spice_main_channel_send_monitor_config: `agent_connected`), and so does UTM
+  (CocoaSpice CSConnection.m, cs_main_agent_update: VD_AGENT_CAP_MONITORS_CONFIG).
+- Nothing is to be done with a size here. The SPICE server hands it to QEMU itself (server/reds.cpp,
+  reds_on_main_agent_monitors_config; QEMU ui/spice-display.c, interface_client_monitors_config),
+  and the graphics card tells the kernel: the screen has another preferred mode.
+- From the moment somebody holds the port, the server gives them everything an absolute pointer
+  does, and QEMU's own tablet gets nothing more (server/inputs-channel.cpp, `reds_has_vdagent`),
+  unless QEMU was started with agent-mouse=off, which UTM does not do. So whoever holds the port
+  and does not pass that on leaves the machine without a pointer.
+- spice-vdagent does both, but opens the port only once a program of the desktop session has told
+  it the size of the screen, and makes a new tablet whenever that changes. Its clipboard is X11's,
+  of which there is one. In qoo everybody has their own, and only qoo knows who sits at the
+  other computer.
+
+So: one tablet of our own (uinput), the same one for good. Its range has nothing to do with the
+size of the screen; what the server says in pixels is turned into parts of the screen here. And a
+second line, to qoo (src/cliplink.c), for what is copied and pasted: see Clip.
+
+If this program ends, however it ends, the port closes, the server sees that, and the pointer is
+QEMU's tablet again. It never opens the port before it has a tablet to pass things on to. All of
+it is one loop that never waits for anybody: however much is on its way from one clipboard to the
+other, the pointer is passed on in between.
+
+It runs as the person whose qoo it is, not as root. systemd opens the two devices for it, hands
+them over (see scripts/install-spice), and keeps the tablet through a restart of this program: LISTEN_FDS
+in, FDSTORE back. scripts/install-spice puts all of that in place.
+
+    qoo-spice                as the service has it
+    qoo-spice PORT UINPUT    with these two devices, by hand
+"""
+import array
+import codecs
+import collections
+import errno
+import fcntl
+import glob
+import importlib.util
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+NAME, BUS, VENDOR, PRODUCT, VERSION = b"qoo SPICE pointer", 0x06, 0x716f, 0x5350, 1 # (BUS_VIRTUAL; "qo", "SP")
+RANGE = 65536 # how finely the tablet divides the screen, either way
+
+# spice/vd_agent.h
+FROM_CLIENT, FROM_SERVER = 1, 2
+MOUSE_STATE, MONITORS_CONFIG, REPLY, CLIPBOARD, ANNOUNCE, GRAB, REQUEST, RELEASE, CLIENT_GONE, MAX_CLIPBOARD = \
+    1, 2, 3, 4, 6, 7, 8, 9, 13, 14
+CAN = {"mouse": 0, "monitors": 1, "reply": 2, "clipboard on demand": 5, "which clipboard": 6, "sparse monitors": 7,
+       "lines end with LF": 8, "largest clipboard": 10, "monitor positions": 12, "no files": 13,
+       "a new grab needs no release": 16, "grabs have numbers": 17, "monitor millimetres": 18}
+NONE, TEXT, PNG, TIFF = 0, 1, 2, 4
+CALLED = {TEXT: "text/plain", PNG: "image/png"} # what goes from here to there, as qoo calls it
+CHUNK, MOST = 2048, 1 << 20
+UP, DOWN = 1 << 4, 1 << 5
+
+# linux/uinput.h, linux/input-event-codes.h
+UI_DEV_CREATE, UI_DEV_SETUP, UI_ABS_SETUP = 0x5501, 0x405c5503, 0x401c5504
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045566, 0x40045567
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
+WHEEL, WHEEL_FINE = 0x08, 0x0b
+BUTTONS = {1 << 1: 0x110, 1 << 2: 0x112, 1 << 3: 0x111, 1 << 6: 0x113, 1 << 7: 0x114} # left, middle, right, side, extra
+
+LARGEST = 100 << 20 # of what is copied, either way: as much as the other end takes (spice-gtk's own limit)
+PIECE = 256 << 10 # so much of it at a time, and then the pointer has its turn
+ANSWER = 30 # seconds for the other end to say something of what was asked for (macOS may ask its person first)
+GUESS = 8 # and if it was never said that there is anything
+SLOW = 10 # seconds for an app here to hand over a piece of a copy, or to take one
+
+
+def say(*words):
+    print("qoo-spice:", *words, file=sys.stderr, flush=True)
+
+
+# --- systemd ----------------------------------------------------------------------------------
+
+def given():
+    """The open files that systemd hands over, by name."""
+    if os.environ.pop("LISTEN_PID", "") != str(os.getpid()):
+        return {}
+    names, count = os.environ.pop("LISTEN_FDNAMES", "").split(":"), int(os.environ.pop("LISTEN_FDS", "0"))
+    return {(names[i] if i < len(names) else str(i)): 3 + i for i in range(count)}
+
+
+def tell(words, fd=None):
+    path = os.environ.get("NOTIFY_SOCKET")
+    if not path:
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC) as s:
+        try:
+            s.connect("\0" + path[1:] if path[0] == "@" else path)
+            s.sendmsg([words.encode()], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))] if fd is not None else [])
+        except OSError as e:
+            say("systemd does not listen:", e)
+
+
+# --- the tablet -------------------------------------------------------------------------------
+
+class Tablet:
+    """An absolute pointer with buttons and a wheel. No BTN_TOUCH and no BTN_TOOL_…: with one of
+    those it would be taken for a touchscreen or for a pen. (As QEMU's own tablet is made.)"""
+
+    def __init__(self, fd, made=False):
+        self.fd, self.at, self.down = fd, (None, None), set()
+        if made:
+            return self.let_go(all_of_them=True) # (one that was here before us may have held something)
+        for bit in (EV_KEY, EV_REL, EV_ABS):
+            fcntl.ioctl(fd, UI_SET_EVBIT, bit)
+        for button in BUTTONS.values():
+            fcntl.ioctl(fd, UI_SET_KEYBIT, button)
+        for wheel in (WHEEL, WHEEL_FINE):
+            fcntl.ioctl(fd, UI_SET_RELBIT, wheel)
+        for axis in (0, 1):
+            fcntl.ioctl(fd, UI_SET_ABSBIT, axis)
+            fcntl.ioctl(fd, UI_ABS_SETUP, struct.pack("=Hxxiiiiii", axis, 0, 0, RANGE - 1, 0, 0, 0))
+        fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack("=HHHH80sI", BUS, VENDOR, PRODUCT, VERSION, NAME, 0))
+        fcntl.ioctl(fd, UI_DEV_CREATE)
+
+    def write(self, events):
+        if events:
+            os.write(self.fd, b"".join(struct.pack("@llHHi", 0, 0, *e) for e in (*events, (EV_SYN, 0, 0))))
+
+    def let_go(self, all_of_them=False):
+        self.write([(EV_KEY, b, 0) for b in (BUTTONS.values() if all_of_them else sorted(self.down))])
+        self.down.clear()
+
+    def state(self, x, y, held, size):
+        """What the server says: where it is, in pixels, and which buttons are down."""
+        events = []
+        at = tuple(min(max(int((v + 0.5) * RANGE / most), 0), RANGE - 1) for v, most in zip((x, y), size))
+        events += [(EV_ABS, axis, at[axis]) for axis in (0, 1) if at[axis] != self.at[axis]]
+        self.at = at
+        for mask, button in BUTTONS.items():
+            if bool(held & mask) != (button in self.down):
+                events.append((EV_KEY, button, int(bool(held & mask))))
+                (self.down.add if held & mask else self.down.discard)(button)
+        # (A step of the wheel is a button that is pressed, and comes once for each step.)
+        for mask, step in ((UP, 1), (DOWN, -1)):
+            if held & mask:
+                events += [(EV_REL, WHEEL, step), (EV_REL, WHEEL_FINE, 120 * step)]
+        self.write(events)
+
+
+# --- how big the screen is --------------------------------------------------------------------
+
+class Screen:
+    """In pixels: what the places of the pointer are measured in. qoo knows. Where there is no qoo
+    yet, it is what the window asked for last, or else what the screen says it would like."""
+
+    def __init__(self):
+        self.asked = self.size = None
+        self.looked = -9
+
+    def now(self):
+        if time.monotonic() - self.looked > 0.5:
+            self.looked = time.monotonic()
+            self.size = self.from_qoo() or self.asked or self.from_kernel() or self.size or (1280, 800)
+        return self.size
+
+    @staticmethod
+    def from_qoo():
+        for path in glob.glob(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "qoo-*.sock")):
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(0.25)
+                    s.connect(path)
+                    s.sendall(b"outputs\n")
+                    said = b""
+                    while not said.endswith(b"\n"):
+                        more = s.recv(65536)
+                        if not more:
+                            break
+                        said += more
+                for o in json.loads(said).get("outputs", ()):
+                    if not o["virtual"] and o["enabled"] and o["mode"]["width"] > 0:
+                        return o["mode"]["width"], o["mode"]["height"]
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        return None
+
+    @staticmethod
+    def from_kernel():
+        for path in sorted(glob.glob("/sys/class/drm/card*-*/modes")):
+            try:
+                with open(path) as f:
+                    w, h = f.readline().split("x")
+                    return int(w), int(h)
+            except (OSError, ValueError):
+                pass
+        return None
+
+
+# --- the clipboard ----------------------------------------------------------------------------
+
+class Qoo:
+    """The line to qoo for what is copied and pasted: src/cliplink.c says what goes over it. It is
+    looked for every two seconds for as long as there is none (qoo starts later, or again)."""
+
+    def __init__(self, clip):
+        self.clip, self.paths, self.next, self.why = clip, [], 0, None
+        self.sock, self.linked = None, False
+
+    def look(self):
+        """Call on the next qoo there is. One that says no is not the one, or not yet."""
+        if self.sock or time.monotonic() < self.next and not self.paths:
+            return
+        if not self.paths:
+            self.next = time.monotonic() + 2
+            self.paths = sorted(glob.glob(os.path.join(
+                os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "qoo-*.sock")))
+        while self.paths and not self.sock:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
+            try:
+                sock.connect(self.paths.pop(0))
+                sock.sendall(b"clip-link\ntake text/plain image/png\n")
+            except OSError: # (left over from one that is gone, or it has no time now)
+                sock.close()
+                continue
+            self.sock, self.raw, self.ends, self.linked = sock, b"", collections.deque(), False
+
+    def close(self):
+        if self.sock:
+            self.sock.close()
+            for end in self.ends:
+                os.close(end)
+        self.sock, self.linked = None, False
+
+    def say(self, *words):
+        if self.linked:
+            try:
+                self.sock.sendall(" ".join(words).encode() + b"\n")
+            except OSError: # (it is gone, or hangs: a new line knows nothing of the old one)
+                self.gone()
+
+    def gone(self):
+        linked = self.linked
+        self.close()
+        if linked:
+            say("qoo has hung up")
+            self.clip.shared(False, for_good=False)
+
+    def read(self):
+        try:
+            data, with_it, _, _ = self.sock.recvmsg(4096, socket.CMSG_SPACE(4), socket.MSG_CMSG_CLOEXEC)
+        except BlockingIOError:
+            return
+        except OSError:
+            data, with_it = b"", ()
+        for _, _, end in with_it:
+            self.ends.append(struct.unpack("i", end)[0])
+        if not data:
+            return self.gone()
+        self.raw += data
+        while self.sock and b"\n" in self.raw:
+            said, self.raw = self.raw.split(b"\n", 1)
+            self.told(json.loads(said))
+
+    def told(self, said):
+        if not self.linked:
+            if not said.get("ok"):
+                if said.get("error") != self.why:
+                    self.why = said.get("error")
+                    say("no clipboard with this qoo yet:", self.why)
+                return self.close()
+            self.linked, self.why = True, None
+            say("one clipboard with qoo")
+        elif "shares" in said:
+            self.clip.shared(bool(said["shares"]))
+        elif "copied" in said and self.ends:
+            self.clip.copied(said["copied"], self.ends.popleft())
+        elif "paste" in said and self.ends:
+            self.clip.paste(said["paste"], self.ends.popleft())
+
+
+class Copy:
+    """What an app here hands over, as it comes."""
+
+    def __init__(self, type, fd):
+        self.type, self.fd, self.data, self.at = type, fd, bytearray(), time.monotonic()
+        self.text = codecs.getincrementaldecoder("utf-8")("replace") if type == "text/plain" else None
+        os.set_blocking(fd, False)
+        roomy(fd)
+
+    def read(self, largest):
+        """A piece of it. True when that was the last one, and None if it comes to nothing."""
+        try:
+            piece = os.read(self.fd, PIECE)
+        except BlockingIOError:
+            return False
+        except OSError:
+            return None
+        self.at = time.monotonic()
+        self.data += self.text.decode(piece, not piece).encode() if self.text else piece
+        if len(self.data) > largest:
+            say(f"what was copied is too large for the other end: more than {largest} bytes")
+            return None
+        if piece:
+            return False
+        if self.text:
+            while self.data.endswith(b"\0"): # (some apps count the end of a C string as part of it)
+                self.data.pop()
+            if 0 in self.data: # (the other end would take what is before it for all of it)
+                return None
+        return True if self.data else None
+
+
+class Wish:
+    """Apps that are pasting, and what they are to get."""
+
+    def __init__(self):
+        self.ends, self.data = {}, None # (ends: how far each of them is, and since when)
+        self.maker = self.made = None # (a program that turns it into something else, and where that goes)
+
+    def close(self):
+        for fd in self.ends:
+            os.close(fd)
+        self.ends.clear()
+        if self.maker:
+            self.maker.kill()
+            self.look()
+
+    def look(self):
+        """Is it turned into something else? Then that is what they get, or nothing."""
+        good, self.maker = self.maker.wait() == 0, None
+        with open(self.made, "rb") as f:
+            f.seek(0)
+            self.hand_out(memoryview(f.read() if good else b""))
+
+    def hand_out(self, data):
+        self.data = data
+        for fd in self.ends:
+            self.ends[fd] = 0, time.monotonic()
+
+    def write(self, fd):
+        """The next piece, for one of them."""
+        at, _ = self.ends[fd]
+        try:
+            at += os.write(fd, self.data[at:at + PIECE]) if at < len(self.data) else 0
+        except BlockingIOError:
+            return
+        except OSError: # (it has seen enough)
+            at = len(self.data)
+        if at < len(self.data):
+            self.ends[fd] = at, time.monotonic()
+        else:
+            self.leave(fd)
+
+    def leave(self, fd):
+        os.close(fd)
+        del self.ends[fd]
+
+
+def roomy(fd):
+    try:
+        fcntl.fcntl(fd, 1031, 1 << 20) # (F_SETPIPE_SZ: fewer turns for a large one)
+    except OSError:
+        pass
+
+
+# (What a Mac app calls a picture is often a TIFF, which hardly anything here can paste. This runs
+# as a program of its own: it takes a while, and a picture is somebody else's data.)
+TIFF_TO_PNG = """
+import resource, sys
+resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
+from PIL import Image
+image = Image.open(sys.stdin.buffer, formats=["TIFF"])
+more = {name: image.info[name] for name in ("dpi", "icc_profile") if image.info.get(name)}
+if image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA", "I;16"):
+    image, more = image.convert("RGB"), {}
+image.save(sys.stdout.buffer, "PNG", compress_level=1, **more)
+"""
+
+
+class Clip:
+    """One clipboard for whoever sits at the other computer: what is copied there can be pasted in
+    qoo, and the other way round. Whose clipboard that is in qoo is for qoo to say; all that comes
+    here is meant for the other end.
+
+    Each end says that there is something, and of what kind; the bytes go when somebody asks. One
+    thing is different from what one would expect: a copy made here is fetched from its app at once
+    and kept, before the other end hears of it. UTM asks for it immediately anyway, and clears the
+    Mac's clipboard for an answer that is empty. So nothing is announced that is not there, and an
+    app can end after a copy. For the same reason it is one kind and not several (UTM asks for each,
+    and the last answer is what stays), and a copy is never taken back (UTM clears it for that, too)."""
+
+    def __init__(self, line):
+        self.line, self.qoo = line, Qoo(self)
+        self.shares, self.mine, self.coming, self.due = False, None, None, False
+        self.wishes, self.making = {}, [] # what was asked for, by its SPICE type; and what is being handed out
+        self.heard = 0
+        self.new_client(0)
+
+    # the other end
+
+    def new_client(self, can):
+        """Somebody has come, or (0) nobody is there."""
+        self.can, self.number, self.largest = can, 0, LARGEST
+        self.there, self.known = {}, False # what it has: {what qoo calls it: SPICE's number}; and has it said so?
+        self.forget()
+        if self.works():
+            self.guess()
+        else:
+            self.qoo.say("offer")
+
+    def works(self):
+        return self.shares and bool(self.can >> CAN["clipboard on demand"] & 1)
+
+    def forget(self):
+        self.mine, self.due = None, False
+        self.end_copy()
+        for wish in (*self.wishes.values(), *self.making):
+            wish.close()
+        self.wishes.clear()
+        self.making.clear()
+
+    def end_copy(self):
+        if self.coming:
+            os.close(self.coming.fd)
+        self.coming = None
+
+    def guess(self):
+        """What the Mac had before anybody was here is never announced. But it is there if one asks.
+        (And if it has what was copied here, that is here as well.)"""
+        if self.works():
+            if not self.known:
+                self.there = {CALLED[self.mine[0]]: self.mine[0]} if self.mine else {"text/plain": TEXT}
+            if self.there:
+                self.qoo.say("guess", *self.there)
+
+    def send(self, kind, data=b"", more=b""):
+        """(With which of its clipboards is meant, if it has several: always the first.)"""
+        which = bytes(4) if self.can >> CAN["which clipboard"] & 1 else b""
+        self.line.send(FROM_CLIENT, kind, which + data, more)
+
+    def message(self, kind, data):
+        if kind == MAX_CLIPBOARD:
+            most = struct.unpack_from("<i", data)[0] if len(data) >= 4 else -1
+            self.largest = min(LARGEST, most) if most >= 0 else LARGEST
+            return
+        if self.can >> CAN["which clipboard"] & 1:
+            if len(data) < 4 or data[0] != 0: # (a selection made with the mouse, on X11)
+                return
+            data = data[4:]
+        if kind == GRAB:
+            if self.can >> CAN["grabs have numbers"] & 1:
+                if len(data) < 4:
+                    return
+                number, data = struct.unpack_from("<I", data)[0], data[4:]
+                # (Both have copied something at the same time: the other end's counts, there and here.)
+                if number == self.number:
+                    self.number = number + 1 & 0xffffffff
+                elif number != self.number - 1 & 0xffffffff:
+                    return
+            has = struct.unpack(f"<{len(data) // 4}I", data[:len(data) // 4 * 4])
+            self.known, self.mine, self.due = True, None, False
+            # What is on its way from here is older than that, and would take its place there.
+            self.end_copy()
+            self.line.drop(CLIPBOARD)
+            there = {"text/plain": TEXT} if TEXT in has else {}
+            if PNG in has or TIFF in has and importlib.util.find_spec("PIL"):
+                there["image/png"] = PNG if PNG in has else TIFF
+            self.has(there)
+        elif kind == RELEASE:
+            self.known = True
+            self.has({})
+        elif kind == REQUEST and len(data) >= 4:
+            type = struct.unpack_from("<I", data)[0]
+            if self.mine and self.mine[0] == type:
+                if not any(m[2] is self.mine[1] and not m[3] for m in self.line.out): # (once is enough)
+                    self.send(CLIPBOARD, data[:4], self.mine[1])
+            elif not self.known or self.mine: # (else: what it asks for is what it has replaced itself)
+                self.send(CLIPBOARD, struct.pack("<I", NONE))
+
+    def has(self, there):
+        """That can be had from the other end now, and what was there before cannot."""
+        self.there = there
+        if self.works():
+            self.qoo.say("offer", *there)
+        # Who is still waiting gets the new one. (UTM never answers if there was nothing after all.)
+        for type in list(self.wishes):
+            if type not in there.values():
+                self.wishes.pop(type).close()
+            elif not self.line.long or self.line.long[0] != type:
+                self.send(REQUEST, struct.pack("<I", type))
+                self.heard = time.monotonic()
+
+    def expects(self, type):
+        """Is anybody waiting for that? (If not, it is not even kept until it is complete.)"""
+        return (type in self.wishes or type == NONE and bool(self.wishes)) and self.works()
+
+    def answer(self, type, data):
+        """What was asked for, as a memoryview, or None if it is not to be had. (NONE is what one
+        says who has nothing to give.)"""
+        wish = self.wishes.pop(type if type in self.wishes else next(iter(self.wishes), None), None)
+        if not wish:
+            return
+        if type == NONE or data is None:
+            return wish.close()
+        self.making.append(wish)
+        if type == TIFF:
+            wish.made = os.memfd_create("png")
+            with open(os.memfd_create("tiff"), "r+b") as f:
+                f.write(data)
+                f.seek(0)
+                wish.maker = subprocess.Popen([sys.executable, "-I", "-c", TIFF_TO_PNG], stdin=f,
+                                              stdout=wish.made, stderr=subprocess.DEVNULL)
+        else:
+            wish.hand_out(data)
+
+    # qoo
+
+    def shared(self, shares, for_good=True):
+        """It is wanted, or no longer; or (not for_good) qoo is gone, and what was copied stays."""
+        if for_good:
+            say("the clipboard is shared" if shares else "the clipboard is not shared")
+        kept, self.shares = self.mine, shares
+        if not shares:
+            self.forget()
+            self.mine = None if for_good else kept
+        self.guess()
+
+    def copied(self, type, fd):
+        if not self.works() or type not in CALLED.values():
+            return os.close(fd)
+        self.end_copy()
+        self.coming = Copy(type, fd)
+
+    def paste(self, type, fd):
+        ask = self.there.get(type)
+        waiting = sum(len(w.ends) for w in (*self.wishes.values(), *self.making))
+        if ask is None or not self.works() or waiting >= 16:
+            return os.close(fd)
+        os.set_blocking(fd, False)
+        roomy(fd)
+        if self.mine and not self.known:
+            wish = Wish()
+            wish.ends[fd] = 0, 0
+            wish.hand_out(self.mine[1])
+            return self.making.append(wish)
+        if ask not in self.wishes:
+            if not self.wishes:
+                self.heard = time.monotonic()
+            self.wishes[ask] = Wish()
+            self.send(REQUEST, struct.pack("<I", ask))
+        self.wishes[ask].ends[fd] = 0, time.monotonic()
+
+    # both
+
+    def watch(self, poll):
+        if self.qoo.sock:
+            poll.register(self.qoo.sock, select.POLLIN)
+        if self.coming:
+            poll.register(self.coming.fd, select.POLLIN)
+        for wish in (*self.wishes.values(), *self.making): # (0: whether it is still there)
+            for fd in wish.ends:
+                poll.register(fd, select.POLLOUT if wish.data is not None else 0)
+
+    def turn(self, ready):
+        """A piece of everything that can go on, and an end to what does not."""
+        now = time.monotonic()
+        if self.qoo.sock and self.qoo.sock.fileno() in ready:
+            self.qoo.read()
+        if self.coming and self.coming.fd in ready:
+            done = self.coming.read(self.largest)
+            if done:
+                self.mine = next(n for n in CALLED if CALLED[n] == self.coming.type), memoryview(self.coming.data)
+                self.due = True
+            if done is not False:
+                self.end_copy()
+        if self.coming and now - self.coming.at > SLOW:
+            self.end_copy()
+        # (Only when all else is out: of a hundred copies in a row, the other end hears of the last.)
+        if self.due and not self.line.out:
+            self.due = False
+            numbered = self.can >> CAN["grabs have numbers"] & 1
+            self.send(GRAB, (struct.pack("<I", self.number) if numbered else b"") + struct.pack("<I", self.mine[0]))
+            self.number = self.number + 1 & 0xffffffff
+            self.there, self.known = {}, False # (what it had is gone)
+            self.qoo.say("offer")
+        for wish in self.making:
+            if wish.maker and wish.maker.poll() is not None:
+                wish.look()
+        for wish in (*self.wishes.values(), *self.making):
+            for fd in [fd for fd in wish.ends if fd in ready]:
+                if wish.data is None:
+                    wish.leave(fd) # (it has gone)
+                else:
+                    wish.write(fd)
+            for fd in [fd for fd, (_, since) in wish.ends.items() if wish.data is not None and now - since > SLOW]:
+                wish.leave(fd)
+        for wish in [w for w in self.making if not w.ends]:
+            wish.close()
+            self.making.remove(wish)
+        if self.wishes and now - self.heard > (ANSWER if self.known else GUESS):
+            for wish in self.wishes.values():
+                wish.close()
+            self.wishes.clear()
+            if not self.known: # (then there is nothing, and nobody is to wait for it again)
+                self.there = {}
+                self.qoo.say("offer")
+        self.qoo.look()
+
+
+# --- the line ---------------------------------------------------------------------------------
+
+class Line:
+    """Messages come in pieces: (whose, how long) and then so much of a message, which has a head of
+    its own. Each end has its own row of pieces, and those of the two come mixed: where the pointer
+    is, in the middle of a large text. It is the same on the way out, except that what this
+    program says to the server is short."""
+
+    def __init__(self, fd, tablet, screen):
+        self.fd, self.tablet, self.screen = fd, tablet, screen
+        self.out, self.clip = collections.deque(), Clip(self)
+        os.set_blocking(fd, False)
+        self.start()
+
+    def start(self):
+        self.raw, self.parts, self.long, self.writing = bytearray(), {}, None, b""
+        self.out.clear()
+        self.clip.new_client(0)
+
+    # out
+
+    def send(self, whom, kind, data, more=b""):
+        """(More is what may be large. It is not copied, and is cut up only as it goes.)"""
+        if len(self.out) < 64: # (else nobody takes it: a message is no use if it is old)
+            self.out.append([kind, struct.pack("<IIQI", 1, kind, 0, len(data) + len(more)) + data, more, 0, whom])
+
+    def pieces(self):
+        """The next few of the message that is on its way, as one string of bytes."""
+        _, head, more, at, whom = message = self.out[0]
+        size, pieces = len(head) + len(more), []
+        while at < size and len(pieces) < 15: # (15: the kernel takes 32 KiB at a time)
+            end = min(at + CHUNK, size)
+            part = head[at:end] + bytes(more[max(at - len(head), 0):max(end - len(head), 0)])
+            pieces.append(struct.pack("<II", whom, end - at) + part)
+            at = end
+        message[3] = at
+        if at >= size:
+            self.out.popleft()
+        return b"".join(pieces)
+
+    def flush(self):
+        """As much as there is room for, but no more than a few pieces, and then see who else has
+        something to say."""
+        for _ in range(8):
+            if not self.writing:
+                if not self.out:
+                    return
+                self.writing = self.pieces()
+            try:
+                self.writing = self.writing[os.write(self.fd, self.writing):]
+            except BlockingIOError:
+                return
+
+    def waits(self):
+        return bool(self.writing or self.out)
+
+    def drop(self, only=None):
+        """Nobody is there to read it, or it is no longer true. (What was begun has to come to its
+        end: the server counts.)"""
+        rest = [m for m in self.out if m[3] or only and m[0] != only]
+        self.out.clear()
+        self.out.extend(rest)
+
+    def announce(self, asks):
+        self.send(FROM_CLIENT, ANNOUNCE, struct.pack("<II", asks, sum(1 << bit for bit in CAN.values())))
+
+    # in
+
+    def take(self, data):
+        self.raw += data
+        at = 0
+        while len(self.raw) - at >= 8:
+            whose, size = struct.unpack_from("<II", self.raw, at)
+            if whose not in (FROM_CLIENT, FROM_SERVER) or size > MOST:
+                raise ValueError(f"lost the thread: a piece of {size} bytes from {whose}")
+            if len(self.raw) - at < 8 + size:
+                break
+            self.piece(whose, bytes(self.raw[at + 8:at + 8 + size]))
+            at += 8 + size
+        del self.raw[:at]
+
+    def piece(self, whose, data):
+        if whose == FROM_CLIENT and self.long:
+            data = self.more(data)
+        part = self.parts.get(whose, b"") + data
+        while len(part) >= 20:
+            _, kind, _, length = struct.unpack_from("<IIQI", part)
+            if whose == FROM_CLIENT and kind == CLIPBOARD:
+                before = 8 if self.clip.can >> CAN["which clipboard"] & 1 else 4
+                if length >= before:
+                    if len(part) < 20 + before:
+                        break
+                    type = struct.unpack_from("<I", part, 20 + before - 4)[0]
+                    good = (before == 4 or part[20] == 0) and self.clip.expects(type)
+                    if good and length - before > LARGEST:
+                        good = self.clip.answer(type, None)
+                    self.long = [type, length - before, bytearray() if good else None]
+                    part = self.more(part[20 + before:])
+                    continue
+            if length > MOST:
+                raise ValueError(f"lost the thread: a message of {length} bytes")
+            if len(part) < 20 + length:
+                break
+            self.message(whose, kind, part[20:20 + length])
+            part = part[20 + length:]
+        self.parts[whose] = part
+
+    def more(self, data):
+        """Of what was asked for from the other clipboard. What is behind its end comes back."""
+        type, left, kept = self.long
+        if kept is not None:
+            kept += data[:left]
+            self.clip.heard = time.monotonic()
+        self.long[1] = left - min(left, len(data))
+        if not self.long[1]:
+            self.long = None
+            if kept is not None:
+                self.clip.answer(type, memoryview(kept))
+        return data[left:]
+
+    def message(self, whose, kind, data):
+        if kind == MOUSE_STATE and len(data) >= 12:
+            x, y, held = struct.unpack_from("<III", data)
+            self.tablet.state(x, y, held, self.screen.now())
+        elif kind == ANNOUNCE and len(data) >= 4:
+            asks, can = struct.unpack_from("<II", data.ljust(8, b"\0"))
+            if asks: # somebody has just come, and asks
+                say("a window is looking")
+                self.tablet.let_go()
+                self.announce(0)
+            if asks or can != self.clip.can:
+                self.clip.new_client(can)
+        elif kind == MONITORS_CONFIG and len(data) >= 28:
+            # (Only where the server passes it on as well as acting on it: UTM's does.)
+            height, width = struct.unpack_from("<II", data, 8)
+            if width and height:
+                self.screen.asked, self.screen.looked = (width, height), -9
+            self.send(whose, REPLY, struct.pack("<II", MONITORS_CONFIG, 1))
+        elif kind == CLIENT_GONE:
+            say("nobody is looking")
+            self.tablet.let_go()
+            self.parts.pop(FROM_CLIENT, None) # (the next one begins a message of its own)
+            self.long = None
+            self.drop()
+            self.clip.new_client(0)
+        elif whose == FROM_CLIENT and kind in (GRAB, REQUEST, RELEASE, MAX_CLIPBOARD):
+            self.clip.message(kind, data)
+
+
+def main(argv):
+    if argv:
+        files = {"port": os.open(argv[0], os.O_RDWR | os.O_CLOEXEC), "uinput": os.open(argv[1], os.O_RDWR | os.O_CLOEXEC)}
+    else:
+        files = given()
+    if "port" not in files or not {"uinput", "tablet"} & set(files):
+        return say("I need the port and /dev/uinput (see scripts/install-spice)") or 1
+    if "tablet" in files:
+        tablet = Tablet(files["tablet"], made=True)
+    else:
+        tablet = Tablet(files["uinput"])
+        tell("FDSTORE=1\nFDNAME=tablet\nFDPOLL=0", files["uinput"])
+    line = Line(files["port"], tablet, Screen())
+    clip = line.clip
+    line.announce(1)
+    tell("READY=1")
+    say("ready" + (", with the tablet from before" if "tablet" in files else ""))
+    here, alive = True, 0
+    while True:
+        if time.monotonic() - alive > 1: # (a program that hangs would keep the pointer: systemd ends it)
+            alive = time.monotonic()
+            tell("WATCHDOG=1")
+        poll = select.poll()
+        clip.watch(poll)
+        if here: # (a line with nobody at the other end is always "ready", with nothing to read)
+            poll.register(line.fd, select.POLLIN | (select.POLLOUT if line.waits() else 0))
+        ready = dict(poll.poll(50 if any(w.maker for w in clip.making) else 2000 if here else 500))
+        # The pointer first, always.
+        if line.fd in ready or not here:
+            try:
+                line.flush()
+                data = os.read(line.fd, 65536)
+            except BlockingIOError: # nothing to read, but there is somebody
+                data = None
+            except OSError as e:
+                if e.errno not in (errno.EPIPE, errno.EIO, errno.ENODEV):
+                    raise
+                if e.errno == errno.ENODEV:
+                    return say("the port is gone") or 1
+                data = b""
+            if data != b"" and not here:
+                here = True
+                line.start()
+                line.announce(1)
+            if data:
+                line.take(data)
+            elif data == b"" and here:
+                here = False
+                line.start()
+                tablet.let_go()
+        clip.turn(ready)
+        if here and line.waits():
+            try:
+                line.flush()
+            except OSError: # (the next turn sees what it is)
+                pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (ValueError, OSError) as e: # (it is started again, with nothing half read)
+        say(e)
+        sys.exit(1)

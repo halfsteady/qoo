@@ -121,6 +121,10 @@ from cases.cliplink import (
     test_whose_clipboard_the_other_computer_has, test_what_the_other_computer_is_not_told,
     test_the_other_computer_never_answers,
 )
+from cases.spice import (
+    test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
+    test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
+)
 from cases.clipboard import (
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app, test_primary,
     test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals,
@@ -842,6 +846,8 @@ TESTS = [
     test_one_clipboard_with_the_other_computer, test_pictures_for_the_other_computer,
     test_whose_clipboard_the_other_computer_has, test_what_the_other_computer_is_not_told,
     test_the_other_computer_never_answers,
+    test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
+    test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
     test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_open_an_app_on_a_phone, test_phone_back_home, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_the_first_line_on_a_phone, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
