@@ -147,11 +147,11 @@ esac
 """
 TELL = r"""#!/bin/sh
 cd "$THERE"
-systemd=; [ "$1" != --systemd ] || { systemd=1; shift; }
+[ "$1" != --systemd ] || shift
 for name; do
 	case $name in *=*) pair=$name name=${name%%=*} ;; *) pair=$name=$(printenv "$name") ;; esac
 	grep -v "^$name=" bus > bus.new; echo "$pair" >> bus.new; mv bus.new bus
-	[ -z "$systemd" ] || systemctl --user set-environment "$pair"
+	systemctl --user set-environment "$pair" # (the bus hands on what it is told)
 done
 """
 

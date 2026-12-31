@@ -74,15 +74,19 @@ end() {
 		ctl unset-environment $NAMES
 		ctl show-environment > "$NOW"
 		bus WAYLAND_DISPLAY=
+		gone=WAYLAND_DISPLAY
 		for name in ${NAMES#* }; do
 			was=$(value "$name" "$STATE") now=$(value "$name" "$NOW")
 			# What was there before; but not if that was only an earlier qoo's. (A value
 			# with odd characters is written as the shell would: that one is let be.)
 			case "$(value XDG_SESSION_DESKTOP "$STATE"),$was" in qoo,*|*,|*,\$\'*) was=$now ;; esac
-			[ "$was" = "$now" ] || ctl set-environment "$name=$was"
+			if [ "$was" = "$now" ]; then gone="$gone $name"; else ctl set-environment "$name=$was"; fi
 			[ "$name,$was" != PATH, ] || was=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 			bus "$name=$was"
 		done
+		# (The bus tells systemd what it is told, and cannot forget a name: an empty screen
+		# would be one that nothing can be opened on.)
+		ctl unset-environment $gone
 		ctl stop qoo-session.target
 		rm -f "$UNITS/qoo-session.target" "$UNITS/spice-vdagent.service.d/qoo.conf" \
 			"$UNITS/xdg-desktop-portal-wlr.service.d/qoo.conf" "$PORTAL"
