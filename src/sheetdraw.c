@@ -19,6 +19,7 @@
 #define SNAP_CELL_H 22
 #define TAIL_W 76
 #define CROSS_W 28
+#define METERS_H 46
 #define NOTICE_ICON 26
 #define CHOICE_H 46 // what there is to choose from, beside what it is about
 #define CHOICE_TALL 60 // or under it
@@ -211,7 +212,10 @@ static int item_width(const struct sheet_row *row) {
 /* Leave single-line items alone when both the name and its value fit. */
 static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 	int one = sheet->touch ? ITEM_TALL : ITEM_H;
-	if ((!sheet->touch && sheet->menu != MENU_HOMES) || item_width(row) <= sheet->cw) return one;
+	/* (What an agent is doing is all there, if on a line of its own.) */
+	bool folds = sheet->touch || sheet->menu == MENU_HOMES ||
+		(sheet->menu == MENU_RUNNING && row->swatch);
+	if (!folds || item_width(row) <= sheet->cw) return one;
 	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, sheet->cw - item_sides(row), 2, NULL);
 	int h = 12 + row->label_h + (row->value[0] ? 18 : 0);
 	return h < one ? one : h;
@@ -250,8 +254,8 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		sheet->stacked = sheet->touch || sheet->cw < CHOICE_ROOM + LABEL_ROOM;
 		sheet->ch = h - sheet->cy - 12;
 	} else {
-		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : sheet->menu == MENU_NOTICES ?
-			MENU_WIDE : MENU_WIDTH;
+		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : sheet->menu == MENU_NOTICES ||
+			sheet->menu == MENU_RUNNING ? MENU_WIDE : MENU_WIDTH;
 		for (int i = 0; i < sheet->nrows; i++) {
 			if (sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ||
 					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
@@ -318,6 +322,9 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			break;
 		case ROW_SEP:
 			row->h = 9;
+			break;
+		case ROW_METERS:
+			row->h = METERS_H;
 			break;
 		case ROW_FIELD:
 			row->h = field_height(sheet) + (sheet->stacked && row->label[0] ? LABEL_H : 0);
@@ -471,6 +478,36 @@ static void draw_cross(cairo_t *cr, const struct wlr_box *box, double x, double 
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	cairo_stroke(cr);
 	cairo_restore(cr);
+}
+
+/* Side by side, each with its name over it: "Memory 3.1 of 16 GB", in `value` with two
+ * spaces, a dot and two spaces between them. */
+static void draw_meters(cairo_t *cr, const struct qoo_sheet *sheet, const struct sheet_row *row,
+		double x, double y) {
+	char words[sizeof(row->value)], *each[8], *said[8];
+	int width[8], n = 0, all = 0;
+	snprintf(words, sizeof(words), "%s", row->value);
+	for (char *at = words; at && n < 8; n++) {
+		char *next = strstr(at, METER_GAP), *space = strchr(at, ' ');
+		if (next) *next = '\0';
+		each[n] = at;
+		said[n] = space && *space ? space + 1 : "";
+		if (space) *space = '\0';
+		int name, value;
+		qoo_text_size("Sans 8", each[n], 0, &name, NULL);
+		qoo_text_size(FONT_SMALL, said[n], 0, &value, NULL);
+		width[n] = name > value ? name : value;
+		all += width[n];
+		at = next ? next + strlen(METER_GAP) : NULL;
+	}
+	double gap = n > 1 ? (sheet->cw - 24 - all) / (double)(n - 1) : 0;
+	gap = gap > 36 ? 36 : gap < 6 ? 6 : gap;
+	x += 12;
+	for (int i = 0; i < n; i++) {
+		qoo_text_draw(cr, "Sans 8", each[i], x, y + 5, 0, dim_color);
+		qoo_text_draw(cr, FONT_SMALL, said[i], x, y + 19, 0, text_color);
+		x += width[i] + gap;
+	}
 }
 
 static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
@@ -763,6 +800,10 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 			dim_color);
 		return;
 	}
+	if (row->kind == ROW_METERS) {
+		draw_meters(cr, sheet, row, x, y);
+		return;
+	}
 	if (row->kind == ROW_CHOICE) {
 		draw_choice(cr, launcher, index, x, y);
 		return;
@@ -814,7 +855,8 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		return;
 	}
 	/* A fixed switch still has to be read. Its track and thumb stay dim. */
-	const float *color = row->disabled ? (row->check >= 0 ? dim_color : faint_color) : row->danger ? danger_color :
+	bool told = row->disabled && sheet->menu == MENU_RUNNING; // (only to be read)
+	const float *color = told ? text_color : row->disabled ? (row->check >= 0 ? dim_color : faint_color) : row->danger ? danger_color :
 		text_color;
 	qoo_text_size(FONT, "Ag", 0, &tw, &th);
 	double ty = y + (row->h - th) / 2.0;
@@ -934,7 +976,7 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		return;
 	}
 	/* Window titles and desktop names may only differ at the end. */
-	bool name = row->action == ACT_LIST_WINDOW ||
+	bool name = row->action == ACT_LIST_WINDOW || row->action == ACT_RUN_GO ||
 		(row->action == ACT_DESK_GO && (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES));
 	if (row->label_h) {
 		if (name) {
@@ -944,7 +986,7 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		}
 		if (row->value[0]) {
 			qoo_text_draw(cr, FONT_SMALL, row->value, lx, y + 7 + row->label_h,
-				(int)(right - lx), row->disabled ? faint_color : dim_color);
+				(int)(right - lx), row->disabled && !told ? faint_color : dim_color);
 		}
 		return;
 	}
@@ -952,7 +994,7 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		int room = (int)(right - lx) / 2 + 40;
 		qoo_text_size(FONT_SMALL, row->value, room, &tw, NULL);
 		qoo_text_draw(cr, FONT_SMALL, row->value, right - tw, ty + 1, room,
-			row->disabled ? faint_color : dim_color);
+			row->disabled && !told ? faint_color : dim_color);
 		right -= tw + 12;
 	}
 	if (name) {

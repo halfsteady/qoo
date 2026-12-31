@@ -105,19 +105,30 @@ bool sheet_cancel_forget(struct qoo_launcher *launcher) {
 	return true;
 }
 
-/* In the notifications: put one of them away, or all of them quiet, with the list still
- * there. Whatever comes to where it was is not what a second press was for. */
+/* In the notifications and in what is running: go to one of them or put it away, with the
+ * list still there. Whatever comes to where it was is not what a second press was for. */
 enum { NEXT_ONE_MS = 400 };
 static bool run_listed(struct qoo_launcher *launcher, int action, const struct sheet_row *row) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
-	if (action == ACT_QUIET) {
+	struct qoo_toplevel *window = qoo_toplevel_by_id(cursor->server, row->window);
+	if (action == ACT_RUN_GO) {
+		bool there = qoo_may_find(cursor, window);
+		qoo_launcher_close(cursor);
+		if (there) qoo_desktop_visit(cursor, window);
+		return false;
+	} else if (action == ACT_QUIET) {
 		qoo_quiet_set(cursor, !row->check);
 	} else {
 		uint32_t now = qoo_now_msec();
 		if (sheet->since && now - sheet->since < NEXT_ONE_MS) return true;
 		sheet->since = now;
-		qoo_notice_remove(cursor, row->notice);
+		if (action == ACT_NOTICE_REMOVE) {
+			qoo_notice_remove(cursor, row->notice);
+		} else if (qoo_may_find(cursor, window) && sheet_may_do(cursor->server, cursor,
+				ACT_WIN_CLOSE, window->id, 0, "")) {
+			qoo_toplevel_close(window, cursor); // (its row goes with it: it may ask first)
+		}
 	}
 	if (cursor->launcher != launcher) return false;
 	if (!sheet_rebuild(launcher)) {
@@ -161,7 +172,12 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_menu_notices(cursor, sheet->ax, sheet->ay);
 		return false;
 	}
-	if (action == ACT_NOTICE_REMOVE || action == ACT_QUIET) {
+	if (action == ACT_RUNNING) {
+		qoo_menu_running(cursor, sheet->ax, sheet->ay);
+		return false;
+	}
+	if (action == ACT_RUN_GO || action == ACT_RUN_CLOSE || action == ACT_NOTICE_REMOVE ||
+			action == ACT_QUIET) {
 		return run_listed(launcher, action, &row);
 	}
 	if (action == ACT_NOTICE && row.disabled) return true; // (it leads nowhere)

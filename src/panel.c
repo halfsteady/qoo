@@ -1,7 +1,7 @@
 /*
  * The panel: a bar along the top of each screen.
  *
- *   [Apps] 1 2 3 4  [window] [window] ...   (1) (2) (agent)  bell  Sun 20 Dec 14:05
+ *   [Apps] 1 2 3 4  [window] [window] ...  (1) (2) (agent)  ~ bell  Sun 20 Dec 14:05
  *
  * It is shared by every cursor but acts for the one that clicks it: "Apps"
  * opens that cursor's launcher, a window button focuses that window for that
@@ -41,6 +41,8 @@
 #define PANEL_NAME_LEAST 48 // and what it has before there is a clock
 #define PANEL_PILL_LEAST 60 // somebody's pill, with a little of their name
 #define PANEL_SIGN_W 30  // a sign before the clock: see signs[]
+#define PANEL_SIGNS 800  // less, and of those there is only the bell
+#define PANEL_BATTERY_W 60
 
 enum panel_item_kind {
 	PANEL_APPS,
@@ -58,11 +60,17 @@ enum panel_item_kind {
 	PANEL_HOME,     // a desktop of somebody's own: its number there, from 1
 	PANEL_HOMES,    // the list of those that others have
 	PANEL_BELL,     // the notifications, and how many there are that nobody has read
+	PANEL_RUNNING,  // what is running here
+	PANEL_BATTERY,  // on a machine that has one
 };
 
 static const char *const kinds[] = {"apps", "window", "cursor", "clock", "desktop",
 	"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes",
-	"bell"};
+	"bell", "running", "battery"};
+
+/* How full it is in percent, as last looked at: with every minute of the clock. */
+static int battery = -1;
+static bool charging;
 
 struct panel_item {
 	enum panel_item_kind kind;
@@ -617,11 +625,63 @@ static void draw_bell(cairo_t *cr, struct qoo_panel *panel, int x) {
 	}
 }
 
+/* What is running: a beat. */
+static void draw_running(cairo_t *cr, struct qoo_panel *panel, int x) {
+	double cx = x + PANEL_SIGN_W / 2.0, cy = panel->box.height / 2.0;
+	cairo_save(cr);
+	cairo_new_path(cr);
+	cairo_move_to(cr, cx - 7.5, cy + 1);
+	cairo_line_to(cr, cx - 4, cy + 1);
+	cairo_line_to(cr, cx - 1.6, cy - 5);
+	cairo_line_to(cr, cx + 1.8, cy + 5);
+	cairo_line_to(cr, cx + 4, cy + 1);
+	cairo_line_to(cr, cx + 7.5, cy + 1);
+	cairo_set_source_rgba(cr, color_text[0], color_text[1], color_text[2],
+		panel_hot(panel, PANEL_RUNNING, 0) ? 0.95 : 0.70);
+	cairo_set_line_width(cr, 1.4);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+}
+
+/* As full as it is, and red when that is little. */
+static void draw_battery(cairo_t *cr, struct qoo_panel *panel, int x) {
+	double left = x + 6, top = panel->box.height / 2.0 - 4.5;
+	bool low = battery <= 10 && !charging;
+	char level[8];
+	cairo_save(cr);
+	cairo_set_source_rgba(cr, color_text[0], color_text[1], color_text[2], 0.70);
+	cairo_set_line_width(cr, 1.1);
+	qoo_rounded_rect(cr, left + 0.5, top, 15, 9, 2.2);
+	cairo_stroke(cr);
+	cairo_rectangle(cr, left + 16.6, top + 3, 1.6, 3);
+	cairo_fill(cr);
+	if (low) {
+		cairo_set_source_rgb(cr, 0.95, 0.42, 0.40);
+	} else if (charging) {
+		cairo_set_source_rgb(cr, 0.45, 0.80, 0.52);
+	}
+	double full = 11.4 * battery / 100;
+	cairo_rectangle(cr, left + 2.3, top + 1.8, full < 2.4 ? 2.4 : full, 5.4);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	snprintf(level, sizeof(level), "%d%%", battery);
+	int tw, th;
+	qoo_text_size("Sans 8", level, 0, &tw, &th);
+	qoo_text_draw(cr, "Sans 8", level, left + 22, (panel->box.height - th) / 2.0, 0, color_text);
+}
+
+/* (The machine is where the monitors are. Who looks from elsewhere has their own.) */
+static bool battery_there(struct qoo_panel *panel) {
+	return battery >= 0 && !panel->own && !panel->view;
+}
+
 /*
  * The signs: small things before the clock that say how something is, and open what there is
  * to say about it. They are listed from the clock inwards, which is also what matters most:
  *
- *   (people)  bell  clock
+ *   (people)  battery  running  bell  clock
  *
  * One more is one more line here, with a kind of its own (enum panel_item_kind and kinds[]),
  * what it says to who rests on it (tip_text, panel_point) and what a click does
@@ -638,6 +698,8 @@ static const struct sign {
 	bool (*there)(struct qoo_panel *panel); // NULL: always
 } signs[] = {
 	{PANEL_BELL, PANEL_SIGN_W, 0, draw_bell, NULL},
+	{PANEL_RUNNING, PANEL_SIGN_W, PANEL_SIGNS, draw_running, NULL},
+	{PANEL_BATTERY, PANEL_BATTERY_W, PANEL_SIGNS, draw_battery, battery_there},
 };
 
 static bool sign_there(struct qoo_panel *panel, const struct sign *sign) {
@@ -1550,6 +1612,10 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			SAY("Notifications");
 		}
 		if (cursor->who->quiet) SAY("\nDo not disturb is on");
+	} else if (cursor->hover_kind == PANEL_RUNNING) {
+		SAY("What is running");
+	} else if (cursor->hover_kind == PANEL_BATTERY) {
+		SAY("Battery %d%%%s", battery, charging ? ", charging" : "");
 	} else if (cursor->hover_kind == PANEL_ADMIN) {
 		if (qoo_cursor_admin(cursor)) {
 			SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
@@ -2200,7 +2266,8 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	if (!dragging && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
 			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN ||
-			kind == PANEL_HOME || kind == PANEL_HOMES || kind == PANEL_BELL)) {
+			kind == PANEL_HOME || kind == PANEL_HOMES || kind == PANEL_BELL ||
+			kind == PANEL_RUNNING || kind == PANEL_BATTERY)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -2365,6 +2432,10 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			} else {
 				qoo_launcher_toggle(cursor);
 			}
+		} else if (item->kind == PANEL_RUNNING || item->kind == PANEL_BATTERY) {
+			tip_hide(cursor);
+			qoo_menu_running(cursor, item->box.x, item->box.y + item->box.height + 4);
+			return;
 		} else if ((item->kind == PANEL_CLOCK && button == BTN_LEFT) || item->kind == PANEL_BELL) {
 			tip_hide(cursor);
 			qoo_menu_notices(cursor, item->box.x, item->box.y + item->box.height + 4);
@@ -2557,6 +2628,7 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 
 static int clock_tick(void *data) {
 	struct qoo_server *server = data;
+	battery = qoo_battery(&charging);
 	qoo_panel_update(server);
 	time_t now = time(NULL);
 	wl_event_source_timer_update(server->clock_timer,

@@ -251,8 +251,8 @@ def test_desktop_menu(s):
 
     # The bar has a menu of its own, and a lent cursor gets none of these.
     assert s.cmd("sheet", 1, "panel", out)["open"]
-    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:5] == \
-        ["apps", "mine", "notices", "add", "settings"]
+    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:6] == \
+        ["apps", "mine", "running", "notices", "add", "settings"]
     click_row(s, "add")
     wait_for(lambda: len(desktop_names(s)) == 2, "a desktop from the bar's menu")
     lent = s.cmd("share", "new", "bot")["share"]["cursor"]
@@ -1484,7 +1484,7 @@ def test_a_bar_with_little_room(s):
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
         ("home-1", "Home", "No windows"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "No windows"),
         ("desktop-3", "Mail", "No windows"), ("this", "This desktop and people…", ""),
-        ("notices", "Notifications…", "")], told
+        ("notices", "Notifications…", ""), ("running", "Running…", "")], told
     assert "Payroll" not in json.dumps(told) and told["rows"][told["selected"]]["id"] == "desktop-1"
     s.cmd("key", alex.cursor, "Down")
     s.cmd("key", alex.cursor, "Return")
@@ -1595,7 +1595,7 @@ def test_the_bar_on_a_phone_turned_sideways(s):
     tap(alex, "desktops", 1)
     menu = sheet(s, c)
     assert 0 <= menu["x"] <= 915 - menu["width"] and 34 <= menu["y"] <= 346 - menu["height"], menu
-    assert row_in_view(s, "notices", c)["visible"]  # Scroll to the last row if necessary.
+    assert row_in_view(s, "running", c)["visible"]  # Scroll to the last row if necessary.
     assert sheet_row(s, "people", c)["label"] == "Who is here…"
     click_row(s, "people", c)
     assert row_in_view(s, f"person-{alex.who}", c)["visible"]
@@ -1693,6 +1693,7 @@ def test_a_bar_has_a_way_to_everything(s):
             assert "clock" not in kinds or "near" not in kinds, (what, width, boxes)
         else:
             assert "clock" in kinds and "cursor" in kinds and "bell" in kinds, (what, width, boxes)
+            assert ("running" in kinds) == (width >= 800), (what, width, boxes)
         return kinds
     timed = {}
     for clock in ("24", "12"):

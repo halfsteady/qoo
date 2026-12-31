@@ -584,7 +584,7 @@ After a reload or a short absence the page checks the connection and your
 access before accepting input. Held keys and buttons are released. Your
 screen returns to the same desktop. A screen of your own has no overview or
 map. Tap the bell or the clock, or choose *Notifications…* in the desktop list,
-to catch up.
+to catch up. *Running…* below it says what is open and who is here.
 
 Open *Clipboard* to move text between your device and qoo. Over HTTPS,
 choose *Paste from this device* or *Copy to this device* if your browser
@@ -925,8 +925,8 @@ qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
 - **Right-click menus.** On a desktop in the panel; on a title bar or a
   window's button in the panel (snap, full screen, pin, move to another
   desktop or screen, minimize, close); on a qooer's pill (rename, colour,
-  pause or end a loan); and on the empty part of the panel
-  (notifications, new desktop, Settings, lock). Windows that have no room for a
+  pause or end a loan); and on the empty part of the panel (what is running,
+  notifications, new desktop, Settings, lock). Windows that have no room for a
   button are in a list at the end of the others (**+3**), and so are the desktops, if their names
   would take half of the panel. A menu belongs to the cursor that opened it, in that
   cursor's colour, and works from the keyboard too: arrows, Enter, Escape.
@@ -968,7 +968,10 @@ each panel lists only what is on the desktop its screen is showing.*
   (faint, with where it is, when it is on a desktop that is not showing).
   Whatever a pointer rests on lights up and, after a moment, says what it
   is; resting on a qooer's pill rings that qooer's pointer on the screen.
-  Before the clock is the bell of the [notifications](#notifications-and-what-is-running).
+  Before the clock are the bell of the [notifications](#notifications-and-what-is-running),
+  the button for what is running and, on the monitor of a machine that has one,
+  how full the battery is. A bar less than 800 wide has only the bell of those,
+  and a phone's has it if there is room.
 - **Launcher**, one per cursor, opening where that cursor is. Type to search
   installed apps; Enter starts the top match. What is typed can also be a
   command: *Run …* is then the last row, or the first when it is the name of
@@ -976,8 +979,8 @@ each panel lists only what is on the desktop its screen is showing.*
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
   Over the list are qoo's own apps, until you type: Widgets, Desktops, Mine,
-  Qooers, Settings, Lock and Quit (those that you may use). *Shortcuts* and
-  *Notifications* are found by typing.
+  Qooers, Settings, Lock and Quit (those that you may use). *Shortcuts*,
+  *Running* and *Notifications* are found by typing.
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
@@ -1005,8 +1008,8 @@ each panel lists only what is on the desktop its screen is showing.*
   ~/Pictures/hills.jpg`). Both are in Settings → Appearance, which lists
   the pictures in `~/Pictures`.
 - <a id="notifications-and-what-is-running"></a>**Notifications** appear top
-  right, on the screen of the cursor they belong to and marked with its colour. qoo is the desktop's notification service,
-  so `notify-send` and anything using libnotify just works; a notification
+  right, on the screen of the cursor they belong to and marked with its
+  colour. qoo is the desktop's notification service, so `notify-send` and anything using libnotify just works; a notification
   from a program belongs to the cursor that started it. Click one to put it
   away (and to tell the app, if it asked to hear about clicks). From a
   script: `qooctl notify 2 'Build finished' 'All tests passed'`. A program that is
@@ -1037,6 +1040,18 @@ each panel lists only what is on the desktop its screen is showing.*
   monitors. Qoo skips questions and ambiguous senders. What arrives while
   the screen is locked is in the list after unlock, and earlier messages are
   checked again then.
+- **What is running.** The button beside the bell lists the windows on every
+  desktop, the widgets, the agents with what each is doing, the people and where
+  they are, and the programs that go on without a window: those started with
+  qoo and those that somebody has started. Over it are the processor, the
+  memory, the battery and the network. Click a window to go there, also when it is
+  minimized or on another desktop; the cross, or Delete, closes it. It is in the
+  menu of the bar too, in the desktop list on a phone, and in *Apps* when you
+  type *running*, *tasks* or *activity*. It has what you may see elsewhere and
+  no more: what others have started without a window is for admins, and an agent
+  that asks with `qooctl running` finds itself and the windows that it may see.
+  The machine is looked at while the list is open, every two seconds, and
+  otherwise not at all but for the battery, once a minute.
 - **Lock the screen** with `Mod+L`, *Apps → Lock* (search for *Lock screen*) or
   `qooctl lock`. Automatic locking is off by default. Set `lock_after` to a
   positive number of idle minutes to enable it. Activity on a screen of
@@ -1407,6 +1422,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/qooers.c     the Qooers app: who is here, and what each of them may do
     src/mine.c       Mine: what somebody has open, and who else may use it
     src/notify.c     notifications (the org.freedesktop.Notifications service)
+    src/running.c    what is running: windows, agents, people, programs, the machine
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
     src/desktop.c    desktops, and which screen a window belongs to

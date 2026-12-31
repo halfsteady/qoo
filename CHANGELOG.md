@@ -4,6 +4,8 @@
 
 - **A bell in the bar** says how many notifications you have not read, in your colour, and opens the list that was behind the clock (which still opens it). Each entry has its app's picture, a mark if it is new and a cross to put it away; *Clear all* takes the rest.
 - **Do not disturb**, at the top of that list: your messages wait there without a banner. What is critical, questions, and what qoo has to say about something you did still show.
+- **See what is running.** A button beside the bell lists the windows on every desktop, widgets, agents and what they are doing, people, and programs without a window, with the processor, memory, battery and network over them. Click to go there, or close it with its cross. It is in the bar's menu, in the desktop list on a phone and in *Apps* (type *running* or *tasks*), and scripts and agents have `qooctl running`.
+- A machine with a battery shows how full it is, in the bar of its monitors.
 - Fixed: notifications from system services, and those that came while the screen was locked, were in no list once their banner had gone.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.

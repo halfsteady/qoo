@@ -223,7 +223,7 @@ int main(int argc, char *argv[]) {
 
 	struct qoo_autostart *entry;
 	wl_list_for_each(entry, &server.autostart, link) {
-		qoo_spawn(&server, first, entry->command);
+		entry->pid = qoo_spawn(&server, first, entry->command);
 	}
 	const char *startups[] = {getenv("QOO_STARTUP"), startup_cmd};
 	for (int i = 0; i < 2; i++) {

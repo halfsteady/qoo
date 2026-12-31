@@ -8,18 +8,20 @@
 #define MENU_WIDTH 272
 #define MENU_WIDE 352 // (one that says who may do what)
 #define ITEM_H 32
+#define METER_GAP "  ·  " // between what a row of meters says
 #define CHOICES 6
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
-	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES };
+	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES,
+	MENU_RUNNING };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
 };
 
 enum row_kind { ROW_HEADER, ROW_TEXT, ROW_SEP, ROW_ITEM, ROW_FIELD, ROW_SNAP,
-	ROW_CHOICE };
+	ROW_CHOICE, ROW_METERS };
 
 enum action {
 	ACT_NONE,
@@ -46,7 +48,7 @@ enum action {
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
 	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
-	ACT_NOTICE_REMOVE, ACT_QUIET,
+	ACT_NOTICE_REMOVE, ACT_QUIET, ACT_RUNNING, ACT_RUN_GO, ACT_RUN_CLOSE,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -196,6 +198,9 @@ void sheet_about_words(struct qoo_person *who, struct qoo_cursor *by, const char
 int sheet_open_windows(struct qoo_server *server);
 void sheet_permission_list(struct qoo_sheet *sheet, struct qoo_cursor *by);
 bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor);
+
+/* running.c */
+bool sheet_build_running(struct qoo_sheet *sheet, struct qoo_cursor *by);
 
 /* settings.c */
 const char *sheet_setting_or_env(struct qoo_server *server, const char *key,

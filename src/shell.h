@@ -91,6 +91,7 @@ enum qoo_app_builtin {
 	QOO_APP_DESKTOPS,
 	QOO_APP_MINE,
 	QOO_APP_SHORTCUTS,
+	QOO_APP_RUNNING,
 	QOO_APP_NOTICES,
 };
 
@@ -265,6 +266,7 @@ void qoo_quiet_set(struct qoo_cursor *by, bool on);
 void qoo_notices_renumber(struct qoo_output *output, int index, int by);
 
 /* sheet.c */
+int qoo_battery(bool *charging);
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned);
 bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);

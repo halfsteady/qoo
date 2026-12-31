@@ -603,6 +603,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 		}
 	}
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
+	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	if (qoo_cursor_admin(by) && !sheet_is_lent(by)) {
 		row = sheet_add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
@@ -1243,6 +1244,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct sheet_row *row = sheet_add_item(sheet, "apps", "Apps…", ACT_LAUNCHER);
 	row->disabled = !qoo_may_open(by);
 	sheet_add_item(sheet, "mine", "Mine…", ACT_OPEN_MINE);
+	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	if (!qoo_cursor_admin(by)) {
 		sheet_add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
@@ -1495,6 +1497,8 @@ bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		return build_home_list(sheet, cursor);
 	} else if (sheet->menu == MENU_WINDOWS) {
 		return build_window_list(sheet, cursor);
+	} else if (sheet->menu == MENU_RUNNING) {
+		return sheet_build_running(sheet, cursor);
 	} else {
 		return build_panel_menu(sheet, server, cursor);
 	}

@@ -317,6 +317,12 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 
 	if (session) {
 		app = list_add(list);
+		app->name = strdup("Running");
+		app->detail = strdup("What is open on every desktop, who is here and how the machine is doing");
+		app->exec = strdup("");
+		app->icon = strdup("qoo-running");
+		app->builtin = QOO_APP_RUNNING;
+		app = list_add(list);
 		app->name = strdup("Notifications");
 		app->detail = strdup("The recent ones, and Do not disturb");
 		app->exec = strdup("");
@@ -415,6 +421,11 @@ static bool is_subsequence(const char *text, const char *query) {
 
 static int score_app(const struct qoo_app *app, const char *query) {
 	const char *hit = find_nocase(app->name, query);
+	static const char *const running[] = {"tasks", "task manager", "activity", "processes",
+		"system monitor", NULL}; // (what others call it)
+	for (int i = 0; app->builtin == QOO_APP_RUNNING && running[i]; i++) {
+		if (strlen(query) >= 4 && find_nocase(running[i], query) == running[i]) return 90;
+	}
 	if (app->builtin == QOO_APP_SHORTCUTS && (!strcasecmp(query, "keys") ||
 			!strcasecmp(query, "keyboard") || (hit == app->name && strlen(query) >= 5))) {
 		return 110; // ahead of installed apps such as Keyboard Settings
@@ -438,7 +449,8 @@ static int score_app(const struct qoo_app *app, const char *query) {
 /* Is it only there to be looked at? Those are for everybody, and found by searching: they
  * have no picture among the apps. */
 bool qoo_app_looks(const struct qoo_app *app) {
-	return app->builtin == QOO_APP_SHORTCUTS || app->builtin == QOO_APP_NOTICES;
+	return app->builtin == QOO_APP_SHORTCUTS || app->builtin == QOO_APP_RUNNING ||
+		app->builtin == QOO_APP_NOTICES;
 }
 
 /* Fill out[] with indices of the apps matching query, best first. *best_score
@@ -913,6 +925,18 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		}
 		cairo_set_line_width(cr, 5);
 		cairo_arc(cr, 0, 0, 5.7, 0, 2 * M_PI);
+		cairo_stroke(cr);
+	} else if (!strcmp(icon, "qoo-running")) { // as in the bar
+		ink(cr, 0x59d6a8);
+		cairo_set_line_width(cr, 2.6);
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+		cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+		cairo_move_to(cr, 1.8, 13.4);
+		cairo_line_to(cr, 6.4, 13.4);
+		cairo_line_to(cr, 9.8, 4.4);
+		cairo_line_to(cr, 14.4, 19.6);
+		cairo_line_to(cr, 17.4, 13.4);
+		cairo_line_to(cr, 22.2, 13.4);
 		cairo_stroke(cr);
 	} else if (!strcmp(icon, "qoo-notices")) {
 		ink(cr, 0xffb85c);
