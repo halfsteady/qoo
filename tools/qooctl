@@ -14,7 +14,16 @@ Every command prints one line of JSON. Examples:
                                         listed; also: input) to use another one
     qooctl mute on                      or: off, toggle; mute mic on
     qooctl media play-pause             or: play, pause, stop, next, previous
-    qooctl devices                      list input devices and which cursor each drives
+    qooctl devices                      list input devices, which cursor each drives and
+                                        how each is set
+    qooctl device 3 natural on speed 0.5
+                                        how a mouse or touchpad is from now on: speed and
+                                        scroll take a number; acceleration, natural, left,
+                                        middle, tap and typing on|off; click fingers|corner;
+                                        or "default" for any. Only what "devices" lists of it
+    qooctl device 4 layout next         turn a keyboard to its next layout (or: gr, or 2)
+    qooctl set keyboard_layout us,gr    what the keyboards here write (keyboard_variant,
+                                        keyboard_options, keyboard_repeat, keyboard_delay)
     qooctl cursor-new agent             create a cursor (for a script or an agent)
     qooctl cursor-remove 2
     qooctl move 2 400 300               move cursor 2 to x=400 y=300

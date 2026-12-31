@@ -14,7 +14,7 @@
 #include "sound.h"
 
 const char *const sheet_page_ids[PAGE_COUNT] = {"general", "appearance",
-	"screens", "desktops", "windows", "qooers", "about"};
+	"screens", "input", "desktops", "windows", "qooers", "about"};
 
 static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
 	const unsigned char *bytes = of;
@@ -275,6 +275,17 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	}
 	if (sheet->sizes[0] && (sym == XKB_KEY_Escape || (sym == XKB_KEY_Left && !field))) {
 		return sheet_run(launcher, ACT_SCREEN_BACK, &sheet->rows[0]);
+	}
+	if (sheet->inner[0]) {
+		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) { // (the first of them)
+			return !sheet->find[0] || sheet->nrows < 4 || sheet->rows[3].action != ACT_KEYS_ADD ||
+				sheet->rows[3].disabled || sheet_run(launcher, ACT_KEYS_ADD, &sheet->rows[3]);
+		} else if (sheet_inputs_key(launcher, field, sym, text)) {
+			return true;
+		} else if (sym == XKB_KEY_Escape || (sym == XKB_KEY_Left && !field &&
+				(!row || row->kind != ROW_CHOICE))) {
+			return sheet_run(launcher, ACT_INPUT_BACK, &sheet->rows[0]);
+		}
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:

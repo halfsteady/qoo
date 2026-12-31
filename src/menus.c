@@ -584,6 +584,16 @@ static void add_sound(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	}
 }
 
+/* Which layout they type with, if there is another. */
+static void add_layout_row(struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	struct qoo_device *kb = by ? qoo_layout_keyboard(by) : NULL;
+	if (kb && kb->layouts.n > 1) {
+		struct sheet_row *row = sheet_add_item(sheet, "layout", "Keyboard", ACT_LAYOUT_NEXT);
+		qoo_layout_called(&kb->layouts.all[kb->layout], row->value, sizeof(row->value));
+		row->stay = true;
+	}
+}
+
 /* What the bar has no room for (panel.c): the desktops of a screen, */
 static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
@@ -625,6 +635,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	add_sound(sheet, by);
+	add_layout_row(sheet, by);
 	if (qoo_cursor_admin(by) && !sheet_is_lent(by)) {
 		row = sheet_add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
@@ -1268,6 +1279,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	add_sound(sheet, by);
+	add_layout_row(sheet, by);
 	if (!qoo_cursor_admin(by)) {
 		sheet_add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;

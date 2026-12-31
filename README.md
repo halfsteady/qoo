@@ -949,7 +949,7 @@ qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
   window's button in the panel (snap, full screen, pin, move to another
   desktop or screen, minimize, close); on a qooer's pill (rename, colour,
   pause or end a loan); and on the empty part of the panel (what is running,
-  notifications, sound, new desktop, Settings, lock). Windows that have no room for a
+  notifications, sound, keyboard layout, new desktop, Settings, lock). Windows that have no room for a
   button are in a list at the end of the others (**+3**), and so are the desktops, if their names
   would take half of the panel. A menu belongs to the cursor that opened it, in that
   cursor's colour, and works from the keyboard too: arrows, Enter, Escape.
@@ -1002,8 +1002,9 @@ each panel lists only what is on the desktop its screen is showing.*
   is; resting on a qooer's pill rings that qooer's pointer on the screen.
   Before the clock are the bell of the [notifications](#notifications-and-what-is-running),
   the button for what is running, a speaker that says
-  [how loud it is](#sound-and-brightness) and, on the monitor of a machine that has one,
-  how full the battery is. A bar less than 800 wide has only the bell of those,
+  [how loud it is](#sound-and-brightness), on the monitor of a machine that has one
+  how full the battery is and, where there is more than one,
+  [the layout](#mouse-and-keyboard) that is typed with. A bar less than 800 wide has only the bell of those,
   and a phone's has it if there is room.
 - **Launcher**, one per cursor, opening where that cursor is. Type to search
   installed apps; Enter starts the top match. What is typed can also be a
@@ -1281,13 +1282,17 @@ the cursor that opened it.
 - *Screens*: the resolution, scale and rotation of each, and how often a
   second it is drawn if there is a choice. On a screen of your own, the page
   says that its size follows your browser.
+- *Mouse and keyboard*: how each mouse and touchpad moves, scrolls and clicks,
+  what the keyboard writes and how fast a key repeats. See
+  [below](#mouse-and-keyboard).
 - *Desktops*: every screen's desktops, to name, colour, add and remove, and
   which of them are infinite.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
 - *Qooers* offers *Open Qooers* and *Lend a cursor to an agent…*.
-  Non-admins have just *Who is here* and *About*, and *Screens* on a screen
-  of their own.
+  Non-admins have just *Who is here* and *About*, *Screens* on a screen of
+  their own, and *Mouse and keyboard* if they type on another computer, to say
+  what is on its keys.
 - *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
 
 ![The Appearance page in an earlier build](docs/appearance.png)
@@ -1367,6 +1372,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     lock_after = 10              # minutes without input; 0 = never
     keyboard_layout = us,de
     keyboard_options = grp:alt_shift_toggle
+    keyboard_repeat = 30         # a second, of a key that is held; or off
+    keyboard_delay = 400         # and after so many milliseconds
     output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
     output * scale 2             # every screen
     output Virtual-1 mode auto   # what the screen asks for itself (mode auto@120)
@@ -1391,6 +1398,51 @@ Xfce Terminal. The same one runs apps that need a terminal. Where the terminal
 has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
 qoo opens is a process of its own: one process has one keyboard, so two people could not type
 in two windows of it at once.
+
+## Mouse and keyboard
+
+**A mouse or touchpad** is set by itself, in *Settings → Mouse and keyboard*, and has the
+rows that it can do something about: pointer speed, acceleration (off: the pointer goes
+as far as the hand, however fast), natural scrolling, scroll speed, left-handed, and the
+middle button with both others. A touchpad has *Tap to click*, where a right click is, and
+*Off while typing* too. qoo remembers it by what the device is and where it is plugged in.
+As they come, a touchpad scrolls the way your fingers go, as on a Mac, and a tap is a
+click; the rest is as libinput has it. From a script it is
+`qooctl device ID natural on speed 0.5`, and `qooctl devices` has the numbers.
+
+In a virtual machine the pointer comes from the computer around it, which has seen to
+speed and direction already. What you choose in qoo comes on top. The mouse of
+somebody who looks from another computer is set there, and is not on the page.
+
+**The keyboards at this machine** share up to four layouts. Each keyboard is at one of
+them, and starts with the first. `Mod+Shift+Space` turns yours to the next
+(`Ctrl+Cmd+Shift+Space` or `Ctrl+Option+Space` with a Mac's shortcuts), also on the lock
+screen, and *Also switch with* adds `Ctrl+Space`, `Alt+Shift` or Caps Lock. Apps do not
+get that key then, and some want `Ctrl+Space`, so it is not taken unless you say so.
+With more than one layout the bar says which one is in use: a click turns to the next, a
+right-click opens the page. With two people at one machine it goes by who typed last,
+and is in their colour while their layouts differ.
+
+Caps Lock can be Ctrl, Escape or nothing, and one key can be *Compose* (press it, then `'`
+and `e` for é; not in qoo's own fields). A key that is held repeats 30 times a second
+after 0.4 seconds, unless you choose something else.
+
+Shortcuts work with any layout: with Ctrl or Command held, a key means what it does on
+the first of your layouts with Latin letters, or on an American keyboard.
+
+`keyboard_layout` (`us,gr` or `us,gr(polytonic)`), `keyboard_variant`, `keyboard_options`,
+`keyboard_repeat` and `keyboard_delay` are the same settings in the config file and for
+`qooctl set`. The page changes only the options it has a row for and leaves others alone.
+As for every setting, `XKB_DEFAULT_LAYOUT` and the like in the environment come first,
+then what was chosen in Settings, then the config file.
+
+**On another computer** the keys are those of that one. VNC viewers send which key it was,
+and it is read as on an American keyboard. If the wrong letters come, choose *Your
+keyboard* on the page, or `qooctl person ID layouts de` (`default`: as it comes). That is
+for your own keys and kept with your name. Leave it alone if the letters are right:
+some viewers, and the keyboard on a phone's screen, already send the letter itself.
+
+What is plugged into the machine is for admins to set, like its screens.
 
 ## Keys and mouse
 
@@ -1456,6 +1508,7 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+P` | keep my window on top of the others; again to stop |
 | `Mod+Shift+P` | stop showing my window on every desktop |
 | `Mod+,` | Settings |
+| `Mod+Shift+Space` | the next keyboard layout, if there is more than one |
 | right-click a desktop button, title bar, panel button or pill | its menu |
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
@@ -1523,6 +1576,7 @@ spaces between them.
 | `Ctrl+Up`, `Ctrl+Down` | all desktops at once, and back |
 | `Ctrl+Option` with the same keys | the same, where something else takes those |
 | `Ctrl+Cmd+Q` | lock the screen |
+| `Ctrl+Cmd+Shift+Space`, `Ctrl+Option+Space` | the next keyboard layout, if there is more than one |
 | `Cmd+Shift+Q` | quit qoo |
 | `Ctrl+Cmd`+drag, right-drag, wheel | move a window, resize it, zoom |
 | `Ctrl+Option+Cmd+1` … `9` | send this keyboard to cursor N |
@@ -1699,6 +1753,8 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/devices.c    which mouse is whose, and what comes back after it was unplugged
     src/showout.c    showing somebody out, or removing them, whoever they are
     src/keys.c       what a key means
+    src/layouts.c    what the keyboards write, the layout each is at, and how fast they repeat
+    src/mice.c       how each mouse and touchpad moves, scrolls and clicks
     src/mackeys.c    a Mac's shortcuts, for whoever has chosen them
     src/switcher.c   from window to window with Tab
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
@@ -1715,6 +1771,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/sheet.h      rows and other definitions shared by the sheet files
     src/menus.c      right-click menus, lists from the bar and the Reopen apps card
     src/settings.c   Settings pages and what their controls change
+    src/inputs.c     the Mouse and keyboard page of Settings
     src/lend.c       Lend to an agent, Controlplaine installs and adapters
     src/sheetdraw.c  measuring and drawing sheets, including where a click lands
     src/sheetact.c   checks and actions when someone chooses a row

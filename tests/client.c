@@ -695,11 +695,15 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard,
 static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked,
 		uint32_t group) {
+	static uint32_t group_now;
 	held_now = depressed | latched;
 	say("held %u", depressed);
+	if (group != group_now) say("layout %u", group);
+	group_now = group;
 }
 static void keyboard_repeat(void *data, struct wl_keyboard *keyboard,
 		int32_t rate, int32_t delay) {
+	say("repeats %d %d", rate, delay);
 }
 static const struct wl_keyboard_listener keyboard_listener = {
 	keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key,
@@ -742,6 +746,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time,
 		uint32_t axis, wl_fixed_t value) {
 	say("scroll %s", name_of(pointed));
+	say("turned %d", wl_fixed_to_int(value));
 }
 static void pointer_frame(void *data, struct wl_pointer *pointer) {
 }

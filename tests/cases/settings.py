@@ -170,7 +170,7 @@ echo eof > {said}.end
     page_now = sheet(s)
     assert page_now["kind"] == "settings" and page_now["page"] == "general", page_now
     assert [p["id"] for p in page_now["pages"]] == \
-        ["general", "appearance", "screens", "desktops", "windows", "qooers", "about"]
+        ["general", "appearance", "screens", "input", "desktops", "windows", "qooers", "about"]
     assert page_now["width"] == 880 and 0 < page_now["x"] and \
         page_now["x"] + page_now["width"] < 1600
 

@@ -9,7 +9,8 @@
 #define PROMPT_WIDTH 360
 #define SETTINGS_W 880
 #define SETTINGS_H 640
-#define SIDEBAR_W 164
+#define SIDEBAR_W 182
+#define SIDEBAR_TWO 248 // where they are in two columns
 #define PAD 8
 #define TITLE_H 34
 #define ITEM_TALL 40 // on a narrow screen, which is likely to be touched
@@ -48,7 +49,7 @@ static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
 static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
-	"Screens", "Desktops", "Windows", "Qooers", "About"};
+	"Screens", "Mouse and keyboard", "Desktops", "Windows", "Qooers", "About"};
 
 /* The snaps of a window are in one line, or in two where there are more or it is touched. */
 static int snap_lines(const struct qoo_sheet *sheet, const struct sheet_row *row) {
@@ -109,6 +110,10 @@ static const char *page_label(struct qoo_cursor *cursor, int page) {
 
 /* ---- drawing ------------------------------------------------------------- */
 
+static int side_width(const struct qoo_sheet *sheet) {
+	return sheet->page_across > 1 ? SIDEBAR_TWO : SIDEBAR_W;
+}
+
 /* Where the name of a page is: down the side or, where there is no room for
  * that, in rows across the top. False: it is not there for them. */
 bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
@@ -117,10 +122,10 @@ bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
 	for (int p = 0; p < page; p++) {
 		n += sheet_page_for(cursor, p);
 	}
-	int w = sheet->cw / 3;
-	int h = sheet->page_h;
-	*box = sheet->narrow ? (struct wlr_box){sheet->cx + n % 3 * w, 46 + n / 3 * h,
-		w, h} : (struct wlr_box){10, sheet->page_y + n * h, SIDEBAR_W - 14, h};
+	int across = sheet->page_across, h = sheet->page_h;
+	int w = sheet->narrow ? sheet->cw / across : (side_width(sheet) - 14) / across;
+	*box = (struct wlr_box){(sheet->narrow ? sheet->cx : 10) + n % across * w,
+		(sheet->narrow ? 46 : sheet->page_y) + n / across * h, w, h};
 	return sheet_page_for(cursor, page);
 }
 
@@ -255,16 +260,20 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		}
 		sheet->page_h = sheet->touch ? ITEM_TALL : ITEM_H;
 		sheet->page_y = 50;
+		sheet->page_across = sheet->narrow ? 3 : 1;
 		if (sheet->touch && !sheet->narrow && pages * ITEM_TALL > h - 54) {
-			/* A phone held sideways: their names need the room of the title too. */
-			sheet->page_y = pages * 36 > h - 54 ? 8 : 50;
-			sheet->page_h = (h - sheet->page_y - 4) / pages;
+			/* A phone held sideways: their names need the room of the title too. If a
+			 * finger would still not fit on each, they are in two columns. */
+			sheet->page_across = pages * 36 > h - 12 ? 2 : 1;
+			int down = (pages + sheet->page_across - 1) / sheet->page_across;
+			sheet->page_y = down * 36 > h - 54 ? 8 : 50;
+			sheet->page_h = (h - sheet->page_y - 4) / down;
 			if (sheet->page_h > ITEM_TALL) sheet->page_h = ITEM_TALL;
 		} else if (sheet->touch && sheet->narrow &&
 				h - 66 - (pages + 2) / 3 * ITEM_TALL < CHOICE_TOUCH) {
 			sheet->page_h = 36; // (or, while its keyboard is up, not one choice would fit below them)
 		}
-		sheet->cx = sheet->narrow ? 6 : SIDEBAR_W + 14;
+		sheet->cx = sheet->narrow ? 6 : side_width(sheet) + 14;
 		sheet->cy = sheet->narrow ? 54 + (pages + 2) / 3 * sheet->page_h : 50;
 		sheet->cw = w - sheet->cx - 14;
 		sheet->stacked = sheet->touch || sheet->cw < CHOICE_ROOM + LABEL_ROOM;
@@ -484,7 +493,7 @@ static void draw_tail(cairo_t *cr, const struct sheet_row *row, double x, double
 		int w, int h, bool at) {
 	int tw, th;
 	bool more = row->tail_action == ACT_Q_MORE && h == ITEM_TALL;
-	int inset = more ? 4 : 0;
+	int inset = more || (row->kind == ROW_ITEM && h == ITEM_TALL) ? 4 : 0; // (one above the other)
 	qoo_rounded_rect(cr, x, y + inset, w, h - 2 * inset, 6);
 	cairo_set_source_rgba(cr, 1, 1, 1, at ? 0.20 : more ? 0.05 : 0.08);
 	cairo_fill(cr);
@@ -1114,12 +1123,13 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 			qoo_text_draw(cr, FONT_TITLE, sheet->title, 20, (46 - th) / 2.0 + 2,
 				SIDEBAR_W - 20, text_color);
 		}
-		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
-			"Lend to an agent" : page_label(cursor, sheet->page), sheet->narrow ? 100 :
-			sheet->cx + 12, (46 - th) / 2.0 + 2, w - 220, text_color);
 		/* On a phone there may be no Escape key. */
 		const char *close = sheet->touch ? "Close" : "Esc closes";
+		int title_x = sheet->narrow ? 100 : sheet->cx + 12, title_h = th;
 		qoo_text_size(FONT_SMALL, close, 0, &tw, &th);
+		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
+			"Lend to an agent" : page_label(cursor, sheet->page), title_x, (46 - title_h) / 2.0 + 2,
+			w - title_x - tw - (sheet->touch ? 44 : 28), text_color);
 		if (sheet->touch) {
 			qoo_rounded_rect(cr, w - tw - 36, 4, tw + 26, 40, 6);
 			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
@@ -1131,7 +1141,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		if (sheet->narrow) {
 			cairo_rectangle(cr, 12, sheet->cy - 5, w - 24, 1);
 		} else {
-			cairo_rectangle(cr, SIDEBAR_W + 4, 12, 1, h - 24);
+			cairo_rectangle(cr, side_width(sheet) + 4, 12, 1, h - 24);
 		}
 		cairo_fill(cr);
 		for (int p = 0; p < PAGE_COUNT; p++) {
@@ -1146,6 +1156,9 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 			}
 			const char *label = page_label(cursor, p);
 			qoo_text_size(FONT, label, 0, &tw, &th);
+			if (sheet->page_across > 1 && p == PAGE_INPUT) {
+				label = "Mouse, keys"; // (there is no room for all of it)
+			}
 			qoo_text_draw(cr, FONT, label, box.x + 12,
 				box.y + (box.height - th) / 2.0, box.width - 16,
 				p == sheet->page ? text_color : dim_color);

@@ -16,7 +16,7 @@ enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT, M
 	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES,
 	MENU_RUNNING, MENU_SOUND };
 enum page {
-	PAGE_GENERAL, PAGE_LOOK, PAGE_SCREENS, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
+	PAGE_GENERAL, PAGE_LOOK, PAGE_SCREENS, PAGE_INPUT, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
 };
 
@@ -53,6 +53,8 @@ enum action {
 	ACT_SCREEN_TURN, ACT_SCREEN_RATE, ACT_SCREEN_ON, ACT_SCREEN_KEEP,
 	ACT_SOUND, ACT_SOUND_LEVEL, ACT_SOUND_LESS, ACT_SOUND_MORE, ACT_SOUND_MUTE,
 	ACT_SOUND_DEVICE, ACT_SOUND_PLAYER,
+	ACT_INPUT_BACK, ACT_INPUT_OPEN, ACT_MOUSE_SET, ACT_MOUSE_FORGET, ACT_KEYS_ADD,
+	ACT_KEYS_REMOVE, ACT_KEYS_USE, ACT_KEYS_SET, ACT_KEYS_TYPED, ACT_LAYOUT_NEXT,
 };
 
 /* What a ROW_SNAP offers; on a wide screen the thirds too, in two lines of six. */
@@ -132,7 +134,8 @@ struct qoo_sheet {
 	bool narrow;        // and there is no room for anything beside them,
 	bool stacked;       // or in them for what there is to choose beside its name
 	bool touch;         // a narrow screen, or a phone held sideways
-	int page_h, page_y; // the names of the pages: how high each is, and where the first is
+	int page_h, page_y; // the names of the pages: how high each is, where the first is,
+	int page_across;    // and how many are side by side
 	int ax, ay;         // where a menu was asked for
 	double px, py;      // where the pointer was last in it
 	bool placed;
@@ -169,6 +172,8 @@ struct qoo_sheet {
 	char sizes[96];  // the screen whose resolutions are open in the list,
 	char typed[24];  // what was typed there and has not been chosen yet,
 	bool no_size;    // and that it is none
+	char inner[24];  // the mouse, or the list of layouts, that is open in Mouse and keyboard,
+	char left[24];   // and the one that was
 };
 
 extern const char *const sheet_page_ids[PAGE_COUNT];
@@ -239,6 +244,15 @@ void sheet_run_screen(struct qoo_sheet *sheet, int action,
 void sheet_screen_ran(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *row);
 void sheet_screens_left(struct qoo_cursor *cursor);
+
+/* inputs.c */
+void sheet_build_inputs(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by);
+bool sheet_inputs_may(struct qoo_cursor *by, int action, const struct sheet_row *row);
+void sheet_run_input(struct qoo_sheet *sheet, int action, const struct sheet_row *row);
+void sheet_input_ran(struct qoo_launcher *launcher, int action, const struct sheet_row *row);
+bool sheet_inputs_key(struct qoo_launcher *launcher, bool field, xkb_keysym_t sym,
+		const char *text);
 
 /* lend.c */
 void sheet_lend_leave(struct qoo_server *server, struct qoo_sheet *sheet);

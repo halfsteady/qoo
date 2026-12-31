@@ -293,7 +293,8 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		action = ACT_NONE; // (that screen has been turned off)
 	} else if (!admin && !theirs && action != ACT_DESK_GO && action != ACT_LIST_HOMES && action != ACT_OPEN_SETTINGS && action != ACT_OPEN_QOOERS && action != ACT_OPEN_MINE &&
 			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK &&
-			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_SET_SHORTCUTS && action != ACT_NONE) {
+			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_SET_SHORTCUTS && action != ACT_NONE &&
+			!sheet_inputs_may(cursor, action, &row)) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from; or what they may do now, with one
@@ -666,6 +667,18 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_SCREEN_KEEP:
 		sheet_run_screen(sheet, action, &row);
 		break;
+	case ACT_INPUT_BACK:
+	case ACT_INPUT_OPEN:
+	case ACT_MOUSE_SET:
+	case ACT_MOUSE_FORGET:
+	case ACT_KEYS_ADD:
+	case ACT_KEYS_REMOVE:
+	case ACT_KEYS_USE:
+	case ACT_KEYS_SET:
+	case ACT_KEYS_TYPED:
+	case ACT_LAYOUT_NEXT:
+		sheet_run_input(sheet, action, &row);
+		break;
 	default:
 		break;
 	}
@@ -687,6 +700,8 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	}
 	if (action >= ACT_SCREEN_SIZES && action <= ACT_SCREEN_KEEP) {
 		sheet_screen_ran(launcher, action, &row);
+	} else if (action >= ACT_INPUT_BACK && action <= ACT_LAYOUT_NEXT) {
+		sheet_input_ran(launcher, action, &row);
 	}
 	qoo_sheet_render(launcher);
 	return true;

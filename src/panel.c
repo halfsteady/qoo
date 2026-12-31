@@ -64,11 +64,12 @@ enum panel_item_kind {
 	PANEL_RUNNING,  // what is running here
 	PANEL_BATTERY,  // on a machine that has one
 	PANEL_SOUND,    // how loud it is, where there is anything to be heard by
+	PANEL_LAYOUT,   // what the keys write, where there is more than one layout
 };
 
 static const char *const kinds[] = {"apps", "window", "cursor", "clock", "desktop",
 	"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes",
-	"bell", "running", "battery", "sound"};
+	"bell", "running", "battery", "sound", "layout"};
 
 /* How full it is in percent, as last looked at: with every minute of the clock. */
 static int battery = -1;
@@ -703,11 +704,50 @@ static bool battery_there(struct qoo_panel *panel) {
 	return battery >= 0 && !panel->own && !panel->view;
 }
 
+/* Whose keyboard it is about: theirs, on a screen of somebody's own, and on a monitor the
+ * last one that somebody there typed on. */
+static struct qoo_device *layout_of(struct qoo_panel *panel, bool *differ) {
+	*differ = false;
+	struct qoo_device *kb = panel->view ? NULL : panel->own ? qoo_layout_keyboard(panel->own) :
+		qoo_layout_here(panel->server, differ);
+	return kb && kb->layouts.n > 1 ? kb : NULL;
+}
+
+static bool layout_there(struct qoo_panel *panel) {
+	bool differ;
+	return layout_of(panel, &differ) != NULL;
+}
+
+/* On a key, as on a Mac: "GR". In the colour of whoever types with it, if somebody else
+ * beside them does with another. */
+static void draw_layout(cairo_t *cr, struct qoo_panel *panel, int x) {
+	bool differ;
+	struct qoo_device *kb = layout_of(panel, &differ);
+	char code[8];
+	int tw, th;
+	if (!kb) {
+		return;
+	}
+	const float *color = differ && kb->cursor ? kb->cursor->color : color_text;
+	double alpha = differ || panel_hot(panel, PANEL_LAYOUT, 0) ? 0.95 : 0.70;
+	qoo_layout_brief(&kb->layouts, kb->layout, code, sizeof(code));
+	qoo_text_size("Sans Bold 7", code, 0, &tw, &th);
+	cairo_save(cr);
+	cairo_new_path(cr);
+	qoo_rounded_rect(cr, x + 2.5, panel->box.height / 2.0 - 7.5, PANEL_SIGN_W - 5, 15, 3.5);
+	cairo_set_source_rgba(cr, color[0], color[1], color[2], alpha);
+	cairo_set_line_width(cr, 1.1);
+	cairo_stroke(cr);
+	cairo_restore(cr);
+	qoo_text_draw(cr, "Sans Bold 7", code, x + (PANEL_SIGN_W - tw) / 2.0,
+		(panel->box.height - th) / 2.0, 0, (const float[]){color[0], color[1], color[2], 0.95f});
+}
+
 /*
  * The signs: small things before the clock that say how something is, and open what there is
  * to say about it. They are listed from the clock inwards, which is also what matters most:
  *
- *   (people)  battery  speaker  running  bell  clock
+ *   (people)  layout  battery  speaker  running  bell  clock
  *
  * One more is one more line here, with a kind of its own (enum panel_item_kind and kinds[]),
  * what it says to who rests on it (tip_text, panel_point) and what a click does
@@ -727,6 +767,7 @@ static const struct sign {
 	{PANEL_RUNNING, PANEL_SIGN_W, PANEL_SIGNS, draw_running, NULL},
 	{PANEL_SOUND, PANEL_SIGN_W, PANEL_SIGNS, draw_sound, sound_there},
 	{PANEL_BATTERY, PANEL_BATTERY_W, PANEL_SIGNS, draw_battery, battery_there},
+	{PANEL_LAYOUT, PANEL_SIGN_W, PANEL_SIGNS, draw_layout, layout_there},
 };
 
 static bool sign_there(struct qoo_panel *panel, const struct sign *sign) {
@@ -1671,6 +1712,17 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (!qoo_sound_now(&level, &muted)) return;
 		SAY(muted ? "Muted (volume %d%%)" : "Volume %d%%", level);
 		if (qoo_sound_may(cursor)) SAY("\nTurn the wheel here to change it");
+	} else if (cursor->hover_kind == PANEL_LAYOUT) {
+		struct qoo_device *kb = qoo_layout_keyboard(cursor);
+		char called[80];
+		if (!kb || kb->layouts.n < 2) {
+			SAY("What the keyboard here writes");
+			return;
+		}
+		qoo_layout_called(&kb->layouts.all[kb->layout], called, sizeof(called));
+		SAY("Your keyboard: %s", called);
+		qoo_layout_called(&kb->layouts.all[(kb->layout + 1) % kb->layouts.n], called, sizeof(called));
+		SAY("\nNext: %s\nClick or press %s", called, qoo_layout_keys(server, cursor));
 	} else if (cursor->hover_kind == PANEL_ADMIN) {
 		if (qoo_cursor_admin(cursor)) {
 			SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
@@ -2321,7 +2373,8 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
 			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN ||
 			kind == PANEL_HOME || kind == PANEL_HOMES || kind == PANEL_BELL ||
-			kind == PANEL_RUNNING || kind == PANEL_BATTERY || kind == PANEL_SOUND)) {
+			kind == PANEL_RUNNING || kind == PANEL_BATTERY || kind == PANEL_SOUND ||
+			kind == PANEL_LAYOUT)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -2486,6 +2539,12 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			} else {
 				qoo_launcher_toggle(cursor);
 			}
+		} else if (item->kind == PANEL_LAYOUT) { // (theirs, whoever it speaks of)
+			tip_hide(cursor);
+			if (button == BTN_RIGHT || !qoo_layout_next(cursor)) {
+				qoo_settings_open(cursor, "input");
+			}
+			return;
 		} else if (item->kind == PANEL_RUNNING || item->kind == PANEL_BATTERY) {
 			tip_hide(cursor);
 			qoo_menu_running(cursor, item->box.x, item->box.y + item->box.height + 4);
@@ -2657,6 +2716,14 @@ static void write_new(FILE *out, struct qoo_panel *panel) {
 	fprintf(out, ",\"new\":%d,\"quiet\":%s", all, quiet ? "true" : "false");
 }
 
+static void write_layout(FILE *out, struct qoo_panel *panel) {
+	bool differ;
+	struct qoo_device *kb = layout_of(panel, &differ);
+	char code[8] = "";
+	if (kb) qoo_layout_brief(&kb->layouts, kb->layout, code, sizeof(code));
+	fprintf(out, ",\"says\":\"%s\",\"differ\":%s", code, differ ? "true" : "false");
+}
+
 /* For the control socket and tests: of the screens, or the one of their own that
  * somebody has. */
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out) {
@@ -2676,6 +2743,8 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 				write_new(out, panel);
 			} else if (item->kind == PANEL_SOUND) {
 				write_level(out);
+			} else if (item->kind == PANEL_LAYOUT) {
+				write_layout(out, panel);
 			}
 			fputc('}', out);
 		}
@@ -2710,6 +2779,7 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 				item->box.width, item->box.height, output->wlr_output->name);
 			if (item->kind == PANEL_BELL && !server->ipc_cursor) write_new(out, panel);
 			if (item->kind == PANEL_SOUND) write_level(out);
+			if (item->kind == PANEL_LAYOUT) write_layout(out, panel);
 			fputc('}', out);
 			first = false;
 		}

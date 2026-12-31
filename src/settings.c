@@ -547,7 +547,7 @@ static void build_about(struct qoo_sheet *sheet) {
 /* Is that page for them? */
 bool sheet_page_for(struct qoo_cursor *cursor, int page) {
 	return qoo_cursor_admin(cursor) || page == PAGE_QOOERS || page == PAGE_ABOUT ||
-		(page == PAGE_SCREENS && cursor->own);
+		(page == PAGE_SCREENS && cursor->own) || (page == PAGE_INPUT && qoo_types_from_afar(cursor));
 }
 
 void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
@@ -565,6 +565,7 @@ void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	}
 	switch (sheet->page) {
 	case PAGE_SCREENS: sheet_build_screens(sheet, server, cursor); break;
+	case PAGE_INPUT: sheet_build_inputs(sheet, server, cursor); break;
 	case PAGE_DESKTOPS: build_desktops(sheet, server); break;
 	case PAGE_WINDOWS: build_windows(sheet, server); break;
 	case PAGE_QOOERS:
@@ -670,7 +671,7 @@ void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->permissions = 0;
 	sheet->earlier = false;
-	sheet->sizes[0] = sheet->typed[0] = '\0';
+	sheet->sizes[0] = sheet->typed[0] = sheet->inner[0] = sheet->find[0] = '\0';
 	sheet_screens_left(launcher->cursor);
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
 	if (sheet->install) {

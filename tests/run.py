@@ -256,6 +256,12 @@ from cases.screens import (
     test_screens_page, test_screen_sizes, test_screens_are_kept, test_who_sets_screens,
     test_screens_on_a_phone, test_watching_a_screen_change, test_screens_side_by_side,
 )
+from cases.inputs import (
+    test_mouse_settings, test_scroll_speed, test_key_repeat, test_layouts_reach_every_keyboard,
+    test_layouts_are_kept, test_shortcuts_with_a_greek_keyboard, test_copy_with_a_greek_keyboard,
+    test_layout_sign, test_choosing_layouts, test_who_sets_the_keyboard, test_layout_while_locked,
+    test_settings_have_room_for_all_pages,
+)
 from cases.settings import (
     test_settings_remove_keys, test_settings_paging, test_settings_page, test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
@@ -542,6 +548,10 @@ TESTS = [
     test_display_settings, test_screens_page, test_screen_sizes, test_screens_are_kept,
     test_who_sets_screens, test_screens_on_a_phone, test_watching_a_screen_change,
     test_screens_side_by_side,
+    test_mouse_settings, test_scroll_speed, test_key_repeat, test_layouts_reach_every_keyboard,
+    test_layouts_are_kept, test_shortcuts_with_a_greek_keyboard, test_copy_with_a_greek_keyboard,
+    test_layout_sign, test_choosing_layouts, test_who_sets_the_keyboard, test_layout_while_locked,
+    test_settings_have_room_for_all_pages,
     test_the_clock_of_the_lock_screen,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_shortcuts_on_other_alphabets,

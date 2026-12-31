@@ -2532,6 +2532,10 @@ void qoo_person_layouts_save(struct qoo_server *server);
 void qoo_person_layouts_load(struct qoo_server *server);
 void qoo_layouts_write(struct qoo_device *device, FILE *out);
 
+/* inputs.c: their page in Settings */
+bool qoo_layout_next(struct qoo_cursor *cursor);
+bool qoo_types_from_afar(const struct qoo_cursor *cursor);
+
 /* showout.c: showing somebody out, whoever they are */
 enum qoo_out {
 	QOO_OUT_NO,     // it is not for them to do, or there is nobody there
