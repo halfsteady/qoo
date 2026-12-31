@@ -148,6 +148,19 @@ def test_the_last_background_is_not_kept(s):
     wait_for(lambda: held() < before + 1600 * 900 * 4 / 2, f"the others to go: {held()} and {before}")
 
 
+def test_without_a_graphics_card(s):
+    """Told to draw with a graphics card where there is none, qoo draws with the processor, and
+    does not leave the screen dark."""
+    q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": "800x600", "WLR_RENDERER": "gles2",
+                                    "WLR_RENDER_DRM_DEVICE": "/dev/null"})
+    try:
+        shot = q.cmd("shot", "screen", "HEADLESS-1")
+        assert shot_pixel(shot, 400, 300) != (0, 0, 0)
+        assert "gles2 does not work here" in open(q.log.name).read()
+    finally:
+        q.close()
+
+
 def test_a_window_whose_memory_goes(s):
     """A program that takes the memory of its picture away before it is drawn does not take qoo
     along, whichever core was drawing it."""

@@ -1784,10 +1784,11 @@ for tests, screen capture and synthetic input. For more background, see
   once each, into `~/.cache/qoo/icons`. Without that program, those apps
   get a lettered tile.
 - **Software rendering** is the default for `./dev hw`. It uses Pixman
-  unless you set `WLR_RENDERER`. With `gles2` on an Intel card, opening the
-  overview took less than half the processor time. But people watching a
-  changing window on screens of their own got 32 pictures a second instead
-  of 57, and the limit on memory for pictures does not count there.
+  unless you set `WLR_RENDERER`, and also when what you set does not start.
+  With `gles2` on an Intel card, opening the overview took less than half the
+  processor time. But people watching a changing window on screens of their
+  own got 32 pictures a second instead of 57, and the limit on memory for
+  pictures does not count there.
   A large picture is drawn by two cores; `QOO_CORES` says how many there are to be.
   The graphics card is given only what is new in each picture. In a virtual
   machine (virtio-gpu) Linux before 7.4 still sends all of it on to the

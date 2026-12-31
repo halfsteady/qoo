@@ -670,7 +670,13 @@ bool qoo_paints(const struct wlr_renderer *renderer) {
  * QOO_PAINT=wlroots its own, to compare.) */
 struct wlr_renderer *qoo_renderer_create(struct wlr_backend *backend) {
 	struct wlr_renderer *renderer = wlr_renderer_autocreate(backend), *own = NULL;
-	const char *said = getenv("QOO_PAINT");
+	const char *asked = getenv("WLR_RENDERER"), *said = getenv("QOO_PAINT");
+	if (!renderer && asked && strcmp(asked, "pixman")) {
+		/* (Whoever asked for the graphics card is better off with a slower screen than none.) */
+		wlr_log(WLR_ERROR, "%s does not work here: the processor draws instead", asked);
+		setenv("WLR_RENDERER", "pixman", 1);
+		renderer = wlr_renderer_autocreate(backend);
+	}
 	if (renderer && wlr_renderer_is_pixman(renderer) && !(said && !strcmp(said, "wlroots"))) {
 		own = painter_create();
 	}
