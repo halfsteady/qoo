@@ -986,6 +986,9 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 	} else if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_NOTICES) {
 		qoo_menu_notices(cursor, launcher->x, launcher->y);
 		return false;
+	} else if (picked >= 0 && launcher->apps->apps[picked].builtin == QOO_APP_SOUND) {
+		qoo_menu_sound(cursor, launcher->x, launcher->y);
+		return false;
 	}
 	if (launcher->find_only || !qoo_may_open(cursor)) {
 		return true;
@@ -1537,6 +1540,10 @@ void qoo_launcher_slide(struct qoo_launcher *launcher) {
 	if (!launcher->sliding && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
 		return;
 	}
+	if (launcher->sheet && qoo_sheet_slide(launcher, x, y, !launcher->sliding)) {
+		if (cursor->launcher == launcher) launcher->sliding = true;
+		return;
+	}
 	launcher->sliding = true;
 	int delta = launcher->slide_y - y;
 	if (!launcher->sheet && !launcher->qooers) {
@@ -1552,7 +1559,9 @@ void qoo_launcher_slide(struct qoo_launcher *launcher) {
 
 void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 	struct qoo_launcher *launcher = owner->launcher;
-	if (launcher->sheet) {
+	if (launcher->sheet && qoo_sheet_wheel(launcher, rows)) {
+		return;
+	} else if (launcher->sheet) {
 		qoo_sheet_scroll(launcher, rows * 64);
 		return;
 	} else if (launcher->qooers) {

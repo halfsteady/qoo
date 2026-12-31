@@ -1177,6 +1177,9 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		if (unswallow(device, event->keycode)) {
 			return;
 		}
+	} else if (qoo_media_key(device, event->keycode)) {
+		swallow(device, event->keycode); // (louder, softer, brighter, play: sound.c)
+		return;
 	} else if (server->locked) {
 		/* Every keyboard types the password and nothing else: no bindings,
 		 * no switching to another virtual terminal. */

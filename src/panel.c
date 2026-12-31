@@ -23,6 +23,7 @@
 #include <time.h>
 
 #include "shell.h"
+#include "sound.h"
 
 #define PANEL_MAX_ITEMS 192 // (a window's button is 61 wide, and a screen up to 7680)
 #define PANEL_FONT "Sans 10"
@@ -62,11 +63,12 @@ enum panel_item_kind {
 	PANEL_BELL,     // the notifications, and how many there are that nobody has read
 	PANEL_RUNNING,  // what is running here
 	PANEL_BATTERY,  // on a machine that has one
+	PANEL_SOUND,    // how loud it is, where there is anything to be heard by
 };
 
 static const char *const kinds[] = {"apps", "window", "cursor", "clock", "desktop",
 	"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes",
-	"bell", "running", "battery"};
+	"bell", "running", "battery", "sound"};
 
 /* How full it is in percent, as last looked at: with every minute of the clock. */
 static int battery = -1;
@@ -650,6 +652,25 @@ static void draw_running(cairo_t *cr, struct qoo_panel *panel, int x) {
 	cairo_restore(cr);
 }
 
+/* A loudspeaker, and by what comes out of it how loud it is. */
+static void draw_sound(cairo_t *cr, struct qoo_panel *panel, int x) {
+	int level = 0;
+	bool muted = false;
+	qoo_sound_now(&level, &muted);
+	const float color[4] = {color_text[0], color_text[1], color_text[2],
+		panel_hot(panel, PANEL_SOUND, 0) ? 0.95f : muted ? 0.55f : 0.70f};
+	qoo_draw_speaker(cr, x + (PANEL_SIGN_W - 18) / 2.0, panel->box.height / 2.0 - 9, 18, level,
+		muted, color);
+}
+
+/* (On the monitors, for all who hear it; and on the screen of an admin's own.) */
+static bool sound_there(struct qoo_panel *panel) {
+	int level;
+	bool muted;
+	return (panel->own ? qoo_sound_may(panel->own) : !panel->view) &&
+		qoo_sound_now(&level, &muted);
+}
+
 /* As full as it is, and red when that is little. */
 static void draw_battery(cairo_t *cr, struct qoo_panel *panel, int x) {
 	double left = x + 6, top = panel->box.height / 2.0 - 4.5;
@@ -686,7 +707,7 @@ static bool battery_there(struct qoo_panel *panel) {
  * The signs: small things before the clock that say how something is, and open what there is
  * to say about it. They are listed from the clock inwards, which is also what matters most:
  *
- *   (people)  battery  running  bell  clock
+ *   (people)  battery  speaker  running  bell  clock
  *
  * One more is one more line here, with a kind of its own (enum panel_item_kind and kinds[]),
  * what it says to who rests on it (tip_text, panel_point) and what a click does
@@ -704,6 +725,7 @@ static const struct sign {
 } signs[] = {
 	{PANEL_BELL, PANEL_SIGN_W, 0, draw_bell, NULL},
 	{PANEL_RUNNING, PANEL_SIGN_W, PANEL_SIGNS, draw_running, NULL},
+	{PANEL_SOUND, PANEL_SIGN_W, PANEL_SIGNS, draw_sound, sound_there},
 	{PANEL_BATTERY, PANEL_BATTERY_W, PANEL_SIGNS, draw_battery, battery_there},
 };
 
@@ -1350,6 +1372,20 @@ void qoo_panel_notices(struct qoo_cursor *by) {
 	}
 }
 
+/* It is louder, or softer: the note at the speaker says so. If it `looks` different too, or
+ * has come or gone, the bars that have it are drawn again. */
+void qoo_panel_sound(struct qoo_server *server, bool looks) {
+	struct qoo_output *output;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (looks) panel_touch(output->panel);
+	}
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (looks) panel_touch(cursor->panel);
+		if (cursor->hover_kind == PANEL_SOUND) tip_follow(cursor);
+	}
+}
+
 /* A window is called something else. (Some programs do that all the time: the bars
  * that do not have it stay as they are. But a desktop that it fills can go by its
  * name, and that is in others too.) */
@@ -1629,6 +1665,12 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY("What is running");
 	} else if (cursor->hover_kind == PANEL_BATTERY) {
 		SAY("Battery %d%%%s", battery, charging ? ", charging" : "");
+	} else if (cursor->hover_kind == PANEL_SOUND) {
+		int level;
+		bool muted;
+		if (!qoo_sound_now(&level, &muted)) return;
+		SAY(muted ? "Muted (volume %d%%)" : "Volume %d%%", level);
+		if (qoo_sound_may(cursor)) SAY("\nTurn the wheel here to change it");
 	} else if (cursor->hover_kind == PANEL_ADMIN) {
 		if (qoo_cursor_admin(cursor)) {
 			SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
@@ -2279,7 +2321,7 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
 			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN ||
 			kind == PANEL_HOME || kind == PANEL_HOMES || kind == PANEL_BELL ||
-			kind == PANEL_RUNNING || kind == PANEL_BATTERY)) {
+			kind == PANEL_RUNNING || kind == PANEL_BATTERY || kind == PANEL_SOUND)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -2448,6 +2490,10 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			tip_hide(cursor);
 			qoo_menu_running(cursor, item->box.x, item->box.y + item->box.height + 4);
 			return;
+		} else if (item->kind == PANEL_SOUND) {
+			tip_hide(cursor);
+			qoo_menu_sound(cursor, item->box.x, item->box.y + item->box.height + 4);
+			return;
 		} else if ((item->kind == PANEL_CLOCK && button == BTN_LEFT) || item->kind == PANEL_BELL) {
 			tip_hide(cursor);
 			qoo_menu_notices(cursor, item->box.x, item->box.y + item->box.height + 4);
@@ -2576,6 +2622,32 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	}
 }
 
+/* The wheel over the speaker: louder or softer, and how loud that is. True: it was there. */
+bool qoo_panel_scroll(struct qoo_cursor *cursor, double delta) {
+	if (cursor->hover_kind != PANEL_SOUND || cursor->launcher) {
+		return false;
+	}
+	/* (A click of a wheel is 15, a touchpad says a great many small amounts, and 0 when the
+	 * fingers lift. As over a launcher: qoo_cursor_axis.) */
+	if (delta == 0 || (delta > 0) != (cursor->scrolled > 0)) {
+		cursor->scrolled = 0;
+	}
+	cursor->scrolled += delta;
+	int steps = (int)fmax(-20, fmin(20, cursor->scrolled / 15));
+	cursor->scrolled -= steps * 15.0;
+	if (steps && qoo_sound_step(cursor, -steps)) {
+		tip_show(cursor);
+	}
+	return true;
+}
+
+static void write_level(FILE *out) {
+	int level = 0;
+	bool muted = false;
+	qoo_sound_now(&level, &muted);
+	fprintf(out, ",\"level\":%d,\"muted\":%s", level, muted ? "true" : "false");
+}
+
 /* What its bell says. */
 static void write_new(FILE *out, struct qoo_panel *panel) {
 	struct qoo_cursor *who[1];
@@ -2602,6 +2674,8 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 				fprintf(out, ",\"person\":%u", owner ? owner->id : 0);
 			} else if (item->kind == PANEL_BELL) {
 				write_new(out, panel);
+			} else if (item->kind == PANEL_SOUND) {
+				write_level(out);
 			}
 			fputc('}', out);
 		}
@@ -2635,6 +2709,7 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 				kinds[item->kind], item->id, item->box.x, item->box.y,
 				item->box.width, item->box.height, output->wlr_output->name);
 			if (item->kind == PANEL_BELL && !server->ipc_cursor) write_new(out, panel);
+			if (item->kind == PANEL_SOUND) write_level(out);
 			fputc('}', out);
 			first = false;
 		}

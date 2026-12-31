@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "sheet.h"
+#include "sound.h"
 
 #define PROMPT_WIDTH 360
 #define SETTINGS_W 880
@@ -270,7 +271,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		sheet->ch = h - sheet->cy - 12;
 	} else {
 		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : sheet->menu == MENU_NOTICES ||
-			sheet->menu == MENU_RUNNING ? MENU_WIDE : MENU_WIDTH;
+			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND ? MENU_WIDE : MENU_WIDTH;
 		for (int i = 0; i < sheet->nrows; i++) {
 			if (sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ||
 					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
@@ -341,6 +342,9 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		case ROW_METERS:
 			row->h = METERS_H;
 			break;
+		case ROW_SLIDER:
+			row->h = sheet->touch ? 48 : ITEM_TALL;
+			break;
 		case ROW_FIELD:
 			row->h = field_height(sheet) + (sheet->stacked && row->label[0] ? LABEL_H : 0);
 			break;
@@ -403,6 +407,11 @@ static void field_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 	int label_w = row->label[0] && beside(sheet) ? 190 : 0;
 	*x = 10 + label_w;
 	*w = sheet->cw - *x - 10 - (row->tail[0] ? TAIL_W + 8 : 0);
+}
+
+/* The bar of a slider within its row: between its picture and what it says. */
+struct wlr_box sheet_slider_box(const struct qoo_sheet *sheet, const struct sheet_row *row) {
+	return (struct wlr_box){46, row->h / 2 - 3, sheet->cw - 46 - 68, 6};
 }
 
 struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet,
@@ -530,6 +539,41 @@ static void draw_meters(cairo_t *cr, const struct qoo_sheet *sheet, const struct
 		qoo_text_draw(cr, FONT_SMALL, said[i], x, y + 19, 0, text_color);
 		x += width[i] + gap;
 	}
+}
+
+static void draw_slider(cairo_t *cr, struct qoo_launcher *launcher, int index, double x, double y) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct sheet_row *row = &sheet->rows[index];
+	const float *owner = launcher->cursor->color, *color = row->off ? dim_color : text_color;
+	struct wlr_box box = sheet_slider_box(sheet, row);
+	double mid = y + row->h / 2.0, left = x + box.x;
+	double full = box.width * (row->percent > 100 ? 1 : row->percent / 100.0);
+	bool selected = index == sheet->selected;
+	int tw, th;
+	if (selected) {
+		qoo_rounded_rect(cr, x + 2, y + 1, sheet->cw - 4, row->h - 2, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.10);
+		cairo_fill(cr);
+	}
+	if (row->a == QOO_MICROPHONE) {
+		qoo_draw_microphone(cr, x + 12, mid - 10, 20, row->off, color);
+	} else {
+		qoo_draw_speaker(cr, x + 12, mid - 10, 20, row->percent, row->off, color);
+	}
+	qoo_rounded_rect(cr, left, mid - 3, box.width, 6, 3);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
+	cairo_fill(cr);
+	if (full > 0) {
+		qoo_rounded_rect(cr, left, mid - 3, full < 6 ? 6 : full, 6, 3);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], row->off ? 0.40 : 1);
+		cairo_fill(cr);
+	}
+	cairo_new_path(cr);
+	cairo_arc(cr, left + full, mid, sheet->touch ? 9 : selected ? 8 : 7, 0, 2 * M_PI);
+	cairo_set_source_rgb(cr, row->off ? 0.62 : 0.95, row->off ? 0.64 : 0.96, row->off ? 0.69 : 0.98);
+	cairo_fill(cr);
+	qoo_text_size(FONT_SMALL, row->value, 0, &tw, &th);
+	qoo_text_draw(cr, FONT_SMALL, row->value, x + sheet->cw - 12 - tw, mid - th / 2.0, 0, color);
 }
 
 static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
@@ -825,6 +869,10 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 	if (row->kind == ROW_METERS) {
 		draw_meters(cr, sheet, row, x, y);
+		return;
+	}
+	if (row->kind == ROW_SLIDER) {
+		draw_slider(cr, launcher, index, x, y);
 		return;
 	}
 	if (row->kind == ROW_CHOICE) {

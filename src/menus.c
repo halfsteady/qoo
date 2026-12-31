@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "sheet.h"
+#include "sound.h"
 
 #define WINDOWS_MOST 8 // single windows, in the menu of somebody
 
@@ -575,6 +576,14 @@ static int add_places(struct qoo_sheet *sheet, struct qoo_cursor *by, struct qoo
 	return here;
 }
 
+static void add_sound(struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	int level;
+	bool muted;
+	if (by && qoo_sound_may(by) && qoo_sound_now(&level, &muted)) {
+		sheet_add_item(sheet, "sound", "Sound…", ACT_SOUND);
+	}
+}
+
 /* What the bar has no room for (panel.c): the desktops of a screen, */
 static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
@@ -615,6 +624,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 	}
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
+	add_sound(sheet, by);
 	if (qoo_cursor_admin(by) && !sheet_is_lent(by)) {
 		row = sheet_add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
@@ -1257,6 +1267,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet_add_item(sheet, "mine", "Mine…", ACT_OPEN_MINE);
 	sheet_add_item(sheet, "running", "Running…", ACT_RUNNING);
 	sheet_add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
+	add_sound(sheet, by);
 	if (!qoo_cursor_admin(by)) {
 		sheet_add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;
@@ -1560,6 +1571,8 @@ bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		return build_window_list(sheet, cursor);
 	} else if (sheet->menu == MENU_RUNNING) {
 		return sheet_build_running(sheet, cursor);
+	} else if (sheet->menu == MENU_SOUND) {
+		return sheet_build_sound(sheet, cursor);
 	} else {
 		return build_panel_menu(sheet, server, cursor);
 	}

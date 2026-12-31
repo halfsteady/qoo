@@ -606,7 +606,8 @@ After a reload or a short absence the page checks the connection and your
 access before accepting input. Held keys and buttons are released. Your
 screen returns to the same desktop. A screen of your own has no overview or
 map. Tap the bell or the clock, or choose *Notifications…* in the desktop list,
-to catch up. *Running…* below it says what is open and who is here.
+to catch up. *Running…* below it says what is open and who is here. Admins have
+*Sound…* there too, for the machine that qoo runs on.
 
 Open *Clipboard* to move text between your device and qoo. Over HTTPS,
 choose *Paste from this device* or *Copy to this device* if your browser
@@ -948,7 +949,7 @@ qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
   window's button in the panel (snap, full screen, pin, move to another
   desktop or screen, minimize, close); on a qooer's pill (rename, colour,
   pause or end a loan); and on the empty part of the panel (what is running,
-  notifications, new desktop, Settings, lock). Windows that have no room for a
+  notifications, sound, new desktop, Settings, lock). Windows that have no room for a
   button are in a list at the end of the others (**+3**), and so are the desktops, if their names
   would take half of the panel. A menu belongs to the cursor that opened it, in that
   cursor's colour, and works from the keyboard too: arrows, Enter, Escape.
@@ -1000,7 +1001,8 @@ each panel lists only what is on the desktop its screen is showing.*
   Whatever a pointer rests on lights up and, after a moment, says what it
   is; resting on a qooer's pill rings that qooer's pointer on the screen.
   Before the clock are the bell of the [notifications](#notifications-and-what-is-running),
-  the button for what is running and, on the monitor of a machine that has one,
+  the button for what is running, a speaker that says
+  [how loud it is](#sound-and-brightness) and, on the monitor of a machine that has one,
   how full the battery is. A bar less than 800 wide has only the bell of those,
   and a phone's has it if there is room.
 - **Launcher**, one per cursor, opening where that cursor is. Type to search
@@ -1128,6 +1130,23 @@ each panel lists only what is on the desktop its screen is showing.*
   that asks with `qooctl running` finds itself and the windows that it may see.
   The machine is looked at while the list is open, every two seconds, and
   otherwise not at all but for the battery, once a minute.
+- <a id="sound-and-brightness"></a>**Sound and brightness.** The keys for louder, softer
+  and mute do what they say, for whoever presses them and whatever is open, and
+  show the level on that screen for a moment. So does the key that mutes the
+  microphone, and those for a brighter or darker screen where there is a
+  backlight to change. The keys for play, pause, next and previous go to what is playing, or else to
+  what last was, in any program that tells the desktop about it (as browsers and
+  music players do); if nothing is, the app you are in gets them.
+  Turn the wheel over the speaker in the bar to change the volume. A click on it
+  has a slider, *Mute*, which output to use, the microphone, and what is playing with its
+  buttons. *Sound…* is also in the menu of the bar and found by typing *sound* or
+  *volume* in *Apps*. Everybody at the machine hears the same, so everybody there
+  may change it, and admins from a screen of their own. Others elsewhere, and
+  agents with a cursor on loan, cannot. What somebody plays is named only for those who may see
+  its window. On the lock screen the keys for volume, mute and brightness work, and the
+  others do not. For scripts there are `qooctl volume`, `mute` and `media`.
+  qoo needs PipeWire (with `pipewire-pulse`) or PulseAudio for this. Without a sound
+  output there is no speaker in the bar, and all else is the same.
 - **Lock the screen** with `Mod+L`, *Apps → Lock* (search for *Lock screen*) or
   `qooctl lock`. Automatic locking is off by default. Set `lock_after` to a
   positive number of idle minutes to enable it. Activity on a screen of
@@ -1446,6 +1465,7 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Ctrl+Alt+Super+1` … `9` | the same, and if there is no cursor N, to a new one. (With `Shift`: the mouse) |
 | `Print` or `Mod+Shift+S` | a picture of an area, a window or the screen, copied and in `~/Pictures` |
 | `Shift+Print` | the same of the whole screen, at once |
+| the keys for volume, mute, brightness and play | [the machine's](#sound-and-brightness), whoever presses them |
 | `Mod+L` | lock the screen |
 | `Mod+Shift+E` | quit qoo (with windows open, it asks first) |
 | `Ctrl+Alt+F1` … | switch virtual terminal (real hardware; not while locked) |
@@ -1702,6 +1722,10 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/mine.c       Mine: what somebody has open, and who else may use it
     src/notify.c     notifications (the org.freedesktop.Notifications service)
     src/running.c    what is running: windows, agents, people, programs, the machine
+    src/sound.c      volume, mute and media keys, the Sound sheet, qooctl volume
+    src/pulse.c      talking to the sound server, without waiting for it
+    src/media.c      what is playing, and telling it to pause or go on (MPRIS)
+    src/level.c      how loud or bright it is, over the screen for a moment
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
     src/screens.c    what is chosen for each screen, and following the window of a machine
@@ -1718,7 +1742,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/svg.c        icons that are drawings, made into pictures by another program
     src/often.c      which apps somebody starts most
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
-    src/power.c      switching the computer off, by logind
+    src/power.c      switching the computer off, and how bright its screen is, by logind
     src/autostart.c  what starts with qoo
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there

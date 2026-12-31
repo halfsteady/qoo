@@ -1909,6 +1909,10 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 	if (!live) {
 		return;
 	}
+	if (hit.part == QOO_HIT_PANEL && orientation == WL_POINTER_AXIS_VERTICAL_SCROLL &&
+			qoo_panel_scroll(cursor, delta)) {
+		return;
+	}
 	if (qoo_overview_at(cursor)) {
 		if (hit.part == QOO_HIT_OVERVIEW) {
 			qoo_overview_scroll(cursor, delta);

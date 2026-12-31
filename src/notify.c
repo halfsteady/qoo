@@ -11,6 +11,7 @@
 #include <glib.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef HAVE_SDBUS
@@ -19,6 +20,7 @@
 
 #include "qoo.h"
 #include "audience.h"
+#include "sound.h"
 
 #define TOAST_GAP 8
 #define TOAST_MARGIN 12
@@ -430,7 +432,8 @@ static void notify_emit_closed(struct notify_bus *bus, uint32_t id,
 		sd_bus_emit_signal(bus->bus, "/org/freedesktop/Notifications",
 			"org.freedesktop.Notifications", "NotificationClosed", "uu", id,
 			reason);
-		sd_bus_flush(bus->bus);
+		/* (What does not go out at once goes when there is room: notify_bus_ready.) */
+		wl_event_source_fd_update(bus->source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
 	}
 #endif
 }
@@ -2072,6 +2075,7 @@ static void notify_bus_close(struct notify_bus *bus) {
 		qoo_portal_close();
 	}
 	if (bus->bus) {
+		qoo_media_bus_gone(bus->bus);
 		sd_bus_close(bus->bus);
 		sd_bus_unref(bus->bus);
 	}
@@ -2085,13 +2089,16 @@ static int notify_bus_ready(int fd, uint32_t mask, void *data) {
 	int r;
 	while ((r = sd_bus_process(bus->bus, NULL)) > 0) {
 	}
+	r = r < 0 ? r : sd_bus_get_events(bus->bus);
 	if (r < 0 || (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
 		wlr_log(WLR_INFO, "notifications: %s went away",
 			bus->path ? bus->path : "the session bus");
 		notify_bus_close(bus);
 		return 0;
 	}
-	sd_bus_flush(bus->bus);
+	/* (A bus that hangs must not have everybody's screen hang with it.) */
+	wl_event_source_fd_update(bus->source, WL_EVENT_READABLE |
+		(r & POLLOUT ? WL_EVENT_WRITABLE : 0));
 	return 0;
 }
 
@@ -2133,19 +2140,26 @@ static const char *notify_bus_open(struct qoo_notify *notify, const char *path) 
 	if (r >= 0) {
 		r = sd_bus_request_name(sdbus, "org.freedesktop.Notifications", 0);
 	}
-	if (r < 0) {
+	bool others = r < 0;
+	if (others) {
 		wlr_log(WLR_INFO, "notifications: another notification service is "
 			"already running on %s (%s); leaving them to it",
 			path ? path : "the session bus", strerror(-r));
-		notify_bus_close(bus);
-		return "another notification service owns that bus";
+		if (path) {
+			notify_bus_close(bus);
+			return "another notification service owns that bus";
+		}
 	}
 	if (!path) {
 		qoo_portal_open(notify->server, sdbus);
 	}
 	bus->source = wl_event_loop_add_fd(notify->server->loop, sd_bus_get_fd(sdbus),
 		WL_EVENT_READABLE, notify_bus_ready, bus);
+	qoo_media_bus(notify->server, sdbus, bus->source, bus->foreign_pids); // (what plays is on it, too)
 	notify_bus_ready(-1, 0, bus);
+	if (others) {
+		return "another notification service owns that bus";
+	}
 	wlr_log(WLR_INFO, "notifications: serving org.freedesktop.Notifications on %s",
 		path ? path : "the session bus");
 	return NULL;

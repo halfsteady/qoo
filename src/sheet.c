@@ -5,11 +5,13 @@
  * cursor: that cursor's keys go to it, and nobody else can use it.
  */
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "sheet.h"
+#include "sound.h"
 
 const char *const sheet_page_ids[PAGE_COUNT] = {"general", "appearance",
 	"screens", "desktops", "windows", "qooers", "about"};
@@ -83,7 +85,7 @@ void sheet_add_sep(struct qoo_sheet *sheet) {
 
 bool sheet_row_selectable(const struct sheet_row *row) {
 	return (row->kind == ROW_ITEM || row->kind == ROW_FIELD ||
-		row->kind == ROW_SNAP || row->kind == ROW_CHOICE) &&
+		row->kind == ROW_SNAP || row->kind == ROW_CHOICE || row->kind == ROW_SLIDER) &&
 		(!row->disabled || row->notice); // (one that leads nowhere can still be put away)
 }
 
@@ -151,6 +153,11 @@ uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
 			memset(row.label, 0, sizeof(row.label));
 			memset(row.app, 0, sizeof(row.app));
 			if (sheet->menu == MENU_RUNNING) memset(row.value, 0, sizeof(row.value));
+		} else if (sheet->kind == SHEET_MENU && sheet->menu == MENU_SOUND) {
+			/* (Louder, or the next song: a press is for the same thing.) */
+			memset(row.label, 0, sizeof(row.label));
+			memset(row.value, 0, sizeof(row.value));
+			row.percent = 0;
 		}
 		does = mixed(does, &row, sizeof(row));
 	}
@@ -295,6 +302,8 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Right:
 		if (row && row->levels == LEVELS_OWN && !row->nchoices) {
 			row->cell = row->tail_action && sym == XKB_KEY_Right ? 0 : -1;
+		} else if (row && row->kind == ROW_SLIDER) {
+			return sheet_run(launcher, sym == XKB_KEY_Right ? ACT_SOUND_MORE : ACT_SOUND_LESS, row);
 		} else if (row && row->kind == ROW_SNAP) {
 			row->b = ((row->b < 0 ? 0 : row->b) +
 				(sym == XKB_KEY_Right ? 1 : sheet_snaps(row) - 1)) % sheet_snaps(row);
@@ -377,10 +386,12 @@ bool qoo_sheet_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym) {
 	case XKB_KEY_Page_Up:
 	case XKB_KEY_Page_Down:
 		return true;
-	case XKB_KEY_Delete:
-	case XKB_KEY_KP_Enter:
 	case XKB_KEY_Left:
 	case XKB_KEY_Right:
+		return sheet->selected >= 0 && sheet->selected < sheet->nrows &&
+			sheet->rows[sheet->selected].kind == ROW_SLIDER;
+	case XKB_KEY_Delete:
+	case XKB_KEY_KP_Enter:
 		return false;
 	default:
 		return sheet->selected >= 0 && sheet->selected < sheet->nrows &&
@@ -456,6 +467,61 @@ static int choice_at(struct qoo_sheet *sheet, struct sheet_row *row, double x,
 	return -1;
 }
 
+/* Is it at the bar of that slider, or near enough? (Its ends are easy to miss.) */
+static bool slider_at(struct qoo_sheet *sheet, struct sheet_row *row, double x) {
+	struct wlr_box box = sheet_slider_box(sheet, row);
+	x -= sheet->cx;
+	return row->kind == ROW_SLIDER && x >= box.x - 9 && x < box.x + box.width + 9;
+}
+
+static bool slider_set(struct qoo_launcher *launcher, struct sheet_row *row, double x) {
+	struct wlr_box box = sheet_slider_box(launcher->sheet, row);
+	double at = (x - launcher->sheet->cx - box.x) / box.width;
+	row->percent = (int)round(100 * (at < 0 ? 0 : at > 1 ? 1 : at));
+	return sheet_run(launcher, ACT_SOUND_LEVEL, row);
+}
+
+/* The pointer moves with the button held. If it `begins` to, along a slider, that goes with
+ * it until the button is let go of; if not, false: then what is in the sheet moves. */
+bool qoo_sheet_slide(struct qoo_launcher *launcher, double lx, double ly, bool begins) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	if (begins) {
+		double px = launcher->cursor->press_x, py = launcher->cursor->press_y;
+		int index = fabs(lx - px) < fabs(ly - py) ? -1 :
+			sheet_row_at(launcher, px - launcher->x, py - launcher->y);
+		sheet->sliding[0] = '\0';
+		if (index >= 0 && slider_at(sheet, &sheet->rows[index], px - launcher->x)) {
+			snprintf(sheet->sliding, sizeof(sheet->sliding), "%s", sheet->rows[index].id);
+			sheet->selected = index;
+		}
+	}
+	for (int i = 0; i < sheet->nrows && sheet->sliding[0]; i++) {
+		if (!strcmp(sheet->rows[i].id, sheet->sliding)) {
+			if (!slider_set(launcher, &sheet->rows[i], lx - launcher->x)) {
+				return true; // (it has closed)
+			}
+			break;
+		}
+	}
+	return sheet->sliding[0];
+}
+
+/* The wheel over a slider moves it, unless there is more of the sheet to come to. */
+bool qoo_sheet_wheel(struct qoo_launcher *launcher, int steps) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	double x, y;
+	qoo_cursor_glass(launcher->cursor, &x, &y);
+	int index = sheet_row_at(launcher, x - launcher->x, y - launcher->y);
+	if (index < 0 || sheet->rows[index].kind != ROW_SLIDER || sheet->content_h > sheet->ch) {
+		return false;
+	}
+	struct sheet_row row = sheet->rows[index];
+	for (int i = 0; i < abs(steps); i++) {
+		if (!sheet_run(launcher, steps < 0 ? ACT_SOUND_MORE : ACT_SOUND_LESS, &row)) break;
+	}
+	return true;
+}
+
 void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	double x = lx - launcher->x, y = ly - launcher->y;
@@ -494,6 +560,12 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 		row->cell = choice_at(sheet, row, x, y);
 		if (row->cell >= 0 || (row->levels == LEVELS_OWN && !row->nchoices)) {
 			sheet_run(launcher, row->action, row);
+		}
+	} else if (row->kind == ROW_SLIDER) {
+		if (slider_at(sheet, row, x)) {
+			slider_set(launcher, row, x);
+		} else if (x < sheet->cx + sheet_slider_box(sheet, row).x) {
+			sheet_run(launcher, row->action, row); // (the picture before it)
 		}
 	} else if (row->kind == ROW_FIELD) {
 		qoo_sheet_render(launcher); // typing goes here now
@@ -653,7 +725,7 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	if (sheet->kind == SHEET_PROMPT || sheet->kind == SHEET_SETTINGS ||
 			(sheet->kind == SHEET_MENU && (sheet->menu == MENU_BACK ||
 			sheet->menu == MENU_HOMES || sheet->menu == MENU_QOOER ||
-			sheet->menu == MENU_RUNNING))) {
+			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND))) {
 		return sheet->launcher->cursor == reader || qoo_cursor_admin(reader);
 	}
 	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
@@ -783,7 +855,7 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 		}
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS ||
 			sheet->menu == MENU_HOMES || sheet->menu == MENU_ZOOM || sheet->menu == MENU_BACK ||
-			sheet->menu == MENU_RUNNING) {
+			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND) {
 		uint64_t drawn = sheet->drawn;
 		int selected = sheet->selected, scroll = sheet->scroll;
 		there = sheet_rebuild(launcher);
@@ -969,6 +1041,18 @@ void qoo_menu_running(struct qoo_cursor *cursor, int x, int y) {
 		hang(sheet, cursor, x, y);
 		sheet->timer = wl_event_loop_add_timer(cursor->server->loop, sheet_handle_timer, sheet);
 		if (sheet->timer) wl_event_source_timer_update(sheet->timer, 700);
+		sheet_finish(cursor, sheet);
+	}
+}
+
+/* How loud it is, where it comes out and what is playing. (Not for who may not say: a
+ * program with a lent cursor, or somebody who does not hear it.) */
+void qoo_menu_sound(struct qoo_cursor *cursor, int x, int y) {
+	struct qoo_sheet *sheet = qoo_sound_may(cursor) ? sheet_open(cursor, SHEET_MENU) : NULL;
+	if (sheet) {
+		sheet->menu = MENU_SOUND;
+		hang(sheet, cursor, x, y);
+		qoo_pulse_try();
 		sheet_finish(cursor, sheet);
 	}
 }
@@ -1219,7 +1303,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 	}
 	static const char *const kinds[] = {"menu", "prompt", "settings"};
 	static const char *const rows[] = {"header", "text", "separator", "item",
-		"field", "snap", "choice", "meters"};
+		"field", "snap", "choice", "meters", "slider"};
 	fprintf(out, "{\"cursor\":%u,\"kind\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
 		"\"height\":%d,\"selected\":%d,\"title\":", launcher->cursor->id,
 		kinds[sheet->kind], launcher->x, launcher->y, launcher->width,
@@ -1274,6 +1358,12 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		}
 		if (row->agent) {
 			fputs(",\"agent\":true", out);
+		}
+		if (row->kind == ROW_SLIDER) {
+			struct wlr_box box = sheet_slider_box(sheet, row);
+			fprintf(out, ",\"percent\":%d,\"off\":%s,\"track\":{\"x\":%d,\"y\":%d,"
+				"\"width\":%d,\"height\":%d}", row->percent, row->off ? "true" : "false",
+				launcher->x + sheet->cx + box.x, launcher->y + y + box.y, box.width, box.height);
 		}
 		if (row->notice) {
 			fprintf(out, ",\"new\":%s", row->fresh ? "true" : "false");

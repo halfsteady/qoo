@@ -73,6 +73,35 @@ int qoo_battery(bool *charging) {
 	return level;
 }
 
+/* The light behind the machine's own screen: how bright it is, and how bright it can be.
+ * False: it has none that can be told to (a desktop computer, or a virtual one). Where
+ * several say that they are it, the one that the machine's own firmware has knows best. */
+bool qoo_backlight(char *name, size_t size, int *now, int *most) {
+	static const char *const best[] = {"raw", "platform", "firmware"};
+	int found = -1;
+	DIR *dir = open_sys("/sys/class/backlight");
+	for (struct dirent *entry; dir && (entry = readdir(dir));) {
+		char path[400], line[64];
+		int kind = 0, is, can;
+		if (entry->d_name[0] == '.') continue;
+		snprintf(path, sizeof(path), "/sys/class/backlight/%s/type", entry->d_name);
+		read_line(path, line, sizeof(line));
+		for (int i = 1; i < 3; i++) kind = strcmp(line, best[i]) ? kind : i;
+		snprintf(path, sizeof(path), "/sys/class/backlight/%s/max_brightness", entry->d_name);
+		can = read_line(path, line, sizeof(line)) ? atoi(line) : 0;
+		snprintf(path, sizeof(path), "/sys/class/backlight/%s/brightness", entry->d_name);
+		is = read_line(path, line, sizeof(line)) ? atoi(line) : -1;
+		if (can > 0 && is >= 0 && kind > found) {
+			found = kind;
+			snprintf(name, size, "%s", entry->d_name);
+			*now = is > can ? can : is;
+			*most = can;
+		}
+	}
+	if (dir) closedir(dir);
+	return found >= 0;
+}
+
 /* Is there a network that it is connected to? (Not a bridge or a tunnel: what goes through
  * those goes through a real one too. In a container the real one is called eth0.) */
 static bool network_on(void) {
