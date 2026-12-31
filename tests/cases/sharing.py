@@ -75,6 +75,11 @@ def test_remote_viewers_use_the_shell(s):
     s.alive()
 
 
+def focused(s, window, cursor):
+    wait_for(lambda: s.windows()[window]["focused_by"] == [cursor], f"window {window} to get focus from {cursor}")
+    return window
+
+
 def test_a_running_app_opens_a_window_for_whoever_asked(s):
     """Many apps are one program however often they are started: start one a
     second time and the one already running opens the window. That window is
@@ -82,7 +87,7 @@ def test_a_running_app_opens_a_window_for_whoever_asked(s):
     the app: it opens where they are, and is theirs to type in."""
     s.cmd("move", 1, 400, 300)
     mine = s.spawn_window(1, "mousepad")["id"]
-    time.sleep(1.0)
+    focused(s, mine, 1)
     share = s.cmd("share", "new", "helper")["share"]
     cid = share["cursor"]
     agent = qooctl.Qoo(s.env["QOO_SOCKET"])
@@ -105,7 +110,7 @@ def test_a_running_app_opens_a_window_for_whoever_asked(s):
     before = set(s.windows())
     s.cmd("key", 1, "ctrl+shift+n")
     new = wait_for(lambda: set(s.windows()) - before, "my new window").pop()
-    time.sleep(0.3)
+    focused(s, new, 1)
     assert (s.windows()[new]["desktop"], s.windows()[new]["focused_by"]) == (1, [1])
     # ...and someone else at the desk who starts it gets one of their own.
     two = s.new_cursor("guest")
@@ -113,7 +118,7 @@ def test_a_running_app_opens_a_window_for_whoever_asked(s):
     before = set(s.windows())
     s.cmd("spawn", two, text="mousepad --opening-mode=window")
     theirs = wait_for(lambda: set(s.windows()) - before, "the guest's window").pop()
-    time.sleep(0.3)
+    focused(s, theirs, two)
     assert s.windows()[theirs]["focused_by"] == [two] and s.cursors()[1]["focus"] == new
     # Kept off a desktop, the program is told so in a way it can act on.
     s.cmd("desktop-open", "HEADLESS-1", 3, cid, "off")
@@ -136,8 +141,7 @@ def test_picking_a_running_app_opens_another_window(s):
         assert s.cmd("launcher", cursor)["launcher"]["results"][0].lower().startswith(name)
         s.cmd("key", cursor, "Return")
         new = wait_for(lambda: set(s.windows()) - before, f"a window from picking {name}")
-        time.sleep(0.5)
-        return new.pop()
+        return focused(s, new.pop(), cursor)
 
     # An app of this test's own: it says how in its desktop file.
     apps = os.path.join(s.dir, ".local", "share", "applications")
@@ -165,7 +169,7 @@ def test_picking_a_running_app_opens_another_window(s):
     assert agent.cmd("type", cid, text="mousepad")["ok"]
     assert agent.cmd("key", cid, "Return")["ok"]
     its = wait_for(lambda: set(s.windows()) - before, "the program's window").pop()
-    time.sleep(0.5)
+    focused(s, its, cid)
     windows = s.windows()
     assert windows[its]["pid"] == windows[mine]["pid"]  # (the same program)
     assert (windows[its]["desktop"], windows[its]["focused_by"]) == (2, [cid]), windows[its]
@@ -199,12 +203,12 @@ def test_picking_an_app_an_agent_has_running(s):
     before = set(s.windows())
     assert agent.cmd("spawn", cid, text="mousepad")["ok"]
     its = wait_for(lambda: set(s.windows()) - before, "the agent's window").pop()
-    time.sleep(1)
+    focused(s, its, cid)
     before = set(s.windows())
     s.cmd("launcher", 1, "open")
     s.type(1, "mousepad\n")
     mine = wait_for(lambda: set(s.windows()) - before, "my window").pop()
-    time.sleep(0.5)
+    focused(s, mine, 1)
     windows = s.windows()
     assert windows[its]["pid"] == windows[mine]["pid"]  # (the same program)
     assert (windows[mine]["desktop"], windows[mine]["focused_by"]) == (1, [1]), windows[mine]

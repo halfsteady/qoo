@@ -203,9 +203,13 @@ def test_an_app_opens_as_large_as_it_was(s):
     s.cmd("move", 1, 500, 400)
     app = Told(s, 1)
 
-    def opens(name, *more, size, tile="none", to=app):
+    def opens(name, *more, size, tile="none", to=app, restored=False):
         window = to.new(name, *more)
-        time.sleep(0.4)
+        if restored:
+            wait_for(lambda: (*inner(s, window), s.windows()[window]["tile"]) == (*size, tile),
+                     f"{name} to come back at {size}, {tile}")
+        else:
+            time.sleep(0.4)  # no saved size should arrive after the window opens
         assert (*inner(s, window), s.windows()[window]["tile"]) == (*size, tile), s.windows()[window]
         return window
     # Nobody has done anything to it: there is nothing to keep.
@@ -223,7 +227,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     app.do("hide", "SSD-asks")
     app.do("hide", "SSD-b")
     s.cmd("move", 1, 1100, 500)
-    d = opens("SSD-d", size=(520, 360))
+    d = opens("SSD-d", size=(520, 360), restored=True)
     w = s.windows()[d]
     assert abs(middle_of(w)[0] - 1100) < 170 and abs(middle_of(w)[1] - 500) < 170, w
     s.screenshot("again")
@@ -233,13 +237,13 @@ def test_an_app_opens_as_large_as_it_was(s):
     app.do("hide", "SSD-e")
 
     # It fills the screen, and comes back like that; and can go back to its own size.
-    f = opens("SSD-f", size=(520, 360))
+    f = opens("SSD-f", size=(520, 360), restored=True)
     s.cmd("tile", f, "maximized")
     wait_for(lambda: inner(s, f)[0] == 1594, "it to fill the screen")
     app.do("hide", "SSD-f")
     area = s.outputs()["HEADLESS-1"]["usable"]
     whole = area["width"] - 6, area["height"] - 32
-    g = opens("SSD-g", size=whole, tile="maximized")
+    g = opens("SSD-g", size=whole, tile="maximized", restored=True)
     s.cmd("tile", g, "none")
     wait_for(lambda: inner(s, g) == (520, 360), "its own size")
     s.cmd("tile", g, "maximized")
@@ -247,10 +251,10 @@ def test_an_app_opens_as_large_as_it_was(s):
     # There is nothing to fill on an infinite desktop. (Nor is anything learnt from that.)
     s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
     s.cmd("desktop", 1, 2)
-    opens("SSD-h", size=(520, 360))
+    opens("SSD-h", size=(520, 360), restored=True)
     app.do("hide", "SSD-h")
     s.cmd("desktop", 1, 1)
-    opens("SSD-i", size=whole, tile="maximized")
+    opens("SSD-i", size=whole, tile="maximized", restored=True)
 
     # What an agent opens is no matter of anybody's.
     share, agent = lend(s, "claude")
@@ -262,7 +266,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     s.cmd("unshare", share["id"])
 
     # A smaller screen: no larger than that.
-    k = opens("SSD-k", size=whole, tile="maximized")
+    k = opens("SSD-k", size=whole, tile="maximized", restored=True)
     s.cmd("tile", k, "none")
     wait_for(lambda: inner(s, k) == (520, 360), "its own size")
     app.do("size", "SSD-k", 1400, 700)
@@ -270,7 +274,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     s.cmd("output-add", "1024x600")
     s.cmd("move", 1, 2000, 300)
     small = s.outputs()["HEADLESS-2"]["usable"]
-    opens("SSD-l", size=(1018, small["height"] - 32))
+    opens("SSD-l", size=(1018, small["height"] - 32), restored=True)
     app.do("hide", "SSD-l")
 
     # It is kept beside the settings, for the next time; and not if that is turned off.
