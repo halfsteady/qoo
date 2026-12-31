@@ -69,7 +69,6 @@ static void picture_destroy(struct wlr_buffer *base) {
 
 /* Lines of a picture that go to the card, in strips: with much to copy each core takes some. */
 #define STRIP 64
-#define ALONE 1000000 // so many points are copied before another core is awake
 
 struct copying {
 	char *to;
@@ -117,13 +116,7 @@ static bool picture_copy(struct picture *picture, struct wlr_buffer *to,
 		copy.to = data;
 		copy.top = around->y1;
 		int strips = (around->y2 - around->y1 + STRIP - 1) / STRIP;
-		if (points >= ALONE) {
-			qoo_share_work(copy_strip, &copy, strips);
-		} else {
-			for (int i = 0; i < strips; i++) {
-				copy_strip(&copy, i);
-			}
-		}
+		qoo_share_work(copy_strip, &copy, strips, points);
 		wlr_buffer_end_data_ptr_access(to);
 		copied += points * 4;
 	}

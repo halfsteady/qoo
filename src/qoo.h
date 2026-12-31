@@ -2227,7 +2227,7 @@ void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out);
 struct wlr_renderer *qoo_renderer_create(struct wlr_backend *backend);
 bool qoo_paints(const struct wlr_renderer *renderer);
 void qoo_texture_pad(struct wlr_texture *texture);
-void qoo_share_work(void (*work)(void *data, int i), void *data, int n);
+void qoo_share_work(void (*work)(void *data, int i), void *data, int n, uint64_t points);
 
 /* buffers.c: memory for the pictures of screens */
 extern struct qoo_held {

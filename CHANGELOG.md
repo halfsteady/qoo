@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Large screens are drawn by several cores.** When all of a picture is new (a page that scrolls, an infinite desktop, the view of all desktops), two cores share it, and what goes to the graphics card too. It looks the same, point for point. `QOO_CORES` says how many (1: as before).
+- **Large screens are drawn faster.** A picture that is new all over, as when a page scrolls, takes a tenth less work, and two cores share the largest: on a sharp display the view of all desktops comes in with a third more pictures, and an infinite desktop from further away is drawn in half the time. It looks the same, point for point. `QOO_CORES` says how many cores there are to be.
 - **An infinite desktop moves with less work**: its map is drawn once for each picture, and not for each step of the hand.
 - **Turning from desktop to desktop in a virtual machine takes half the work.** While the host shows the pointer of your own mouse, what stood still for a moment at the end of a movement was drawn anew thousands of times a second, and an app that waits for its turn to draw had it at once each time.
 - **Less memory after the screen has changed its size**: the backgrounds of earlier sizes were kept, up to three of them, each as large as the screen (some 25 MB on a sharp display).

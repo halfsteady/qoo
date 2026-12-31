@@ -9,8 +9,8 @@
  *
  * So here a picture is only drawn once all is known that belongs in it (the end of the
  * pass). It is cut into strips, and each core that is free takes the next strip, with
- * everything in it from the back to the front. What is small is drawn at once, by the
- * one that is here: to wake another takes longer than to draw a line of text.
+ * everything in it from the back to the front. That alone is a sixth less work, as a strip
+ * stays in reach of the core. What is not large is drawn by the one that is here.
  *
  * Nothing but this runs on those threads, and it waits for them before it goes on. They
  * see memory, and nothing of the compositor.
@@ -32,14 +32,21 @@
 
 #include "qoo.h"
 
-/* So many of them. The second one halves the time. A third or fourth finds little to do: it is
- * memory that they wait for, and the processor is at work all that time. */
+/* So many of them. A third or fourth finds little to do: it is memory that they wait for, and
+ * the processor is at work all that time. */
 #define CORES 2
 #ifndef STRIP
 #define STRIP 32          // lines (so that all of one stays in reach of the core that draws it)
 #endif
-#define ALONE 400000      // so many points are drawn before another core is awake and done
+#define MANY 400000        // from so many points on a picture is drawn in strips
 #define SCALED 4          // so much longer takes one that is made larger or smaller
+/* With less than this one core is done in about half the time that there is for a picture, and
+ * the second takes more of the processor than it is worth: a page that scrolls on a screen of
+ * 3456x2234 is 7 million. It was seen 2 ms sooner, for half as much work again. What the second
+ * one is for is the view of all desktops, an infinite one, and larger screens. (If somebody has
+ * said how many cores there are to be, they are meant to be used.) */
+#define ALONE 8000000
+#define ALONE_SAID 1500000
 
 /* ---- the other cores ------------------------------------------------------------- */
 
@@ -47,6 +54,7 @@ static struct {
 	pthread_mutex_t lock;
 	pthread_cond_t begin, end;
 	int threads;   // how many there are, not counting this one. -1: not looked yet
+	uint64_t alone; // with less to do than this they are not woken
 	unsigned turn; // goes up with each piece of work
 	int busy;      // threads that are not done with this one
 	void (*work)(void *data, int i);
@@ -54,7 +62,7 @@ static struct {
 	int n;
 	atomic_int next;
 } cores = {.lock = PTHREAD_MUTEX_INITIALIZER, .begin = PTHREAD_COND_INITIALIZER,
-	.end = PTHREAD_COND_INITIALIZER, .threads = -1};
+	.end = PTHREAD_COND_INITIALIZER, .threads = -1, .alone = ALONE_SAID};
 
 static void take_turns(void) {
 	for (int i; (i = atomic_fetch_add(&cores.next, 1)) < cores.n;) {
@@ -86,7 +94,9 @@ static void wake_first(void) {
 	int n = sched_getaffinity(0, sizeof(may), &may) == 0 ? CPU_COUNT(&may) : 1;
 	const char *said = getenv("QOO_CORES");
 	n = n > CORES ? CORES : n;
-	n = said && atoi(said) > 0 && atoi(said) <= 16 ? atoi(said) : n;
+	bool so = said && atoi(said) > 0 && atoi(said) <= 16;
+	n = so ? atoi(said) : n;
+	cores.alone = so ? ALONE_SAID : ALONE;
 	/* A signal is for the one that waits for it. But memory of a program that has gone from
 	 * under a picture (SIGBUS) is for whoever was reading it: wlroots puts other there. */
 	sigset_t none, was;
@@ -109,11 +119,17 @@ static void wake_first(void) {
 	pthread_sigmask(SIG_SETMASK, &was, NULL);
 }
 
-/* Do work(data, 0) to work(data, n - 1), in any order and several at a time. Back once all
- * of it is done. */
-void qoo_share_work(void (*work)(void *data, int i), void *data, int n) {
-	if (cores.threads < 0) {
+/* Do work(data, 0) to work(data, n - 1), which are so many points together: in any order, and
+ * several at a time if it pays. Back once all of it is done. */
+void qoo_share_work(void (*work)(void *data, int i), void *data, int n, uint64_t points) {
+	if (points >= ALONE_SAID && cores.threads < 0) {
 		wake_first();
+	}
+	if (points < cores.alone) {
+		for (int i = 0; i < n; i++) {
+			work(data, i);
+		}
+		return;
 	}
 	pthread_mutex_lock(&cores.lock);
 	cores.work = work;
@@ -320,7 +336,7 @@ static void compare(const struct pass *pass, void *apart) {
 	free(apart);
 }
 
-static void draw_strips(struct pass *pass, int top, int bottom) {
+static void draw_strips(struct pass *pass, int top, int bottom, uint64_t work) {
 	pixman_region32_t all;
 	pixman_region32_init(&all);
 	for (int i = 0; i < pass->n_ops; i++) {
@@ -328,7 +344,7 @@ static void draw_strips(struct pass *pass, int top, int bottom) {
 	}
 	pass->top = top;
 	pass->straight = qoo_given_strips(pass->to.buffer, &all);
-	qoo_share_work(draw_strip, pass, (bottom - top + STRIP - 1) / STRIP);
+	qoo_share_work(draw_strip, pass, (bottom - top + STRIP - 1) / STRIP, work);
 	if (pass->straight) {
 		qoo_given_strips_end();
 	}
@@ -353,8 +369,8 @@ static void draw_all(struct pass *pass) {
 		top = box->y1 < top ? box->y1 : top;
 		bottom = box->y2 > bottom ? box->y2 : bottom;
 	}
-	if (work >= ALONE) {
-		draw_strips(pass, top, bottom);
+	if (work >= MANY) {
+		draw_strips(pass, top, bottom, work);
 	} else {
 		draw_here(pass);
 	}
