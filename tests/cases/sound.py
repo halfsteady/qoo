@@ -375,7 +375,9 @@ def test_sound_sheet(s):
         assert output(q) == (40, False) and sheet(q)
         q.cmd("move", 1, *track(q, "volume", 90))
         assert output(q) == (40, False)  # (it has been let go of)
-        # Something else changes it, under a hand that holds it too.
+        # Something else changes it, under a hand that holds it too. (After it has been told of
+        # the 40: what was asked for here goes there once how loud it is has been answered.)
+        wait_for(lambda: pulse.outputs[0].level == 40, "the last of it to be told")
         pulse.change(1, level=65)
         wait_for(lambda: sheet_row(q, "volume")["percent"] == 65, "it to say so")
         # Its picture, and the switch below, mute it.

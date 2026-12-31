@@ -2052,16 +2052,16 @@ def test_what_is_open_stays_when_the_screen_turns(s):
         told = inside(w, h)
         assert told["results"][told["selected"]] == picked and own == {t["name"] for t in told["tiles"]} | own & set(told["results"]), (w, h, told)
         assert bool(told["tiles"]) == (h > 300) and all(8 <= t["x"] and t["x"] + t["width"] <= w - 8 for t in told["tiles"]), (w, h, told)
-    s.cmd("type", alex.cursor, "e")
+    s.cmd("type", alex.cursor, "n")  # (more than four have one, and no more than there is room for)
     for _ in range(3):
         s.cmd("key", alex.cursor, "Down")
     told = now()
-    assert told["query"] == "e" and told["selected"] == 3 and len(told["results"]) > 3, told
+    assert told["query"] == "n" and told["selected"] == 3 and 3 < len(told["results"]) <= 8, told
     picked = told["results"][3]
     for w, h in ((750, 390), (390, 330), (390, 240), (1200, 800), (390, 750)):
         turn(w, h)
         told = inside(w, h)
-        assert told["query"] == "e" and told["results"][told["selected"]] == picked, (w, h, told)
+        assert told["query"] == "n" and told["results"][told["selected"]] == picked, (w, h, told)
         rows = (told["height"] - (told["first_row_y"] - told["y"]) - 6) // told["row_height"]
         assert rows >= 1 and (rows == min(8, len(told["results"])) or h < 500), (w, h, told)
     # With room for all of them again, the first one is at the top.
