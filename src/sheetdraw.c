@@ -23,6 +23,7 @@
 #define NOTICE_ICON 26
 #define CHOICE_H 46 // what there is to choose from, beside what it is about
 #define CHOICE_TALL 60 // or under it
+#define CHOICE_TOUCH 96 // and with what is said of it, where it is likely to be touched
 #define CHOICE_CELL_H 24
 #define CHOICE_ROOM 316 // for what there is to choose from, where it is beside
 #define NARROW 620 // settings that are less wide than this have it all in one column
@@ -251,6 +252,9 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			sheet->page_y = pages * 36 > h - 54 ? 8 : 50;
 			sheet->page_h = (h - sheet->page_y - 4) / pages;
 			if (sheet->page_h > ITEM_TALL) sheet->page_h = ITEM_TALL;
+		} else if (sheet->touch && sheet->narrow &&
+				h - 66 - (pages + 2) / 3 * ITEM_TALL < CHOICE_TOUCH) {
+			sheet->page_h = 36; // (or, while its keyboard is up, not one choice would fit below them)
 		}
 		sheet->cx = sheet->narrow ? 6 : SIDEBAR_W + 14;
 		sheet->cy = sheet->narrow ? 54 + (pages + 2) / 3 * sheet->page_h : 50;
