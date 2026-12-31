@@ -16,6 +16,8 @@
  *   keyboard_layout = us,de
  *   keyboard_variant = ,nodeadkeys
  *   keyboard_options = grp:alt_shift_toggle
+ *   keyboard_repeat = 30         # a second, of a key that is held; or off
+ *   keyboard_delay = 400         # and after so many ms
  *   output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
  *   output * scale 2             # every screen
  *   autostart = waybar
@@ -59,6 +61,8 @@ static const struct {
 	{"keyboard_variant", "XKB_DEFAULT_VARIANT"},
 	{"keyboard_options", "XKB_DEFAULT_OPTIONS"},
 	{"keyboard_model", "XKB_DEFAULT_MODEL"},
+	{"keyboard_repeat", "QOO_KEY_REPEAT"},
+	{"keyboard_delay", "QOO_KEY_DELAY"},
 	{"cursor_theme", "XCURSOR_THEME"},
 	{"cursor_size", "XCURSOR_SIZE"},
 	{"fullscreen", "QOO_FULLSCREEN"},
@@ -423,6 +427,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_often_forget(server, NULL);
 	} else if (!strcmp(key, "window_sizes")) {
 		qoo_sizes_changed(server);
+	} else if (!strncmp(key, "keyboard_", 9)) {
+		qoo_layouts_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
 	}

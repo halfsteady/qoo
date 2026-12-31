@@ -544,6 +544,8 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	}
 	fprintf(out, ",\"sends\":\"%s\",\"shortcuts\":\"%s\"", who->sends_open ? "open" : "box",
 		qoo_shortcut_style_name(who->shortcuts));
+	fputs(",\"layouts\":", out);
+	qoo_json_string(out, who->layouts);
 	fputs(",\"kept\":", out);
 	for (int i = 0; i < who->nkeeps; i++) {
 		fputs(i ? "," : "{", out);
@@ -621,6 +623,7 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
 	"person ID|everyone shared WINDOW LEVEL | person ID gives ID|everyone LEVEL | person ID gives now | " \
 	"person ID sends box|open | person ID shortcuts qoo|mac|default | " \
+	"person ID layouts us,gr|default | " \
 	"person ID admin on|off | person ID opens on|off | person ID enter on|off | person ID forget  (LEVEL: see, move, type, close, " \
 	"open, with a + between; or nothing, box, all, default, or use, which is see+type+open)"
 
@@ -723,6 +726,13 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return USAGE;
 		}
 		qoo_person_shortcuts(who, (enum qoo_shortcut_style)style);
+	} else if (who && !strcmp(what, "layouts")) { // (what is on it, if that is on another computer)
+		char *words = qoo_next_word(&rest);
+		if (!words[0]) {
+			return USAGE;
+		}
+		const char *why = qoo_layouts_of_person(who, strcmp(words, "default") ? words : NULL);
+		if (why) return why;
 	} else if (who && !strcmp(what, "level")) {
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (level <= QOO_UNSAID) {
@@ -774,4 +784,5 @@ void qoo_people_init(struct qoo_server *server) {
 	qoo_kept_load(server);
 	qoo_gives_load(server);
 	qoo_shortcut_styles_load(server);
+	qoo_person_layouts_load(server);
 }

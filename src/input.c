@@ -235,6 +235,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	device->cursor = cursor;
 	device->shut = false;
 	qoo_device_map(device);
+	qoo_keyboard_lay(device);
 	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
 		device->wlr_device->name ? device->wlr_device->name : "?", cursor->id);
 	owner_here(cursor);
@@ -544,6 +545,8 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	bool overview = live && !qoo_cursor_roams(cursor) && at && !at->visit;
 	bool plane = live && qoo_plane_movable(cursor);
 	bool keyboard = !cursor->own && cursor->last_keyboard && !cursor->last_keyboard->synthetic;
+	bool layouts = cursor->last_keyboard && !cursor->last_keyboard->synthetic &&
+		cursor->last_keyboard->layouts.n > 1;
 	struct qoo_toplevel *w = in_hand(cursor, QOO_MOVE);
 	bool window = live && w && !w->widget;
 	bool tile = window && !w->fullscreen && !qoo_toplevel_on_plane(w);
@@ -602,6 +605,7 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9", "Ctrl+Option+Cmd+1…9"},
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
 			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
+		{live && layouts, "Next keyboard layout", "Shift+Space", "Ctrl+Cmd+Shift+Space"},
 		{live && !qoo_lent(cursor), "Open Settings", ",", "Cmd+,"},
 		{live && !qoo_lent(cursor), "Take a screenshot", "Shift+S", "Cmd+Shift+4"},
 		{whole, "Take a screenshot of the whole screen", "Shift+Print", "Cmd+Shift+3", true},
@@ -662,6 +666,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	/* (Somebody's own desktop on a monitor: there it is for the one inside to do.) */
 	struct qoo_cursor *here = cursor;
 	cursor = qoo_visit_typing(cursor);
+	if (qoo_layout_chord(device, keycode)) {
+		return true; // (layouts.c)
+	}
 
 	/* VT switching must work no matter what. */
 	const xkb_keysym_t *syms;
@@ -966,8 +973,7 @@ static bool key_acts(struct wlr_keyboard *kb, uint32_t keycode) {
 }
 
 static bool copy_key(struct wlr_keyboard *kb, const struct qoo_app_key *key) {
-	xkb_keysym_t sym = xkb_keysym_to_lower(
-		xkb_state_key_get_one_sym(kb->xkb_state, key->code + 8));
+	xkb_keysym_t sym = qoo_key_sym(kb, key->code);
 	uint32_t mods = key->mods;
 	return sym == XKB_KEY_XF86Copy || sym == XKB_KEY_XF86Cut ||
 		((mods & WLR_MODIFIER_CTRL) &&
@@ -1179,6 +1185,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	cursor->key_seq = ++server->seq;
 	qoo_active(cursor);
 	cursor->last_keyboard = device;
+	qoo_layout_typed(device);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
 	}
@@ -1195,8 +1202,11 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		return;
 	} else if (server->locked) {
 		/* Every keyboard types the password and nothing else: no bindings,
-		 * no switching to another virtual terminal. */
-		qoo_lock_key(cursor, kb, event);
+		 * no switching to another virtual terminal. (But for the layout: it may
+		 * have none of the letters in that password.) */
+		if (!qoo_layout_chord(device, event->keycode)) {
+			qoo_lock_key(cursor, kb, event);
+		}
 		swallow(device, event->keycode);
 		return;
 	} else if (handle_binding(device, event->keycode)) {
@@ -1263,12 +1273,10 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && cs->door) {
 		/* What a person has copied is not shown to an agent's program for
 		 * having been clicked on, but when they paste it there. */
-		const xkb_keysym_t *syms;
-		int nsyms = xkb_state_key_get_syms(kb->xkb_state, key.code + 8, &syms);
+		xkb_keysym_t sym = qoo_key_sym(kb, key.code);
 		uint32_t mods = key.mods;
-		if (nsyms > 0 && (((syms[0] == XKB_KEY_v || syms[0] == XKB_KEY_V) &&
-				(mods & WLR_MODIFIER_CTRL)) || (syms[0] == XKB_KEY_Insert &&
-				(mods & WLR_MODIFIER_SHIFT)) || syms[0] == XKB_KEY_XF86Paste)) {
+		if ((sym == XKB_KEY_v && (mods & WLR_MODIFIER_CTRL)) || (sym == XKB_KEY_Insert &&
+				(mods & WLR_MODIFIER_SHIFT)) || sym == XKB_KEY_XF86Paste) {
 			qoo_clip_paste(cs, cursor);
 		}
 	}
@@ -1288,6 +1296,9 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, modifiers);
+	if (qoo_layout_follow(device)) {
+		return; // (it is at another layout now, and that has been said)
+	}
 	qoo_switcher_held(device, wlr_keyboard_get_modifiers(device->keyboard));
 	struct qoo_cursor *cursor = qoo_visit_typing(device->cursor);
 	held_changed(device, cursor);
@@ -1471,9 +1482,9 @@ static struct qoo_device *device_create(struct qoo_server *server,
 		device->keyboard = kb;
 		if (!virtual_device) {
 			/* Virtual keyboards bring their own keymap. */
-			wlr_keyboard_set_keymap(kb, server->keymap);
+			qoo_keyboard_lay(device);
 		}
-		wlr_keyboard_set_repeat_info(kb, 25, 600);
+		wlr_keyboard_set_repeat_info(kb, 25, 600); // (one that is here: qoo_device_came)
 		device->key.notify = keyboard_handle_key;
 		wl_signal_add(&kb->events.key, &device->key);
 		device->modifiers.notify = keyboard_handle_modifiers;
@@ -1647,23 +1658,40 @@ static void synth_key(struct wlr_keyboard *kb, xkb_keycode_t xkb_code,
 	wlr_keyboard_notify_key(kb, &event);
 }
 
-/* Find the key (and shift level 0/1) that produces a keysym. */
-static bool find_key(struct xkb_keymap *keymap, xkb_keysym_t want,
-		xkb_keycode_t *code, int *level) {
+/* Find the key (and shift level 0/1) that produces a keysym, in the first of its layouts
+ * that has it. */
+static bool find_key_in(struct xkb_keymap *keymap, xkb_keysym_t want,
+		xkb_keycode_t *code, int *level, uint32_t *group) {
 	xkb_keycode_t min = xkb_keymap_min_keycode(keymap);
 	xkb_keycode_t max = xkb_keymap_max_keycode(keymap);
-	for (int lvl = 0; lvl < 2; lvl++) {
-		for (xkb_keycode_t kc = min; kc <= max; kc++) {
-			const xkb_keysym_t *syms;
-			int n = xkb_keymap_key_get_syms_by_level(keymap, kc, 0, lvl, &syms);
-			if (n == 1 && syms[0] == want) {
-				*code = kc;
-				*level = lvl;
-				return true;
+	for (*group = 0; *group < xkb_keymap_num_layouts(keymap); ++*group) {
+		for (int lvl = 0; lvl < 2; lvl++) {
+			for (xkb_keycode_t kc = min; kc <= max; kc++) {
+				const xkb_keysym_t *syms;
+				int n = xkb_keymap_key_get_syms_by_level(keymap, kc, *group, lvl, &syms);
+				if (n == 1 && syms[0] == want) {
+					*code = kc;
+					*level = lvl;
+					return true;
+				}
 			}
 		}
 	}
 	return false;
+}
+
+static bool find_key(struct xkb_keymap *keymap, xkb_keysym_t want,
+		xkb_keycode_t *code, int *level) {
+	uint32_t group;
+	return find_key_in(keymap, want, code, level, &group);
+}
+
+/* Which of its layouts it writes with. */
+static void synth_group(struct wlr_keyboard *kb, uint32_t group) {
+	if (kb->modifiers.group != group) {
+		wlr_keyboard_notify_modifiers(kb, kb->modifiers.depressed, kb->modifiers.latched,
+			kb->modifiers.locked, group);
+	}
 }
 
 static xkb_keysym_t keysym_for_char(uint32_t ch) {
@@ -1679,9 +1707,11 @@ static xkb_keysym_t keysym_for_char(uint32_t ch) {
 static bool synth_tap(struct wlr_keyboard *kb, xkb_keysym_t sym) {
 	xkb_keycode_t code, shift_code;
 	int level, shift_level;
-	if (!find_key(kb->keymap, sym, &code, &level)) {
+	uint32_t group;
+	if (!find_key_in(kb->keymap, sym, &code, &level, &group)) {
 		return false;
 	}
+	synth_group(kb, group);
 	bool shift = level == 1 &&
 		find_key(kb->keymap, XKB_KEY_Shift_L, &shift_code, &shift_level);
 	if (shift) synth_key(kb, shift_code, true);
@@ -1785,6 +1815,7 @@ size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 		end = p;
 	}
 	/* (With a key held, say Ctrl, it stays the keyboard it is.) */
+	uint32_t at = kb->modifiers.group; // (keys may have turned it to another layout)
 	struct xkb_keymap *made = missing && kb->num_keycodes == 0 ?
 		keymap_of(syms, count) : NULL;
 	struct xkb_keymap *usual = made ? xkb_keymap_ref(kb->keymap) : NULL;
@@ -1807,6 +1838,7 @@ size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 		wlr_keyboard_set_keymap(kb, usual);
 		xkb_keymap_unref(usual);
 	}
+	synth_group(kb, at);
 	return (size_t)(p - start);
 }
 
@@ -1835,6 +1867,7 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 	xkb_keycode_t codes[8];
 	bool goes_along[8] = {false}; // (a modifier: it is only there for another one)
 	int ncodes = 0;
+	uint32_t before_it = kb->modifiers.group, in_group = 0;
 	*unheard = false;
 
 	char buf[128];
@@ -1859,9 +1892,11 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 		}
 		xkb_keycode_t code;
 		int level;
-		if (sym == XKB_KEY_NoSymbol || !find_key(kb->keymap, sym, &code, &level)) {
+		uint32_t group;
+		if (sym == XKB_KEY_NoSymbol || !find_key_in(kb->keymap, sym, &code, &level, &group)) {
 			return false;
 		}
+		in_group = group ? group : in_group; // (the first does not have it, as a "c" in Greek)
 		if (level == 1) {
 			xkb_keycode_t shift_code;
 			int shift_level;
@@ -1878,6 +1913,7 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 	}
 	if (action == 0 || action == 1) {
 		bool pressed[8];
+		synth_group(kb, in_group ? in_group : before_it);
 		for (int i = 0; i < ncodes; i++) {
 			struct qoo_cursor *in = qoo_visit_typing(cursor);
 			uint32_t before = in->unheard, serial = in->serial;
@@ -1895,6 +1931,9 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 	}
 	if (action == 0 || action == 2) {
 		for (int i = ncodes - 1; i >= 0; i--) synth_key(kb, codes[i], false);
+		if (in_group && kb->num_keycodes == 0) { // (it was turned there for these)
+			synth_group(kb, action == 0 ? before_it : 0);
+		}
 	}
 	return true;
 }
@@ -1912,18 +1951,8 @@ void qoo_input_init(struct qoo_server *server) {
 	wl_list_init(&server->grants);
 	wl_list_init(&server->doors);
 
-	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	struct xkb_rule_names rules = {
-		.layout = getenv("XKB_DEFAULT_LAYOUT"),
-		.variant = getenv("XKB_DEFAULT_VARIANT"),
-		.options = getenv("XKB_DEFAULT_OPTIONS"),
-	};
-	server->keymap = xkb_keymap_new_from_names(context, &rules,
-		XKB_KEYMAP_COMPILE_NO_FLAGS);
-	xkb_context_unref(context);
-
 	wlr_keyboard_init(&server->idle_keyboard, &idle_impl, "qoo-idle");
-	wlr_keyboard_set_keymap(&server->idle_keyboard, server->keymap);
+	qoo_layouts_init(server);
 
 	server->new_input.notify = server_new_input;
 	wl_signal_add(&server->backend->events.new_input, &server->new_input);

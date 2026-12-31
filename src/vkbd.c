@@ -6,6 +6,10 @@
  * shares, for as long as it goes on. If that is less than the program said, or
  * it takes some of it away meanwhile, qoo is killed, and every window with it.
  * Here it is copied first.
+ *
+ * And a program knows which keys are pressed, but not always what is written on them: a VNC
+ * server takes every keyboard for an American one. Whoever is at its other end can say what
+ * they have (layouts.c). Then only the keys count, and the rest is worked out here.
  */
 #include <errno.h>
 #include <stdlib.h>
@@ -21,6 +25,8 @@
 struct vkbd {
 	struct wlr_keyboard keyboard;
 	bool has_keymap;
+	struct xkb_keymap *its; // the one the program has
+	bool ours;              // but its keys write what qoo says
 };
 
 static const struct wlr_keyboard_impl keyboard_impl = {
@@ -63,13 +69,26 @@ static void handle_keymap(struct wl_client *client, struct wl_resource *resource
 	struct xkb_keymap *keymap = context ? xkb_keymap_new_from_string(context, text,
 		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
 	free(text);
-	if (keymap && wlr_keyboard_set_keymap(&vkbd->keyboard, keymap)) {
+	if (keymap && (vkbd->ours || wlr_keyboard_set_keymap(&vkbd->keyboard, keymap))) {
 		vkbd->has_keymap = true;
+		xkb_keymap_unref(vkbd->its);
+		vkbd->its = xkb_keymap_ref(keymap);
 	} else {
 		wl_client_post_implementation_error(client, "that is not a keymap");
 	}
 	xkb_keymap_unref(keymap);
 	xkb_context_unref(context);
+}
+
+/* Its keys write this from now on. (NULL: what the program says, again.) */
+void qoo_vkbd_keymap(struct wlr_keyboard *keyboard, struct xkb_keymap *keymap) {
+	struct vkbd *vkbd = wl_container_of(keyboard, vkbd, keyboard);
+	if (keymap || vkbd->ours) {
+		vkbd->ours = keymap != NULL;
+		if (keymap || vkbd->its) {
+			wlr_keyboard_set_keymap(keyboard, keymap ? keymap : vkbd->its);
+		}
+	}
 }
 
 /* The keyboard, if it may be typed on. */
@@ -91,7 +110,7 @@ static void handle_key(struct wl_client *client, struct wl_resource *resource,
 		struct wlr_keyboard_key_event event = {
 			.time_msec = time,
 			.keycode = key,
-			.update_state = false, // (it says itself which modifiers are down)
+			.update_state = vkbd->ours, // (else it says itself which modifiers are down)
 			.state = state,
 		};
 		wlr_keyboard_notify_key(&vkbd->keyboard, &event);
@@ -101,9 +120,13 @@ static void handle_key(struct wl_client *client, struct wl_resource *resource,
 static void handle_modifiers(struct wl_client *client, struct wl_resource *resource,
 		uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
 	struct vkbd *vkbd = ready(resource);
-	if (vkbd) {
+	const struct qoo_device *device = vkbd ? vkbd->keyboard.base.data : NULL;
+	if (vkbd && !vkbd->ours) {
 		wlr_keyboard_notify_modifiers(&vkbd->keyboard, depressed, latched, locked,
 			group);
+	} else if (device && qoo_device_pretended(device)) { // (a test may say them without the keys)
+		wlr_keyboard_notify_modifiers(&vkbd->keyboard, depressed, latched, locked,
+			vkbd->keyboard.modifiers.group);
 	}
 }
 
@@ -122,6 +145,7 @@ static void vkbd_gone(struct wl_resource *resource) {
 	struct vkbd *vkbd = wl_resource_get_user_data(resource);
 	if (vkbd) {
 		wlr_keyboard_finish(&vkbd->keyboard); // (input.c hears of it)
+		xkb_keymap_unref(vkbd->its);
 		free(vkbd);
 	}
 }

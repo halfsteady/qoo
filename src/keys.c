@@ -17,7 +17,7 @@ static xkb_keysym_t sym_at(struct xkb_keymap *keymap, xkb_keycode_t code,
 
 /* Does that layout write with our letters? (Not by any one key: Greek has a semicolon
  * where the Q is, and Hebrew a comma.) */
-static bool writes_latin(struct xkb_keymap *keymap, xkb_layout_index_t layout) {
+bool qoo_writes_latin(struct xkb_keymap *keymap, xkb_layout_index_t layout) {
 	static const uint8_t rows[][2] = {{KEY_Q, KEY_P}, {KEY_A, KEY_L}, {KEY_Z, KEY_M}};
 	int letters = 0;
 	for (int row = 0; row < 3; row++) {
@@ -52,17 +52,35 @@ xkb_keysym_t qoo_key_sym(struct wlr_keyboard *kb, uint32_t keycode) {
 	xkb_keysym_t sym = layout == XKB_LAYOUT_INVALID ? XKB_KEY_NoSymbol :
 		sym_at(kb->keymap, code, layout, 0);
 	if (sym == XKB_KEY_NoSymbol || keycode > KEY_SPACE || (sym >= 0xfe00 && sym <= 0xffff) ||
-			writes_latin(kb->keymap, layout)) {
+			qoo_writes_latin(kb->keymap, layout)) {
 		return sym; // (past the space bar no key has letters, nor do Enter and the like)
 	}
 	xkb_layout_index_t layouts = xkb_keymap_num_layouts_for_key(kb->keymap, code);
 	for (xkb_layout_index_t i = 0; i < layouts; i++) {
-		if (writes_latin(kb->keymap, i)) {
+		if (qoo_writes_latin(kb->keymap, i)) {
 			return sym_at(kb->keymap, code, i, 0);
 		}
 	}
 	xkb_keysym_t plain = plain_keymap() ? sym_at(plain_keymap(), code, 0, 0) : XKB_KEY_NoSymbol;
 	return plain != XKB_KEY_NoSymbol ? plain : sym;
+}
+
+/* Which of its layouts an app is told of, while Ctrl or Command is held. An app looks for its
+ * shortcuts among the letters it is told, and not all of them know what to do about a Greek
+ * one. So there it is the layout that has ours, as on a Mac; if the keyboard has none, the
+ * one that is in use. */
+uint32_t qoo_key_group(struct wlr_keyboard *kb) {
+	uint32_t now = kb->modifiers.group;
+	if (!kb->keymap || qoo_writes_latin(kb->keymap, now)) {
+		return now;
+	}
+	xkb_layout_index_t layouts = xkb_keymap_num_layouts(kb->keymap);
+	for (xkb_layout_index_t i = 0; i < layouts; i++) {
+		if (qoo_writes_latin(kb->keymap, i)) {
+			return i;
+		}
+	}
+	return now;
 }
 
 /* The digit on it, also where that takes Shift (as in France). -1: there is none. */

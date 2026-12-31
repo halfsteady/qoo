@@ -1131,7 +1131,7 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 static int launcher_handle_repeat(void *data) {
 	struct qoo_launcher *launcher = data;
 	if (launcher_apply(launcher, launcher->repeat_sym, launcher->repeat_text)) {
-		wl_event_source_timer_update(launcher->repeat_timer, 40);
+		wl_event_source_timer_update(launcher->repeat_timer, launcher->repeat_every);
 	}
 	return 0;
 }
@@ -1156,7 +1156,7 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u) || (sym == XKB_KEY_BackSpace &&
+	} else if ((((mods & WLR_MODIFIER_CTRL) && qoo_key_sym(kb, event->keycode) == XKB_KEY_u) || (sym == XKB_KEY_BackSpace &&
 			(mods & WLR_MODIFIER_LOGO) && qoo_mac_keyboard(cursor->last_keyboard))) &&
 			!launcher->sheet && !launcher->qooers) {
 		launcher->query[0] = '\0';
@@ -1174,7 +1174,10 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		launcher->repeat_keycode = event->keycode;
 		launcher->repeat_sym = sym;
 		snprintf(launcher->repeat_text, sizeof(launcher->repeat_text), "%s", text);
-		wl_event_source_timer_update(launcher->repeat_timer, 450);
+		int delay = 450;
+		launcher->repeat_every = 40;
+		qoo_repeat_own(kb, &delay, &launcher->repeat_every);
+		wl_event_source_timer_update(launcher->repeat_timer, launcher->repeat_every ? delay : 0);
 	}
 	return true;
 }

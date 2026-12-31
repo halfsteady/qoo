@@ -723,7 +723,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			fputs(",\"called\":", out);
 			qoo_json_string(out, qoo_device_called(device));
 			fprintf(out, ",\"virtual\":%s", device->virtual_device ? "true" : "false");
-			if (device->kind == QOO_DEVICE_POINTER) {
+			if (device->kind == QOO_DEVICE_KEYBOARD) {
+				qoo_layouts_write(device, out);
+			} else {
 				qoo_mouse_write(device, out);
 			}
 			if (device->cursor) {
@@ -734,7 +736,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputs("]}", out);
 	} else if (!strcmp(cmd, "device")) {
-		/* device ID [KEY VALUE…]: how a mouse is from now on ("natural on speed 0.5"). */
+		/* device ID [KEY VALUE…]: how a mouse is from now on ("natural on speed 0.5"), or
+		 * which of its layouts a keyboard is at ("layout gr", "layout next"). */
 		uint32_t id = (uint32_t)strtoul(qoo_next_word(&rest), NULL, 10);
 		struct qoo_device *device, *that = NULL;
 		wl_list_for_each(device, &server->devices, link) {
@@ -742,7 +745,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		const char *wrong = !that ? "there is no such device" : !rest[0] ?
 			"usage: device ID KEY VALUE [KEY VALUE…]" : that->kind == QOO_DEVICE_POINTER ?
-			qoo_mouse_set(that, rest) : "that is no mouse";
+			qoo_mouse_set(that, rest) : qoo_layout_turn(that, rest);
 		if (wrong) {
 			reply_error(out, wrong);
 			return;
@@ -1899,7 +1902,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		unescape(rest);
 		const char *screen = qoo_screen_setting(key);
 		struct qoo_output *output = screen ? qoo_output_by_name(server, screen) : NULL;
-		const char *refused = output && rest[0] ? qoo_output_configure(output, rest) : NULL;
+		const char *refused = output && rest[0] ? qoo_output_configure(output, rest) :
+			rest[0] ? qoo_layouts_refused(key, rest) : NULL;
 		if (refused) {
 			reply_error(out, refused);
 			return;

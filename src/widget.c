@@ -470,7 +470,9 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 			(key->mods & WLR_MODIFIER_LOGO)) { // (that is qoo's own)
 		return true;
 	}
-	hand->sym = xkb_state_key_get_one_sym(kb->xkb_state, key->code + 8);
+	/* (A shortcut goes by our letters, also where the keys write others.) */
+	hand->sym = key->mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_LOGO) ? qoo_key_sym(kb, key->code) :
+		xkb_state_key_get_one_sym(kb->xkb_state, key->code + 8);
 	hand->text[0] = '\0';
 	if (key->code == event->keycode && key->mods == wlr_keyboard_get_modifiers(kb)) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, hand->text,
@@ -482,7 +484,9 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	if (xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
 		hand->keycode = event->keycode;
 		hand->focus_gen = cursor->focus_gen;
-		wl_event_source_timer_update(hand->repeat, 450);
+		int delay = 450, every = 33;
+		qoo_repeat_own(kb, &delay, &every);
+		wl_event_source_timer_update(hand->repeat, every ? delay : 0);
 	}
 	return true;
 }
@@ -505,7 +509,9 @@ static int hand_repeats(void *data) {
 	hand_types(hand);
 	qoo_widget_v1_send_key(hand->of->resource, hand->person, hand->sym, hand->text,
 		hand->mods);
-	wl_event_source_timer_update(hand->repeat, 33);
+	int delay, every = 33;
+	qoo_repeat_own(kb, &delay, &every);
+	wl_event_source_timer_update(hand->repeat, every);
 	return 0;
 }
 

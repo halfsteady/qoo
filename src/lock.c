@@ -97,6 +97,8 @@ static void lock_draw_cover(struct lock_view *view, int w, int h) {
 	view->scale = qoo_draw_scale();
 }
 
+static bool layout_words(struct qoo_server *server, char *text, size_t size);
+
 static void lock_render(struct qoo_lock *lock) {
 	struct qoo_server *server = lock->server;
 	char clock[16], date[64];
@@ -177,6 +179,12 @@ static void lock_render(struct qoo_lock *lock) {
 		qoo_text_size("Sans 10", message, 0, &tw, &th);
 		qoo_text_draw(cr, "Sans 10", message, (w - tw) / 2.0, y, 0,
 			lock->failed || (!lock->message && lock->caps) ? warn : dim);
+		char layout[160];
+		if (layout_words(server, layout, sizeof(layout))) {
+			y += th + 8;
+			qoo_text_size("Sans 10", layout, 0, &tw, &th);
+			qoo_text_draw(cr, "Sans 10", layout, (w - tw) / 2.0, y, 0, dim);
+		}
 		qoo_canvas_end(cr);
 
 		wlr_scene_node_set_position(&view->node->node,
@@ -224,6 +232,13 @@ void qoo_lock_layout(struct qoo_server *server) {
 	lock_render(lock);
 }
 
+/* A keyboard is at another layout. */
+void qoo_lock_layouts(struct qoo_server *server) {
+	if (server->lock && server->locked) {
+		lock_render(server->lock);
+	}
+}
+
 /* The screens are covered or uncovered: make every app and cursor notice. */
 static void lock_resync(struct qoo_server *server) {
 	qoo_notify_relayout(server, false);
@@ -249,6 +264,20 @@ bool qoo_lock_available(struct qoo_server *server) {
 #else
 	return lock->fixed_password != NULL;
 #endif
+}
+
+/* The layout it has, if there is more than one that a password could be typed with. */
+static bool layout_words(struct qoo_server *server, char *text, size_t size) {
+	struct qoo_cursor *cursor = qoo_cursor_most_recent(server);
+	struct qoo_device *kb = cursor ? qoo_layout_keyboard(cursor) : NULL;
+	if (!kb || kb->layouts.n < 2) {
+		return false;
+	}
+	char called[80];
+	qoo_layout_called(&kb->layouts.all[kb->layout], called, sizeof(called));
+	snprintf(text, size, "%s  \u00b7  %s for the next layout", called,
+		qoo_layout_keys(server, cursor));
+	return true;
 }
 
 /* Is Caps Lock on, on the keyboard somebody was last typing on? */
@@ -497,7 +526,7 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		lock_submit(lock);
 		return;
 	}
-	if (sym == XKB_KEY_Escape || (ctrl && sym == XKB_KEY_u)) {
+	if (sym == XKB_KEY_Escape || (ctrl && qoo_key_sym(kb, event->keycode) == XKB_KEY_u)) {
 		explicit_bzero(lock->password, sizeof(lock->password));
 		lock->len = 0;
 	} else if (sym == XKB_KEY_BackSpace) {

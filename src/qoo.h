@@ -265,6 +265,16 @@ enum qoo_entry {
 	QOO_ENTRY_OUT,
 };
 
+/* What keyboards write with, in the order they were chosen (layouts.c). */
+#define QOO_LAYOUTS 4 // (a keymap has room for no more)
+#define QOO_LAYOUT_WORDS 240
+struct qoo_layouts {
+	struct qoo_layout {
+		char name[24], variant[32]; // "gr", "polytonic"
+	} all[QOO_LAYOUTS];
+	int n;
+};
+
 enum qoo_shortcut_style { QOO_SHORTCUTS_UNSAID, QOO_SHORTCUTS_QOO, QOO_SHORTCUTS_MAC };
 
 struct qoo_person {
@@ -292,6 +302,7 @@ struct qoo_person {
 	struct qoo_access gives; // what others may do with what they open, to begin with
 	bool sends_open;         // and what goes from their Home to a shared desktop keeps that there
 	enum qoo_shortcut_style shortcuts; // what their keyboard has (mackeys.c)
+	char layouts[QOO_LAYOUT_WORDS]; // and what is on it, if they type on another computer
 	struct qoo_had *had; // what they may do, before something was said (access.c)
 	struct qoo_history *history; // recent notifications, only while known here
 	bool quiet; // and no cards for them: they do not want to be disturbed
@@ -655,6 +666,8 @@ struct qoo_server {
 
 	struct xkb_keymap *keymap;            // default keymap for physical + synthetic keyboards
 	struct wlr_keyboard idle_keyboard;    // never emits keys; gives every seat a keymap
+	struct qoo_layouts layouts;           // what is in that keymap (layouts.c)
+	uint32_t typed_on;                    // the keyboard that was, last
 	bool shared_pointer;                  // policy: every mouse drives cursor 1
 	uint32_t mod;                         // WLR_MODIFIER_* used for compositor bindings
 	const char *terminal_cmd; // or "": there is none (qoo_terminal_now looks again)
@@ -1228,6 +1241,8 @@ struct qoo_device {
 	struct wl_listener destroy;
 
 	struct wlr_keyboard *keyboard;
+	struct qoo_layouts layouts; // what qoo has it write (none: whoever has made it says so),
+	int layout;                 // and with which of them it does now
 	struct wl_listener key;
 	struct wl_listener modifiers;
 	uint32_t swallowed[QOO_MAX_SWALLOWED_KEYS];
@@ -1353,6 +1368,7 @@ bool qoo_lock_available(struct qoo_server *server);
 void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	struct wlr_keyboard_key_event *event);
 void qoo_lock_layout(struct qoo_server *server);
+void qoo_lock_layouts(struct qoo_server *server);
 void qoo_lock_describe(struct qoo_server *server, FILE *out);
 void qoo_lock_set_after(struct qoo_server *server, double minutes);
 
@@ -2396,6 +2412,7 @@ bool qoo_viewer_line(const struct wl_client *client);
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name);
 bool qoo_viewer_owner(struct qoo_server *server, const char *name);
 void qoo_vkbd_init(struct qoo_server *server);
+void qoo_vkbd_keymap(struct wlr_keyboard *keyboard, struct xkb_keymap *keymap);
 void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	struct wlr_seat *seat, struct wl_resource *resource);
 void qoo_cursor_drop_buttons(struct qoo_cursor *cursor);
@@ -2486,6 +2503,35 @@ const char *qoo_mouse_set(struct qoo_device *device, const char *words);
 double qoo_mouse_scroll(const struct wlr_pointer *pointer);
 void qoo_mouse_write(struct qoo_device *device, FILE *out);
 
+/* layouts.c: what the keys write, and how fast they repeat */
+void qoo_layouts_init(struct qoo_server *server);
+void qoo_layouts_changed(struct qoo_server *server);
+const char *qoo_layouts_refused(const char *key, const char *value);
+bool qoo_layouts_read(const char *names, const char *variants, struct qoo_layouts *to);
+void qoo_layouts_words(const struct qoo_layouts *layouts, char *text, size_t size);
+void qoo_layouts_choose(struct qoo_server *server, const struct qoo_layouts *layouts);
+void qoo_keyboard_lay(struct qoo_device *device);
+bool qoo_keyboard_here(const struct qoo_device *device);
+bool qoo_layout_follow(struct qoo_device *device);
+void qoo_layout_use(struct qoo_device *device, int which);
+const char *qoo_layout_turn(struct qoo_device *device, char *words);
+bool qoo_layout_chord(struct qoo_device *device, uint32_t keycode);
+const char *qoo_layout_keys(struct qoo_server *server, struct qoo_cursor *cursor);
+struct qoo_device *qoo_layout_keyboard(struct qoo_cursor *cursor);
+struct qoo_device *qoo_layout_here(struct qoo_server *server, bool *differ);
+void qoo_layout_typed(struct qoo_device *device);
+void qoo_layout_called(const struct qoo_layout *layout, char *text, size_t size);
+void qoo_layout_brief(const struct qoo_layouts *layouts, int which, char *text, size_t size);
+int qoo_layouts_find(const char *text, struct qoo_layout *found, int most);
+const char *qoo_keyboard_option(const char *const *kind, char *text, size_t size);
+void qoo_keyboard_option_set(struct qoo_server *server, const char *const *kind, const char *option);
+void qoo_repeat_chosen(int *rate, int *delay);
+void qoo_repeat_own(const struct wlr_keyboard *kb, int *delay, int *every);
+const char *qoo_layouts_of_person(struct qoo_person *who, const char *words);
+void qoo_person_layouts_save(struct qoo_server *server);
+void qoo_person_layouts_load(struct qoo_server *server);
+void qoo_layouts_write(struct qoo_device *device, FILE *out);
+
 /* showout.c: showing somebody out, whoever they are */
 enum qoo_out {
 	QOO_OUT_NO,     // it is not for them to do, or there is nobody there
@@ -2505,6 +2551,8 @@ const char *qoo_cursor_remove(struct qoo_cursor *about, struct qoo_cursor *by);
 /* keys.c */
 xkb_keysym_t qoo_key_sym(struct wlr_keyboard *kb, uint32_t keycode);
 int qoo_key_digit(struct wlr_keyboard *kb, uint32_t keycode);
+bool qoo_writes_latin(struct xkb_keymap *keymap, xkb_layout_index_t layout);
+uint32_t qoo_key_group(struct wlr_keyboard *kb);
 
 /* mackeys.c: a Mac's shortcuts */
 struct qoo_app_key {

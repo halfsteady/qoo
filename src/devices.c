@@ -227,6 +227,7 @@ void qoo_device_came(struct qoo_device *device) {
 	struct qoo_server *server = device->server;
 	struct qoo_plug is = {0}, *plug, *same = NULL;
 	if (!found_out(device, &is)) {
+		qoo_keyboard_lay(device);
 		return;
 	}
 	wl_list_for_each(plug, &server->plugs, link) {
@@ -251,6 +252,7 @@ void qoo_device_came(struct qoo_device *device) {
 	device->plug = same;
 	wl_list_insert(&server->plugs, &same->link);
 	qoo_mouse_came(device);
+	qoo_keyboard_lay(device);
 
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {

@@ -280,6 +280,7 @@ void qoo_guest_take(struct qoo_device *device, uint32_t audience,
 		}
 	}
 	device->cursor = cursor;
+	qoo_keyboard_lay(device); // (as whoever this is has said)
 	if (device->kind == QOO_DEVICE_POINTER) {
 		struct wlr_pointer *pointer = wlr_pointer_from_input_device(device->wlr_device);
 		static const wl_notify_func_t what[] = {handle_motion, handle_motion_absolute,

@@ -252,6 +252,7 @@ struct qoo_launcher {
 	uint32_t repeat_keycode;
 	xkb_keysym_t repeat_sym;
 	char repeat_text[8];
+	int repeat_every; // in ms
 };
 void qoo_launcher_slide(struct qoo_launcher *launcher);
 bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window);

@@ -394,6 +394,9 @@ void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods
 	struct wlr_keyboard *kb = qoo_cursor_keyboard(cursor);
 	const struct qoo_device *device = cursor->last_keyboard;
 	*mods = kb->modifiers;
+	if (wlr_keyboard_get_modifiers(kb) & (CTRL | CMD)) {
+		mods->group = qoo_key_group(kb); // (keys.c)
+	}
 	if (!device || !qoo_mac_keyboard(device)) {
 		return;
 	}
