@@ -395,7 +395,7 @@ def test_a_macs_shortcuts_in_apps(s):
     me.up("shift")
     wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "Home alone")
     me.up("left")
-    wait_for(lambda: app.heard("held", "struck")[-2:] == [f"struck one {HOME} up 0", "held 4"], "Ctrl again")
+    wait_for(lambda: app.heard("held", "struck")[-3:] == [f"struck one {HOME} up 0", "struck one 29 down 0", "held 4"], "Ctrl again")
     me.up("super")
     wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "nothing to be held")
 
@@ -419,18 +419,20 @@ def test_a_macs_shortcuts_in_apps(s):
     me.tap("super+c")
     me.up("a")
     wait_for(lambda: "struck one 30 up 0" in app.heard("struck"), "the first key")
-    assert app.heard("struck") == ["struck one 30 down 0", "struck one 46 down 4", "struck one 46 up 4",
-                                   "struck one 30 up 0"], app.heard("struck")
+    assert app.heard("struck") == ["struck one 30 down 0", "struck one 29 down 0", "struck one 46 down 4", "struck one 46 up 4",
+                                   "struck one 29 up 4", "struck one 30 up 0"], app.heard("struck")
     # Two at once, each let go of by itself.
     app.listen()
     me.down("super", "left", "c")
     me.up("left", "c", "super")
     me.tap("o")
     wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the last key")
-    assert app.heard("struck")[:4] == [f"struck one {HOME} down 0", "struck one 46 down 4",
-                                       f"struck one {HOME} up 4", "struck one 46 up 4"], app.heard("struck")
+    letters = [k for k in app.heard("struck") if int(k.split()[2]) not in MODIFIERS]
+    assert letters[:4] == [f"struck one {HOME} down 0", "struck one 46 down 4",
+                           f"struck one {HOME} up 4", "struck one 46 up 4"], app.heard("struck")
 
-    # The window goes while the key is down that has it go: the next one hears nothing of that.
+    # The window goes while the key is down that has it go: the next one hears nothing of that,
+    # but that Command comes up.
     two = app.new("two")
     s.cmd("focus", 1, two)
     app.listen()
@@ -442,7 +444,7 @@ def test_a_macs_shortcuts_in_apps(s):
     me.up("w", "super")
     me.tap("o")
     wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the next key")
-    assert app.heard("struck") == ["struck one 24 down 0", "struck one 24 up 0"], app.heard("struck")
+    assert app.heard("struck") == ["struck one 29 up 4", "struck one 24 down 0", "struck one 24 up 0"], app.heard("struck")
 
 
 test_a_macs_shortcuts_in_apps.env = {"QOO_MOD": "super"}
@@ -463,6 +465,268 @@ def held_down(app):
             assert down is not None and (code in down) == (how == "up"), (line, down, app.said()[-20:])
             (down.remove if how == "up" else down.add)(code)
     return down
+
+
+def at_rest(*apps):
+    """No key is down any more, and nothing held, in any of them."""
+    for app in apps:
+        wait_for(lambda: not held_down(app) and app.heard("held", "nottyping")[-1:] != ["held 4"],
+                 f"nothing to be held in {app.said()[-12:]}")
+
+
+def test_command_is_a_key_of_ctrl(s):
+    """An app hears of Command what it hears of Ctrl, to the letter: a key too, not only that
+    something is held. (Or a link under a pointer that keeps still is none until it moves.)"""
+    app = Told(s, 1)
+    one = app.new("one")
+    app.do("keys", "-")
+    me = typist(s, app, 60, 800)
+    w = s.windows()[one]["content"]
+    me.move(w["x"] + 50, w["y"] + 50)
+    click = lambda: (me.button(1), me.button(0))
+    # With qoo's own it is what it says on it, and no Ctrl.
+    me.tap("o")
+    wait_for(lambda: app.heard("held", "struck")[-1:] == ["struck one 24 up 0"], "the first key")
+    app.listen()
+    me.down("super")
+    me.up("super")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "nothing to be held")
+    assert app.heard("held", "struck") == ["struck one 125 down 0", "held 64", "struck one 125 up 64", "held 0"], app.said()[-6:]
+
+    mac(s)
+    def heard(act, key):
+        app.listen()
+        act(key)
+        me.tap("o")
+        wait_for(lambda: app.heard("held", "struck")[-1:] == ["struck one 24 up 0"], "the last key")
+        told, held = [], None
+        for line in app.heard("held", "struck", "button"):
+            if line != held:  # (what is held may be said again)
+                told.append(line)
+            held = line if line.startswith("held") else held
+        return told
+    ways = {
+        "by itself": lambda key: me.tap(key),
+        "a click": lambda key: (me.down(key), click(), me.up(key)),
+        "a letter": lambda key: me.tap(key + "+c"),
+        "two letters": lambda key: (me.down(key), me.tap("c"), me.tap("v"), me.up(key)),
+        "with shift": lambda key: me.tap(key + "+shift+z"),
+        "after shift": lambda key: me.tap("shift+" + key + "+z"),
+        "a letter that was down": lambda key: (me.down("a"), me.down(key), me.up("a"), me.up(key)),
+    }
+    for name, way in ways.items():
+        assert heard(way, "super") == heard(way, "ctrl"), (name, heard(way, "super"), heard(way, "ctrl"))
+    assert heard(ways["a click"], "super") == [
+        "struck one 29 down 0", "held 4", "button one down", "button one up", "struck one 29 up 4", "held 0",
+        "struck one 24 down 0", "struck one 24 up 0"]
+    # A key that is another one there: Ctrl is let go of for as long as that is down.
+    assert heard(lambda key: me.tap("super+left"), "") == [
+        "struck one 29 down 0", "held 4", "struck one 29 up 4", "held 0", f"struck one {HOME} down 0", f"struck one {HOME} up 0",
+        "struck one 29 down 0", "held 4", "struck one 29 up 4", "held 0", "struck one 24 down 0", "struck one 24 up 0"]
+
+    # Where Ctrl has changed places with Caps Lock it is the Ctrl key on the right.
+    other = Typist(s, 60, 800, layout="us+ctrl(swapcaps)")
+    s.cmd("focus", other.cursor, one)
+    mac(s, other.cursor)
+    app.listen()
+    other.tap("x")
+    wait_for(lambda: app.heard("held", "struck")[-1:] == ["struck one 45 up 0"], "their first key")
+    app.listen()
+    other.tap("super")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "nothing to be held")
+    assert app.heard("held", "struck") == ["struck one 97 down 0", "held 4", "struck one 97 up 4", "held 0"], app.said()[-6:]
+    held_down(app)
+
+
+test_command_is_a_key_of_ctrl.env = {"QOO_MOD": "super"}
+
+
+def test_command_is_let_go_of(s):
+    """However they let go of it, and whatever else there is meanwhile, no app goes on
+    believing that Ctrl is down, and none hears of it twice."""
+    mac(s)
+    app, far = Told(s, 1), Told(s, 1, "other")
+    one, two, other = app.new("one"), app.new("two"), far.new("other")
+    app.do("keys", "-")
+    far.do("keys", "-")
+    s.cmd("focus", 1, one)
+    me = typist(s, app, 60, 800)
+    focus = lambda: s.cursors()[1]["focus"]
+    rest = lambda: at_rest(app, far)
+    CTRL_KEY = {29}
+
+    def holds(which=app):
+        wait_for(lambda: held_down(which) == CTRL_KEY, f"Ctrl to be down in {which.said()[-8:]}")
+
+    # They are in another window by the time it comes up: one of the same app, and another's.
+    for to, there in ((two, app), (other, far)):
+        s.cmd("focus", 1, one)
+        me.down("super")
+        holds()
+        s.cmd("focus", 1, to)
+        holds(there)
+        assert there is app or held_down(app) is None
+        me.up("super")
+        rest()
+    s.cmd("focus", 1, one)
+    me.down("super")
+    s.cmd("focus", 1, other)
+    s.cmd("focus", 1, one)
+    holds()
+    me.up("super")
+    rest()
+
+    # qoo's own shortcuts, let go of in either order. The app hears no letter of them.
+    app.listen()
+    far.listen()
+    for chord in ("tab", "`", "m", "space", "comma", "q", "shift+4"):
+        for first in (0, 1):
+            s.cmd("focus", 1, one)
+            keys = ["super", *chord.split("+")]
+            me.down(*keys)
+            me.up(*(keys if first else reversed(keys)))
+            me.tap("esc")
+            wait_for(lambda: not s.cmd("launcher", 1)["launcher"], "that to close")
+            rest()
+    s.cmd("focus", 1, one)
+    me.down("super")
+    me.tap("tab")
+    me.tap("esc")  # (they stay where they are, with Command still down)
+    holds()
+    me.up("super")
+    rest()
+    letters = {int(k.split()[2]) for k in app.heard("struck") + far.heard("struck")} - set(MODIFIERS)
+    assert not letters - {1}, letters  # (Escape closes what is qoo's, and else is the app's)
+
+    # Its own Ctrl key goes down and comes up while Command is down, and the other way about.
+    for keys in (("super", "ctrl"), ("ctrl", "super")):
+        for up in (keys, keys[::-1]):
+            app.listen()
+            me.down(*keys)
+            me.up(up[0])
+            holds()
+            me.up(up[1])
+            rest()
+
+    # Two keyboards in the same hands: a letter on the other is that letter.
+    first = me.keys
+    me.keyboard(me.KEYMAP)
+    second = me.keys
+    def on(which, act, *names):
+        me.keys, me.held = which, [n for n in names if act == me.up]
+        act(*names)
+    on(second, me.down, "shift")
+    on(second, me.up, "shift")
+    app.listen()
+    on(first, me.down, "super")
+    holds()
+    on(second, me.down, "x")
+    on(second, me.up, "x")
+    wait_for(lambda: "struck one 45 up 0" in app.heard("struck"), "the letter")
+    assert "struck one 45 down 0" in app.heard("struck"), app.heard("struck", "held")
+    on(first, me.up, "super")
+    rest()
+    me.keys = first
+
+    # Somebody else, with a keyboard of their own, types and clicks in the same window.
+    you = typist(s, app, 900, 800)
+    s.cmd("focus", you.cursor, one)
+    me.tap("x")
+    app.listen()
+    me.down("super")
+    holds()
+    you.tap("v")
+    wait_for(lambda: "struck one 47 up 0" in app.heard("struck"), "their letter")
+    assert "struck one 47 down 0" in app.heard("struck"), app.heard("struck", "held")
+    me.tap("c")
+    wait_for(lambda: "struck one 46 up 4" in app.heard("struck"), "to copy")
+    # The other way about: that one typed there last, and Command is what they press first.
+    me.up("super")
+    rest()
+    you.tap("v")
+    app.listen()
+    me.down("super")
+    holds()
+    wait_for(lambda: app.heard("held")[-1:] == ["held 4"], "Ctrl to be held")
+    assert app.heard("struck")[-1] == "struck one 29 down 0" and "held 64" not in app.heard("held"), app.heard("held", "struck")
+    c = s.windows()[one]["content"]
+    app.listen()
+    s.cmd("click", you.cursor, c["x"] + 30, c["y"] + 30)
+    wait_for(lambda: "button one up" in app.heard("button"), "their click")
+    before = app.heard("held", "button")
+    assert before[before.index("button one down") - 1] == "held 0", app.heard("held", "struck", "button")
+    me.up("super")
+    rest()
+
+    # A menu has all the keys, and keeps them when they go elsewhere.
+    s.cmd("focus", 1, one)
+    s.cmd("click", 1, c["x"] + 30, c["y"] + 30)
+    app.do("menu", "menu", "one")
+    me.down("super")
+    holds()
+    me.up("super")
+    wait_for(lambda: held_down(app) == set(), "it to come up in the menu")
+    me.down("super")
+    holds()
+    s.cmd("focus", 1, other)
+    wait_for(lambda: not held_down(app), "the menu not to have it any more")
+    me.up("super")
+    rest()
+    app.do("shut", "menu")
+    s.cmd("focus", 1, one)
+    me.tap("x")
+    rest()
+
+    # The screen is locked meanwhile, or the desktop is another one.
+    me.down("super")
+    holds()
+    s.cmd("lock")
+    wait_for(lambda: held_down(app) is None, "the app not to be typed in")
+    me.up("super")
+    s.type(1, "test\n")
+    wait_for(lambda: not s.cmd("locked")["locked"], "it to be unlocked")
+    rest()
+    me.down("super")
+    s.cmd("desktop", 1, 2)
+    me.up("super")
+    s.cmd("desktop", 1, 1)
+    s.cmd("focus", 1, one)
+    me.tap("x")
+    rest()
+
+    # They carry something about, and let go of it before that is dropped.
+    app.do("carry", "one")
+    me.move(c["x"] + 60, c["y"] + 60)
+    me.down("super")
+    holds()
+    me.button(1)
+    me.move(c["x"] + 90, c["y"] + 80)
+    me.move(c["x"] + 120, c["y"] + 80)
+    me.up("super")
+    me.move(60, 800)
+    me.button(0)
+    wait_for(lambda: app.heard("cancelled"), "it to be let go of")
+    me.tap("x")
+    rest()
+
+    # They choose qoo's shortcuts while it is down; and the keyboard is unplugged.
+    me.down("super")
+    holds()
+    mac(s, style="qoo")
+    app.listen()
+    me.up("super")
+    wait_for(lambda: "struck one 29 up 4" in app.heard("struck"), "it to come up")
+    mac(s)
+    s.cmd("focus", 1, two)
+    s.cmd("focus", 1, one)
+    me.down("super")
+    wait_for(lambda: app.heard("struck")[-1:] == ["struck one 29 down 0"], "Ctrl to be down")
+    me.line.close()
+    wait_for(lambda: app.heard("held", "struck", "nottyping")[-1] in ("held 0", "nottyping one"), "nobody to hold it")
+    s.alive()
+
+
+test_command_is_let_go_of.env = {"QOO_LOCK_PASSWORD": "test", "QOO_MOD": "super", "QOO_AGENT_WINDOWS": None}
 
 
 def test_the_key_of_a_shortcut_is_nobodys(s):
@@ -611,6 +875,7 @@ def test_a_macs_copy_and_paste(s):
     me.tap("super+c")
     me.tap("super+d")
     me.tap("super+v")
+    me.tap("super")  # (that by itself writes nothing)
     me.tap("b")
     me.tap("enter")
     expect_file(said, "acopiedb\n")
@@ -889,7 +1154,8 @@ def test_each_with_their_own_shortcuts(s):
     second.tap("o")
     wait_for(lambda: "struck one 24 up 0" in app.heard("struck"), "the last key")
     down = [k.split()[2:] for k in app.heard("struck") if k.split()[3] == "down"]
-    assert down == [["45", "down", "0"], ["46", "down", "4"], ["24", "down", "0"]], down
+    assert down == [["29", "down", "0"], ["45", "down", "0"], ["29", "down", "0"], ["46", "down", "4"], ["24", "down", "0"]], down
+    assert f"held {SUPER}" not in app.heard("held"), app.heard("held", "struck")
 
     share, agent = lend(s, "helper")
     level(s, share["cursor"], "window", window, "use")

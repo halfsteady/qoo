@@ -6,7 +6,8 @@
  * its cursor (the control socket) means what it says, whatever its person has chosen.
  *
  * Nothing here holds on to anything: which key an app was told instead of the one that is
- * down is kept with the keyboard (input.c).
+ * down is kept with the keyboard (input.c), and whether it was told of Ctrl's instead of
+ * Command with the app (cseat.c).
  */
 #include <linux/input-event-codes.h>
 #include <stdlib.h>
@@ -39,7 +40,7 @@ bool qoo_mac_keyboard(const struct qoo_device *device) {
 		qoo_person_mac(device->server, device->cursor ? device->cursor->who : NULL);
 }
 
-/* Is that key Command, there? No app hears of it. */
+/* Is that key Command, there? No app hears of it (but of Ctrl's: qoo_command_as). */
 bool qoo_mac_command(const struct qoo_device *device, uint32_t keycode) {
 	xkb_keysym_t sym = qoo_mac_keyboard(device) ? qoo_key_sym(device->keyboard, keycode) :
 		XKB_KEY_NoSymbol;
@@ -389,6 +390,44 @@ struct qoo_app_key qoo_mac_key(struct qoo_cursor *cursor, struct wlr_keyboard *k
 	return key;
 }
 
+/* The same, or what goes with the key that this app was told of last, while that is down. */
+static uint32_t held_there(const struct qoo_cursor *cursor, const struct qoo_device *device, uint32_t held) {
+	uint32_t as = held_for_app(held);
+	for (int i = 0; i < device->nsent; i++) {
+		if (device->sent[i].focus_gen == cursor->focus_gen) {
+			as = device->sent[i].mods;
+		}
+	}
+	return as;
+}
+
+/* Command is down and the app hears that Ctrl is held: then it is to hear of a key as well, as
+ * it does from anybody who holds Ctrl. Which modifiers there are is only said by the way, and
+ * much looks at that no sooner than with the next key, or when the mouse moves: a terminal and
+ * an editor that show a link under the pointer, and a page with keys of its own. This is the key
+ * of Ctrl on that keyboard (some have changed places with Caps Lock). 0: none, now. */
+uint32_t qoo_command_as(struct qoo_cursor *cursor) {
+	const struct qoo_device *device = cursor->last_keyboard;
+	struct wlr_keyboard *kb = qoo_cursor_keyboard(cursor);
+	uint32_t held = wlr_keyboard_get_modifiers(kb) & ALL;
+	if (!(held & CMD) || (held & CTRL) || !qoo_mac_keyboard(device) ||
+			!(held_there(cursor, device, held) & CTRL) || qoo_widget_typing(cursor)) {
+		return 0;
+	}
+	bool down = false; // (when it has just come up, that is not among what is held yet)
+	for (size_t i = 0; i < kb->num_keycodes; i++) {
+		down = down || qoo_mac_command(device, kb->keycodes[i]);
+	}
+	static const uint32_t keys[] = {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_CAPSLOCK};
+	for (size_t i = 0; down && i < sizeof(keys) / sizeof(keys[0]); i++) {
+		xkb_keysym_t sym = qoo_key_sym(kb, keys[i]);
+		if (sym == XKB_KEY_Control_L || sym == XKB_KEY_Control_R) {
+			return keys[i];
+		}
+	}
+	return 0;
+}
+
 /* What is held, as the app of this cursor is to hear of it now. */
 void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods) {
 	struct wlr_keyboard *kb = qoo_cursor_keyboard(cursor);
@@ -400,12 +439,7 @@ void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods
 	if (!device || !qoo_mac_keyboard(device)) {
 		return;
 	}
-	uint32_t held = wlr_keyboard_get_modifiers(kb) & ALL, as = held_for_app(held);
-	for (int i = 0; i < device->nsent; i++) {
-		if (device->sent[i].focus_gen == cursor->focus_gen) {
-			as = device->sent[i].mods; // (the key that was pressed last)
-		}
-	}
+	uint32_t held = wlr_keyboard_get_modifiers(kb) & ALL, as = held_there(cursor, device, held);
 	for (int i = 0; i < WLR_MODIFIER_COUNT; i++) {
 		uint32_t one = 1u << i & (as ^ held);
 		if (!one || kb->mod_indexes[i] == XKB_MOD_INVALID) {

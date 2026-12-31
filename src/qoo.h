@@ -1040,6 +1040,11 @@ struct qoo_cseat {
 	struct wl_listener drag_end;
 	struct qoo_drop *outgoing, *incoming;
 
+	/* Somebody there has a Mac's shortcuts and holds Command: the key of Ctrl that the app
+	 * has been told is down, for as long as it has the keyboard where it is now (0: none). */
+	uint32_t command_as;
+	struct wl_listener keyboard_focus;
+
 	struct wl_listener client_destroy;
 	struct wl_listener request_set_cursor;
 	struct wl_listener request_set_selection;
@@ -2332,6 +2337,7 @@ void qoo_widget_button(struct qoo_cursor *cursor, uint32_t time, uint32_t button
 void qoo_widget_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis axis, double delta);
 bool qoo_widget_still(struct qoo_toplevel *toplevel);
 struct qoo_app_key;
+bool qoo_widget_typing(struct qoo_cursor *cursor);
 bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	const struct wlr_keyboard_key_event *event, const struct qoo_app_key *key);
 void qoo_widget_focused(struct qoo_toplevel *toplevel);
@@ -2370,6 +2376,9 @@ struct qoo_cseat *qoo_cseat_for_surface(struct qoo_server *server,
 /* Recompute which cursor types into this client. skip_key (a keycode, or -1)
  * is left out of the pressed-keys list because it is about to be sent. */
 void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key);
+void qoo_cseat_tell_mods(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+void qoo_cseat_command(struct qoo_cseat *cs, uint32_t as);
+void qoo_cseat_set_keyboard(struct qoo_cseat *cs, struct qoo_cursor *cursor, struct wlr_keyboard *kb);
 void *qoo_seat_group(struct wlr_seat *seat, struct wl_client *client);
 
 /* cursor.c */
@@ -2583,6 +2592,7 @@ void qoo_shortcut_styles_save(struct qoo_server *server);
 void qoo_shortcut_styles_load(struct qoo_server *server);
 void qoo_person_shortcuts(struct qoo_person *who, enum qoo_shortcut_style style);
 struct qoo_app_key qoo_mac_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb, uint32_t keycode);
+uint32_t qoo_command_as(struct qoo_cursor *cursor);
 void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods);
 bool qoo_mac_chord(struct qoo_cursor *cursor, uint32_t keycode, uint32_t *mods, xkb_keysym_t *sym,
 	int *digit);
