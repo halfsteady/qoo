@@ -87,7 +87,8 @@ from cases.keys import (
 )
 from cases.windows import (
     test_new_windows_at_an_edge, test_opens_as_it_asks, test_an_app_knows_how_much_room_there_is,
-    test_an_app_opens_as_large_as_it_was, test_sizes_outlast_a_restart, test_top_bottom_and_thirds,
+    test_an_app_opens_as_large_as_it_was, test_a_wide_window_on_a_phone,
+    test_sizes_outlast_a_restart, test_top_bottom_and_thirds,
     test_an_app_that_hangs, test_hanging_is_seen_in_copies, test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
     test_move_window_with_two_cursors, test_a_menu_stays_in_sight,
@@ -463,6 +464,7 @@ TESTS = [
     test_opens_as_it_asks,
     test_an_app_knows_how_much_room_there_is,
     test_an_app_opens_as_large_as_it_was,
+    test_a_wide_window_on_a_phone,
     test_sizes_outlast_a_restart,
     test_a_menu_stays_in_sight,
     test_a_menu_on_a_screen_of_ones_own,
