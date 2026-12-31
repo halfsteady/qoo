@@ -2,13 +2,14 @@
  * Switching the computer off, or having it start again: asked of logind, the
  * way it lends qoo the screen. It is offered only where qoo runs on the
  * machine's own screen and logind says that this session may, and nothing here
- * waits for an answer: what logind said last is what counts.
+ * waits for an answer: what logind said last is what counts. How bright that
+ * screen is, is logind's to change as well.
  */
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "qoo.h"
+#include "shell.h"
 
 #ifdef HAVE_SDBUS
 #include <systemd/sd-bus.h>
@@ -27,6 +28,10 @@ static struct {
 	bool can[QOO_POWERS];
 	bool asked;    // it has been told to, and has not answered
 	uint32_t by;   // whose doing that is
+	/* How bright it is to be: one thing at a time, whatever a key that is held says. */
+	char light[128];
+	int brightness;
+	bool lighting, again; // it has been told, and is to be told once more
 } power;
 
 static void power_close(void) {
@@ -37,7 +42,7 @@ static void power_close(void) {
 		sd_bus_unref(power.bus);
 	}
 	power.bus = NULL;
-	power.asked = false;
+	power.asked = power.lighting = power.again = false;
 	memset(power.can, 0, sizeof(power.can));
 }
 
@@ -78,6 +83,26 @@ static int heard_done(sd_bus_message *m, void *data, sd_bus_error *e) {
 	}
 	wl_display_terminate(server->display); // (what is where is kept, as when it quits)
 	return 0;
+}
+
+static void say_brightness(void);
+
+static int heard_brightness(sd_bus_message *m, void *data, sd_bus_error *e) {
+	const sd_bus_error *error = sd_bus_message_get_error(m);
+	power.lighting = false;
+	if (error) {
+		wlr_log(WLR_INFO, "logind: %s", error->message ? error->message : error->name);
+	}
+	if (power.again) say_brightness();
+	return 0;
+}
+
+static void say_brightness(void) {
+	power.again = false;
+	power.lighting = sd_bus_call_method_async(power.bus, NULL, "org.freedesktop.login1",
+		"/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+		"SetBrightness", heard_brightness, NULL, "ssu", "backlight", power.light,
+		(uint32_t)power.brightness) >= 0;
 }
 
 static bool power_open(void) {
@@ -127,6 +152,36 @@ void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
 	power_ready(-1, 0, NULL);
 }
 
+/* A step brighter or darker, in percent. Returns how bright it is then, or -1: there is
+ * nothing here that could be. It never goes dark altogether: nobody could see how to get it
+ * back. */
+int qoo_power_brightness(struct qoo_server *server, int by) {
+	char name[sizeof(power.light)];
+	int now, most;
+	if (!power.server || !qoo_backlight(name, sizeof(name), &now, &most) || !power_open()) {
+		return -1;
+	}
+	if (power.lighting && !strcmp(name, power.light)) {
+		now = power.brightness; // (it is on its way there)
+	}
+	int percent = (int)(((int64_t)now * 100 + most / 2) / most);
+	percent = by > 0 ? (percent / by + 1) * by : (percent - 1) / -by * -by;
+	percent = percent < 1 ? 1 : percent > 100 ? 100 : percent;
+	int to = (int)((int64_t)most * percent / 100);
+	if (to == now && percent < 100 && percent > 1) { // (some have only a few steps)
+		to += by > 0 ? 1 : -1;
+	}
+	power.brightness = to < 1 ? 1 : to;
+	snprintf(power.light, sizeof(power.light), "%s", name);
+	if (power.lighting) {
+		power.again = true;
+	} else {
+		say_brightness();
+		power_ready(-1, 0, NULL);
+	}
+	return (int)(((int64_t)power.brightness * 100 + most / 2) / most);
+}
+
 void qoo_power_init(struct qoo_server *server) {
 	const char *address = getenv("QOO_TEST_POWER");
 	if (address && address[0]) {
@@ -151,6 +206,10 @@ bool qoo_power_can(struct qoo_server *server, enum qoo_power what) {
 }
 
 void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
+}
+
+int qoo_power_brightness(struct qoo_server *server, int by) {
+	return -1;
 }
 
 void qoo_power_init(struct qoo_server *server) {

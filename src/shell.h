@@ -308,6 +308,7 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by);
 
 /* sheet.c */
 int qoo_battery(bool *charging);
+bool qoo_backlight(char *name, size_t size, int *now, int *most);
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned);
 bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);

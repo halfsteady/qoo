@@ -1204,6 +1204,7 @@ void qoo_power_finish(void);
 void qoo_power_look(struct qoo_server *server);
 bool qoo_power_can(struct qoo_server *server, enum qoo_power what);
 void qoo_power_do(struct qoo_cursor *by, enum qoo_power what);
+int qoo_power_brightness(struct qoo_server *server, int by);
 
 /* svg.c */
 void qoo_svg_init(struct qoo_server *server);
