@@ -1064,7 +1064,7 @@ function trackInput(session, mount) {
     // edge. A synthetic release would toggle it again.
     if (event.code === 'CapsLock' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform)) return;
     // Don't let auto-repeat queue up in front of the release on a slow line.
-    if (event.repeat && (!keys.has(event.code) || session.socket.bufferedAmount > 0)) {
+    if (event.repeat && (!keys.has(event.code) || session.socket?.bufferedAmount > 0)) {
       event.preventDefault();
       return event.stopImmediatePropagation();
     }
