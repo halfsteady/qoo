@@ -561,10 +561,12 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 void qoo_apps_add_pages(struct qoo_app_list *list, struct qoo_cursor *cursor) {
 	static const struct {
 		int page;
-		const char *name, *detail, *words[10]; // (words: at least four letters each)
+		const char *name, *detail, *words[20]; // end with NULL
 	} pages[] = {
 		{PAGE_GENERAL, NULL, "Settings: shortcuts, terminal, lock and what starts with qoo",
-			{"shortcuts", "shortcut key", "sleep", "autostart", "startup"}},
+			{"shortcuts", "shortcut key", "sleep", "autostart", "startup", "start with qoo",
+			"default terminal", "terminal command", "reopen apps", "often used",
+			"mac", "mac shortcuts"}},
 		{PAGE_LOOK, NULL, "Settings: background, clock, animations and pointers",
 			{"wallpaper", "background", "clock", "animations", "theme", "pointer size",
 			"cursor size"}},
@@ -573,13 +575,14 @@ void qoo_apps_add_pages(struct qoo_app_list *list, struct qoo_cursor *cursor) {
 			"rotation", "refresh rate"}},
 		{PAGE_INPUT, NULL, "Settings: speed, scrolling, clicks and layouts",
 			{"keyboard", "keyboard layout", "trackpad", "touchpad", "scrolling",
-			"natural scrolling", "tap to click", "pointer speed"}},
+			"natural scrolling", "tap to click", "pointer speed", "mouse speed", "input",
+			"layout", "repeat", "key repeat", "caps lock", "compose", "acceleration", "scroll speed"}},
 		{PAGE_DESKTOPS, NULL, "Settings: names, colours and infinite desktops",
 			{"infinite desktops", "workspaces", "minimap"}},
 		{PAGE_WINDOWS, NULL, "Settings: full screen, sizes and snapping",
-			{"snapping", "full screen", "fullscreen", "tiling"}},
+			{"snapping", "full screen", "fullscreen", "tiling", "window size", "pinning"}},
 		{PAGE_ABOUT, "About qoo", "Settings: the version, and what is new",
-			{"version", "what's new", "changelog"}},
+			{"version", "new", "what's new", "what’s new", "whats new", "changes", "changelog"}},
 	};
 	for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
 		if (!sheet_page_for(cursor, pages[i].page)) {
@@ -650,7 +653,7 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	}
 	const char *hit = find_nocase(app->name, query);
 	static const char *const running[] = {"tasks", "task manager", "activity", "processes",
-		"system monitor", NULL}; // (what others call it)
+		"system monitor", "battery", "open apps", NULL}; // (what others call it)
 	for (int i = 0; app->builtin == QOO_APP_RUNNING && running[i]; i++) {
 		if (strlen(query) >= 4 && find_nocase(running[i], query) == running[i]) return 90;
 	}
@@ -666,18 +669,24 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	} others[] = {{QOO_APP_SHUT_DOWN, "shutdown"}, {QOO_APP_SHUT_DOWN, "poweroff"},
 		{QOO_APP_SHUT_DOWN, "power off"}, {QOO_APP_SHUT_DOWN, "turn off"},
 		{QOO_APP_SHUT_DOWN, "switch off"}, {QOO_APP_SHUT_DOWN, "halt"}, {QOO_APP_REBOOT, "reboot"},
-		{QOO_APP_SOUND, "volume"}, {QOO_APP_SOUND, "mute"}, {QOO_APP_SOUND, "audio"},
-		{QOO_APP_SOUND, "microphone"}, {QOO_APP_SOUND, "speaker"}};
+		{QOO_APP_SETTINGS, "control panel"}, {QOO_APP_NOTICES, "alerts"},
+		{QOO_APP_SOUND, "volume"}, {QOO_APP_SOUND, "volume control"}, {QOO_APP_SOUND, "mute"},
+		{QOO_APP_SOUND, "audio"}, {QOO_APP_SOUND, "microphone"}, {QOO_APP_SOUND, "speaker"}};
 	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
 		if (app->builtin == others[i].builtin && strlen(query) >= 4 &&
 				!strncasecmp(others[i].word, query, strlen(query))) {
 			return others[i].word[strlen(query)] ? 90 : 110;
 		}
 	}
+	/* Installed apps come first in a tie with a page. Keep power actions above both. */
+	if (app->builtin == QOO_APP_NORMAL && !strcasecmp(app->name, query)) {
+		return 105;
+	}
 	int word = 0;
-	for (int i = 0; app->words && app->words[i] && strlen(query) >= 4 && word < 110; i++) {
-		if (!strncasecmp(app->words[i], query, strlen(query))) {
-			word = app->words[i][strlen(query)] ? 90 : 110;
+	for (int i = 0; app->words && app->words[i]; i++) {
+		if (!strcasecmp(app->words[i], query)) return 105;
+		if (strlen(query) >= 4 && !strncasecmp(app->words[i], query, strlen(query))) {
+			word = 90;
 		}
 	}
 	if (word) {

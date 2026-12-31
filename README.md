@@ -1021,8 +1021,9 @@ each panel lists only what is on the desktop its screen is showing.*
   full names *Lock screen* and *Quit qoo*. Click *Shortcuts* beside the
   search field to see your keys. Type `running`, `do not disturb` or `volume`
   to find *Running*, *Notifications* or *Sound* (if there is a sound output).
-  The pages of Settings are found the same way: *resolution*, *trackpad* or
-  *wallpaper* goes straight to the one that has it.
+  Find a Settings page by typing what you want to change, such as
+  `resolution`, `mouse speed`, `keyboard layout`, `default terminal`, `startup`,
+  `window size` or `wallpaper`. Choose the page to open it.
   Beside the list are **categories** (Internet, Utilities, Office and so on), if there
   are more apps than fit. Click one, or press Left or Right. *All apps* has them one
   after the other, and first the four you start most: each person has their
