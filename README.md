@@ -1163,16 +1163,19 @@ each panel lists only what is on the desktop its screen is showing.*
   to wake it. The waking click or key never reaches an app. On the lock
   screen the first key can start your password. Automatic locking follows
   its own schedule.
-- **Displays** have their own resolution, scale (HiDPI, fractional too),
-  rotation and position. Choose the first three in *Settings → Screens*. A
-  change shows at once and goes back after ten seconds unless you press
-  *Keep it*; then it is there again after a restart. You can switch a display
-  off as long as one stays on. Use `qooctl outputs` to find the name for a
-  command like `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Display
-  settings programs that speak the wlr-output-management protocol work as well
-  (`wlr-randr`, and the graphical *wdisplays*, which is in the launcher). What
-  they and `qooctl output` change lasts until qoo ends. The panel, title
-  bars, launcher and cursors are redrawn sharp at the new scale.
+- **Displays**. Open *Settings → Screens* and find your monitor. Choose
+  *Resolution…*, *Scale* (including fractional scaling for HiDPI) or *Rotation*.
+  Hover over a scale to see how much will fit. *Refresh rate* appears when
+  there is a choice. Press *Keep it* within ten seconds to keep a change
+  across restarts. Otherwise qoo puts it back. The panel, title bars,
+  launcher and cursors stay sharp at the new scale.
+
+  To arrange displays or switch one off, open *Displays* (wdisplays) in Apps.
+  Leave one on. A disabled screen has *Switch it on* in *Settings → Screens*.
+  You can also use `wlr-randr` or another wlr-output-management program, or
+  find the name with `qooctl outputs` and run a command such as
+  `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Changes made with these
+  tools survive a switch to another console and last until qoo ends.
 - **In a virtual machine the screen follows its window**: make the window
   larger and there is more room, not a larger picture. The program that shows
   the machine has to tell it about its size (in UTM, *Resize display to window
@@ -1405,10 +1408,11 @@ in two windows of it at once.
 
 ## Mouse and keyboard
 
-**A mouse or touchpad** is set by itself, in *Settings → Mouse and keyboard*, and has the
-rows that it can do something about: pointer speed, acceleration (off: the pointer goes
-as far as the hand, however fast), natural scrolling, scroll speed, left-handed, and the
-middle button with both others. A touchpad has *Tap to click*, where a right click is, and
+**To change mouse speed**, open *Settings → Mouse and keyboard*, choose your device
+under *Mice and touchpads* and adjust *Pointer speed*. Changes take effect at once.
+Only supported options appear. Turn off *Acceleration* to move the pointer the same
+distance however fast you move your hand. You can also change natural scrolling,
+scroll speed and left-handed use, or press both buttons together for a middle click. A touchpad has *Tap to click*, where a right click is, and
 *Off while typing* too. qoo remembers it by what the device is and where it is plugged in.
 As they come, a touchpad scrolls the way your fingers go, as on a Mac, and a tap is a
 click; the rest is as libinput has it. From a script it is
@@ -1418,8 +1422,9 @@ In a virtual machine the pointer comes from the computer around it, which has se
 speed and direction already. What you choose in qoo comes on top. The mouse of
 somebody who looks from another computer is set there, and is not on the page.
 
-**The keyboards at this machine** share up to four layouts. Each keyboard is at one of
-them, and starts with the first. `Mod+Shift+Space` turns yours to the next
+**To add a keyboard layout**, open *Settings → Mouse and keyboard*. Under *Keyboard*,
+choose *+ Add a layout…* and search by country or language. The keyboards at this
+machine share up to four layouts. Each starts with the first and can switch separately. `Mod+Shift+Space` turns yours to the next
 (`Ctrl+Cmd+Shift+Space` or `Ctrl+Option+Space` with a Mac's shortcuts), also on the lock
 screen, and *Also switch with* adds `Ctrl+Space`, `Alt+Shift` or Caps Lock. Apps do not
 get that key then, and some want `Ctrl+Space`, so it is not taken unless you say so.
@@ -1429,7 +1434,8 @@ and is in their colour while their layouts differ.
 
 Caps Lock can be Ctrl, Escape or nothing, and one key can be *Compose* (press it, then `'`
 and `e` for é; not in qoo's own fields). A key that is held repeats 30 times a second
-after 0.4 seconds, unless you choose something else.
+after 0.4 seconds. Change *Repeat a key after* and *How fast it repeats* on the same
+page and hold a key down in *Try it here*.
 
 Shortcuts work with any layout: with Ctrl or Command held, a key means what it does on
 the first of your layouts with Latin letters, or on an American keyboard.
@@ -1690,14 +1696,11 @@ for tests, screen capture and synthetic input. For more background, see
 - **Third-party screen lockers** (swaylock and others use a separate
   protocol). Only the built-in lock is supported. Of an app's notification
   actions only the default action (a click) is offered.
-- **Settings**: the keyboard layout, pointer theme, and the panel being on
-  or off are still read at startup only, from the config file. A picture
-  background is a PNG or JPEG (no WebP or SVG), one for every screen and
-  desktop.
-  Screens are put beside each other and switched off with *wdisplays*, not
-  the Settings page. No per-device input settings yet (tap-to-click, natural
-  scrolling, pointer speed), no screen mirroring. A text box in Settings has
-  no cursor keys or paste: type, Backspace, Enter.
+- **Settings** reads the pointer theme and whether the panel is on from the
+  config file at startup only. A picture background is a PNG or JPEG (no
+  WebP or SVG), one for every screen and desktop. Screen mirroring is
+  unavailable. In a Settings text box, type, use Backspace and press Enter.
+  Cursor keys and paste are unavailable.
 - **Desktops**: no dragging a window onto a desktop in the panel (in the view
   of all desktops, yes), no reordering, and third-party bars cannot show or
   switch them (they can list the windows on the desktop that is showing).
