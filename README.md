@@ -1047,6 +1047,14 @@ each panel lists only what is on the desktop its screen is showing.*
   graphical *wdisplays*, which is in the launcher). The panel, title
   bars, launcher and cursors are redrawn sharp at the new scale. To make a
   setting stick, put it in the config file.
+- **In a virtual machine the screen follows its window**: make the window
+  larger and there is more room, not a larger picture. The program that shows
+  the machine has to tell it about its size (in UTM, *Resize display to window
+  size automatically*, and a SPICE agent running in the machine). `qooctl
+  output NAME mode 1440x900` gives it a size of its own instead, and `mode
+  auto` has it follow again. It is drawn 60 times a second, also where the
+  window asks for more. On a Mac with a sharp display, *Retina mode* in UTM
+  and a scale of 200% here give the sharpest text.
 
 ![Notifications in two cursors' colours, a display-settings window, and a third-party bar](docs/pieces.png)
 
@@ -1161,6 +1169,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     keyboard_options = grp:alt_shift_toggle
     output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
     output * scale 2             # every screen
+    output Virtual-1 mode auto   # what the screen asks for itself (mode auto@120)
     autostart = waybar           # one line per program
 
 `qoo -h` lists common environment variables. The environment
@@ -1396,6 +1405,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/notify.c     notifications (the org.freedesktop.Notifications service)
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
+    src/screens.c    a screen that comes back, and following the window of a machine
     src/desktop.c    desktops, and which screen a window belongs to
     src/view.c       desktops kept going out of sight, for programs working there
     src/vkbd.c       keyboards that a program is, such as a VNC server's
