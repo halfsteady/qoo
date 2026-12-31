@@ -125,10 +125,15 @@ static void pointer_remove_wake(struct qoo_device *device) {
 	}
 }
 
+static void swallow(struct qoo_device *device, uint32_t code);
+
 /* A cursor has this keyboard no more. The app that it was typing in must not keep believing
  * that its keys are held. */
 static void keys_leave(struct qoo_device *device, struct qoo_cursor *old) {
 	old->last_keyboard = NULL;
+	while (device->nsent > 0) { // (nor does the next one hear of those that come up)
+		swallow(device, device->sent[--device->nsent].code);
+	}
 	if (qoo_switcher_of(device) == old) {
 		qoo_switcher_drop(old); // (nobody will let go of that key)
 	}
@@ -971,6 +976,13 @@ static bool key_for_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	}
 	uint32_t held = key->mods & HELD;
 	struct qoo_app_key as = qoo_mac_key(cursor, kb, event->keycode);
+	if (device->guest && !cursor->own && (held & WLR_MODIFIER_LOGO)) {
+		/* What is qoo's is nothing for a guest, and no Ctrl+Q for the app either. */
+		uint32_t mods = held;
+		xkb_keysym_t sym = qoo_key_sym(kb, event->keycode);
+		int digit = qoo_key_digit(kb, event->keycode);
+		as.drop = as.drop || qoo_mac_chord(cursor, event->keycode, &mods, &sym, &digit);
+	}
 	if (as.drop) {
 		swallow(device, event->keycode);
 		return false;

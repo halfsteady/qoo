@@ -1,9 +1,10 @@
 """From window to window with Tab, and the shortcuts of a Mac's keyboard."""
 import os
+import struct
 import time
 
 from support import (
-    Own, Told, Typist, desktops, expect_file, lend, level, no_admin, overview, pick, row_in_view, screen_name,
+    Guest, Own, Told, Typist, desktops, expect_file, lend, level, no_admin, overview, pick, row_in_view, screen_name,
     sheet, sheet_row, shot_pixel, titled, wait_for,
 )
 
@@ -642,6 +643,33 @@ def test_a_macs_shortcuts_and_the_mouse(s):
     mac(s, style="qoo")
     drag("alt")
     assert (w()["x"], w()["y"]) == (was["x"] + 120, was["y"] + 80)
+
+
+def test_a_macs_shortcuts_of_a_guest(s):
+    """A guest where people start with them: they copy with Command. What is qoo's is not
+    theirs, and closes nothing by being Ctrl+Q in the app."""
+    app = Told(s, 1)
+    one = app.new("one")
+    app.do("keys", "-")
+    bea = Guest(s)
+    bea.may(one)
+    bea.click("one")
+    wait_for(lambda: bea.focus() == one, "the click")
+    key = lambda down, sym: bea.viewer.s.sendall(struct.pack("!BBxxI", 4, down, sym))
+    def tap(*syms):
+        for sym in syms:
+            key(1, sym)
+        for sym in reversed(syms):
+            key(0, sym)
+    command, control, left = 0xffeb, 0xffe3, 0xff51
+    for chord, expected in (((command, ord("c")), [(46, CTRL)]), ((command, left), [(HOME, 0)]),
+                            ((control, left), [(LEFT, CTRL)]), ((command, ord("q")), []), ((command, ord("m")), [])):
+        heard = struck(app, lambda: (tap(*chord), tap(ord("o"))))
+        assert heard == expected, (chord, heard)
+    assert one in s.windows() and not s.windows()[one]["minimized"] and "close one" not in app.said()
+
+
+test_a_macs_shortcuts_of_a_guest.env = {"QOO_DEFAULT_SHORTCUTS": "mac"}
 
 
 def test_a_macs_shortcuts_in_the_bar(s):
