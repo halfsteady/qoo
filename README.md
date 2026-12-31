@@ -90,13 +90,15 @@ the machine stays.
 
 **Save your work first.** Quitting or restarting closes everyone's windows.
 
-- To quit, press `Super+Shift+E`. If windows are open, choose **Quit qoo**.
-- To switch the computer off, choose **Apps → Quit → Shut down the computer**, or
-  type `shut down` or `reboot` in **Apps**. It asks first, and says how many
-  windows are open. Only admins have it, never agents, and only where qoo runs
-  on the computer's own screen and logind allows it.
-- To load a new bundle, choose **Apps → Quit → Restart qoo** (search for
-  **Quit qoo**) or run `qooctl quit restart`.
+- To quit, press `Super+Shift+E`. With windows open, confirm with **Quit**
+  or **Quit qoo**. With none open, qoo quits straight away.
+- To load a new bundle, choose **Apps → Quit → Restart qoo** or run
+  `qooctl quit restart`. Searching for `quit` in Apps finds **Quit qoo**.
+- To switch the computer off, choose **Apps → Quit → Shut down the computer**.
+  To turn it off and on again, choose **Restart the computer**. In Apps you
+  can also search for `shut down` or `reboot`, respectively. Both ask first
+  and count any open windows. Only admins have these choices, never agents,
+  and only on the computer's own screen where logind allows it.
 
 Restart is available with `./dev hw` and `scripts/qoo-at-login` while the
 screen is unlocked. With the login script, the browser page can reconnect
@@ -1012,9 +1014,11 @@ each panel lists only what is on the desktop its screen is showing.*
   a program and not of an app. While it is open it takes that cursor's keys and
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
-  Over the list are qoo's own apps, until you type: Widgets, Desktops, Mine,
-  Qooers, Settings, Lock and Quit (those that you may use). *Shortcuts*,
-  *Running* and *Notifications* are found by typing.
+  Before you type, the buttons above the list are Widgets, Desktops, Mine,
+  Qooers, Settings, Lock and Quit (those that you may use). Search shows the
+  full names *Lock screen* and *Quit qoo*. Click *Shortcuts* beside the
+  search field to see your keys. Type `running`, `do not disturb` or `volume`
+  to find *Running*, *Notifications* or *Sound* (if there is a sound output).
   Beside the list are **categories** (Internet, Utilities, Office and so on), if there
   are more apps than fit. Click one, or press Left or Right. *All apps* has them one
   after the other, and first the four you start most: each person has their
@@ -1279,9 +1283,9 @@ start some programs by themselves, and takes it back when qoo ends.
 the cursor that opened it.
 
 - *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
-  shortcut key, terminal, screenshots, *Lock when nobody is here*,
-  *Monitor sleep*, *Reopen apps*, *Often used apps first* and what starts with
-  qoo. *Your shortcuts* is for your own keyboard alone; who is no admin has it
+  *Shortcut key*, *Terminal*, *Screenshot*, *Lock when nobody is here*,
+  *Monitor sleep*, *Reopen apps*, *Often used apps first* and, where
+  available, *Start with qoo*. *Your shortcuts* is for your own keyboard alone; who is no admin has it
   on the page with who is here.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
@@ -1300,7 +1304,9 @@ the cursor that opened it.
   Non-admins have just *Who is here* and *About*, *Screens* on a screen of
   their own, and *Mouse and keyboard* if they type on another computer, to say
   what is on its keys.
-- *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
+- *About* shows the version and up to twelve changes. *Earlier releases…*
+  shows highlights from older versions. For all the changes in the current
+  version, see [CHANGELOG.md](CHANGELOG.md).
 
 ![The Appearance page in an earlier build](docs/appearance.png)
 
@@ -1312,8 +1318,8 @@ same from a script, and `qooctl settings` lists what has been set.
 
 After a restart, *Welcome back* shows saved apps by desktop. Choose an app,
 reopen everything or choose *Only mine* if offered. Windows return to their
-previous positions where they fit. Choose *Not now* to decide later. The
-*Reopen apps* row in **Apps** brings back the card. Its ×
+previous positions where they fit. Choose *Not now* to decide later. Open **Apps**
+and choose *Reopen apps* before typing to bring back the card. Its ×
 forgets the list. Only admins can see and reopen other people's apps.
 The apps still belong to whoever opened them originally. What comes back inside
 each app is up to that app. Limits on a window come back with it, and an
@@ -1397,11 +1403,16 @@ For screens it goes by the word: with `scale` chosen in Settings, the `mode` of 
 `output` line still holds. `qooctl set output.HDMI-A-1 "scale 1.5"` keeps the same
 from a script, and without a value it is forgotten.
 
-**The terminal** is the one you choose in *Settings → General*, or any command
-you type there. If nobody has chosen, it is the first in your
-`~/.config/xdg-terminals.list`, or else the first of these that is installed:
-Ghostty, kitty, Alacritty, WezTerm, foot, Ptyxis, GNOME Terminal, Console, Konsole,
-Xfce Terminal. The same one runs apps that need a terminal. Where the terminal
+**To choose the default terminal**, go to *Settings → General → Terminal*.
+If several are installed, pick one or type your own *Terminal command*.
+Otherwise type the command in *Terminal*. Press Enter to save a command.
+The same terminal opens from Apps, with `Mod+Enter` and for apps that need one.
+
+Without a choice, qoo looks for the first installed terminal it recognizes in
+`~/.config/qoo-xdg-terminals.list`, then `~/.config/xdg-terminals.list`.
+Otherwise it tries Ghostty, kitty, Alacritty, WezTerm, foot, Ptyxis, GNOME
+Terminal, Console, Konsole, Xfce Terminal, XTerm (with an X display) and
+Debian's `x-terminal-emulator`, in that order. Where the terminal
 has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
 qoo opens is a process of its own: one process has one keyboard, so two people could not type
 in two windows of it at once.
