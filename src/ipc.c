@@ -275,6 +275,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		fputs(",\"access\":", out);
 		qoo_access_write(out, &toplevel->access);
 	}
+	struct qoo_toplevel *of = qoo_toplevel_parent(toplevel);
+	if (!toplevel->server->ipc_cursor && of) { // (it is a dialog of that one)
+		fprintf(out, ",\"parent\":%u", of->id);
+	}
 	if (!toplevel->server->ipc_cursor && toplevel->opened_by) {
 		fprintf(out, ",\"opened_by\":%u", toplevel->opened_by);
 	}

@@ -576,6 +576,7 @@ struct qoo_server {
 	struct wlr_foreign_toplevel_manager_v1 *foreign_mgr; // window list for bars
 	struct wlr_xdg_activation_v1 *activation;
 	struct wl_listener request_activate;
+	struct wlr_xdg_foreign_registry *named; // windows that others may have dialogs for
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_listener new_inhibitor;
 
@@ -2303,6 +2304,7 @@ void qoo_foreign_sync(struct qoo_server *server);
 void qoo_foreign_unmap(struct qoo_toplevel *toplevel);
 void qoo_foreign_output_destroy(struct qoo_server *server,
 	struct wlr_output *output);
+struct qoo_toplevel *qoo_toplevel_by_handle(struct qoo_server *server, const char *handle);
 bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output);
 
 /* drag.c */

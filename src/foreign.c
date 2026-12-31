@@ -8,6 +8,7 @@
  *   brought forward, e.g. a link clicked in a terminal opening in a browser
  *   that is already running. Only the cursor that was using the asking app
  *   has its focus moved; nobody else's.
+ * - Naming a window (xdg-foreign), so that a dialog of another program can belong to it.
  * - Idle inhibition: a video player can keep the screen from locking itself.
  */
 #include <stdlib.h>
@@ -15,6 +16,8 @@
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 
 #include "qoo.h"
 
@@ -278,12 +281,29 @@ static void server_new_inhibitor(struct wl_listener *listener, void *data) {
 	inhibitor->data = cs && cs->guests ? cs : NULL; // (only that it is there)
 }
 
+/* The window that a program has named to others like that. */
+struct qoo_toplevel *qoo_toplevel_by_handle(struct qoo_server *server, const char *handle) {
+	struct wlr_xdg_foreign_exported *named = server->named ?
+		wlr_xdg_foreign_registry_find_by_handle(server->named, handle) : NULL;
+	struct wlr_scene_tree *tree = named ? named->toplevel->base->data : NULL;
+	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
+	return toplevel && toplevel->kind == QOO_NODE_TOPLEVEL ? toplevel : NULL;
+}
+
 void qoo_foreign_init(struct qoo_server *server) {
 	server->foreign_mgr = wlr_foreign_toplevel_manager_v1_create(server->display);
 	server->activation = wlr_xdg_activation_v1_create(server->display);
 	server->request_activate.notify = server_request_activate;
 	wl_signal_add(&server->activation->events.request_activate,
 		&server->request_activate);
+	/* A window can be named to another program, which can then have a dialog belong to
+	 * it: as the desktop's own does, for choosing a file. (wlroots has it the parent of
+	 * that, as if they were one program's.) */
+	server->named = wlr_xdg_foreign_registry_create(server->display);
+	if (server->named) {
+		wlr_xdg_foreign_v1_create(server->display, server->named);
+		wlr_xdg_foreign_v2_create(server->display, server->named);
+	}
 	server->idle_inhibit = wlr_idle_inhibit_v1_create(server->display);
 	server->new_inhibitor.notify = server_new_inhibitor;
 	wl_signal_add(&server->idle_inhibit->events.new_inhibitor,

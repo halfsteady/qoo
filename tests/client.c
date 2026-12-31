@@ -7,7 +7,7 @@
  *
  * It reads commands from FIFO, one to a line, and says in LOG what it hears.
  *
- *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...]
+ *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...] [of=HANDLE]
  *                                  open a window (for the launch with TOKEN)
  *                                  SSD- asks for a frame, FULL for full screen,
  *                                  MAX- to maximize as soon as it maps
@@ -36,6 +36,8 @@
  *     gone NAME                    take it away, and draw nothing after that
  *     carry NAME                   drag a text out of it, from the next press on
  *     env NAME                     say what is in the environment
+ *     name NAME                    name that window to other programs: says the handle
+ *     of NAME HANDLE               it is a dialog of the window with that handle
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -56,6 +58,7 @@
 #include <wayland-client.h>
 #include "activation.h"
 #include "fractional.h"
+#include "foreign.h"
 #include "idle.h"
 #include "layer.h"
 #include "primary.h"
@@ -409,6 +412,18 @@ static const struct xdg_toplevel_listener toplevel_listener = {
 	.configure = toplevel_configure, .close = toplevel_close,
 };
 
+static struct zxdg_importer_v2 *importer;
+static void ungrouped(void *data, struct zxdg_imported_v2 *imported) {
+	say("alone %s", name_of(data));
+}
+static const struct zxdg_imported_v2_listener of_listener = {.destroyed = ungrouped};
+
+static void belongs_to(struct surface *surface, const char *handle) {
+	struct zxdg_imported_v2 *of = zxdg_importer_v2_import_toplevel(importer, handle);
+	zxdg_imported_v2_add_listener(of, &of_listener, surface);
+	zxdg_imported_v2_set_parent_of(of, surface->wl);
+}
+
 static void window_new(const char *name, const char *parent, const char *token,
 		char **tag, int count) {
 	struct surface *surface = surface_new(name, 300, 200), *of = by_name(parent);
@@ -418,8 +433,12 @@ static void window_new(const char *name, const char *parent, const char *token,
 	xdg_toplevel_add_listener(surface->toplevel, &toplevel_listener, surface);
 	xdg_toplevel_set_title(surface->toplevel, name);
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
-	for (int i = 0; tags && i < count; i++) {
-		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
+	for (int i = 0; i < count; i++) {
+		if (!strncmp(tag[i], "of=", 3)) {
+			belongs_to(surface, tag[i] + 3);
+		} else if (tags) {
+			xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
+		}
 	}
 	if (decorations && !strncmp(name, "SSD-", 4)) {
 		zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, surface->toplevel);
@@ -837,10 +856,40 @@ static void paste(struct wl_display *display, const char *type) {
 	say("pasted %s", got[0] ? got : "nothing");
 }
 
+/* All of it, of whatever kind, into a file: "save WINDOW TYPE FILE". */
+static void save(struct wl_display *display, const char *type, const char *path) {
+	int ends[2];
+	long size = 0;
+	FILE *file = copied && pipe(ends) == 0 ? fopen(path, "wb") : NULL;
+	if (file) {
+		wl_data_offer_receive(copied, type, ends[1]);
+		close(ends[1]);
+		wl_display_flush(display);
+		struct pollfd fd = {ends[0], POLLIN, 0};
+		char got[65536];
+		ssize_t n;
+		while (poll(&fd, 1, 2000) > 0 && (n = read(ends[0], got, sizeof(got))) > 0) {
+			size += (long)fwrite(got, 1, (size_t)n, file);
+		}
+		close(ends[0]);
+		fclose(file);
+	}
+	say("saved %ld", size);
+}
+
 static void shell_ping(void *data, struct xdg_wm_base *which, uint32_t serial) {
 	xdg_wm_base_pong(which, serial);
 }
 static const struct xdg_wm_base_listener shell_listener = {shell_ping};
+
+/* ---- other programs, and what is on the screen when ------------------------ */
+
+static struct zxdg_exporter_v2 *exporter;
+
+static void named(void *data, struct zxdg_exported_v2 *exported, const char *handle) {
+	say("named %s %s", name_of(data), handle);
+}
+static const struct zxdg_exported_v2_listener named_listener = {.handle = named};
 
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
@@ -870,6 +919,10 @@ static void registry_global(void *data, struct wl_registry *registry,
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
 		idle = wl_registry_bind(registry, number, &zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (!strcmp(what, zxdg_exporter_v2_interface.name)) {
+		exporter = wl_registry_bind(registry, number, &zxdg_exporter_v2_interface, 1);
+	} else if (!strcmp(what, zxdg_importer_v2_interface.name)) {
+		importer = wl_registry_bind(registry, number, &zxdg_importer_v2_interface, 1);
 	} else if (!strcmp(what, zwp_primary_selection_device_manager_v1_interface.name)) {
 		manager = wl_registry_bind(registry, number,
 			&zwp_primary_selection_device_manager_v1_interface, 1);
@@ -893,18 +946,25 @@ static void obey(struct wl_display *display, char *line) {
 	}
 	/* The FIFO can be ready before the Wayland socket. Dispatch the latest
 	 * input serial for a popup grab, or the clipboard offer for a paste. */
-	if (!strcmp(word[0], "menu") || !strcmp(word[0], "paste") || !strcmp(word[0], "take")) {
+	if (!strcmp(word[0], "menu") || !strcmp(word[0], "paste") || !strcmp(word[0], "take") ||
+			!strcmp(word[0], "save")) {
 		wl_display_roundtrip(display);
 	}
 	struct surface *it = by_name(word[1]);
 	if (!strcmp(word[0], "new")) {
 		int first = count;
-		while (first > 2 && !strncmp(word[first - 1], "tag=", 4)) first--;
+		while (first > 2 && (!strncmp(word[first - 1], "tag=", 4) ||
+				!strncmp(word[first - 1], "of=", 3))) first--;
 		window_new(word[1], first > 2 ? word[2] : "", first > 3 ? word[3] : "",
 			word + first, count - first);
 	} else if (!strcmp(word[0], "env")) {
 		const char *value = getenv(word[1]);
 		say("env %s %s", word[1], value ? value : "");
+	} else if (!strcmp(word[0], "name") && exporter) {
+		zxdg_exported_v2_add_listener(zxdg_exporter_v2_export_toplevel(exporter, it->wl),
+			&named_listener, it);
+	} else if (!strcmp(word[0], "of") && importer) {
+		belongs_to(it, word[2]);
 	} else if (!strcmp(word[0], "tell")) { // (qoo itself, through its control socket)
 		struct sockaddr_un at = {.sun_family = AF_UNIX};
 		char said[600], back[600];
@@ -1078,6 +1138,8 @@ static void obey(struct wl_display *display, char *line) {
 		held = -1;
 	} else if (!strcmp(word[0], "paste") && clipboard) {
 		paste(display, word[2]);
+	} else if (!strcmp(word[0], "save") && clipboard) {
+		save(display, word[2], word[3]);
 	} else {
 		say("cannot %s", word[0]);
 		return;

@@ -330,6 +330,7 @@ from cases.home import (
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
+    test_a_dialog_of_another_program,
 )
 from cases.own import (
     test_a_screen_of_ones_own, test_a_screen_just_larger_than_the_desktop,
@@ -741,6 +742,7 @@ TESTS = [
     test_defaults_give_way_to_settings,
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
+    test_a_dialog_of_another_program,
 ]
 
 

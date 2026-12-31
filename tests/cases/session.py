@@ -4,7 +4,7 @@ import os
 import subprocess
 import time
 
-from support import ROOT, Session, wait_for, read, sheet, click_row
+from support import ROOT, Session, Told, lend, titled, wait_for, read, sheet, click_row
 
 
 NAMES = {"XDG_CURRENT_DESKTOP": "qoo:wlroots", "XDG_SESSION_DESKTOP": "qoo", "XDG_SESSION_TYPE": "wayland"}
@@ -210,3 +210,37 @@ def test_the_login_is_told(s):
     with open(f"{there}/active", "w") as f:
         f.write("graphical-session.target\n")
     assert run("other")
+
+
+def test_a_dialog_of_another_program(s):
+    """An app names its window, and another program has its dialog belong to that (as the
+    desktop's own does for choosing a file): it is there with it, for whoever has the app."""
+    ann = s.new_cursor("Ann")
+    s.cmd("move", 1, 300, 300)
+    s.cmd("move", ann, 1000, 600)
+    app = Told(s, ann)
+    window = app.new("letters")
+    app.do("name", "letters")
+    handle = wait_for(lambda: app.heard("named"), "its name")[0].split()[2]
+    # (Somebody else moved last, and nobody that qoo knows has started this program.)
+    s.cmd("focus", ann, window)
+    s.cmd("move", 1, 320, 300)
+    desk = Told(s, 1, start=lambda command: subprocess.Popen(command.split(), env=s.env))
+    desk.do("new", "which", "-", f"of={handle}")
+    dialog = titled(s, "which")
+    assert dialog.get("parent") == window, dialog
+    assert s.cursors()[ann]["focus"] == dialog["id"] and s.cursors()[1]["focus"] != dialog["id"], s.cursors()
+    # One that is there already can come to belong to it.
+    later = desk.new("later")
+    assert "parent" not in s.windows()[later]
+    desk.do("of", "later", handle)
+    assert s.windows()[later]["parent"] == window
+    # A handle that nobody has: it is a window like any other.
+    desk.do("new", "lost")
+    desk.do("of", "lost", "no-such-thing")
+    assert desk.heard("alone") and "parent" not in titled(s, "lost")
+    # The app goes, and the dialog of the other program has nothing to belong to.
+    os.kill(s.windows()[window]["pid"], 9)
+    wait_for(lambda: window not in s.windows(), "the app to go")
+    wait_for(lambda: all("parent" not in w for w in s.windows().values()), "nobody's any more")
+    s.alive()
