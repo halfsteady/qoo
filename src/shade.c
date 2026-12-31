@@ -177,7 +177,7 @@ static struct wlr_buffer *picture(const struct piece *piece) {
 }
 
 /* (It is not there for a pointer.) */
-static bool untouched(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
+bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
 }
 
@@ -200,7 +200,7 @@ static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piec
 			return;
 		}
 		node->node.data = (void *)&is;
-		node->point_accepts_input = untouched;
+		node->point_accepts_input = qoo_not_there;
 		shade->piece[shade->n++] = node;
 	}
 	struct wlr_scene_buffer *node = shade->piece[(*n)++];
@@ -303,4 +303,91 @@ void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity) {
 void qoo_shade_forget(struct qoo_shade_around *shade) {
 	free(shade->piece);
 	*shade = (struct qoo_shade_around){0};
+}
+
+/* ---- under a picture of qoo's own ------------------------------------------- */
+
+struct lift {
+	struct wlr_addon addon;
+	struct qoo_shade_around shade;
+	struct wl_listener gone; // the shadow is, with all that is around it
+	enum qoo_shade kind;
+	int round;
+};
+
+static void lift_destroy(struct wlr_addon *addon) {
+	struct lift *lift = wl_container_of(addon, lift, addon);
+	wlr_addon_finish(&lift->addon);
+	if (lift->shade.tree) {
+		wlr_scene_node_destroy(&lift->shade.tree->node);
+	}
+	free(lift);
+}
+
+static void lift_gone(struct wl_listener *listener, void *data) {
+	struct lift *lift = wl_container_of(listener, lift, gone);
+	wl_list_remove(&lift->gone.link);
+	qoo_shade_forget(&lift->shade);
+}
+
+static const struct wlr_addon_interface lift_is = {"qoo-lift", lift_destroy};
+
+static struct lift *lift_of(struct wlr_scene_buffer *node) {
+	struct wlr_addon *addon = wlr_addon_find(&node->node.addons, &lift_is, &lift_is);
+	struct lift *lift = NULL;
+	return addon ? wl_container_of(addon, lift, addon) : NULL;
+}
+
+/* It is as large as that is by now, where that is, and as much to be seen. */
+void qoo_lift_follow(struct wlr_scene_buffer *node) {
+	struct lift *lift = lift_of(node);
+	if (!lift) {
+		return;
+	}
+	struct wlr_scene_tree *in = node->node.parent;
+	bool seen = node->node.enabled && node->buffer && qoo_look()->shadows;
+	if (seen && lift->shade.tree && lift->shade.tree->node.parent != in) {
+		wlr_scene_node_reparent(&lift->shade.tree->node, in);
+	}
+	const int round[4] = {lift->round, lift->round, lift->round, lift->round};
+	bool first = !lift->shade.tree;
+	qoo_shade_set(&lift->shade, in, seen ? lift->kind : QOO_SHADE_NONE, node->dst_width,
+		node->dst_height, round);
+	if (first && lift->shade.tree) {
+		lift->gone.notify = lift_gone;
+		wl_signal_add(&lift->shade.tree->node.events.destroy, &lift->gone);
+	}
+	if (seen && lift->shade.tree) {
+		wlr_scene_node_place_below(&lift->shade.tree->node, &node->node);
+		wlr_scene_node_set_position(&lift->shade.tree->node, node->node.x, node->node.y);
+		if (lift->shade.opacity != node->opacity) {
+			qoo_shade_opacity(&lift->shade, node->opacity);
+		}
+	}
+}
+
+/* That comes up over the rest: it has a shadow from now on, and goes with it. To be called
+ * again whenever it was drawn anew or put elsewhere. */
+void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round) {
+	struct lift *lift = lift_of(node);
+	if (!lift) {
+		lift = calloc(1, sizeof(*lift));
+		if (!lift) {
+			return;
+		}
+		wlr_addon_init(&lift->addon, &node->node.addons, &lift_is, &lift_is);
+	}
+	lift->kind = kind;
+	lift->round = round;
+	qoo_lift_follow(node);
+}
+
+/* What `node` has is that one's from now on. */
+void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to) {
+	struct lift *lift = lift_of(node);
+	if (lift) {
+		wlr_addon_finish(&lift->addon);
+		wlr_addon_init(&lift->addon, &to->node.addons, &lift_is, &lift_is);
+		qoo_lift_follow(to);
+	}
 }

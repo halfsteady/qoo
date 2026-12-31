@@ -925,12 +925,17 @@ qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
   in view, and what is not.*
 - **Swiping.** Three fingers sideways on a touchpad pull the next desktop in,
   as far and as fast as the fingers go; let go early and it slides back.
-- **Movement.** Desktops slide past, windows grow and fade in and out, and a
-  minimized window goes down into its button. It is quick, and only for
-  show: a window is where it is going from the first moment, for clicks and
-  keys and for programs, and a program's picture waits until things have
-  come to rest. *Animations* in Settings → Appearance switches it off
-  (`animations = off`).
+- **Movement.** Desktops slide past, windows grow and fade in and out, one
+  that fills the screen is seen to get there, and a minimized window goes
+  into its button. Menus fade in and out where they are, and notifications
+  come in from the side. It is quick, and only for show: a window is where
+  it is going from the first moment, for clicks and keys and for programs,
+  and a program's picture waits until things have come to rest. You can
+  change your mind half-way: it turns around where it is. *Speed* in
+  Settings → Appearance makes it faster or slower, or switches it off
+  (`animations = off`). With *Reduce motion* (`motion = less`) things fade
+  in place instead of moving. A screen that cannot keep up gets that by
+  itself for a minute, and no movement at all if that is too much as well.
 - **A qooer is on one desktop.** Whoever turns the screen to another
   desktop goes there, with anyone holding a window or typing in one that
   goes too; everybody else stays on the desktop they were on, out of sight,
@@ -1384,7 +1389,9 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
     clock = 24                   # or 12
     clock_date = on              # or off: the time alone
-    animations = on              # or off: nothing slides, grows or fades
+    animations = on              # or fast, or relaxed; or off: nothing
+                                 # slides, grows or fades
+    motion = full                # or less: things fade in place instead
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
     hardware_pointer = auto      # the monitor draws your pointer itself: in a

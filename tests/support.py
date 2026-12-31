@@ -185,6 +185,7 @@ class Session:
             # (What moves has tests of its own; QOO_TEST_ANIMATIONS=on runs
             # all the others with it too.)
             "QOO_ANIMATIONS": os.environ.get("QOO_TEST_ANIMATIONS", "off"),
+            "QOO_LATE_MS": "0",  # (how fast this machine is changes nothing about it)
             # An agent has only the windows it opens, unless a test says
             # otherwise. (As it comes, everybody may use everything.)
             "QOO_AGENT_WINDOWS": "own",

@@ -45,9 +45,9 @@
 #define EDGE_PACE 16.0  // for each step of the timer
 #define EDGE_MS 16
 
-#define WHEEL_MS 120
-#define ZOOM_MS 190
-#define GO_MS 260
+#define WHEEL_MS QOO_QUICK
+#define ZOOM_MS QOO_SHORT
+#define GO_MS QOO_MEDIUM
 
 #define MAP_W 236
 #define MAP_H 150

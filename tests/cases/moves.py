@@ -1,0 +1,188 @@
+"""How things move: how long that takes, what is seen on the way, how somebody has less of
+it, and that it ends as it would have without."""
+import os
+import time
+
+from support import (
+    near, settled, overview, put, Told, frame_of, same,
+)
+
+GREY, PINK = (128, 128, 128), (255, 0, 170)
+
+
+def picture(s, label):
+    """What is on the screen right now, half-way or not."""
+    from PIL import Image
+    with Image.open(s.screenshot(label)) as image:
+        return image.convert("RGB")
+
+
+def plain_desktop(s):
+    from PIL import Image
+    path = os.path.join(s.dir, "grey.png")
+    Image.new("RGB", (1600, 900), GREY).save(path)
+    s.cmd("set", "wallpaper", text=path)
+    s.cmd("move", 1, 1590, 890)
+    settled(s)
+
+
+def spans(image, colour, box, by=30):
+    """The columns and lines within `box` that have something of that colour."""
+    x, y, width, height = box
+    part = image.crop((x, y, x + width, y + height)).load()
+    at = [(i, k) for i in range(width) for k in range(height) if near(part[i, k], colour, by)]
+    return (sorted({x + i for i, _ in at}), sorted({y + k for _, k in at}))
+
+
+def test_a_window_on_its_way(s):
+    """One that is made as large as the screen gets there with what is in it as sharp as it
+    was: nothing of that is stretched. And whoever changes their mind half-way sees it turn
+    around where it is."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    app.do("opaque", "SSD-one")
+    app.do("spot", "SSD-one", 40, 40, 30, 30, "ff00aa")
+    s.cmd("focus", 1, window)
+    settled(s)
+    put(s, window, 600, 350)
+    s.cmd("move", 1, 1590, 890)
+    settled(s)
+    was = frame_of(s.windows()[window])
+    at = s.windows()[window]["content"]
+    rest = picture(s, "rest")
+    whole = (0, 40, 1600, 850)
+    assert spans(rest, PINK, whole) == (list(range(at["x"] + 40, at["x"] + 70)), list(range(at["y"] + 40, at["y"] + 70)))
+
+    s.cmd("tile", window, "max")
+    time.sleep(0.5)
+    half = picture(s, "half")
+    assert overview(s)["moving"]
+    across, down = spans(half, PINK, whole, 12)
+    assert len(across) == len(down) == 30 and across[0] < at["x"] + 40 and down[0] < at["y"] + 40, (across, down)
+    assert half.getpixel((20, 880)) == GREY or near(half.getpixel((20, 880)), GREY, 40)
+    # Back again, from where it is: it has never been at (0, 0).
+    s.cmd("tile", window, "none")
+    turned = spans(picture(s, "turned"), PINK, whole, 12)[0]
+    assert len(turned) == 30 and turned[0] <= at["x"] + 40, turned
+    settled(s)
+    assert frame_of(s.windows()[window]) == was
+    assert same(picture(s, "back"), rest)
+
+    # Put away: it gets smaller on its way up, as wide as it is high in proportion. Taken
+    # out half-way, it comes back from there.
+    s.cmd("minimize", window)
+    time.sleep(0.5)
+    away = picture(s, "away")
+    assert overview(s)["moving"] and away.getpixel((was[0] + 5, was[1] + was[3] - 5)) == GREY
+    across, down = spans(away, PINK, (0, 32, 1600, 850), 60)
+    assert across and abs(len(across) - len(down)) <= 1 and len(across) < 30, (across, down)
+    s.cmd("focus", 1, window)
+    s.cmd("move", 1, 1590, 890)
+    again = picture(s, "again")
+    assert overview(s)["moving"] and again.getpixel((was[0] + 5, was[1] + was[3] - 5)) == GREY
+    settled(s)
+    assert same(picture(s, "out"), rest)
+    s.alive()
+
+
+test_a_window_on_its_way.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "8"}
+
+
+def test_less_motion(s):
+    """With less of it nothing goes across the screen: a window comes and goes in its place,
+    and one desktop takes the place of the other."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    app.do("opaque", "SSD-one")
+    s.cmd("focus", 1, window)
+    settled(s)
+    put(s, window, 600, 350)
+    s.cmd("move", 1, 1590, 890)
+    s.cmd("set", "shadows", "off")
+    settled(s)
+    x, y, width, height = frame_of(s.windows()[window])
+    rest = picture(s, "rest")
+    inside = x + width // 2, y + height - 20
+
+    def beside(image):
+        """Is there nothing but the desktop around it?"""
+        image.paste(GREY, (x, y, x + width, y + height))
+        return image.crop((0, 40, 1600, 860)).getcolors(4) == [(1600 * 820, GREY)]
+    ways = ("minimize", window), ("focus", 1, window), ("desktop", 1, 2), ("desktop", 1, 1)
+    for words in ways:
+        s.cmd(*words)
+        s.cmd("move", 1, 1590, 890)
+        time.sleep(0.25)
+        half = picture(s, words[0])
+        assert overview(s)["moving"], words
+        there = half.getpixel(inside)
+        assert there not in (GREY, rest.getpixel(inside)), (words, there)
+        assert beside(half), words
+        settled(s)
+    assert same(picture(s, "after"), rest)
+    s.alive()
+
+
+test_less_motion.env = {"QOO_ANIMATIONS": "on", "QOO_MOTION": "less", "QOO_TEST_SLOWER": "8"}
+
+
+def test_what_is_said_of_a_window_comes_last(s):
+    """In the view of everything, the line about the chosen window and its name come when it
+    is as good as there: until then windows pass over each other."""
+    plain_desktop(s)
+    window = Told(s, 1).new("SSD-one")
+    s.cmd("focus", 1, window)
+    settled(s)
+    put(s, window, 500, 300)
+    s.cmd("move", 1, 1590, 890)
+    settled(s)
+
+    def look(label):
+        """Where its own line is, and whether there is another one outside of that, three points
+        wide and as far from it. (Both are blue, as who is in it.)"""
+        image = picture(s, label)
+        row = [image.getpixel((x, 500)) for x in range(1600)]
+        blue = [b - r > 15 for r, _, b in row]
+        starts = [x for x in range(1, 1600) if blue[x] and not blue[x - 1]]
+        own = next(x for x in starts if near(row[x + 2], (17, 17, 23), 12))  # (the dark one inside it)
+        return own, own - 6 in starts
+    began, lined = look("rest")
+    assert not lined
+    s.cmd("overview", 1, "on")
+    seen = []
+    while overview(s)["moving"]:
+        seen.append(look("way"))
+    ends, lined = look("there")
+    assert lined and abs(ends - began) > 60, (began, ends)
+    far = [((own - began) / (ends - began), lined) for own, lined in seen]
+    early = [lined for way, lined in far if 0.55 < way < 0.88]
+    assert early and not any(early), far
+    s.alive()
+
+
+test_what_is_said_of_a_window_comes_last.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "12"}
+
+
+def test_a_screen_that_does_not_keep_up(s):
+    """If its pictures come too late there is less movement on it, and then none, for a
+    while. Whoever says how they want it has it like that again."""
+    how = lambda: overview(s)["movement"]
+    assert how() == "full"
+    seen = [how()]
+    for i in range(12):
+        s.cmd("desktop", 1, 2 - i % 2)
+        settled(s)
+        if how() != seen[-1]:
+            seen.append(how())
+    assert seen == ["full", "less", "none"], seen
+    s.cmd("desktop", 1, 2)
+    assert not overview(s)["moving"]
+    s.cmd("desktop", 1, 1)
+    s.cmd("set", "animations", "on")
+    assert how() == "full"
+    s.alive()
+
+
+test_a_screen_that_does_not_keep_up.env = {"QOO_ANIMATIONS": "on", "QOO_LATE_MS": "1"}

@@ -77,7 +77,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (!scene_output || output->sleeping) {
 		return; // switched off
 	}
-	qoo_anim_tick(output->server);
+	qoo_anim_frame(output);
 	qoo_plane_tick(output);
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
 	 * is not lost, but nothing else asks for a frame until something changes again. Not

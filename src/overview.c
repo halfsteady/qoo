@@ -22,7 +22,6 @@
 
 #include "shell.h"
 
-#define OVERVIEW_MS 220
 #define REFRESH_MS 66
 #define LABEL_H 34
 #define IDLE_MS 60000    // (with a program waiting to see the screen again)
@@ -415,11 +414,15 @@ static void window_box(struct qoo_overview *ov, struct ov_window *window,
 	double off = (window->desktop - ov->pos) * ov->output->box.width;
 	bool home = window->desktop == ov->output->desktop && !window->minimized;
 	double t = home ? ov->open : 1;
+	if (home && qoo_anim_less(ov->output)) {
+		/* (It does not go there: it is gone here, and then there it is.) */
+		t = ov->open < 0.5 ? 0 : 1;
+	}
 	*x = between(frame->x, slot->x, t) + off;
 	*y = between(frame->y, slot->y, t);
 	*w = between(frame->width, slot->width, t);
 	*h = between(frame->height, slot->height, t);
-	*alpha = home ? 1 : ov->open;
+	*alpha = !home ? ov->open : qoo_anim_less(ov->output) ? fabs(2 * ov->open - 1) : 1;
 }
 
 static void overview_place(struct qoo_overview *ov) {
@@ -468,8 +471,10 @@ static void overview_place(struct qoo_overview *ov) {
 	qoo_piece_place(&ov->cross, crossed ? ov->desktops[ov->hot].box.x - 9 : 0,
 		crossed ? ov->desktops[ov->hot].box.y - 9 : 0, 1, crossed ? 1 : 0, screen);
 
-	/* The windows. */
+	/* The windows. What is written under them and the line about the chosen one come when
+	 * they are as good as there: on the way they pass over each other. */
 	bool any = false;
+	const double there = within((o - 0.9) / 0.1, 0, 1);
 	for (int i = 0; i < ov->nwindows; i++) {
 		struct ov_window *window = &ov->windows[i];
 		double x, y, w, h, alpha;
@@ -483,6 +488,11 @@ static void overview_place(struct qoo_overview *ov) {
 			h *= small;
 			alpha = 0.85;
 		}
+		/* (At whole points: how thick each side of its frame is does not change on the way.) */
+		x = round(x);
+		y = round(y);
+		w = fmax(1, round(w));
+		h = fmax(1, round(h));
 		bool here = fabs(window->desktop - ov->pos) < 1;
 		if (window->minimized) {
 			alpha *= 0.55;
@@ -491,14 +501,13 @@ static void overview_place(struct qoo_overview *ov) {
 			h / window->frame.height, here ? alpha : 0, screen);
 		double off = fabs(window->desktop - ov->pos);
 		qoo_piece_place(&window->label, x + (w - window->label.w) / 2.0, y + h + 8, 1,
-			dragged ? 0 : within((1 - 2 * off) * (o * 1.6 - 0.6), 0, 1), screen);
+			dragged ? 0 : within(1 - 2 * off, 0, 1) * there, screen);
 		any = any || window->desktop == ov->output->desktop;
 		if (window->id == ov->selected && !dragged && off < 0.02) {
 			struct qoo_cursor *by = qoo_cursor_by_id(ov->server, ov->by);
-			struct wlr_box box = {(int)round(x), (int)round(y), (int)round(w),
-				(int)round(h)};
+			struct wlr_box box = {(int)x, (int)y, (int)w, (int)h};
 			ring_about(ov->ring, &box, window->round, 3, by ? by->color : color_lit,
-				within(o * 2 - 1, 0, 1), screen);
+				there, screen);
 			any = true;
 		} else if (window->id == ov->selected) {
 			qoo_ring_hide(ov->ring);
@@ -825,9 +834,8 @@ static void overview_go(struct qoo_overview *ov, double to) {
 	ov->open_from = ov->open;
 	ov->open_to = to;
 	if (qoo_anim_can(ov->output)) {
-		ov->opening = qoo_anim_start(ov->output,
-			(int)(OVERVIEW_MS * (0.4 + 0.6 * fabs(to - ov->open))), open_step,
-			open_done, ov);
+		ov->opening = qoo_anim_go(ov->output, QOO_MEDIUM * (0.4 + 0.6 * fabs(to - ov->open)),
+			QOO_GOES, open_step, open_done, ov);
 	} else {
 		open_step(ov, 1);
 		open_done(ov); // (which may be the end of it)
@@ -1004,8 +1012,8 @@ bool qoo_overview_follow(struct qoo_output *output) {
 	overview_select(ov, qoo_cursor_by_id(ov->server, ov->by));
 	strip_fill(ov);
 	windows_fill(ov);
-	if (qoo_anim_can(output)) {
-		ov->turning = qoo_anim_start(output, OVERVIEW_MS, turn_step, turn_done, ov);
+	if (qoo_anim_can(output) && !qoo_anim_less(output)) {
+		ov->turning = qoo_anim_go(output, QOO_MEDIUM, QOO_GOES, turn_step, turn_done, ov);
 	} else {
 		turn_step(ov, 1);
 	}
@@ -1552,10 +1560,10 @@ void qoo_overview_describe(struct qoo_server *server, FILE *out) {
 	wl_list_for_each_reverse(output, &server->outputs, link) {
 		struct qoo_overview *ov = output->overview;
 		fprintf(out, "%s{\"output\":\"%s\",\"open\":%s,\"moving\":%s,\"desktop\":%d,"
-			"\"at\":%.3f,\"desktops\":[", first ? "" : ",", output->wlr_output->name,
+			"\"at\":%.3f,\"movement\":\"%s\",\"desktops\":[", first ? "" : ",", output->wlr_output->name,
 			ov && !ov->closing ? "true" : "false",
 			qoo_anim_busy(output) ? "true" : "false", output->desktop + 1,
-			ov ? ov->pos + 1 : output->desktop + 1.0);
+			ov ? ov->pos + 1 : output->desktop + 1.0, qoo_anim_how(output));
 		first = false;
 		for (int d = 0; ov && d < ov->ndesktops; d++) {
 			struct wlr_box *box = &ov->desktops[d].box;

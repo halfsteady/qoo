@@ -702,6 +702,7 @@ def test_a_sharp_screen_of_ones_own(s):
     alex = Own(s, "Alex", "390x750")
     assert alex.told["dense"] == 1 and alex.picture().size == (390, 750)
     alex.cmd("move", 195, 400)
+    settled(s)
     main = Image.open(s.screenshot("before")).convert("RGB")
     pictures, told = {}, {}
     for dense in (1, 2, 3):

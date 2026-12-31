@@ -767,6 +767,11 @@ struct qoo_output {
 	uint32_t serial;          // no other has had it
 	bool going;               // it is being taken away: nothing starts on it
 	struct qoo_slide *slide;  // it is turning from one desktop to another
+	struct qoo_late {
+		uint32_t at, since;      // when it drew last, and how long it has been like this
+		int frames, of, row;     // so many pictures of what moves now, and of those late
+		int again, level;        // so often in a row; and how much less is moved for that
+	} late;                      // how well it keeps up (anim.c)
 	struct qoo_overview *overview; // all its desktops are being looked at
 	struct qoo_visit *visit;  // it shows a desktop of somebody's own (visit.c)
 	struct qoo_cursor *swiping;
@@ -1054,6 +1059,8 @@ enum qoo_part_kind {
 	QOO_PART_LINING, // between that and what is in the window
 	QOO_PART_CORNER,
 	QOO_PART_MARKS,  // who is in it, and what was said of it
+	QOO_PART_TITLE,
+	QOO_PART_BUTTONS, // (`side`: at the right end of the title bar)
 	QOO_PART_SHADE,  // the shadow around it
 };
 
@@ -1613,6 +1620,20 @@ struct qoo_effect;
 void qoo_anim_init(struct qoo_server *server);
 bool qoo_anim_on(void);
 bool qoo_anim_can(struct qoo_output *output);
+/* How long things take, in milliseconds: quick is what answers right where somebody is,
+ * short what appears or goes, medium what is seen to go from one place to another. */
+enum qoo_pace { QOO_QUICK = 100, QOO_SHORT = 160, QOO_MEDIUM = 240 };
+enum qoo_way {
+	QOO_COMES,  // to where it is wanted: fast at first, and gently to a stop
+	QOO_LEAVES, // out of the way (in four fifths of the time)
+	QOO_GOES,   // from here to there
+};
+bool qoo_anim_less(struct qoo_output *output);
+const char *qoo_anim_how(struct qoo_output *output);
+void qoo_anim_again(struct qoo_server *server);
+void qoo_anim_frame(struct qoo_output *output);
+struct qoo_anim *qoo_anim_go(struct qoo_output *output, double ms, enum qoo_way way,
+	qoo_anim_step step, qoo_anim_done done, void *data);
 struct qoo_anim *qoo_anim_start(struct qoo_output *output, int ms,
 	qoo_anim_step step, qoo_anim_done done, void *data);
 void qoo_anim_finish(struct qoo_anim *anim);
@@ -1629,6 +1650,9 @@ void qoo_effect_reshape(struct qoo_toplevel *toplevel);
 void qoo_effect_reshape_to(struct qoo_toplevel *toplevel, const struct wlr_box *box);
 void qoo_effect_drop(struct qoo_toplevel *toplevel);
 void qoo_fade_in(struct qoo_output *output, struct wlr_scene_buffer *node);
+void qoo_fade_out(struct qoo_output *output, struct wlr_scene_buffer *node);
+void qoo_glide(struct qoo_output *output, struct wlr_scene_buffer *node, int x, int y,
+	bool anew, int dx, int dy);
 void qoo_slide(struct qoo_output *output, int from, int to);
 void qoo_slide_hold(struct qoo_output *output, double pos);
 void qoo_slide_return(struct qoo_output *output);
@@ -2731,6 +2755,10 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 	enum qoo_shade kind, int width, int height, const int round[4]);
 void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity);
 void qoo_shade_forget(struct qoo_shade_around *shade);
+bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy);
+void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round);
+void qoo_lift_follow(struct wlr_scene_buffer *node);
+void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to);
 
 /* ring.c */
 struct qoo_ring *qoo_ring_create(struct wlr_scene_tree *parent);

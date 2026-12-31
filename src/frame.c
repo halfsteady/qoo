@@ -207,6 +207,9 @@ static struct wlr_buffer *controls_still(const struct controls *controls) {
 }
 
 void qoo_frame_controls(struct qoo_toplevel *toplevel) {
+	static const struct qoo_part ends[2] = {
+		{.kind = QOO_PART_BUTTONS, .side = 1}, {.kind = QOO_PART_BUTTONS}};
+	toplevel->controls->node.data = (void *)&ends[look.left];
 	struct controls controls = {.plane = toplevel->controls_plane,
 		.active = qoo_toplevel_focus_count(toplevel) > 0, .left = look.left, .height = look.bar};
 	bool still = true;
@@ -926,7 +929,9 @@ void qoo_frame_make(struct qoo_toplevel *toplevel) {
 		toplevel->lining[i] = face_make(toplevel, &toplevel->lining_is[i], QOO_PART_LINING);
 	}
 	toplevel->titlebar = face_make(toplevel, &toplevel->bar_is, QOO_PART_FACE);
+	static const struct qoo_part title = {.kind = QOO_PART_TITLE};
 	toplevel->title = wlr_scene_buffer_create(toplevel->tree, NULL);
+	toplevel->title->node.data = (void *)&title;
 	toplevel->controls = wlr_scene_buffer_create(toplevel->tree, NULL);
 	wlr_scene_node_set_enabled(&toplevel->controls->node, false);
 }

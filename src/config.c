@@ -7,7 +7,8 @@
  *   wallpaper = ~/Pictures/wall.png
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
- *   animations = on              # or off
+ *   animations = on              # or fast, or relaxed, or off
+ *   motion = full                # or less: things fade in place instead of moving
  *   shadows = on                 # around windows; or off
  *   corners = round              # of windows; or slight, or square
  *   title_bars = regular         # or compact, or large
@@ -57,6 +58,7 @@ static const struct {
 	{"clock", "QOO_CLOCK"},
 	{"clock_date", "QOO_CLOCK_DATE"},
 	{"animations", "QOO_ANIMATIONS"},
+	{"motion", "QOO_MOTION"},
 	{"shadows", "QOO_SHADOWS"},
 	{"corners", "QOO_CORNERS"},
 	{"title_bars", "QOO_TITLE_BARS"},
@@ -416,6 +418,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 	} else if (!strcmp(key, "shadows") || !strcmp(key, "corners") || !strcmp(key, "title_bars") ||
 			!strcmp(key, "title_buttons") || !strcmp(key, "accent")) {
 		qoo_look_changed(server);
+	} else if (!strcmp(key, "animations") || !strcmp(key, "motion")) {
+		qoo_anim_again(server);
 	} else if (!strcmp(key, "minimap")) {
 		qoo_plane_touch_all(server);
 	} else if (!strcmp(key, "cursor_size")) {
