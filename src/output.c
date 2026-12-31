@@ -100,6 +100,15 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	qoo_plane_frame_done(output, &now);
 }
 
+static void output_present(struct wl_listener *listener, void *data) {
+	struct qoo_output *output = wl_container_of(listener, output, present);
+	const struct wlr_output_event_present *event = data;
+	if (event->presented) {
+		qoo_stats_shown(output, (uint64_t)event->when.tv_sec * 1000000 +
+			(uint64_t)event->when.tv_nsec / 1000);
+	}
+}
+
 /* Keep hold of the picture each screen is showing. */
 static void output_commit(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, commit);
@@ -169,6 +178,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 		wlr_scene_node_destroy(&output->wallpaper->node);
 	}
 	wl_event_source_remove(output->again);
+	wl_list_remove(&output->present.link);
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->commit.link);
 	wl_list_remove(&output->request_state.link);
@@ -780,6 +790,8 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	output->again = wl_event_loop_add_timer(server->loop, output_again, output);
 	output->frame.notify = output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
+	output->present.notify = output_present;
+	wl_signal_add(&wlr_output->events.present, &output->present);
 	output->commit.notify = output_commit;
 	wl_signal_add(&wlr_output->events.commit, &output->commit);
 	output->request_state.notify = output_request_state;

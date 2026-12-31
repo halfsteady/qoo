@@ -73,8 +73,20 @@ void qoo_stats_seen(struct qoo_output *output) {
 		if (since[i] && now - since[i] < 100000) {
 			output->cost.waits[i]++;
 			output->cost.waited[i] += now - since[i];
+			output->cost.sent[i] = since[i];
 		}
 		since[i] = 0;
+	}
+}
+
+/* The monitor began to show it then, if it says so. */
+void qoo_stats_shown(struct qoo_output *output, uint64_t when) {
+	for (int i = 0; i < 2; i++) {
+		if (output->cost.sent[i] && when > output->cost.sent[i]) {
+			output->cost.shows[i]++;
+			output->cost.shown[i] += when - output->cost.sent[i];
+		}
+		output->cost.sent[i] = 0;
 	}
 }
 
@@ -91,8 +103,6 @@ void qoo_stats_drawn(struct qoo_output *output, uint64_t began, uint64_t points)
 	uint32_t one = us > 1000000 ? 1000000 : (uint32_t)us;
 	qoo_stats_seen(output);
 	cost->lately = cost->lately - cost->lately / 4 + one / 4;
-	uint32_t less = cost->longest - cost->longest / 32;
-	cost->longest = one > less ? one : less;
 	if (cost->lately > time_for_one(output)) {
 		cost->slow_at = qoo_now_msec() | 1;
 	}
@@ -220,14 +230,18 @@ void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out) {
 		first = false;
 		qoo_json_string(out, output->wlr_output->name);
 		fprintf(out, ",\"due\":%llu,\"pictures\":%llu,\"pointers\":%llu,\"points\":%llu,"
-			"\"copied\":%llu,\"ms\":%.3f,\"worst_ms\":%.3f,\"slow\":%s,"
-			"\"hand\":{\"n\":%llu,\"ms\":%.3f},\"app\":{\"n\":%llu,\"ms\":%.3f}}",
+			"\"copied\":%llu,\"ms\":%.3f,\"worst_ms\":%.3f,\"slow\":%s",
 			(unsigned long long)cost->due, (unsigned long long)cost->pictures,
 			(unsigned long long)cost->pointers, (unsigned long long)cost->points,
 			(unsigned long long)cost->copied, (double)cost->us / 1e3, (double)cost->worst / 1e3,
-			qoo_output_slow(output) ? "true" : "false",
-			(unsigned long long)cost->waits[QOO_HAND], (double)cost->waited[QOO_HAND] / 1e3,
-			(unsigned long long)cost->waits[QOO_APP], (double)cost->waited[QOO_APP] / 1e3);
+			qoo_output_slow(output) ? "true" : "false");
+		for (int i = 0; i < 2; i++) {
+			fprintf(out, ",\"%s\":{\"n\":%llu,\"ms\":%.3f,\"shown\":%llu,\"shown_ms\":%.3f}",
+				i == QOO_HAND ? "hand" : "app", (unsigned long long)cost->waits[i],
+				(double)cost->waited[i] / 1e3, (unsigned long long)cost->shows[i],
+				(double)cost->shown[i] / 1e3);
+		}
+		fputc('}', out);
 	}
 	fputc(']', out);
 	if (leaks) {

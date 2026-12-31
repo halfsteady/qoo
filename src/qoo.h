@@ -757,9 +757,10 @@ struct qoo_output {
 		uint64_t copied;      // bytes of them that went to the card
 		uint64_t us, worst;   // the time they took, and the one that took longest
 		uint32_t lately;      // how long one takes, as the last few went (us)
-		uint32_t longest;     // ... and the longest of them, less and less as time goes on (us)
 		uint32_t slow_at;     // they came late then (ms), or 0
-		uint64_t waits[2], waited[2]; // for it, by enum qoo_waiting: how many, and how long (us)
+		/* What was waited for, by enum qoo_waiting: how often and how long (us) until a picture
+		 * with it was on its way, and until the monitor showed that. */
+		uint64_t waits[2], waited[2], sent[2], shows[2], shown[2];
 	} cost;
 	/* The one pointer that the monitor draws itself, over the picture (hwcursor.c). */
 	bool hw_can;
@@ -783,7 +784,7 @@ struct qoo_output {
 	struct qoo_overview *overview; // all its desktops are being looked at
 	struct qoo_visit *visit;  // it shows a desktop of somebody's own (visit.c)
 	struct qoo_cursor *swiping;
-	struct wl_listener frame;
+	struct wl_listener frame, present;
 	struct wl_listener commit;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -2210,6 +2211,7 @@ uint64_t qoo_region_points(const pixman_region32_t *region);
 enum qoo_waiting { QOO_HAND, QOO_APP };
 void qoo_stats_since(enum qoo_waiting what);
 void qoo_stats_seen(struct qoo_output *output);
+void qoo_stats_shown(struct qoo_output *output, uint64_t when);
 void qoo_stats_drawn(struct qoo_output *output, uint64_t began, uint64_t points);
 bool qoo_output_slow(const struct qoo_output *output);
 bool qoo_stats_leaks(void);
