@@ -688,6 +688,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	qoo_notify_relayout(server, false);
 	qoo_lock_layout(server);
 	output_manager_publish(server);
+	qoo_devices_map(server);
 	/* No cursor is left behind on a part of the desktop that is gone. */
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {

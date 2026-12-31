@@ -63,6 +63,10 @@ from cases.input import (
     test_keys_stay_out_of_another_windows_menu, test_keys_to_a_panel, test_no_key_goes_out_of_sight,
     test_a_pointer_that_an_app_hides, test_the_keys_go_to_what_is_in_front,
 )
+from cases.devices import (
+    test_a_virtual_machines_mice, test_two_mice_two_people, test_a_second_mouse_that_is_mine,
+    test_a_mouse_comes_back, test_somebody_else_has_my_place, test_a_shortcut_makes_a_pointer,
+)
 from cases.windows import (
     test_new_windows_at_an_edge, test_move_window_with_two_cursors, test_gtk_app, test_window_controls,
     test_full_screen, test_snap_and_pin, test_arrange_then_full_screen, windows_in_turn,
@@ -414,6 +418,8 @@ TESTS = [
     test_a_shared_pointer_moves_alone, test_screenshot_shortcuts,
     test_screenshots_in_one_second,
     test_move_a_keyboard_between_cursors,
+    test_a_virtual_machines_mice, test_two_mice_two_people, test_a_second_mouse_that_is_mine,
+    test_a_mouse_comes_back, test_somebody_else_has_my_place, test_a_shortcut_makes_a_pointer,
     test_panel,
     test_launcher_belongs_to_one_cursor,
     test_title_press, test_window_controls,

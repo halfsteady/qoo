@@ -3,7 +3,8 @@
  *
  * Devices bind to a cursor lazily, on first use:
  *   - a mouse that moves for the first time gets a cursor of its own
- *     (or cursor 1, if no mouse is driving that yet);
+ *     (or cursor 1, if no mouse is driving that yet), unless whoever has it
+ *     is moving another one already (devices.c);
  *   - a keyboard that types for the first time joins the cursor whose mouse
  *     moved most recently and that has no keyboard yet.
  * So "wiggle your mouse, then type" pairs a keyboard with a mouse. Devices
@@ -49,8 +50,13 @@ struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id) {
 /* ---- assignment -------------------------------------------------------- */
 
 static struct qoo_cursor *first_cursor(struct qoo_server *server) {
-	struct qoo_cursor *cursor = qoo_cursor_first(server);
-	return cursor ? cursor : qoo_cursor_create(server, NULL, NULL, true);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (qoo_cursor_local(cursor)) {
+			return cursor;
+		}
+	}
+	return qoo_cursor_create(server, NULL, NULL, true);
 }
 
 static bool cursor_has_kind(struct qoo_cursor *cursor, enum qoo_device_kind kind) {
@@ -82,11 +88,17 @@ static struct qoo_cursor *pick_cursor_for_pointer(struct qoo_device *device) {
 	if (cursor) {
 		return cursor;
 	}
+	cursor = server->shared_pointer ? NULL : qoo_device_shares(device);
+	if (cursor) {
+		return cursor;
+	}
 	cursor = first_cursor(server);
 	if (server->shared_pointer || !cursor_has_kind(cursor, QOO_DEVICE_POINTER)) {
 		return cursor;
 	}
-	return qoo_cursor_create(server, NULL, NULL, false);
+	cursor = qoo_cursor_create(server, NULL, NULL, false);
+	qoo_device_ask(device, cursor);
+	return cursor;
 }
 
 static struct qoo_cursor *pick_cursor_for_keyboard(struct qoo_device *device) {
@@ -168,6 +180,23 @@ static void owner_here(struct qoo_cursor *cursor) {
 	qoo_person_vouched(cursor->who, here);
 }
 
+/* A device moves `old` no more. */
+static void device_left(struct qoo_device *device, struct qoo_cursor *old) {
+	if (old->last_pointer == device) {
+		old->last_pointer = NULL;
+		qoo_cursor_release_buttons(old);
+	}
+	if (old->last_keyboard == device) {
+		keys_leave(device, old);
+	}
+	keys_follow(device, NULL);
+	if (!old->persistent && !qoo_cursor_has_devices(old)) {
+		qoo_cursor_destroy(old);
+	} else {
+		owner_here(old);
+	}
+}
+
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	if (device->guest) {
 		return; // (a guest's never moves any cursor but theirs)
@@ -179,6 +208,9 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	struct qoo_cursor *old = device->cursor;
 	if (old == cursor || !cursor) {
 		return;
+	}
+	if (old) {
+		qoo_device_moves(device, cursor);
 	}
 	if (device->kind == QOO_DEVICE_POINTER) {
 		pointer_remove_wake(device);
@@ -193,27 +225,33 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 		}
 	}
 	device->cursor = cursor;
+	device->shut = false;
+	qoo_device_map(device);
 	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
 		device->wlr_device->name ? device->wlr_device->name : "?", cursor->id);
 	owner_here(cursor);
 	qoo_notify_people(device->server, NULL);
 	qoo_panel_update(device->server);
 
-	if (!old) {
-		return;
+	if (old) {
+		device_left(device, old);
+		qoo_devices_settle(device->server); // (somebody has moved it)
 	}
-	if (old->last_pointer == device) {
-		old->last_pointer = NULL;
-		qoo_cursor_release_buttons(old);
+}
+
+/* Whoever has it was shown out. */
+void qoo_device_shut(struct qoo_device *device) {
+	struct qoo_cursor *old = device->cursor;
+	device->shut = true;
+	device->cursor = NULL;
+	if (device->kind == QOO_DEVICE_POINTER) {
+		pointer_remove_wake(device);
+		if (old) {
+			wlr_cursor_detach_input_device(old->wlr_cursor, device->wlr_device);
+		}
 	}
-	if (old->last_keyboard == device) {
-		keys_leave(device, old);
-	}
-	keys_follow(device, NULL);
-	if (!old->persistent && !qoo_cursor_has_devices(old)) {
-		qoo_cursor_destroy(old);
-	} else {
-		owner_here(old);
+	if (old) {
+		device_left(device, old);
 	}
 }
 
@@ -923,7 +961,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		swallow(device, event->keycode);
 		return;
 	}
-	if (!device->cursor) {
+	if (!device->cursor && !device->shut) {
 		qoo_device_assign(device, pick_cursor_for_keyboard(device));
 	}
 	struct qoo_cursor *cursor = device->cursor;
@@ -1088,6 +1126,7 @@ static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
 	struct qoo_device *device =
 		wl_container_of(listener, device, wake_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+	qoo_device_absolute(device);
 	struct qoo_cursor *cursor = pointer_wake(device);
 	qoo_pointer_activity(event->pointer, NULL);
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, device->wlr_device, event->x,
@@ -1112,6 +1151,21 @@ static void pointer_handle_wake_axis(struct wl_listener *listener, void *data) {
 
 /* ---- device lifecycle -------------------------------------------------- */
 
+/* A pointer that has no cursor gets one with its next event. */
+void qoo_device_waits(struct qoo_device *device) {
+	struct wlr_pointer *pointer = wlr_pointer_from_input_device(device->wlr_device);
+	device->wake_motion.notify = pointer_handle_wake_motion;
+	wl_signal_add(&pointer->events.motion, &device->wake_motion);
+	device->wake_motion_absolute.notify = pointer_handle_wake_motion_absolute;
+	wl_signal_add(&pointer->events.motion_absolute,
+		&device->wake_motion_absolute);
+	device->wake_button.notify = pointer_handle_wake_button;
+	wl_signal_add(&pointer->events.button, &device->wake_button);
+	device->wake_axis.notify = pointer_handle_wake_axis;
+	wl_signal_add(&pointer->events.axis, &device->wake_axis);
+	device->waking = true;
+}
+
 static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, destroy);
 	struct qoo_cursor *cursor = device->cursor;
@@ -1121,6 +1175,7 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	}
 	wl_list_remove(&device->destroy.link);
 	wl_list_remove(&device->link);
+	bool waits = qoo_device_went(device);
 	if (device->kind == QOO_DEVICE_KEYBOARD) {
 		wl_list_remove(&device->key.link);
 		wl_list_remove(&device->modifiers.link);
@@ -1145,7 +1200,7 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 			keys_leave(device, cursor);
 		}
 		keys_follow(device, NULL);
-		if (!cursor->persistent && !qoo_cursor_has_devices(cursor)) {
+		if (!cursor->persistent && !qoo_cursor_has_devices(cursor) && !waits) {
 			qoo_cursor_destroy(cursor);
 		} else {
 			owner_here(cursor);
@@ -1196,17 +1251,7 @@ static struct qoo_device *device_create(struct qoo_server *server,
 		device->modifiers.notify = keyboard_handle_modifiers;
 		wl_signal_add(&kb->events.modifiers, &device->modifiers);
 	} else {
-		struct wlr_pointer *pointer = wlr_pointer_from_input_device(wlr_device);
-		device->wake_motion.notify = pointer_handle_wake_motion;
-		wl_signal_add(&pointer->events.motion, &device->wake_motion);
-		device->wake_motion_absolute.notify = pointer_handle_wake_motion_absolute;
-		wl_signal_add(&pointer->events.motion_absolute,
-			&device->wake_motion_absolute);
-		device->wake_button.notify = pointer_handle_wake_button;
-		wl_signal_add(&pointer->events.button, &device->wake_button);
-		device->wake_axis.notify = pointer_handle_wake_axis;
-		wl_signal_add(&pointer->events.axis, &device->wake_axis);
-		device->waking = true;
+		qoo_device_waits(device);
 	}
 	wlr_log(WLR_INFO, "device %u added: %s (%s)", device->id,
 		wlr_device->name ? wlr_device->name : "?",
@@ -1222,7 +1267,10 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		group = libinput_device_get_device_group(
 			wlr_libinput_get_device_handle(wlr_device));
 	}
-	device_create(server, wlr_device, group, false);
+	struct qoo_device *device = device_create(server, wlr_device, group, false);
+	if (device) {
+		qoo_device_came(device);
+	}
 }
 
 static bool is_owners(struct qoo_server *server, struct wl_client *client);
@@ -1239,6 +1287,8 @@ void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	}
 	if (device && audience) {
 		qoo_guest_take(device, audience, resource);
+	} else if (device) {
+		qoo_device_came(device);
 	}
 }
 
@@ -1264,6 +1314,7 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 		if (device->group != client && device->output && device->output->data) {
 			device->watching = qoo_sleep_hold(device->output->data, true);
 		}
+		qoo_device_came(device);
 	}
 }
 
@@ -1319,7 +1370,7 @@ static bool is_owners(struct qoo_server *server, struct wl_client *client) {
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name) {
 	struct qoo_device *device, *of[] = {[QOO_DEVICE_POINTER] = NULL, [QOO_DEVICE_KEYBOARD] = NULL};
 	wl_list_for_each(device, &server->devices, link) {
-		if (device->by && !device->guest && came_from(device->by, name)) {
+		if (device->by && !device->guest && !device->shut && came_from(device->by, name)) {
 			of[device->kind] = device;
 		}
 	}
@@ -1628,6 +1679,7 @@ static const struct wlr_keyboard_impl idle_impl = {
 
 void qoo_input_init(struct qoo_server *server) {
 	wl_list_init(&server->devices);
+	qoo_devices_init(server);
 	wl_list_init(&server->cursors);
 	wl_list_init(&server->grants);
 	wl_list_init(&server->doors);

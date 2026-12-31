@@ -1393,6 +1393,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		qoo_device_assign(device, cursor);
+		qoo_devices_settle(server);
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "close")) {
 		struct qoo_toplevel *toplevel =
