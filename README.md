@@ -1607,10 +1607,12 @@ windows there, and a window's buttons and menus do the rest.
 
 UTM, virt-manager and GNOME Boxes show a machine in a window by way of SPICE, and need a
 program in the machine for what goes beyond a picture and keys. For qoo that is
-`tools/qoo-spice`, in place of `spice-vdagent`. Run this in the machine, and again after an
-update of qoo:
+`tools/qoo-spice`, in place of `spice-vdagent`. Run this in the machine:
 
     sudo scripts/install-spice
+
+What runs is a copy that belongs to root, so an update of qoo does not replace it. When there is
+a newer one, a notification says so, with the command: the same one again.
 
 From then on the screen can follow the window, and there is **one clipboard with the
 computer around it**. Copy on the Mac and paste in qoo, or the other way round: text, exactly

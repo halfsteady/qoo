@@ -4,6 +4,7 @@ import io
 import itertools
 import os
 import queue
+import shutil
 import socket
 import struct
 import subprocess
@@ -510,3 +511,38 @@ def test_the_line_to_the_mac_comes_back(s):
 
 
 test_the_line_to_the_mac_comes_back.env = LOCAL
+
+
+def test_an_old_qoo_spice_says_so(s):
+    """What runs is a copy that belongs to root. When qoo has a newer one, whoever is there is told how to have it,
+    once; and not while it is the same."""
+    home = tempfile.mkdtemp(prefix="qoo-spice-")
+    source = os.path.join(home, "qoo", "tools", "qoo-spice")
+    os.makedirs(os.path.dirname(source))
+    shutil.copy(os.path.join(ROOT, "tools", "qoo-spice"), source)
+    where = {**LOCAL, "XDG_RUNTIME_DIR": home, "HOME": home, "QOO_SPICE_FROM": source}
+    mac = None
+    for n, told in enumerate((0, 1, 0)):
+        if n == 1:
+            with open(source, "a", encoding="utf-8") as f:
+                f.write("# (and more)\n")
+        again = Session(f"{s.name}-{n}", env=where)
+        try:
+            wires = hands(again)
+            mac = mac or Mac(again, board=(TEXT, b"0"))
+            wait_for(lambda: on(again) is not None, "one clipboard with it")
+            time.sleep(0.3)
+            notes = [(i["summary"], i["body"]) for i in again.cmd("notifications")["notifications"]]
+            assert len(notes) == told, notes
+            if told:
+                assert "still the old one" in notes[0][0], notes
+                assert notes[0][1].endswith("In a terminal:\nsudo ~/qoo/scripts/install-spice"), notes
+                again.screenshot("old")
+            for wire in wires:
+                wire.line.close()
+        finally:
+            again.close()
+    mac.close()
+
+
+test_an_old_qoo_spice_says_so.env = LOCAL

@@ -73,6 +73,9 @@ EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 WHEEL, WHEEL_FINE = 0x08, 0x0b
 BUTTONS = {1 << 1: 0x110, 1 << 2: 0x112, 1 << 3: 0x111, 1 << 6: 0x113, 1 << 7: 0x114} # left, middle, right, side, extra
 
+# (Short: a notification has four lines, and the command is to be one of them on a phone as well.)
+OLD = "One part of qoo is still the old one", "There is a newer qoo-spice. In a terminal:"
+
 LARGEST = 100 << 20 # of what is copied, either way: as much as the other end takes (spice-gtk's own limit)
 PIECE = 256 << 10 # so much of it at a time, and then the pointer has its turn
 ANSWER = 30 # seconds for the other end to say something of what was asked for (macOS may ask its person first)
@@ -210,7 +213,9 @@ class Qoo:
 
     def __init__(self, clip):
         self.clip, self.paths, self.next, self.why = clip, [], 0, None
-        self.sock, self.linked = None, False
+        self.sock, self.linked, self.known = None, False, []
+        with open(__file__, "rb") as mine:
+            self.known.append(mine.read())
 
     def look(self):
         """Call on the next qoo there is. One that says no is not the one, or not yet."""
@@ -223,7 +228,8 @@ class Qoo:
         while self.paths and not self.sock:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
             try:
-                sock.connect(self.paths.pop(0))
+                self.path = self.paths.pop(0)
+                sock.connect(self.path)
                 sock.sendall(b"clip-link\ntake text/plain image/png\n")
             except OSError: # (left over from one that is gone, or it has no time now)
                 sock.close()
@@ -267,6 +273,30 @@ class Qoo:
             said, self.raw = self.raw.split(b"\n", 1)
             self.told(json.loads(said))
 
+    def newer(self):
+        """What runs is a copy that belongs to root. If what it was made of has changed since, as with
+        an update of qoo, only whoever can be root brings that here (scripts/install-spice). So they
+        are told, once for each: when there is a qoo, which is new itself then."""
+        source = os.environ.get("QOO_SPICE_FROM", "")
+        try:
+            with open(source, "rb") as there:
+                newest = there.read()
+        except OSError: # (nobody has said, or it is gone)
+            return
+        if newest in self.known:
+            return
+        self.known.append(newest)
+        command = os.path.join(os.path.dirname(os.path.dirname(source)), "scripts", "install-spice")
+        home = os.path.expanduser("~") + "/"
+        command = "~/" + command[len(home):] if command.startswith(home) else command
+        say("there is a newer one: sudo", command)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC) as aside:
+            try: # (qoo hears it all the same if nobody waits for the answer)
+                aside.connect(self.path)
+                aside.sendall(f"notify 0 {OLD[0]}\\n{OLD[1]}\\nsudo {command}\n".encode())
+            except OSError as e:
+                say("qoo could not be told:", e)
+
     def told(self, said):
         if not self.linked:
             if not said.get("ok"):
@@ -276,6 +306,7 @@ class Qoo:
                 return self.close()
             self.linked, self.why = True, None
             say("one clipboard with qoo")
+            self.newer()
         elif "shares" in said:
             self.clip.shared(bool(said["shares"]))
         elif "copied" in said and self.ends:
