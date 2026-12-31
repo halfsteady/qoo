@@ -421,6 +421,17 @@ void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods
 
 /* ---- qoo's own ----------------------------------------------------------------- */
 
+/* Pictures: 3 is of everything at once, 4 of a part, and 5 is where one chooses what. (Those
+ * two are the same here: one drags, or clicks a window.) */
+static bool picture_chord(bool shift, xkb_keysym_t *sym, int *digit) {
+	if (!shift || *digit < 3 || *digit > 5) {
+		return false;
+	}
+	*sym = *digit == 3 ? XKB_KEY_Print : XKB_KEY_s;
+	*digit = -1;
+	return true;
+}
+
 /* Is that one of qoo's, on a Mac's keyboard? Then it is said the way it is on another: Mod
  * and a key, or Mod+Ctrl for the desktops. If not, the app gets it. */
 bool qoo_mac_chord(struct qoo_cursor *cursor, uint32_t keycode, uint32_t *mods, xkb_keysym_t *sym,
@@ -437,11 +448,8 @@ bool qoo_mac_chord(struct qoo_cursor *cursor, uint32_t keycode, uint32_t *mods, 
 	} else if (held == (CTRL | CMD)) {
 		*mods = mod | shift;
 		if (*digit > 0) {
-			/* (There it is a picture of the screen that can be pasted.) */
-			bool picture = shift && *digit >= 3 && *digit <= 5;
-			*sym = XKB_KEY_s;
-			*digit = -1;
-			return picture;
+			/* (There it is a picture that can be pasted. Here every one can.) */
+			return picture_chord(shift, sym, digit);
 		} else if (*sym == XKB_KEY_q) {
 			*sym = XKB_KEY_l; // lock
 			return !shift;
@@ -456,11 +464,7 @@ bool qoo_mac_chord(struct qoo_cursor *cursor, uint32_t keycode, uint32_t *mods, 
 	if (*sym == XKB_KEY_Tab || tick) {
 		return true;
 	} else if (shift) {
-		/* Pictures: of everything, of a part, and what else there is. For now all three are
-		 * the one that qoo has: when it can take a part, 4 is for that and 5 for the rest. */
-		if (*digit >= 3 && *digit <= 5) {
-			*sym = XKB_KEY_s;
-			*digit = -1;
+		if (picture_chord(true, sym, digit)) {
 			return true;
 		} else if (*sym == XKB_KEY_q) {
 			*sym = XKB_KEY_e; // (it leaves macOS, and here qoo)

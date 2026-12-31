@@ -1,10 +1,11 @@
 """From window to window with Tab, and the shortcuts of a Mac's keyboard."""
+import glob
 import os
 import struct
 import time
 
 from support import (
-    Guest, Own, Told, Typist, desktops, expect_file, lend, level, no_admin, overview, pick, row_in_view, screen_name,
+    Guest, Image_open, Own, Told, Typist, desktops, expect_file, lend, level, no_admin, overview, pick, row_in_view, screen_name,
     sheet, sheet_row, shot_pixel, titled, wait_for,
 )
 
@@ -615,6 +616,65 @@ def test_a_macs_shortcuts_for_qoo(s):
     assert s.cmd("locked")["locked"]
 
 
+def test_a_macs_keys_for_a_picture(s):
+    """3 is the whole screen at once; with 4 and 5 they choose, and until they have, every key
+    is for that. The list of shortcuts says the same."""
+    mac(s)
+    app = Told(s, 1)
+    window = app.new("one")
+    app.do("keys", "-")
+    me = typist(s, app, 60, 800)
+    pictures = lambda: sorted(glob.glob(f"{s.dir}/Pictures/*.png"))
+    focus = lambda: s.cursors()[1]["focus"]
+    app.listen()
+
+    def one_more(act, had):
+        act()
+        new, = wait_for(lambda: set(pictures()) - set(had), "a picture")
+        return wait_for(lambda: os.path.getsize(new) > 1000 and Image_open(new).size, "all of it")
+
+    assert one_more(lambda: me.tap("super+shift+3"), []) == (1600, 900)
+    for chord in ("super+shift+4", "super+shift+5", "ctrl+super+shift+4"):
+        had = pictures()
+        me.tap(chord)
+        # Neither qoo's own shortcuts nor the app's do anything meanwhile.
+        me.tap("super+q")
+        me.tap("super+comma")
+        me.tap("super+tab")
+        me.tap("super+c")
+        me.tap("x")
+        time.sleep(0.2)
+        assert pictures() == had and focus() == window and not s.cmd("launcher", 1)["launcher"], chord
+        assert one_more(lambda: me.tap("enter"), had) == (1600, 900), chord
+    had = pictures()
+    me.tap("super+shift+4")
+    me.tap("esc")
+    time.sleep(0.2)
+    assert pictures() == had
+    assert [k for k in app.heard("struck") if int(k.split()[2]) not in MODIFIERS and k.split()[3] == "down"] == []
+    assert not app.heard("close")
+    hears(app, me, {"super+c": (46, CTRL)})
+
+    whole = "Take a screenshot of the whole screen"
+    for style, chords in (("mac", ("Cmd+Shift+4", "Cmd+Shift+3")), ("qoo", ("Super+Shift+S", "Shift+Print"))):
+        mac(s, style=style)
+        s.cmd("launcher", 1, "open")
+        s.type(1, "shortcuts\n")
+        s.type(1, "screenshot")
+        rows = {r["action"]: r["keys"] for r in s.cmd("launcher", 1)["launcher"]["shortcuts"]}
+        assert rows == {"Take a screenshot": chords[0], whole: chords[1]}, rows
+        s.cmd("launcher", 1, "close")
+    had = pictures()
+    assert one_more(lambda: s.cmd("key", 1, rows[whole]), had) == (1600, 900)
+    # With a command of their own there is one thing that every such key does.
+    s.cmd("set", "screenshot", "true")
+    s.cmd("launcher", 1, "open")
+    s.type(1, "shortcuts\n")
+    assert whole not in [r["action"] for r in s.cmd("launcher", 1)["launcher"]["shortcuts"]]
+
+
+test_a_macs_keys_for_a_picture.env = {"QOO_MOD": "super", "QOO_SCREENSHOT": None}
+
 test_a_macs_shortcuts_for_qoo.env = {"QOO_LOCK_PASSWORD": "test", "QOO_MOD": "super", "QOO_AGENT_WINDOWS": None}
 
 
@@ -760,7 +820,7 @@ def test_each_with_their_own_shortcuts(s):
         s.cmd("launcher", cursor, "close")
     assert told[1].keys() == told[2].keys()
     assert told[1]["Close window"] == "Cmd+Q" and told[2]["Close window"] == "Alt+Q"
-    assert told[1]["Take a screenshot"] == "Cmd+Shift+3" and told[1]["Switch desktops"] == "Ctrl+Left / Right"
+    assert told[1]["Take a screenshot"] == "Cmd+Shift+4" and told[1]["Switch desktops"] == "Ctrl+Left / Right"
     mac(s, style="default")
     assert "shortcut_styles" not in s.cmd("settings")["settings"]
     assert [k for k in struck(app, lambda: (first.tap("super+c"), first.tap("o"))) if k[0] != 125] == [(46, SUPER)]

@@ -198,7 +198,7 @@ struct qoo_found { // a window that is open, among what was searched for
 	const char *icon; // of that app, in the launcher's list
 };
 
-#define QOO_SHORTCUTS 32
+#define QOO_SHORTCUTS 48
 struct qoo_shortcut {
 	const char *action;
 	char keys[48];

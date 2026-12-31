@@ -1484,7 +1484,8 @@ spaces between them.
 | `Cmd+Q` | close this window. (Not the whole app: some of its windows may be somebody else's) |
 | `Cmd+M`, `Cmd+H` | minimize |
 | `Cmd+,` | *Settings*, of qoo |
-| `Cmd+Shift+3`, `4`, `5` | screenshot |
+| `Cmd+Shift+3` | a picture of the whole screen, at once |
+| `Cmd+Shift+4`, `5` | a picture of an area, a window or the screen |
 | `Ctrl+Cmd+F` | full screen; with `Shift` as large as the screen |
 | `Ctrl+Cmd+Left`, `Right`, `Up`, `Down` | halves, quarters, maximize, restore |
 | `Ctrl+Left`, `Ctrl+Right`, `Ctrl+1` … `9` | desktops; with `Shift` this window comes along |

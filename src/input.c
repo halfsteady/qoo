@@ -561,9 +561,12 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 			if (next != w->output && qoo_output_enabled(next) && !wlr_box_empty(&next->box)) screen = true;
 		}
 	}
+	/* (Every screenshot key runs the same command, if they have chosen one.) */
+	bool whole = live && !qoo_lent(cursor) && (cursor->own || !server->screenshot_cmd);
 	const struct {
 		bool show;
 		const char *action, *keys, *mac; // (mackeys.c)
+		bool bare; // a key of its own, without Mod
 	} rows[] = {
 		{live, "Search windows and apps", "Space", "Cmd+Space"},
 		{live && qoo_may_open(cursor), "Open a terminal", "Enter", "Ctrl+Cmd+Enter"},
@@ -594,7 +597,8 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
 			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
 		{live && !qoo_lent(cursor), "Open Settings", ",", "Cmd+,"},
-		{live && !qoo_lent(cursor), "Take a screenshot", "Shift+S", "Cmd+Shift+3"},
+		{live && !qoo_lent(cursor), "Take a screenshot", "Shift+S", "Cmd+Shift+4"},
+		{whole, "Take a screenshot of the whole screen", "Shift+Print", "Cmd+Shift+3", true},
 		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L", "Ctrl+Cmd+Q"},
 		{live && !lent && admin, "Quit qoo", "Shift+E", "Cmd+Shift+Q"},
 	};
@@ -604,8 +608,8 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		if (!rows[i].show) continue;
 		out[n].action = rows[i].action;
-		if (mac) {
-			snprintf(out[n++].keys, sizeof(out[0].keys), "%s", rows[i].mac);
+		if (mac || rows[i].bare) {
+			snprintf(out[n++].keys, sizeof(out[0].keys), "%s", mac ? rows[i].mac : rows[i].keys);
 		} else {
 			snprintf(out[n++].keys, sizeof(out[0].keys), "%s+%s",
 				server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super", rows[i].keys);
@@ -788,8 +792,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			}
 			return true;
 		}
-		if (sym == XKB_KEY_s) {
-			qoo_screenshot(here, false);
+		if (sym == XKB_KEY_s || sym == XKB_KEY_Print) {
+			qoo_screenshot(here, sym == XKB_KEY_Print);
 			return true;
 		}
 		if (sym == XKB_KEY_f) {
