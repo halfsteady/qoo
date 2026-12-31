@@ -221,6 +221,7 @@ static void hands_stay(struct qoo_output *output, const struct hands *hands) {
 	wl_list_for_each(cursor, &output->server->cursors, link) {
 		for (int i = 0; i < hands->n && !wlr_box_empty(&box); i++) {
 			if (hands->serial[i] == cursor->serial) {
+				cursor->by_hand = 0; // (the mouse itself is where it was)
 				wlr_cursor_warp_closest(cursor->wlr_cursor, NULL,
 					box.x + hands->x[i] * box.width, box.y + hands->y[i] * box.height);
 				qoo_cursor_update_pointer(cursor, qoo_now_msec());

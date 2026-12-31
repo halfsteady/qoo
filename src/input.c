@@ -193,6 +193,7 @@ static void owner_here(struct qoo_cursor *cursor) {
 static void device_left(struct qoo_device *device, struct qoo_cursor *old) {
 	if (old->last_pointer == device) {
 		old->last_pointer = NULL;
+		old->by_hand = 0; // (that hand is elsewhere: see hwcursor.c)
 		qoo_cursor_release_buttons(old);
 	}
 	if (old->last_keyboard == device) {
@@ -1396,6 +1397,7 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	if (cursor) {
 		if (cursor->last_pointer == device) {
 			cursor->last_pointer = NULL;
+			cursor->by_hand = 0;
 			/* (A viewer that leaves, or a mouse that is unplugged, with a
 			 * button down: nobody is left to let go of it.) */
 			if (device->guest) {

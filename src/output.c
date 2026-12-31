@@ -821,6 +821,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->fence && cursor->fence->home) continue;
+		cursor->by_hand = 0; // (the screens may be elsewhere now, under the same mouse)
 		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, cursor->wlr_cursor->x,
 			cursor->wlr_cursor->y);
 		qoo_launcher_refit(cursor);

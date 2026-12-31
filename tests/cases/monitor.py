@@ -1,8 +1,11 @@
 """What a monitor is given, and the pointer that it draws itself. (tests/card.c is the card.)"""
+import glob
 import os
 import time
 
-from support import wait_for, Session, read, near, shot_image, card, look
+from support import (
+    wait_for, Image_open, Session, Told, Typist, read, near, shot_image, card, look, middle, press, stopped,
+)
 
 
 def shown(q):
@@ -276,6 +279,105 @@ def test_two_mice_and_one_pointer_of_the_monitors(s):
         # Whoever has it goes.
         q.cmd("cursor-remove", two)
         wait_for(lambda: whose() == 1 and not drawn() - {two}, "the first to have it again")
+        q.alive()
+    finally:
+        q.close()
+
+
+def test_the_monitors_pointer_and_what_else_there_is(s):
+    """Whatever lies over the screen, and whatever puts a pointer somewhere else: that of the
+    machine's own mouse is there once, on the monitor and in a picture that qoo takes, and not
+    at all in one that somebody takes for themselves."""
+    from PIL import ImageChops
+    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu", QOO_CHECK_PICTURES="1", QOO_SCREENSHOT=None))
+    width, height = 1600, 900
+    rgb = lambda n: tuple(int(q.cursors()[n]["color"][i:i + 2], 16) for i in (1, 3, 5))
+    whose = lambda: q.outputs()["HEADLESS-1"]["hardware_pointer"]
+    spot = lambda n: tuple(round(q.cursors()[n][axis]) for axis in "xy")
+    dots = lambda n: tuple(round(place * 1600 / width) for place in spot(n))
+    taken = lambda: shot_image(q.cmd("shot", "screen", "HEADLESS-1"))
+
+    def go(x, y, n=1):
+        hand(q, "move", 0, (x + 0.1) / width, (y + 0.1) / height)
+        wait_for(lambda: spot(n) == (x, y), f"{n} to be at {x}, {y}")
+
+    def added(n):
+        """How much of a pointer a picture that qoo takes has there, which the monitor's has not."""
+        (x, y), pictures = dots(n), (bare(q), taken())
+        around = [image.convert("RGB").crop((x - 14, y - 14, x + 20, y + 26)) for image in pictures]
+        return sum(max(dot) > 40 for dot in ImageChops.difference(*around).getdata())
+
+    def over(n=1):
+        """It lies over the picture, which does not have it."""
+        wait_for(lambda: whose() == n, f"the monitor to have that of {n}")
+        there = arrows(bare(q), rgb(n), *dots(n))  # (or a corner of its name)
+        assert there < 10 and added(n) > 25 and whose() == n, (there, added(n))
+
+    def drawn(n=1):
+        """It is in the picture, and nothing lies over that where it is."""
+        wait_for(lambda: whose() != n and arrows(bare(q), rgb(n), *dots(n)) > 60, f"that of {n} to be drawn")
+        assert added(n) == 0
+    try:
+        go(500, 500)
+        app, me = Told(q, 1), Typist(q, 60, 800)
+        for device in [d["id"] for d in q.cmd("devices")["devices"] if d["virtual"]]:
+            q.cmd("attach", device, 1)  # (another mouse is another person)
+        assert list(q.cursors()) == [1]
+        one, _ = app.new("one", "size=500x300"), app.new("two", "size=300x200")
+        q.cmd("place", one, 900, 100)
+        go(120, 700)
+        over()
+        # The switcher.
+        me.down("alt")
+        me.tap("tab")
+        wait_for(lambda: (q.cmd("launcher", 1)["launcher"] or {}).get("kind") == "switcher", "the switcher")
+        over()
+        me.tap("esc")
+        me.up("alt")
+        # Choosing what is in a picture: with the pointer. The picture is without it.
+        q.cmd("key", 1, "Print")
+        go(300, 600)
+        over()
+        q.cmd("key", 1, "Return")
+        name, = wait_for(lambda: glob.glob(f"{q.dir}/Pictures/*.png"), "the picture")
+        wait_for(lambda: os.path.getsize(name) > 1000, "all of it")
+        assert arrows(Image_open(name).convert("RGB"), rgb(1), 300, 600) == 0
+        go(320, 600)
+        over()
+        # An app that hangs, and is dimmed.
+        with stopped(q.windows()[one]["pid"]):
+            q.cmd("click", 1, *middle(q.windows()[one]))
+            wait_for(lambda: not q.windows()[one]["responding"], "it to be missed")
+            go(1100, 260)
+            over()
+        wait_for(lambda: q.windows()[one]["responding"], "it to be back")
+        # The question whether another scale is right, and nobody says that it is: the pointer
+        # stays where it was on the glass, and its mouse is somewhere else then.
+        q.cmd("sheet", 1, "settings", "screens")
+        press(q, "scale-HEADLESS-1", "125%")
+        wait_for(lambda: q.outputs()["HEADLESS-1"]["scale"] == 1.25, "the other scale")
+        width, height = 1280, 720
+        go(80, 576)
+        over()
+        wait_for(lambda: q.outputs()["HEADLESS-1"]["scale"] == 1, "it to go back", timeout=20)
+        width, height = 1600, 900
+        assert spot(1) == (100, 720), spot(1)
+        drawn()
+        q.cmd("launcher", 1, "close")
+        go(120, 700)
+        over()
+        # Its mouse is given to somebody else.
+        two = q.new_cursor("two")
+        q.cmd("move", two, 700, 500)
+        q.cmd("attach", next(d["id"] for d in q.cmd("devices")["devices"] if d["name"] == "mouse"), two)
+        drawn(1)
+        go(400, 650, two)
+        over(two)
+        drawn(1)
+        # And they are gone.
+        q.cmd("cursor-remove", two)
+        go(200, 650)
+        over()
         q.alive()
     finally:
         q.close()
