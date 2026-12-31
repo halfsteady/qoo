@@ -65,10 +65,11 @@ with that console on screen. qoo uses `loginctl` and logind to borrow the
 display and input devices from your login, without root.
 
 With two mice and keyboards, **move your mouse, then type**. Repeat with
-the other pair. Each mouse gets a cursor when it first moves. A keyboard
+the other pair. A new mouse can have its own cursor or share yours. A keyboard
 joins the most recently moved cursor without a keyboard. If the pairings
 are crossed, `Super+2` sends that keyboard to cursor 2, and
-`Ctrl+Alt+Super+2` does so even if there is no cursor 2 yet. See
+`Ctrl+Alt+Super+2` does so even if there is no cursor 2 yet. If a shortcut
+creates a pointer by mistake, choose *Put it back* on the card. See
 [Keys and mouse](#keys-and-mouse).
 
 With a second mouse a card asks **whether that is yours too**. *It is mine*:
@@ -90,13 +91,15 @@ the machine stays.
 
 **Save your work first.** Quitting or restarting closes everyone's windows.
 
-- To quit, press `Super+Shift+E`. If windows are open, choose **Quit qoo**.
-- To switch the computer off, choose **Apps → Quit → Shut down the computer**, or
-  type `shut down` or `reboot` in **Apps**. It asks first, and says how many
-  windows are open. Only admins have it, never agents, and only where qoo runs
-  on the computer's own screen and logind allows it.
-- To load a new bundle, choose **Apps → Quit → Restart qoo** (search for
-  **Quit qoo**) or run `qooctl quit restart`.
+- To quit, press `Super+Shift+E`. With windows open, confirm with **Quit**
+  or **Quit qoo**. With none open, qoo quits straight away.
+- To load a new bundle, choose **Apps → Quit → Restart qoo** or run
+  `qooctl quit restart`. Searching for `quit` in Apps finds **Quit qoo**.
+- To switch the computer off, choose **Apps → Quit → Shut down the computer**.
+  To turn it off and on again, choose **Restart the computer**. In Apps you
+  can also search for `shut down` or `reboot`, respectively. Both ask first
+  and count any open windows. Only admins have these choices, never agents,
+  and only on the computer's own screen where logind allows it.
 
 Restart is available with `./dev hw` and `scripts/qoo-at-login` while the
 screen is unlocked. With the login script, the browser page can reconnect
@@ -974,9 +977,10 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Pointers** are qoo's own drawings, in each cursor's colour, with its
   name on a tag beside it: the arrow, and also the text beam, the hand, the
   resize arrows and the rest, whichever an app asks for. They are vectors,
-  sharp at any screen scale or size (`cursor_size`). Every pointer is part
-  of the picture, so a remote viewer or a screenshot shows them all, and a
-  viewer is not handed a second pointer of its own to draw. Apps that paint
+  sharp at any screen scale or size (`cursor_size`). A remote viewer and
+  `qooctl shot screen` show the pointers. A viewer draws no extra pointer
+  of its own. [Screenshots taken with Print](#pictures-of-the-screen)
+  leave the pointers out. Apps that paint
   their own pointer rather than asking for one by name get the same
   drawings as a theme, in a neutral dark ink.
 
@@ -985,7 +989,7 @@ each panel lists only what is on the desktop its screen is showing.*
   does not wait for a picture, and moving it costs next to nothing. Its
   name goes while it moves and is back when it rests. While somebody
   watches that screen from elsewhere, or records it, it is part of the
-  picture like all the others, and screenshots always have it.
+  picture like all the others.
   `hardware_pointer = off` puts it back in the picture for good. `on` tries
   the same on a real graphics card.
 
@@ -1012,9 +1016,11 @@ each panel lists only what is on the desktop its screen is showing.*
   a program and not of an app. While it is open it takes that cursor's keys and
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
-  Over the list are qoo's own apps, until you type: Widgets, Desktops, Mine,
-  Qooers, Settings, Lock and Quit (those that you may use). *Shortcuts*,
-  *Running* and *Notifications* are found by typing.
+  Before you type, the buttons above the list are Widgets, Desktops, Mine,
+  Qooers, Settings, Lock and Quit (those that you may use). Search shows the
+  full names *Lock screen* and *Quit qoo*. Click *Shortcuts* beside the
+  search field to see your keys. Type `running`, `do not disturb` or `volume`
+  to find *Running*, *Notifications* or *Sound* (if there is a sound output).
   Beside the list are **categories** (Internet, Utilities, Office and so on), if there
   are more apps than fit. Click one, or press Left or Right. *All apps* has them one
   after the other, and first the four you start most: each person has their
@@ -1028,9 +1034,10 @@ each panel lists only what is on the desktop its screen is showing.*
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
-  quarters, and pressed again **all of the top or bottom**. On a wide screen
-  (twice as wide as high, and at least 1800 pixels) the key that gave a half
-  makes that **a third**, and `Mod+Left/Right` then go from third to third. The
+  quarters, and pressed again **all of the top or bottom**. If the usable
+  area is at least 1800 pixels wide and at least twice as wide as it is high,
+  the key that gave a half makes that **a third**, and `Mod+Left/Right`
+  then go from third to third. The
   menu of a window has all of them as one click. Double-click a title bar to
   maximize. An app that asks to open maximized, as a browser does that was
   closed like that, opens so (on an infinite desktop at its own size), and one
@@ -1163,16 +1170,19 @@ each panel lists only what is on the desktop its screen is showing.*
   to wake it. The waking click or key never reaches an app. On the lock
   screen the first key can start your password. Automatic locking follows
   its own schedule.
-- **Displays** have their own resolution, scale (HiDPI, fractional too),
-  rotation and position. Choose the first three in *Settings → Screens*. A
-  change shows at once and goes back after ten seconds unless you press
-  *Keep it*; then it is there again after a restart. You can switch a display
-  off as long as one stays on. Use `qooctl outputs` to find the name for a
-  command like `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Display
-  settings programs that speak the wlr-output-management protocol work as well
-  (`wlr-randr`, and the graphical *wdisplays*, which is in the launcher). What
-  they and `qooctl output` change lasts until qoo ends. The panel, title
-  bars, launcher and cursors are redrawn sharp at the new scale.
+- **Displays**. Open *Settings → Screens* and find your monitor. Choose
+  *Resolution…*, *Scale* (including fractional scaling for HiDPI) or *Rotation*.
+  Hover over a scale to see how much will fit. *Refresh rate* appears when
+  there is a choice. Press *Keep it* within ten seconds to keep a change
+  across restarts. Otherwise qoo puts it back. The panel, title bars,
+  launcher and cursors stay sharp at the new scale.
+
+  To arrange displays or switch one off, open *Displays* (wdisplays) in Apps.
+  Leave one on. A disabled screen has *Switch it on* in *Settings → Screens*.
+  You can also use `wlr-randr` or another wlr-output-management program, or
+  find the name with `qooctl outputs` and run a command such as
+  `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Changes made with these
+  tools survive a switch to another console and last until qoo ends.
 - **In a virtual machine the screen follows its window**: make the window
   larger and there is more room, not a larger picture. The program that shows
   the machine has to tell it about its size (in UTM, *Resize display to window
@@ -1191,13 +1201,19 @@ listing qoo's windows.*
 ### Widgets
 
 A clock, a to-do list, the news or a drawing can lie on the desktop itself, under the windows.
-Right-click the desktop button in the bar and choose *Add a widget…*. Pick an
-existing widget or describe one to make. Try it, have it changed, and keep it or dismiss it. Everybody
-on that desktop can use a widget at the same time, each with a pointer of their own.
+Open *Apps → Widgets* or right-click the desktop button in the bar and choose
+*Add a widget…*. Pick an existing widget or describe one to make. Try it, have it
+changed, and keep it or dismiss it. Everybody on that desktop can use a widget at
+the same time, each with a pointer of their own.
 
-They are built apart from qoo: `./dev widgets bundle` puts them where qoo finds them at its next
-start. Making new ones, and having one changed, uses the `claude` command: without it, or while
-nobody is signed in to it, the Widgets app says so and the ready ones work all the same. See [`widgets/README.md`](widgets/README.md).
+Making and changing widgets requires Claude Code (the `claude` command). If it
+is missing or signed out, Widgets explains what to do. Ready-made widgets still
+work. Once setup is complete, you can make one without restarting qoo. If a
+change fails, choose *Try again* when offered, or *Leave it* to keep the widget
+you were trying.
+
+Widgets are built separately. `./dev widgets bundle` puts them where qoo finds
+them at its next start. See [`widgets/README.md`](widgets/README.md).
 
 ### Using other people's desktop pieces
 
@@ -1216,10 +1232,13 @@ that clicked. To use a third-party bar instead of the built-in panel:
 
 ### Pictures of the screen
 
+To look up the keys, open *Apps → Shortcuts* and type `screenshot` there.
+
 `Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
-click a window, or press Enter for all of it; Esc cancels. The picture goes on your own
-clipboard and into `~/Pictures`. Click the notification to open the file. On a machine
-without `xdg-open`, the notification shows the folder and file name instead. `Shift+Print`
+click a window, or press Enter for all of it. Esc cancels. The picture goes on your own
+clipboard. If you can open apps, it also goes into `~/Pictures`. Click the notification
+to open the file. On a machine without `xdg-open`, the notification shows the folder
+and file name instead. `Shift+Print`
 takes the whole screen at once. An open menu stays open and can be in it.
 
 Everybody chooses for themselves, two at one monitor included, and on a screen of your own
@@ -1227,13 +1246,13 @@ it works the same. On a phone, tap the desktop name in the bar and choose *Take 
 On a wider screen of your own, right-click an empty part of the bar for the same choice.
 Drag with a finger or a mouse to select an area.
 There are no pointers in the picture, and a window you may not see is a
-grey box. A window is as it shows, with whatever is over it. Who may not open apps gets the
-picture on the clipboard only, since the files are yours.
+grey box. A window is as it shows, with whatever is over it.
 
     qooctl screenshot 1                  # what Print does, for cursor 1: says the file
     qooctl screenshot 1 whole            # at once; or: window 5 | area X Y WIDTH HEIGHT
 
-`screenshot =` in the config file (or *Settings → General*) names a command to run instead.
+To run a command instead, enter it in *Settings → General → Screenshot* or set
+`screenshot =` in the config file.
 
 ### What apps may ask for
 
@@ -1276,28 +1295,31 @@ start some programs by themselves, and takes it back when qoo ends.
 the cursor that opened it.
 
 - *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
-  shortcut key, terminal, screenshots, *Lock when nobody is here*,
-  *Monitor sleep*, *Reopen apps*, *Often used apps first* and what starts with
-  qoo. *Your shortcuts* is for your own keyboard alone; who is no admin has it
+  *Shortcut key*, *Terminal*, *Screenshot*, *Lock when nobody is here*,
+  *Monitor sleep*, *Reopen apps*, *Often used apps first* and, where
+  available, *Start with qoo*. *Your shortcuts* is for your own keyboard alone; who is no admin has it
   on the page with who is here.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
-- *Screens*: the resolution, scale and rotation of each, and how often a
-  second it is drawn if there is a choice. On a screen of your own, the page
-  says that its size follows your browser.
+- *Screens* has each display's resolution, scale, rotation and refresh rate.
+  Searching for `resolution` in Apps opens Settings on *General*. Choose
+  *Screens* or *Resolution and scale…* from there. On a screen of your own,
+  the page says that its size follows your browser.
 - *Mouse and keyboard*: how each mouse and touchpad moves, scrolls and clicks,
   what the keyboard writes and how fast a key repeats. See
   [below](#mouse-and-keyboard).
 - *Desktops*: every screen's desktops, to name, colour, add and remove, and
   which of them are infinite.
-- *Windows*: whether a full-screen app gets a desktop of its own, and the
-  keys for snapping and pinning.
+- *Windows* has *Apps open at the size they last had*, the choice of a
+  separate desktop for full-screen apps and the keys for snapping and pinning.
 - *Qooers* offers *Open Qooers* and *Lend a cursor to an agent…*.
   Non-admins have just *Who is here* and *About*, *Screens* on a screen of
   their own, and *Mouse and keyboard* if they type on another computer, to say
   what is on its keys.
-- *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
+- *About* shows the version and up to twelve changes. *Earlier releases…*
+  shows highlights from older versions. For all the changes in the current
+  version, see [CHANGELOG.md](CHANGELOG.md).
 
 ![The Appearance page in an earlier build](docs/appearance.png)
 
@@ -1309,8 +1331,8 @@ same from a script, and `qooctl settings` lists what has been set.
 
 After a restart, *Welcome back* shows saved apps by desktop. Choose an app,
 reopen everything or choose *Only mine* if offered. Windows return to their
-previous positions where they fit. Choose *Not now* to decide later. The
-*Reopen apps* row in **Apps** brings back the card. Its ×
+previous positions where they fit. Choose *Not now* to decide later. Open **Apps**
+and choose *Reopen apps* before typing to bring back the card. Its ×
 forgets the list. Only admins can see and reopen other people's apps.
 The apps still belong to whoever opened them originally. What comes back inside
 each app is up to that app. Limits on a window come back with it, and an
@@ -1394,21 +1416,27 @@ For screens it goes by the word: with `scale` chosen in Settings, the `mode` of 
 `output` line still holds. `qooctl set output.HDMI-A-1 "scale 1.5"` keeps the same
 from a script, and without a value it is forgotten.
 
-**The terminal** is the one you choose in *Settings → General*, or any command
-you type there. If nobody has chosen, it is the first in your
-`~/.config/xdg-terminals.list`, or else the first of these that is installed:
-Ghostty, kitty, Alacritty, WezTerm, foot, Ptyxis, GNOME Terminal, Console, Konsole,
-Xfce Terminal. The same one runs apps that need a terminal. Where the terminal
+**To choose the default terminal**, go to *Settings → General → Terminal*.
+If several are installed, pick one or type your own *Terminal command*.
+Otherwise type the command in *Terminal*. Press Enter to save a command.
+The same terminal opens from Apps, with `Mod+Enter` and for apps that need one.
+
+Without a choice, qoo looks for the first installed terminal it recognizes in
+`~/.config/qoo-xdg-terminals.list`, then `~/.config/xdg-terminals.list`.
+Otherwise it tries Ghostty, kitty, Alacritty, WezTerm, foot, Ptyxis, GNOME
+Terminal, Console, Konsole, Xfce Terminal, XTerm (with an X display) and
+Debian's `x-terminal-emulator`, in that order. Where the terminal
 has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
 qoo opens is a process of its own: one process has one keyboard, so two people could not type
 in two windows of it at once.
 
 ## Mouse and keyboard
 
-**A mouse or touchpad** is set by itself, in *Settings → Mouse and keyboard*, and has the
-rows that it can do something about: pointer speed, acceleration (off: the pointer goes
-as far as the hand, however fast), natural scrolling, scroll speed, left-handed, and the
-middle button with both others. A touchpad has *Tap to click*, where a right click is, and
+**To change mouse speed**, open *Settings → Mouse and keyboard*, choose your device
+under *Mice and touchpads* and adjust *Pointer speed*. Changes take effect at once.
+Only supported options appear. Turn off *Acceleration* to move the pointer the same
+distance however fast you move your hand. You can also change natural scrolling,
+scroll speed and left-handed use, or press both buttons together for a middle click. A touchpad has *Tap to click*, where a right click is, and
 *Off while typing* too. qoo remembers it by what the device is and where it is plugged in.
 As they come, a touchpad scrolls the way your fingers go, as on a Mac, and a tap is a
 click; the rest is as libinput has it. From a script it is
@@ -1418,8 +1446,9 @@ In a virtual machine the pointer comes from the computer around it, which has se
 speed and direction already. What you choose in qoo comes on top. The mouse of
 somebody who looks from another computer is set there, and is not on the page.
 
-**The keyboards at this machine** share up to four layouts. Each keyboard is at one of
-them, and starts with the first. `Mod+Shift+Space` turns yours to the next
+**To add a keyboard layout**, open *Settings → Mouse and keyboard*. Under *Keyboard*,
+choose *+ Add a layout…* and search by country or language. The keyboards at this
+machine share up to four layouts. Each starts with the first and can switch separately. `Mod+Shift+Space` turns yours to the next
 (`Ctrl+Cmd+Shift+Space` or `Ctrl+Option+Space` with a Mac's shortcuts), also on the lock
 screen, and *Also switch with* adds `Ctrl+Space`, `Alt+Shift` or Caps Lock. Apps do not
 get that key then, and some want `Ctrl+Space`, so it is not taken unless you say so.
@@ -1429,7 +1458,8 @@ and is in their colour while their layouts differ.
 
 Caps Lock can be Ctrl, Escape or nothing, and one key can be *Compose* (press it, then `'`
 and `e` for é; not in qoo's own fields). A key that is held repeats 30 times a second
-after 0.4 seconds, unless you choose something else.
+after 0.4 seconds. Change *Repeat a key after* and *How fast it repeats* on the same
+page and hold a key down in *Try it here*.
 
 Shortcuts work with any layout: with Ctrl or Command held, a key means what it does on
 the first of your layouts with Latin letters, or on an American keyboard.
@@ -1477,8 +1507,8 @@ count all rows from zero.
 
 **Going from window to window.** Hold `Mod` or `Alt` and press `Tab`: after a moment
 the windows come up as small live pictures, in the order you last used them. `Tab`
-goes on, `Shift+Tab` and `` ` `` go back, and so do the arrows, the wheel and the
-pointer. Let go, and you are in the one that is lit; until then nothing has moved.
+goes forward. `Shift+Tab` and `` ` `` go back. You can also choose a window with
+the arrows, the wheel or the pointer. Release the modifier to switch to it.
 `Escape` leaves things as they were. Minimized windows are among them and come back,
 and those on other desktops of the screen come last, under a line of their own. A
 quick tap shows nothing and takes you to the window before this one, and back.
@@ -1506,7 +1536,7 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+0` | see everything; again for 100% |
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
-| `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
+| `Mod+Left`, `Mod+Right` | fill the left / right half. Repeat to restore unless there is room for thirds |
 | `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side, then all of the top / bottom; back the other way |
 | `Mod+Left`, `Mod+Right` again, on a wide screen | a third instead of the half, then the next one |
 | `Mod+P` | keep my window on top of the others; again to stop |
@@ -1519,8 +1549,8 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | drag a window edge, or `Mod`+right-drag | resize |
 | `Mod+1` … `Mod+9` | send **this keyboard** to cursor N. With no such cursor here the app gets the key |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
-| `Ctrl+Alt+Super+1` … `9` | the same, and if there is no cursor N, to a new one. (With `Shift`: the mouse) |
-| `Print` or `Mod+Shift+S` | a picture of an area, a window or the screen, copied and in `~/Pictures` |
+| `Ctrl+Alt+Super+1` … `9` | send this keyboard to cursor N, creating one if needed. Add `Shift` to send the mouse instead |
+| `Print` or `Mod+Shift+S` | [take a screenshot](#pictures-of-the-screen) of an area, a window or the screen |
 | `Shift+Print` | the same of the whole screen, at once |
 | the keys for volume, mute, brightness and play | [the machine's](#sound-and-brightness), whoever presses them |
 | `Mod+L` | lock the screen |
@@ -1690,14 +1720,11 @@ for tests, screen capture and synthetic input. For more background, see
 - **Third-party screen lockers** (swaylock and others use a separate
   protocol). Only the built-in lock is supported. Of an app's notification
   actions only the default action (a click) is offered.
-- **Settings**: the keyboard layout, pointer theme, and the panel being on
-  or off are still read at startup only, from the config file. A picture
-  background is a PNG or JPEG (no WebP or SVG), one for every screen and
-  desktop.
-  Screens are put beside each other and switched off with *wdisplays*, not
-  the Settings page. No per-device input settings yet (tap-to-click, natural
-  scrolling, pointer speed), no screen mirroring. A text box in Settings has
-  no cursor keys or paste: type, Backspace, Enter.
+- **Settings** reads the pointer theme and whether the panel is on from the
+  config file at startup only. A picture background is a PNG or JPEG (no
+  WebP or SVG), one for every screen and desktop. Screen mirroring is
+  unavailable. In a Settings text box, type, use Backspace and press Enter.
+  Cursor keys and paste are unavailable.
 - **Desktops**: no dragging a window onto a desktop in the panel (in the view
   of all desktops, yes), no reordering, and third-party bars cannot show or
   switch them (they can list the windows on the desktop that is showing).
