@@ -1222,7 +1222,10 @@ clipboard and into `~/Pictures`, and a notification shows it: a click opens it. 
 takes the whole screen at once. An open menu stays open and can be in it.
 
 Everybody chooses for themselves, two at one monitor included, and on a screen of your own
-it works the same. There are no pointers in the picture, and a window you may not see is a
+it works the same. On a phone, tap the desktop name in the bar and choose *Take a screenshot…*.
+On a wider screen of your own, right-click an empty part of the bar for the same choice.
+Drag with a finger or a mouse to select an area.
+There are no pointers in the picture, and a window you may not see is a
 grey box. A window is as it shows, with whatever is over it. Who may not open apps gets the
 picture on the clipboard only, since the files are yours.
 

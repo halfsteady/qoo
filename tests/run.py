@@ -87,7 +87,8 @@ from cases.keys import (
 )
 from cases.windows import (
     test_new_windows_at_an_edge, test_opens_as_it_asks, test_an_app_knows_how_much_room_there_is,
-    test_an_app_opens_as_large_as_it_was, test_sizes_outlast_a_restart, test_top_bottom_and_thirds,
+    test_an_app_opens_as_large_as_it_was, test_a_wide_window_on_a_phone,
+    test_sizes_outlast_a_restart, test_top_bottom_and_thirds,
     test_an_app_that_hangs, test_hanging_is_seen_in_copies, test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
     test_move_window_with_two_cursors, test_a_menu_stays_in_sight,
@@ -394,8 +395,8 @@ from cases.home import (
 from cases.pick import (
     test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen, test_choosing_no_picture,
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
-    test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale, test_an_app_asks_for_a_picture,
-    test_an_app_wants_to_share_a_screen,
+    test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
+    test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
 )
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
@@ -463,6 +464,7 @@ TESTS = [
     test_opens_as_it_asks,
     test_an_app_knows_how_much_room_there_is,
     test_an_app_opens_as_large_as_it_was,
+    test_a_wide_window_on_a_phone,
     test_sizes_outlast_a_restart,
     test_a_menu_stays_in_sight,
     test_a_menu_on_a_screen_of_ones_own,
@@ -867,8 +869,8 @@ TESTS = [
     test_defaults_give_way_to_settings,
     test_a_picture_of_an_area, test_a_picture_of_a_window_or_the_screen, test_choosing_no_picture,
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
-    test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale, test_an_app_asks_for_a_picture,
-    test_an_app_wants_to_share_a_screen,
+    test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
+    test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
     test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,

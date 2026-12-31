@@ -10,7 +10,7 @@ from support import (
     qooctl, wait_for, read, expect_file, inside, panel_item, sheet, sheet_row, person, pick, click_row,
     right_click, desktop_names, frame_of, panel_windows, arrange_and_carry, drawing_and_palette,
     desktops, near, shot_image, Reopening, put, settled, look, lend, screen_name, Told, titled, usable,
-    refused, level, Own, tap, in_picture, own_bar, wait_for_home_size, running, stopped,
+    refused, level, Own, tap, in_picture, own_bar, wait_for_home_size, running, stopped, shared_start,
 )
 
 
@@ -286,6 +286,30 @@ def test_an_app_opens_as_large_as_it_was(s):
     s.cmd("set", "window_sizes", "on")
     opens("SSD-n", size=(300, 200))
     s.alive()
+
+
+def test_a_wide_window_on_a_phone(s):
+    """A phone on a shared desktop keeps the monitor size for the next wide screen."""
+    who = s.cmd("person", "signed", "ts:7", "alex@example.org", "Alex")["person"]["id"]
+    s.cmd("person", who, "enter", "on")
+    s.cmd("person", who, "level", "all")
+    view = shared_start(s, s.cmd("audience", "new", f"person={who}", "screen=1280x800"))
+    app = Told(s, view["cursor"])
+    wide = app.new("SSD-Document")
+    s.cmd("tile", wide, "maximized")
+    wait_for(lambda: inner(s, wide)[0] == 1594, "a maximized window")
+    app.do("hide", "SSD-Document")
+    for size in ("390x844", "844x390", "1280x800"):
+        s.cmd("audience", view["id"], "size", size)
+        app = Told(s, view["cursor"])
+        name = "SSD-Notes-" + size
+        w = app.new(name)
+        if size == "1280x800":
+            wait_for(lambda: s.windows()[w]["tile"] == "maximized", "the saved size on a wide screen")
+        else:
+            assert s.windows()[w]["tile"] == "none", (size, s.windows()[w])
+            s.cmd("view", view["cursor"], "back")
+        app.do("hide", name)
 
 
 def test_sizes_outlast_a_restart(s):

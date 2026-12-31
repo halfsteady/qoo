@@ -1063,7 +1063,8 @@ function trackInput(session, mount) {
     // On Apple devices noVNC sends a whole Caps Lock tap on either
     // edge. A synthetic release would toggle it again.
     if (event.code === 'CapsLock' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform)) return;
-    if (event.repeat && !keys.has(event.code)) {
+    // Don't let auto-repeat queue up in front of the release on a slow line.
+    if (event.repeat && (!keys.has(event.code) || session.socket.bufferedAmount > 0)) {
       event.preventDefault();
       return event.stopImmediatePropagation();
     }

@@ -8,7 +8,7 @@ import time
 
 from support import (
     ROOT, answer, wait_for, Session, Own, Told, Image_open, expect_file, in_picture,
-    lend, near, person, put, qooctl, red_terminal, screen_name, settled, titled, RED,
+    lend, near, person, put, qooctl, red_terminal, screen_name, settled, titled, RED, tap, sheet, click_row,
 )
 
 
@@ -282,6 +282,32 @@ def became_of(s):
     s.screenshot("over")
     assert near(s.pixel("over", w["x"] + 300, w["y"] + 200), RED), "they are still to choose"
     s.alive()
+
+
+def test_a_picture_without_a_keyboard(s):
+    """Reach the area picker with a finger or mouse, also with no right to open files."""
+    alex = Own(s, "Alex", "390x844")
+    c = alex.cursor
+    app = Told(s, c)
+    app.new("Canvas")
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("person", alex.who, "opens", "off")
+    for i, size in enumerate(("390x844", "844x390", "1280x800")):
+        s.cmd("audience", alex.id, "size", size)
+        if i < 2:
+            tap(alex, "desktops", 1)
+        else:
+            alex.cmd("move", 540, 14)
+            alex.cmd("button", "right")
+        assert any(r["id"] == "screenshot" for r in sheet(s, c)["rows"]), size
+        click_row(s, "screenshot", c)
+        assert sheet(s, c) is None
+        drag(s, c, (65, 130), (215 + i, 210))
+        def received():
+            picture = pasted(s, c, app, "Canvas", f"chosen-{i}.png")
+            return picture and picture.size == (150 + i, 80)
+        wait_for(received, f"the chosen area at {size}")
+        assert not files(s)
 
 
 def test_a_picture_on_a_screen_of_ones_own(s):

@@ -20,7 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "qoo.h"
+#include "shell.h"
 
 enum { MOST = 200, LINE = 256, CLOSE = 16 };
 
@@ -82,11 +82,14 @@ static bool fixed(struct qoo_toplevel *w) {
 /* Is it one of those that this is about, and whose? */
 static bool counts(struct qoo_toplevel *w, char person[44]) {
 	const char *app = w->xdg_toplevel->app_id;
+	/* On a shared desktop most_w describes the monitor even for somebody on a phone. */
+	struct qoo_person *who = qoo_person_by_id(w->server, w->opened_by);
+	struct qoo_cursor *by = who ? qoo_person_cursor(who) : NULL;
 	return w->server->sizes && !w->server->sizes->off && app &&
 		qoo_reopen_word(app, sizeof(((struct size *)0)->app)) && qoo_reopen_ordinary(w) &&
 		!w->hands && w->output && !w->output->home && !fixed(w) &&
-		w->most_w >= QOO_PANEL_NARROW &&
-		qoo_reopen_key(person, qoo_person_by_id(w->server, w->opened_by));
+		w->most_w >= QOO_PANEL_NARROW && qoo_reopen_key(person, who) &&
+		!(by && by->own && qoo_compact_bar(by, w->most_w));
 }
 
 /* Do they have no other window of that app? (A small one that an app opens beside its
