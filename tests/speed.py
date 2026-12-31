@@ -19,7 +19,10 @@ in the dev image (./dev shell), with nothing else running. For each scene, of ev
 A scene in which nothing changes has to have no pictures at all. The graphics card is the one of
 the tests (tests/card.c): it takes pictures as a virtual machine's does (virtio_gpu, unless told
 otherwise), into ordinary memory. A real one is slower to write to, and what the host does with a
-picture is not in here at all: "card" says how much there is to do.
+picture is not in here at all: "card" says how much there is to do. And its monitor has no beat of
+its own: 16 ms after a picture it wants the next. So what takes 2 ms longer makes it 53 a second
+here and not 58, and on a real one there are 60 of both. The same run twice can differ by a fifth
+in "cpu" and "each".
 
 --save keeps the numbers, --against shows them beside those of another time.
 """
