@@ -491,57 +491,65 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 }
 
-/* The list of what is new in one version ends here. */
-static void about_more(struct qoo_sheet *sheet, int left_out) {
-	if (left_out > 0) {
-		char line[80];
-		snprintf(line, sizeof(line), "…and %d more, in CHANGELOG.md", left_out);
-		sheet_add_text(sheet, line);
+/* About starts with the first two sections of this version. The index and
+ * the notes it leads to each fit in a sheet, even for a long release. */
+enum { NEWS_ALL = -1, NEWS_EARLIER = -2 }; // positive numbers are one-based parts
+
+static void news_link(struct qoo_sheet *sheet, const char *id, const char *label, int to) {
+	sheet_add_item(sheet, id, label, ACT_ABOUT)->b = to;
+}
+
+static void news_text(struct qoo_sheet *sheet, int i) {
+	sheet_add_header(sheet, news[i].title);
+	for (const char *const *row = news[i].rows; *row; row++) {
+		sheet_add_text(sheet, *row);
 	}
 }
 
-#define ABOUT_NEWS 12 // of each version, the first of what is new
-
 static void build_about(struct qoo_sheet *sheet) {
-	sheet_add_header(sheet, "qoo " QOO_VERSION);
-	sheet_add_text(sheet, "A Wayland compositor where every cursor has its own focus.");
-	char line[600];
-	const char *p = qoo_changelog;
-	int listed = 0;
-	while (*p) {
-		const char *end = strchr(p, '\n');
-		size_t len = end ? (size_t)(end - p) : strlen(p);
-		if (len >= sizeof(line)) {
-			len = sizeof(line) - 1;
+	if (!sheet->changes) {
+		sheet_add_header(sheet, "qoo " QOO_VERSION "  ·  What’s new");
+		news_link(sheet, "all-changes", "All changes by section…", NEWS_ALL);
+		int shown = 0;
+		for (int i = 0; i < NEWS_CURRENT && shown < 2; i++) {
+			if (news[i].part) break;
+			if (!news[i].rows[0]) continue; // grouping headings are in the index
+			news_text(sheet, i);
+			shown++;
 		}
-		size_t n = 0;
-		for (size_t i = 0; i < len; i++) {
-			if (p[i] != '*' && p[i] != '`') { // (here they would only be in the way)
-				line[n++] = p[i];
+		if (NEWS_CURRENT < NEWS_TOTAL) {
+			news_link(sheet, "earlier", "Earlier releases…", NEWS_EARLIER);
+		}
+		sheet_add_text(sheet, "A Wayland compositor where every cursor has its own focus.");
+	} else if (sheet->changes < 0) {
+		news_link(sheet, "highlights", "‹  What’s new", 0);
+		bool earlier = sheet->changes == NEWS_EARLIER;
+		int end = earlier ? NEWS_TOTAL : NEWS_CURRENT;
+		for (int i = earlier ? NEWS_CURRENT : 0; i < end; i++) {
+			if (news[i].part) continue;
+			if (!news[i].rows[0]) {
+				sheet_add_header(sheet, news[i].title);
+			} else {
+				char id[32];
+				snprintf(id, sizeof(id), "section-%d", i);
+				news_link(sheet, id, news[i].title, i + 1);
 			}
 		}
-		line[n] = '\0';
-		p = end ? end + 1 : p + strlen(p);
-		if (!strncmp(line, "## ", 3)) {
-			about_more(sheet, listed - ABOUT_NEWS);
-			if (listed && !sheet->earlier) {
-				sheet_add_item(sheet, "earlier", "Earlier releases…", ACT_EARLIER);
-				return;
-			}
-			listed = 0;
-			sheet_add_header(sheet, line + 3);
-		} else if (!strncmp(line, "- ", 2)) {
-			if (++listed > ABOUT_NEWS) {
-				continue;
-			}
-			char bullet[620];
-			snprintf(bullet, sizeof(bullet), "•  %s", line + 2);
-			sheet_add_text(sheet, bullet);
-		} else if (line[0] && line[0] != '#' && listed <= ABOUT_NEWS) {
-			sheet_add_text(sheet, line); // (it goes with the one before)
+	} else {
+		int i = sheet->changes - 1;
+		bool earlier = i >= NEWS_CURRENT;
+		news_link(sheet, "sections", earlier ? "‹  Earlier releases" : "‹  All changes by section",
+			earlier ? NEWS_EARLIER : NEWS_ALL);
+		if (news[i].part) news_link(sheet, "previous", "‹  Previous part", i);
+		news_text(sheet, i);
+		int end = earlier ? NEWS_TOTAL : NEWS_CURRENT;
+		int next = i + 1;
+		while (next < end && !news[next].rows[0]) next++;
+		if (next < end) {
+			news_link(sheet, "next", news[next].part ? "More in this section…" :
+				"Next section…", next + 1);
 		}
 	}
-	about_more(sheet, listed - ABOUT_NEWS);
 }
 
 /* Is that page for them? */
@@ -661,8 +669,10 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		qoo_setting_set(server, row->ref, now && !strcmp(now, "on") ? NULL : "on");
 		break;
 	}
-	case ACT_EARLIER:
-		sheet->earlier = true;
+	case ACT_ABOUT:
+		sheet->changes = row->b;
+		sheet->scroll = 0;
+		sheet->selected = -1;
 		break;
 	}
 }
@@ -670,7 +680,7 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->permissions = 0;
-	sheet->earlier = false;
+	sheet->changes = 0;
 	sheet->sizes[0] = sheet->typed[0] = sheet->inner[0] = sheet->find[0] = '\0';
 	sheet_screens_left(launcher->cursor);
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;

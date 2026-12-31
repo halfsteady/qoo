@@ -1321,9 +1321,10 @@ the cursor that opened it.
   Non-admins have just *Who is here* and *About*, *Screens* on a screen of
   their own, and *Mouse and keyboard* if they type on another computer, to say
   what is on its keys.
-- *About* shows the version and up to twelve changes. *Earlier releases…*
-  shows highlights from older versions. For all the changes in the current
-  version, see [CHANGELOG.md](CHANGELOG.md).
+- *About* starts with what’s new. Choose *All changes by section…* for
+  the rest of this version, or *Earlier releases…* for older ones. Type
+  `what's new` in Apps to get here. The same notes are in
+  [CHANGELOG.md](CHANGELOG.md).
 
 ![The Appearance page in an earlier build](docs/appearance.png)
 

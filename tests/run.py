@@ -265,7 +265,8 @@ from cases.inputs import (
     test_settings_have_room_for_all_pages,
 )
 from cases.settings import (
-    test_settings_remove_keys, test_settings_paging, test_settings_page, test_appearance,
+    test_settings_remove_keys, test_settings_paging, test_settings_page, test_all_changes_in_about,
+    test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
     test_settings_page_is_careful, test_lending_is_an_admin_page, test_lending_says_yes_once,
     test_settings_unread, test_mac_choice, test_broken_mac_choice, test_two_active_installs,
@@ -526,7 +527,7 @@ TESTS = [
     test_hanging_is_seen_in_copies,
     test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
-    test_settings_paging, test_desktop_directions, test_settings_page,
+    test_settings_paging, test_desktop_directions, test_settings_page, test_all_changes_in_about,
     test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,

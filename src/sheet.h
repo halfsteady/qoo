@@ -47,7 +47,7 @@ enum action {
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
-	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_EARLIER,
+	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_ABOUT,
 	ACT_NOTICE_REMOVE, ACT_QUIET, ACT_SCREENSHOT, ACT_RUNNING, ACT_RUN_GO, ACT_RUN_CLOSE,
 	ACT_SCREEN_SIZES, ACT_SCREEN_BACK, ACT_SCREEN_SIZE, ACT_SCREEN_TYPED, ACT_SCREEN_SCALE,
 	ACT_SCREEN_TURN, ACT_SCREEN_RATE, ACT_SCREEN_ON, ACT_SCREEN_KEEP,
@@ -125,7 +125,7 @@ struct qoo_sheet {
 	struct sheet_row rows[SHEET_MAX_ROWS];
 	int nrows;
 	int selected, hover;
-	bool earlier; // About also shows previous releases
+	int changes; // highlights, an index or one section of About
 	bool places; // destinations in the window menu
 	bool moving; // only destinations, from the Share page in Mine
 	bool switching; // while a permission switch is changing

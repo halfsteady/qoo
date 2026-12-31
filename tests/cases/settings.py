@@ -426,20 +426,15 @@ echo eof > {said}.end
     click_row(s, "add-install")
     assert "Not added" in sheet_row(s, "note")["label"] and "install-3" not in ids()
 
-    # About: the version, and what changed in each.
+    # About opens at the first changes, with the headings from this version.
     page("about")
     headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
-    assert headers[0].startswith("qoo ") and not any(h.startswith("0.1.0") for h in headers), headers
+    assert headers[0].startswith("qoo ") and "What’s new" in headers[0], headers
     assert any(row["label"].startswith("•") for row in sheet(s)["rows"])
+    assert sheet_row(s, "all-changes")["visible"] and "earlier" in ids()
     click_row(s, "earlier")
     assert "earlier" not in ids()
-    headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
-    assert any(h.startswith("0.1.0") for h in headers), headers
-    said = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "text"]
-    assert not any("*" in line or "`" in line or line.startswith("  -") for line in said), said
-    with open(os.path.join(ROOT, "CHANGELOG.md")) as f:
-        news = [part.count("\n- ") for part in f.read().split("\n## ")[1:]]
-    assert [int(line.split()[1]) for line in said if line.startswith("…and ")] == [n - 12 for n in news if n > 12], news
+    assert any(r["label"].startswith("0.1.0") for r in sheet(s)["rows"])
 
     # Left and Right turn the pages; a second cursor has its own.
     s.cmd("key", 1, "Right")
@@ -457,6 +452,53 @@ echo eof > {said}.end
                              os.path.join(s.dir, ".config"), "qoo", "settings"))
     assert "terminal = foot -T from-settings\n" in kept and "qooer.1 = Ann|" in kept and \
         "desktops.HEADLESS-1 = |Work||\n" in kept, kept
+    s.alive()
+
+
+def test_all_changes_in_about(s):
+    """All of this version and every earlier one can be read, in order, without
+    making a sheet as tall as the entire change log. No admin rights needed."""
+    no_admin(s, 1)
+    s.cmd("launcher", 1, "open")
+    s.type(1, "what's new\n")
+    assert sheet(s)["page"] == "about"
+    entries = []
+    headings = []
+    for index in ("all-changes", "earlier"):
+        click_row(s, index)
+        outline = [r for r in sheet(s)["rows"] if r["id"] != "highlights"]
+        headings.extend(r["label"] for r in outline)
+        sections = [r for r in outline if r["kind"] == "item"]
+        click_row(s, sections[0]["id"])
+        seen = []
+        visited = set()
+        while True:
+            rows = sheet(s)["rows"]
+            first = next(r["label"] for r in rows if r["kind"] == "text")
+            assert first not in visited, "Next returned to the same part"
+            visited.add(first)
+            assert rows[0]["visible"] and rows[0]["id"] == "sections"
+            assert len(rows) < 32, len(rows)
+            if not any(r["id"] == "previous" for r in rows):
+                seen.extend(r["label"] for r in rows if r["kind"] == "header")
+            entries.extend(r["label"] for r in rows if r["kind"] == "text")
+            if rows[-1]["id"] != "next":
+                break
+            # Up from no selection wraps to the last button, including off-screen.
+            s.cmd("key", 1, "Up")
+            assert sheet_row(s, "next")["visible"]
+            s.cmd("key", 1, "Return")
+        assert seen == [r["label"] for r in sections]
+        click_row(s, "sections")
+        click_row(s, "highlights")
+
+    source = read(os.path.join(ROOT, "CHANGELOG.md")).replace("*", "").replace("`", "").splitlines()
+    assert headings == [line.lstrip("# ") for line in source if line.startswith("##")]
+    # Compare all the words, including subitems and the ends of long paragraphs.
+    expected = [line.replace("  - ", "    ◦  ", 1) if line.startswith("  - ") else
+                line.replace("- ", "•  ", 1) if line.startswith("- ") else line
+                for line in source if line and not line.startswith("#")]
+    assert " ".join(entries).split() == " ".join(expected).split()
     s.alive()
 
 
