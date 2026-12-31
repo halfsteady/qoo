@@ -30,10 +30,12 @@ export default function Repo({ settings }) {
         <Icon name="git-branch" size={18} color="accent" />
         <Text weight="semibold" flex={1} lines={1} onClick={r && (() => open(r.html_url))}>{name.split("/")[0]}<Text color="faint"> / </Text>{name.split("/")[1]}</Text>
       </Row>
-      <Row gap={14} align="center">
+      <Row wrap gap={14} gapY={6} align="center">
         <Row h={26} px={10} gap={6} radius={13} bg={color + "/16"} align="center" flex={0} tip={run?.name} onClick={run?.html_url && (() => open(run.html_url))}><Icon name={icon} size={14} color={color} /><Text size="sm" weight="medium" color={color}>{words}</Text></Row>
         <Spacer />
-        <Count icon="star" n={r?.stargazers_count} tip="Stars" /><Count icon="circle-dot" n={r?.open_issues_count} tip="Open issues and pull requests" /><Count icon="git-fork" n={r?.forks_count} tip="Forks" />
+        <Row wrap gap={14} align="center">
+          <Count icon="star" n={r?.stargazers_count} tip="Stars" /><Count icon="circle-dot" n={r?.open_issues_count} tip="Open issues and pull requests" /><Count icon="git-fork" n={r?.forks_count} tip="Forks" />
+        </Row>
       </Row>
       <Divider />
       <Scroll flex={1} gap={2}>

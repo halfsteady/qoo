@@ -117,7 +117,7 @@ static void say_widget(void *data, const char *line) { say_as("w", data, line); 
 static void say_chrome(void *data, const char *line) { say_as("c", data, line); }
 
 static void report(const char *when) {
-	char *all = scene_report(win.scene);
+	char *all = scene_report(win.scene, false);
 	struct str line = {0};
 	str_fmt(&line, "{\"op\":\"%s\",\"report\":%s}", when, all);
 	hub_line("r", line.s);

@@ -141,7 +141,11 @@ These are examples only. Values can arrive while the widget is open, one key at 
 
 - One idea, seen at a glance from a metre away: one thing is large, the rest is quiet (`dim`).
 - 16 points around, 8 or 12 between. Few boxes, few lines, one accent colour. Real icons, no emoji.
-- It works at its size and larger, and at three quarters of it. Lists scroll, long text has `lines`.
+- It works at its size and larger, and at three quarters of it. For a `size` of `[320, 160]`,
+  check that it also fits at 240 × 120. Count the outer padding, gaps, icons and padding
+  inside each button. Leave room for the full label of every button and choice. When
+  `width` is short, use a `<Row wrap>` or a `<Col>` of buttons in place of a single row
+  or a `Choice`. `Scroll` only scrolls vertically. Long prose can have `lines`.
 - Something to see at once: when empty say in a few words what to do; when loading show the
   frame with "…"; when a fetch fails say so quietly and keep what was there.
 - Everything somebody types in or ticks is in useStore.

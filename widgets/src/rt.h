@@ -62,7 +62,7 @@ struct node {
 	struct length width, height, minw, maxw, minh, maxh, at[4]; // top right bottom left
 	float pad[4], mar[4], gap, gap2, grow, shrink, ratio;
 	int cols;
-	bool wrap, scroll, clip, quiet, off, blocks;
+	bool wrap, scroll, clip, control, quiet, off, blocks;
 	struct rgba bg[3], edge;
 	int nbg;
 	float bg_angle, radius[4], edge_w, opacity, shadow;
@@ -207,7 +207,7 @@ void scene_damage_all(struct scene *scene);
 double scene_next(struct scene *scene); // ms until it wants to be called (0: it does not)
 char *scene_held(struct scene *scene);
 void scene_save(struct scene *scene);   // whatever it has not told the hub yet
-char *scene_report(struct scene *scene); // what a check has to say of it, as JSON
+char *scene_report(struct scene *scene, bool try_small); // try_small resizes a disposable scene
 
 struct person *scene_person(struct scene *scene, uint32_t id);
 void scene_enter(struct scene *scene, struct person *who, float x, float y);

@@ -96,7 +96,7 @@ export default function Draw({ settings, width }) {
   }, [settings.paper]);
 
   const holds = (test) => Object.values(pens).filter(test);
-  const small = width < 380;
+  const small = width < 440;
   return (
     <Box>
       <Canvas draw={paper} />
@@ -105,18 +105,18 @@ export default function Draw({ settings, width }) {
       <Box cursor="crosshair" onDrag={draw} />
       {!strokes.length && !Object.keys(live).length && <Col align="center" justify="center"><Text color={white ? "#1d2433/40" : "faint"}>Draw something</Text></Col>}
       <Col left={0} right={0} bottom={10} align="center">
-        <Row bg="#1b1e27" border="white/12" radius={16} px={7} h={40} gap={small ? 3 : 5} align="center" shadow>
+        <Row bg="#1b1e27" border="white/12" radius={16} px={small ? 5 : 7} h={40} gap={small ? 2 : 5} align="center" shadow>
           {inks.map((ink) => {
             const who = holds((p) => p.c === ink && !p.rub);
             return (
-              <Box key={ink} w={24} h={24} radius={12} align="center" justify="center" border={who.length ? who[who.length - 1].color : undefined} borderW={2} onClick={take({ c: ink, rub: false })}>
+              <Box key={ink} w={small ? 21 : 24} h={24} radius={12} align="center" justify="center" border={who.length ? who[who.length - 1].color : undefined} borderW={2} onClick={take({ c: ink, rub: false })}>
                 <Box w={15} h={15} radius={8} bg={ink} border="white/25" />
               </Box>
             );
           })}
           <Divider vertical my={9} mx={3} />
-          {(small ? SIZES.slice(0, 3) : SIZES).map((s) => (
-            <Box key={s} w={22} h={26} radius={8} align="center" justify="center" bg={holds((p) => p.s === s && !p.rub).length ? "white/14" : undefined} onClick={take({ s, rub: false })}>
+          {(width < 380 ? SIZES.slice(0, 3) : SIZES).map((s) => (
+            <Box key={s} w={small ? 20 : 22} h={26} radius={8} align="center" justify="center" bg={holds((p) => p.s === s && !p.rub).length ? "white/14" : undefined} onClick={take({ s, rub: false })}>
               <Box w={Math.min(s + 2, 15)} h={Math.min(s + 2, 15)} radius={8} bg="white/85" />
             </Box>
           ))}

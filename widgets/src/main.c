@@ -260,7 +260,7 @@ int main(int argc, char **argv) {
 		cairo_surface_destroy(surface);
 		fclose(out);
 	}
-	char *report = scene_report(scene);
+	char *report = scene_report(scene, check);
 	if (check) puts(report);
 	else if (scene->error) fprintf(stderr, "%s\n", scene->error);
 	bool bad = scene->error;

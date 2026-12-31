@@ -369,7 +369,7 @@ function Button({ kind = "plain", size = "md", icon, iconRight, disabled, childr
 	let [bg, ink] = look ?? ["raised", "text"];
 	if (active) { bg = tint + "/22"; ink = tint; }
 	const glyph = small ? 14 : big ? 18 : 16;
-	return h(Row, { h: tall, ...(bare ? { w: tall } : { px: small ? 9 : big ? 18 : 13 }), shrink: bare ? 0 : 1, gap: small ? 5 : 7, align: "center", justify: "center", radius: small ? 8 : 10, bg,
+	return h(Row, { control: true, h: tall, ...(bare ? { w: tall } : { px: small ? 9 : big ? 18 : 13 }), shrink: bare ? 0 : 1, gap: small ? 5 : 7, align: "center", justify: "center", radius: small ? 8 : 10, bg,
 		opacity: disabled ? 0.4 : undefined, disabled, onClick: disabled ? undefined : onClick ?? (() => {}), ...p },
 		icon && h(Icon, { name: icon, size: glyph, color: ink }),
 		!bare && Label(children, { size: small ? 12.5 : big ? 15 : 13.5, weight: "medium", color: ink, lines: 1 }),
@@ -425,7 +425,7 @@ function Choice({ options = [], value, onChange, size = "md", color, ...p }) {
 	const all = options.map((o) => (typeof o === "object" && o !== null ? { value: o.value ?? o.id ?? o.label, ...o } : { value: o, label: String(o) }));
 	return h(Row, { h: small ? 26 : 32, p: 3, gap: 2, radius: small ? 8 : 10, bg: "raised", ...p }, all.map((o) => {
 		const on = o.value === value;
-		return h(Row, { key: String(o.value), flex: 1, h: small ? 20 : 26, px: small ? 7 : 10, gap: 5, align: "center", justify: "center", radius: small ? 6 : 8, bg: on ? (color ? color + "/30" : "text/16") : undefined, onClick: (e) => onChange?.(o.value, e), tip: o.tip },
+		return h(Row, { control: true, key: String(o.value), flex: 1, h: small ? 20 : 26, px: small ? 7 : 10, gap: 5, align: "center", justify: "center", radius: small ? 6 : 8, bg: on ? (color ? color + "/30" : "text/16") : undefined, onClick: (e) => onChange?.(o.value, e), tip: o.tip },
 			o.icon && h(Icon, { name: o.icon, size: 14, color: on ? "text" : "dim" }),
 			o.label && h(Text, { size: small ? 11.5 : 12.5, weight: "medium", lines: 1, color: on ? "text" : "dim" }, o.label));
 	}));
