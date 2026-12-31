@@ -853,7 +853,7 @@ class Wire:
             self.line.bind("\0" + name)
         self.line.connect(path)
         self.line.settimeout(5)
-        self.made, self.globals, self.errors, self.left = 1, {}, [], b""
+        self.made, self.free, self.globals, self.errors, self.left = 1, [], {}, [], b""
         self.registry = self.id()
         self.say(1, 1, "I", self.registry)
         self.sync()
@@ -871,7 +871,7 @@ class Wire:
 
     def sync(self):
         """Wait until qoo has seen to all of it. False: it has hung up on us."""
-        done = self.id()
+        done = self.free.pop() if self.free else self.id()  # (qoo keeps a place for each number)
         with contextlib.suppress(BrokenPipeError):  # (it has, already: and said why)
             self.say(1, 0, "I", done)
         while True:
@@ -886,6 +886,8 @@ class Wire:
                 body, self.left = self.left[8:what >> 16], self.left[what >> 16:]
                 if about == done:
                     return True
+                if about == 1 and what & 0xffff == 1:
+                    self.free += struct.unpack("=I", body)  # (one that is not in use any more)
                 if about == 1 and what & 0xffff == 0:
                     self.errors.append(body[12:-1].rstrip(b"\0").decode())
                     return False
