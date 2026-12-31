@@ -127,6 +127,14 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->ref, sizeof(row->ref), "often");
 	row->check = strcmp(sheet_setting_or_env(server, "often", NULL), "off") != 0;
 	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	if (server->cliplink) {
+		row = sheet_add_item(sheet, "share_clipboard", "Share the clipboard", ACT_SET_TO);
+		snprintf(row->ref, sizeof(row->ref), "share_clipboard");
+		row->check = strcmp(sheet_setting_or_env(server, "share_clipboard", "QOO_SHARE_CLIPBOARD"),
+			"off") != 0;
+		snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+		snprintf(row->value, sizeof(row->value), "With the computer this runs on");
+	}
 	row = sheet_add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	row = sheet_add_item(sheet, "size", "Resolution and scale…", ACT_OPEN_SETTINGS);

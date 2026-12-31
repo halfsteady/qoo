@@ -215,6 +215,7 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 		struct qoo_cseat *from) {
 	qoo_clip_drop(cursor);
 	cursor->clip_generation++; // (nothing is newer than what was there, too)
+	cursor->clip_order = ++cursor->server->clip_order;
 	if (source) {
 		cursor->clip = source;
 		cursor->clip_from = from;
@@ -237,6 +238,14 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 			break;
 		}
 	}
+	if (source) {
+		qoo_cliplink_copied(cursor);
+	}
+}
+
+/* From somewhere else, or (NULL) taken away again. */
+void qoo_clip_put(struct qoo_cursor *cursor, struct wlr_data_source *source) {
+	clip_take(cursor, source, NULL);
 }
 
 /* A loan of somebody's existing cursor would mix two people's copies.
@@ -484,7 +493,7 @@ static int sending_step(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-static bool is_text(const char *type) {
+bool qoo_clip_is_text(const char *type) {
 	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
 		if (!strcasecmp(type, text_types[i])) {
 			return true;
@@ -499,7 +508,7 @@ static struct text *text_as(struct text_source *source, const char *type) {
 			return source->parts[i].data;
 		}
 	}
-	return is_text(type) ? source->text : NULL;
+	return qoo_clip_is_text(type) ? source->text : NULL;
 }
 
 static void text_send(struct wlr_data_source *base, const char *mime_type, int32_t fd) {
@@ -578,11 +587,9 @@ bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
 	source->text->sending = 0;
 	source->text->size = size;
 	memcpy(source->text->words, words, size);
-	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
-		if (!add_type(&source->base.mime_types, text_types[i])) {
-			wlr_data_source_destroy(&source->base);
-			return false;
-		}
+	if (!qoo_clip_add_type(&source->base, "text/plain")) {
+		wlr_data_source_destroy(&source->base);
+		return false;
 	}
 	clip_take(cursor, &source->base, NULL);
 	return true;
@@ -623,6 +630,33 @@ static const char *text_type(struct wlr_data_source *source) {
 		}
 	}
 	return NULL;
+}
+
+/* What it calls that type; NULL if it has none of it. */
+const char *qoo_clip_type(struct wlr_data_source *source, const char *type) {
+	if (qoo_clip_is_text(type)) {
+		return text_type(source);
+	}
+	char **mime;
+	wl_array_for_each(mime, &source->mime_types) {
+		if (!strcmp(*mime, type)) {
+			return *mime;
+		}
+	}
+	return NULL;
+}
+
+/* Offer that type: text under all the names there are for it. */
+bool qoo_clip_add_type(struct wlr_data_source *source, const char *type) {
+	if (!qoo_clip_is_text(type)) {
+		return add_type(&source->mime_types, type);
+	}
+	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+		if (!add_type(&source->mime_types, text_types[i])) {
+			return false;
+		}
+	}
+	return true;
 }
 
 struct qoo_clip_read {
@@ -1028,7 +1062,7 @@ static void primary_send(struct wlr_primary_selection_source *base,
 			}
 		}
 		close(fd);
-	} else if (p->held && is_text(type)) {
+	} else if (p->held && qoo_clip_is_text(type)) {
 		/* text_send retains the bytes independently for the transfer. */
 		struct text_source held = {.server = by->server, .text = p->held};
 		text_send(&held.base, type, fd);
@@ -1272,10 +1306,10 @@ static bool keep_ask(struct qoo_clip_keep *keep, const char *type) {
 		return false;
 	}
 	*keep->part = (struct text){.used = 1};
-	if (is_text(type)) {
+	if (qoo_clip_is_text(type)) {
 		char **mime;
 		wl_array_for_each(mime, &keep->cursor->clip->mime_types) {
-			if (is_text(*mime)) add_type(&keep->aliases, *mime);
+			if (qoo_clip_is_text(*mime)) add_type(&keep->aliases, *mime);
 		}
 	}
 	wlr_data_source_send(keep->cursor->clip, type, ends[1]); // (which closes that end)
@@ -1291,7 +1325,7 @@ static bool keep_wants(const struct qoo_clip_keep *keep, const char *name) {
 			return false;
 		}
 	}
-	return strchr(name, '/') && !is_text(name) && (!keep->few || !strcmp(name, "text/html") ||
+	return strchr(name, '/') && !qoo_clip_is_text(name) && (!keep->few || !strcmp(name, "text/html") ||
 		!strcmp(name, "text/uri-list") || !strcmp(name, "x-special/gnome-copied-files") ||
 		(!strcmp(name, "image/png") && !text_type(keep->cursor->clip)));
 }
@@ -1340,7 +1374,7 @@ static bool keep_read(struct qoo_clip_keep *keep, bool ending) {
 	if (n < 0) return errno == EINTR || (!ending && errno == EAGAIN);
 	if (ending && !part->size) return false;
 	struct text_source *into = keep->into;
-	if (is_text(keep->type)) {
+	if (qoo_clip_is_text(keep->type)) {
 		into->text = part;
 		/* Text is always first. Only now are its names offered. */
 		into->base.mime_types = keep->aliases;

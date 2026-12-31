@@ -334,6 +334,9 @@ static bool has_question(struct qoo_notify *notify) {
 /* A device came or went, a cursor changed hands, or a pointer crossed to another
  * monitor. Leave the layout alone on ordinary motion. */
 void qoo_notify_people(struct qoo_server *server, struct qoo_cursor *moved) {
+	if (!moved) {
+		qoo_cliplink_follow(server);
+	}
 	if (!has_question(server->notify)) return;
 	if (moved) {
 		if (server->outputs.next == server->outputs.prev) return;

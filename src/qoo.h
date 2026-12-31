@@ -704,6 +704,8 @@ struct qoo_server {
 	char *ipc_path;
 	struct wl_event_source *ipc_source;
 	struct wl_list ipc_clients;
+	struct qoo_cliplink *cliplink; // to the computer that shows this one (cliplink.c)
+	uint64_t clip_order; // counts copies, everybody's
 };
 
 struct qoo_output {
@@ -953,6 +955,7 @@ struct qoo_cursor {
 	struct qoo_cseat *clip_from; // the app it was copied in
 	uint32_t clip_grant, clip_window; // only an attributable offer, or that loan's set
 	uint64_t clip_generation;
+	uint64_t clip_order; // when that was, among all of them (0: never)
 	struct qoo_clip_keep *clip_keep; // a bounded read of what the app offers
 
 	struct qoo_primary *primary;
@@ -2488,6 +2491,8 @@ void qoo_devices_settle(struct qoo_server *server);
 void qoo_devices_give(struct qoo_cursor *from, struct qoo_cursor *to, bool windows);
 struct qoo_cursor *qoo_device_alone(struct qoo_device *device);
 void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
+bool qoo_machine_shown(struct qoo_server *server);
+bool qoo_cursor_at_machine(struct qoo_cursor *cursor);
 const char *qoo_device_called(struct qoo_device *device);
 bool qoo_device_pretended(const struct qoo_device *device);
 bool qoo_device_imagined(const struct qoo_device *device);
@@ -2789,6 +2794,18 @@ bool qoo_clip_set_picture(struct qoo_cursor *cursor, const void *png, size_t siz
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
 	void *data, const char **why);
 void qoo_clip_read_end(struct qoo_clip_read *read);
+bool qoo_clip_is_text(const char *type);
+const char *qoo_clip_type(struct wlr_data_source *source, const char *type);
+bool qoo_clip_add_type(struct wlr_data_source *source, const char *type);
+void qoo_clip_put(struct qoo_cursor *cursor, struct wlr_data_source *source);
+
+/* cliplink.c: one clipboard with the computer that shows this one in a window */
+const char *qoo_cliplink_refuses(struct qoo_server *server);
+void qoo_cliplink_open(struct qoo_server *server, int with, const char *come, size_t size);
+void qoo_cliplink_copied(struct qoo_cursor *cursor);
+void qoo_cliplink_follow(struct qoo_server *server);
+void qoo_cliplink_changed(struct qoo_server *server);
+void qoo_cliplink_finish(struct qoo_server *server);
 
 /* ipc.c */
 char *qoo_next_word(char **rest);

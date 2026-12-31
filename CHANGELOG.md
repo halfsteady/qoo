@@ -62,6 +62,7 @@
 - **When a second mouse moves, qoo asks whether it’s yours.** qoo remembers your answer. A laptop’s touchpad and stick share a pointer, as do a virtual machine’s mouse and tablet. Capturing a mouse in UTM used to add a second pointer. If a shortcut sends a keyboard or mouse to a new pointer, a card offers *Put it back*.
 - *Super* and a digit now send your keyboard only to an existing pointer. Otherwise the app receives the key. To create a pointer deliberately, use *Ctrl+Alt+Super* and a digit. The same card offers to undo it.
 - **Widgets check before you describe a new one or a change.** If Claude Code is missing or signed out, the page explains setup or directs you to an admin. Creating widgets becomes available as soon as setup finishes. Everything else works without Claude Code.
+- **New widgets keep their buttons in view.** qoo checks each one for anything cut off at the sides, at its own size and smaller, and has it corrected once. *Draw*, *Score* and *Repository* fit again when small.
 - If creating or changing a widget fails, you get the full reason in plain words and *Try again* only when it can help. *Leave it* after a failed change now keeps a widget you’re trying out.
 - **Apps can ask for a file, screenshot or shared screen** through `xdg-desktop-portal`. qoo asks first and you choose what they get. In a browser call you can share a whole monitor, but a single window is not available yet. File dialogs stay with the requesting app’s window and open for the person using it.
 
@@ -69,6 +70,7 @@
 
 - In *Settings → Screens*, preview how much room a scale gives before choosing it. On a screen of your own, the page explains that the size follows your browser.
 - **A virtual machine’s screen follows its window.** Resize the window for a desktop of that many points, with the bar and windows in place. Choose a fixed resolution instead in *Settings → Screens*.
+- **Copy on the Mac, paste in qoo, and the other way round.** In a virtual machine, text and pictures go between qoo and the computer that shows it. Only the person with that window’s keyboard and mouse shares this clipboard, never an agent or anyone elsewhere. Passwords marked by a password manager stay in qoo. Turn it off in *Settings → General*. It needs `tools/qoo-spice` in the machine (`sudo scripts/install-spice`). A notification tells you when an update brings a newer one.
 - **The virtual machine’s window draws the pointer.** It keeps up with your hand without waiting for a frame or making qoo redraw. Its name moves out of the way while it moves. Captures, viewers and recordings that include the pointer still show it. Set `hardware_pointer = off` to disable this.
 - **The graphics card receives only what changed** instead of a whole picture each time. On a large screen in a virtual machine, typing and dragging windows use less than a third of the previous processor time.
 - qoo handles pinching an infinite desktop once per frame, as it already did for moving it.
@@ -80,6 +82,8 @@
 
 ### Fixes in this update
 
+- When a monitor is still busy with the picture before, qoo tries again after 2 milliseconds instead of 16. On some graphics cards that happens now and then while the pointer moves, and cost a whole frame each time.
+- A volume key no longer undoes a balance that someone else has just changed.
 - **Menus stay on screen** as they grow or move, including while you type. For windows spanning screens, menus open where you click and use the space on that screen. This also works at Home. Menus reach the edge even when the app draws a shadow.
 - After unplugging a device or switching consoles, each keyboard and mouse returns to the same pointer. Two people could previously swap pointers and lose focus in their windows.
 - The pointer now matches the hand in a virtual machine with another screen, including one viewed only from elsewhere.

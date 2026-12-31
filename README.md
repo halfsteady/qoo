@@ -1189,7 +1189,7 @@ each panel lists only what is on the desktop its screen is showing.*
 - **In a virtual machine the screen follows its window**: make the window
   larger and there is more room, not a larger picture. The program that shows
   the machine has to tell it about its size (in UTM, *Resize display to window
-  size automatically*, and a SPICE agent running in the machine). *Settings →
+  size automatically*, and [`tools/qoo-spice`](#in-a-virtual-machine) in the machine). *Settings →
   Screens* says whether the screen follows, and lets you choose a size of its
   own instead. It is drawn 60 times a second, also where the window asks for
   more. On a Mac with a sharp display, *Retina mode* in UTM and a scale of
@@ -1411,6 +1411,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     autostart = waybar           # one line per program
     autostart_apps = on          # or off: nothing from ~/.config/autostart
                                  # and /etc/xdg/autostart
+    share_clipboard = on         # in a virtual machine, with the computer that
+                                 # shows it; or off
 
 `qoo -h` lists common environment variables. The environment
 wins over what Settings kept, which wins over the config file, so
@@ -1634,6 +1636,41 @@ they are: qoo tells them apart itself.
 keeps `Cmd+Q`, `W`, `T`, `N` and some more. The others arrive. `Option+Tab` switches
 windows there, and a window's buttons and menus do the rest.
 
+## In a virtual machine
+
+UTM, virt-manager and GNOME Boxes show a machine in a window by way of SPICE, and need a
+program in the machine for what goes beyond a picture and keys. For qoo that is
+`tools/qoo-spice`, in place of `spice-vdagent`. Run this in the machine:
+
+    sudo scripts/install-spice
+
+What runs is a copy that belongs to root, so an update of qoo does not replace it. When there is
+a newer one, a notification says so, with the command: the same one again.
+
+From then on the screen can follow the window, and there is **one clipboard with the
+computer around it**. Copy on the Mac and paste in qoo, or the other way round: text, exactly
+as it is, and pictures. In UTM, *Enable Clipboard Sharing* has to be on (the machine's
+settings, *Sharing*). UTM looks once a second whether something was copied on the Mac, so
+give it that second.
+
+- It is the clipboard of whoever has the keyboard and mouse of that window. If you have sent
+  the two to different cursors, it is that of the one with the keyboard. Anybody else, in
+  a browser, with a mouse of their own, or an agent, keeps theirs: what they copy does not go
+  to the Mac, and what comes from the Mac is not on it.
+- There is nothing of this on a machine with a screen of its own: qoo refuses it unless the
+  keyboard or the mouse is that of a virtual machine (QEMU, VirtualBox, VMware, Parallels, Apple).
+- What is copied on the Mac is fetched when somebody pastes it here. What is copied here is
+  sent at once, since UTM asks for it at once. So whatever you copy in qoo is on the
+  Mac's clipboard as well.
+- What a password manager here marks as a password does not go to the Mac. Nothing
+  goes either way while the screen is locked.
+- Files are not copied, only text and pictures, up to 100 MB. Of a copy that has both, text goes.
+- *Settings → General → Share the clipboard* turns it off, and so does
+  `qooctl set share_clipboard off`. The switch is there while something is there to share with.
+
+`qoo-spice` is a user's program and not root's, and needs nothing but Python. If it stops, the
+pointer goes on as QEMU's own, and it is started again. `journalctl -u qoo-spice` has what it says.
+
 ## How it works
 
 Wayland apps expect exactly one "seat": one pointer, one keyboard, one focus.
@@ -1796,6 +1833,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/frame.c      title bars, and who is in a window whose app draws its own
     src/clipboard.c  per-cursor clipboards
+    src/cliplink.c   one clipboard with the computer that shows this one in a window
     src/pointer.c    the pointer images, and the theme written from them
     src/grant.c      cursors lent to programs: what such a connection may do
     src/shot.c       pictures of a screen: drawing them, and what must not be in them
@@ -1850,6 +1888,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/buffers.c    memory for the pictures of screens
     src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)
+    tools/qoo-spice  in a virtual machine: the size, the pointer and the clipboard of its window
     tests/run.py     test list and runner, with screenshots in tests/out/
     tests/support.py shared sessions, clients and helpers
     tests/cases/     end-to-end tests by subject
