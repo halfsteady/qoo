@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "shell.h"
+#include "sheet.h"
 #include "sound.h"
 
 static bool each_data_dir(bool (*fn)(const char *dir, void *data), void *data);
@@ -556,6 +556,46 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 	return list;
 }
 
+/* The pages of Settings that are for them. They are not listed: whoever types what is on
+ * one goes straight to it. (That of the qooers is an app of its own.) */
+void qoo_apps_add_pages(struct qoo_app_list *list, struct qoo_cursor *cursor) {
+	static const struct {
+		int page;
+		const char *name, *detail, *words[10]; // (words: at least four letters each)
+	} pages[] = {
+		{PAGE_GENERAL, NULL, "Settings: shortcuts, terminal, lock and what starts with qoo",
+			{"shortcuts", "shortcut key", "sleep", "autostart", "startup"}},
+		{PAGE_LOOK, NULL, "Settings: background, clock, animations and pointers",
+			{"wallpaper", "background", "clock", "animations", "theme", "pointer size",
+			"cursor size"}},
+		{PAGE_SCREENS, NULL, "Settings: resolution, scale and rotation",
+			{"resolution", "displays", "display", "monitors", "monitor", "scale", "scaling",
+			"rotation", "refresh rate"}},
+		{PAGE_INPUT, NULL, "Settings: speed, scrolling, clicks and layouts",
+			{"keyboard", "keyboard layout", "trackpad", "touchpad", "scrolling",
+			"natural scrolling", "tap to click", "pointer speed"}},
+		{PAGE_DESKTOPS, NULL, "Settings: names, colours and infinite desktops",
+			{"infinite desktops", "workspaces", "minimap"}},
+		{PAGE_WINDOWS, NULL, "Settings: full screen, sizes and snapping",
+			{"snapping", "full screen", "fullscreen", "tiling"}},
+		{PAGE_ABOUT, "About qoo", "Settings: the version, and what is new",
+			{"version", "what's new", "changelog"}},
+	};
+	for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+		if (!sheet_page_for(cursor, pages[i].page)) {
+			continue;
+		}
+		struct qoo_app *app = list_add(list);
+		app->name = strdup(pages[i].name ? pages[i].name : sheet_page_names[pages[i].page]);
+		app->detail = strdup(pages[i].detail);
+		app->exec = strdup("");
+		app->icon = strdup("qoo-settings");
+		app->builtin = QOO_APP_PAGE;
+		app->page = sheet_page_ids[pages[i].page];
+		app->words = pages[i].words;
+	}
+}
+
 void qoo_apps_free(struct qoo_app_list *list) {
 	if (!list) {
 		return;
@@ -605,6 +645,9 @@ static bool is_subsequence(const char *text, const char *query) {
 }
 
 static int score_app(const struct qoo_app *app, const char *query) {
+	if (app->builtin == QOO_APP_PAGE && strlen(query) < 3) {
+		return 0; // (there are apps enough with a letter or two of it)
+	}
 	const char *hit = find_nocase(app->name, query);
 	static const char *const running[] = {"tasks", "task manager", "activity", "processes",
 		"system monitor", NULL}; // (what others call it)
@@ -630,6 +673,15 @@ static int score_app(const struct qoo_app *app, const char *query) {
 				!strncasecmp(others[i].word, query, strlen(query))) {
 			return others[i].word[strlen(query)] ? 90 : 110;
 		}
+	}
+	int word = 0;
+	for (int i = 0; app->words && app->words[i] && strlen(query) >= 4 && word < 110; i++) {
+		if (!strncasecmp(app->words[i], query, strlen(query))) {
+			word = app->words[i][strlen(query)] ? 90 : 110;
+		}
+	}
+	if (word) {
+		return word;
 	}
 	if (hit == app->name) {
 		return 100; // name starts with it

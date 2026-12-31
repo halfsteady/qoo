@@ -135,6 +135,92 @@ def test_categories_where_there_is_room(s):
 test_categories_where_there_is_room.env = ONLY_OURS
 
 
+def test_pages_of_settings_in_apps(s):
+    """Typing what a page of Settings is called, or what is on it, goes straight to that page: for whoever
+    may open it, on the screen of who typed."""
+    entry(s, "backgrounds", "Background Tool")
+    pages = (("screens", "Screens", "screens"), ("resolution", "Screens", "screens"),
+             ("display", "Screens", "screens"), ("moni", "Screens", "screens"),
+             ("mouse and keyboard", "Mouse and keyboard", "input"), ("mouse", "Mouse and keyboard", "input"),
+             ("TRACKPAD", "Mouse and keyboard", "input"), ("touchpad", "Mouse and keyboard", "input"),
+             ("natural scrolling", "Mouse and keyboard", "input"),
+             ("wallpaper", "Appearance", "appearance"), ("background", "Appearance", "appearance"),
+             ("general", "General", "general"), ("snapping", "Windows", "windows"),
+             ("version", "About qoo", "about"))
+    for words, name, page in pages:
+        s.cmd("sheet", 1, "close")
+        menu(s, 1, "open")
+        s.type(1, words)
+        assert menu(s)["results"][0] == name, (words, menu(s)["results"])
+        s.cmd("key", 1, "Return")
+        assert sheet(s)["kind"] == "settings" and sheet(s)["page"] == page, words
+    s.cmd("sheet", 1, "close")
+
+    # They are not listed, and take no place from what somebody means more: the start of an app's name, the
+    # keys there are, all the desktops at once, and Settings as it opens.
+    listed = menu(s, 1, "open")
+    assert not {"Screens", "Appearance", "About qoo"} & set(listed["results"]), listed["results"]
+    assert "Screens" not in [t["name"] for t in listed["tiles"]]
+    s.cmd("launcher", 1, "close")
+    menu(s, 1, "open")
+    s.type(1, "sc")
+    assert "Screens" not in menu(s)["results"], menu(s)["results"]  # (two letters are in too much)
+    s.type(1, "r")
+    assert menu(s)["results"][0] == "Screens", menu(s)["results"]
+    for words, first in (("back", "Background Tool"), ("keyboard", "Shortcuts"), ("shortcuts", "Shortcuts"),
+                         ("desktops", "Desktops"), ("settings", "Settings")):
+        s.cmd("sheet", 1, "close")
+        menu(s, 1, "open")
+        s.type(1, words)
+        found = menu(s)["results"]
+        assert found[0] == first, (words, found)
+        if words == "keyboard":
+            assert found[1] == "Mouse and keyboard", found
+            s.screenshot("keyboard")
+        elif words == "desktops":
+            assert found[:2] == ["Desktops", "Desktops"], found  # (all of them; and the page)
+            s.screenshot("desktops")
+    s.cmd("key", 1, "Return")
+    assert sheet(s)["page"] == "general"
+    s.cmd("sheet", 1, "close")
+
+    # On a phone it opens there, and at the machine nothing does. Who is no admin is offered what is for them.
+    phone = Own(s, "Alex", "360x640")
+    no_admin(s, phone.cursor)
+    phone.cmd("launcher", "open")
+    s.type(phone.cursor, "resolution")
+    assert menu(s, phone.cursor)["results"][0] == "Screens"
+    phone.picture().save(s.screenshot("phone"))
+    phone.cmd("key", "Return")
+    assert sheet(s, phone.cursor)["page"] == "screens" and not sheet(s, 1)
+    phone.cmd("sheet", "close")
+    for words in ("wallpaper", "snapping", "general"):
+        phone.cmd("launcher", "open")
+        s.type(phone.cursor, words)
+        assert not {"Appearance", "Windows", "General"} & set(menu(s, phone.cursor)["results"]), words
+        phone.cmd("launcher", "close")
+
+    # An admin no more, since the list was opened: the page is not theirs either.
+    two = s.new_cursor("Robin")
+    menu(s, two, "open")
+    s.type(two, "wallpaper")
+    assert menu(s, two)["results"][0] == "Appearance"
+    no_admin(s, two)
+    s.cmd("key", two, "Return")
+    assert (sheet(s, two) or {}).get("page") != "appearance"
+    s.cmd("sheet", two, "close")
+
+    # An agent has no Settings, and so none of its pages.
+    share, agent = lend(s, "helper")
+    lent = share["cursor"]
+    agent.raw(f"launcher {lent} open")
+    s.type(lent, "resolution")
+    assert "Screens" not in menu(s, lent)["results"]
+
+
+test_pages_of_settings_in_apps.env = ONLY_OURS
+
+
 def test_apps_that_are_not_for_here(s):
     """What belongs to another desktop is not in Apps. Parts of an app are, for who looks for them by name."""
     for id, more in (("gnomes", "OnlyShowIn=GNOME;XFCE;\n"), ("ours", "OnlyShowIn=GNOME;qoo;\n"),
