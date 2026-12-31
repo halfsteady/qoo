@@ -87,6 +87,7 @@ static struct {
 } pulse = {.fd = -1};
 
 static void pulse_go_on(void);
+static void say_want(enum qoo_sound_side side);
 
 /* ---- what goes back and forth --------------------------------------------- */
 
@@ -396,6 +397,8 @@ static bool hear(const char *bytes, size_t n) {
 		if (!no) hear_devices(&r, q.side);
 		pulse.told[about] = true;
 		news();
+		/* (Now, and not when all is quiet: somebody else may be changing it on and on.) */
+		say_want(q.side);
 		return !r.bad;
 	}
 	case SAY_SINK_VOLUME:
@@ -432,8 +435,10 @@ static void say_want(enum qoo_sound_side side) {
 	}
 	bool out = side == QOO_SPEAKER;
 	/* One thing at a time: a key that is held is faster than some servers, and what counts
-	 * is only where it is now. */
-	if (want->level && !want->saying_level) {
+	 * is only where it is now. And how loud each side is to be comes of how loud each is: if
+	 * that has changed and the answer is on its way, it waits for that. Else it would undo
+	 * what somebody else has just done. */
+	if (want->level && !want->saying_level && !pulse.asking[out ? OUTPUTS : INPUTS]) {
 		struct writer w = {.n = 0};
 		char volume[1 + 4 * CHANNELS];
 		uint32_t most = loudest(d), to = (uint32_t)((uint64_t)want->to * FULL / 100);
@@ -463,15 +468,15 @@ static void say_want(enum qoo_sound_side side) {
 static void pulse_go_on(void) {
 	static const int says[ABOUTS] = {SAY_SINKS, SAY_SOURCES, SAY_SERVER};
 	bool busy = false;
-	for (int side = 0; pulse.ready && side < QOO_SOUND_SIDES; side++) {
-		say_want(side);
-	}
 	for (int i = 0; pulse.ready && i < ABOUTS; i++) {
 		if (pulse.stale[i] && !pulse.asking[i]) {
 			pulse.asking[i] = ask(says[i], i == INPUTS ? QOO_MICROPHONE : QOO_SPEAKER, NULL);
 			pulse.stale[i] = !pulse.asking[i];
 		}
 		busy = busy || pulse.asking[i];
+	}
+	for (int side = 0; pulse.ready && side < QOO_SOUND_SIDES; side++) {
+		say_want(side);
 	}
 	if (pulse.fd >= 0 && !flush()) {
 		pulse_close();

@@ -177,13 +177,28 @@ def test_volume_balance(s):
     """Louder on one side than on the other, it stays that way."""
     with with_sound(s, "balance") as (q, pulse):
         with pulse.lock:
-            pulse.outputs[0].volume = [0x8000, 0x4000]
+            pulse.outputs[0].volume = [0x9999, 0x4ccc]
         pulse.change(1)
+        wait_for(lambda: output(q) == (60, False), "60")
         q.cmd("key", 1, DOWN)
         q.cmd("key", 1, DOWN)
-        wait_for(lambda: pulse.outputs[0].level == 40, "40")
+        wait_for(lambda: pulse.outputs[0].level == 50, "50")
         left, right = pulse.outputs[0].volume
         assert abs(left - 2 * right) < 5, (left, right)
+        # Also if somebody else has only just made it so: qoo has been told that it is different,
+        # and has asked how, and there is a key before the answer.
+        pulse.hang()
+        with pulse.lock:
+            pulse.outputs[0].volume = [0x2000, 0x8000]
+        pulse.change(1)
+        wait_for(lambda: pulse.late, "it to ask")
+        q.cmd("key", 1, DOWN)
+        assert output(q) == (45, False) and len(pulse.late) == 1, (output(q), pulse.late)
+        q.cmd("key", 1, DOWN)
+        pulse.hang(False)
+        wait_for(lambda: pulse.outputs[0].level == 40, "40")
+        left, right = pulse.outputs[0].volume
+        assert abs(right - 4 * left) < 5, (left, right)
 
 
 def test_the_speaker_in_the_bar(s):
