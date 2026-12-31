@@ -225,6 +225,44 @@ def test_the_monitors_own_pointer(s):
             q.close()
 
 
+def test_the_next_frame_is_not_before_its_time(s):
+    """While only the pointer moves that the monitor draws there are no pictures, and with a picture
+    comes the time for the next one. An app that waits for its turn, and what is about to move,
+    get it no sooner for that. The pointer does not wait."""
+    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu", QOO_ANIMATIONS="on"))
+    told = lambda: q.cmd("stats")["screens"][0]
+    over = lambda: sum(line.startswith("over") for line in read(q.env["TOLD"]).splitlines())
+    try:
+        app = Told(q, 1)
+        app.new("one")
+        hand(q, "move", 0, 0.7, 0.7)
+        wait_for(lambda: q.outputs()["HEADLESS-1"]["hardware_pointer"] == 1, "the monitor to have it")
+        time.sleep(1)  # (its name is back)
+        # An app with nothing new, sixty times in a row: that is a second.
+        began, before = time.monotonic(), told()
+        app.do("frames", "one", "336699", 60, "idle")
+        painted = lambda: read(app.log).count("painted one")
+        moved = over()
+        for i in range(20):
+            hand(q, "move", 0, 0.7 + i / 1000, 0.7)
+            time.sleep(0.01)
+        assert over() - moved >= 15, "the pointer waits too"
+        wait_for(lambda: painted() >= 60, "the app to have had its turns", 5)
+        took, after = time.monotonic() - began, told()
+        assert 0.7 < took < 2, f"60 turns in {took:.2f} s"
+        assert after["due"] - before["due"] < 400, (before, after)
+        # One desktop after the other comes in, and stands still for a moment at the end.
+        before, began = told(), time.monotonic()
+        for i in range(6):
+            q.cmd("desktop", 1, 2 - i % 2)
+            time.sleep(0.4)
+        took, after = time.monotonic() - began, told()
+        assert after["due"] - before["due"] < took * 250, (took, before, after)
+        assert after["pointers"] - before["pointers"] < 20, (before, after)
+    finally:
+        q.close()
+
+
 def test_pinching_faster_than_pictures(s):
     """A touchpad says more often how far the fingers are apart than there are pictures. It
     comes to the same as if each time had been seen to by itself."""

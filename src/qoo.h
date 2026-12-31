@@ -768,12 +768,16 @@ struct qoo_output {
 	struct wlr_output_cursor *hw_is; // ... which wlroots knows as that
 	uint32_t hw_crtc;               // ... and the card
 	struct wlr_buffer *hw_there;    // the image that the card has now
+	int hw_x, hw_y;                 // ... and where, if it was told since it has that
+	bool hw_told;
 	const void *hw_refused;         // an image it did not take, and when
 	uint32_t hw_refused_at;
 	bool hw_watched;                // somebody takes pictures of this screen; or did, then
 	uint32_t hw_watched_at;
-	struct wl_event_source *again; // the screen refused a picture: it is tried again
-	int refused;              // ... so many times in a row
+	struct wl_event_source *again; // a frame is asked for then: the screen refused a picture,
+	int refused;              // ... so many times in a row; or without one there is no
+	uint64_t turn, told;      // next round before then (us), nor for the apps, who had theirs then
+	uint64_t asked;           // when that is, unless it is for a picture that was refused
 	uint32_t arrange;         // counts changes to what is where on it
 	uint32_t bar;             // ... and to what is where in its bar
 	struct wlr_scene_buffer *wallpaper;
@@ -2212,6 +2216,7 @@ uint64_t qoo_region_points(const pixman_region32_t *region);
 enum qoo_waiting { QOO_HAND, QOO_APP };
 void qoo_stats_since(enum qoo_waiting what);
 void qoo_stats_seen(struct qoo_output *output);
+uint32_t qoo_output_period(const struct qoo_output *output);
 void qoo_stats_shown(struct qoo_output *output, uint64_t when);
 void qoo_stats_drawn(struct qoo_output *output, uint64_t began, uint64_t points);
 bool qoo_output_slow(const struct qoo_output *output);

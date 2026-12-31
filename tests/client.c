@@ -30,7 +30,7 @@
  *     drop NAME                    end it for good: nothing of it is left
  *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
- *     frames NAME RRGGBB N         draw N times, waiting for the next frame each time
+ *     frames NAME RRGGBB N [idle]  draw N times, waiting for the next frame each time (or only wait)
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME                   draw it twice as sharp
  *     opaque NAME [oversized|partial]  draw in ARGB and say which of it is opaque
@@ -108,6 +108,7 @@ struct surface {
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
 	int nspot, frames;
+	bool idle;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
 	struct wp_viewport *viewport;
@@ -382,7 +383,11 @@ static void request_frame(struct surface *surface) {
 
 static void next_frame(struct surface *surface) {
 	request_frame(surface);
-	draw(surface);
+	if (surface->idle) {
+		wl_surface_commit(surface->wl); // (it asks for its turn, and has nothing new then)
+	} else {
+		draw(surface);
+	}
 }
 
 static uint32_t color_of(const char *word) {
@@ -1326,6 +1331,7 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "frames")) {
 		it->color = color_of(word[2]);
 		it->frames = atoi(word[3]);
+		it->idle = !strcmp(word[4], "idle");
 		next_frame(it);
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);

@@ -21,6 +21,7 @@ static void output_manager_publish(struct qoo_server *server);
 
 static int output_again(void *data) {
 	struct qoo_output *output = data;
+	output->asked = 0;
 	wlr_output_schedule_frame(output->wlr_output);
 	return 0;
 }
@@ -49,8 +50,6 @@ bool qoo_output_draw(struct qoo_output *output) {
 	bool still = output->hw && output->shown && !qoo_output_changed(output);
 	if (still && qoo_hw_move(output)) {
 		output->wlr_output->needs_frame = false;
-		output->cost.pointers++;
-		qoo_stats_seen(output);
 		return true;
 	}
 	struct wlr_output_state state;
@@ -75,6 +74,39 @@ bool qoo_output_draw(struct qoo_output *output) {
 	return ok;
 }
 
+/* Ask for a frame then, if none is asked for sooner. */
+static void output_later(struct qoo_output *output, uint64_t now, uint64_t then) {
+	if (!output->asked || then < output->asked) {
+		output->asked = then;
+		wl_event_source_timer_update(output->again, (int)((then - now) / 1000) + 1);
+	}
+}
+
+/* With a picture comes the time for the next one. There is none when only that pointer has
+ * moved, or nothing at all, and whoever asked for a frame (what is about to move, an app that
+ * waits for its turn) would be asked again at once, thousands of times a second. So there is no
+ * whole round then: if it was the pointer, it goes where it is, and for everybody else that is
+ * soon enough when a picture could have been; and if not, a quarter of that time after the
+ * last. (What begins to move is not to wait for all of it.) */
+static bool output_only_pointer(struct qoo_output *output, uint64_t now) {
+	uint64_t whole = output->told + qoo_output_period(output);
+	if (!output->hw || !output->shown || now >= whole) {
+		return false;
+	}
+	qoo_hw_settle(output);
+	uint64_t moves = output->cost.pointers;
+	if (!output->hw || qoo_output_changed(output) || !qoo_hw_move(output)) {
+		return false;
+	}
+	bool moved = output->cost.pointers != moves;
+	if (!moved && now >= output->turn) {
+		return false;
+	}
+	output->wlr_output->needs_frame = false;
+	output_later(output, now, moved ? whole : output->turn);
+	return true;
+}
+
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
@@ -82,18 +114,32 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (!scene_output || output->sleeping) {
 		return; // switched off
 	}
+	uint64_t began = qoo_now_usec(), pictures = output->cost.pictures;
+	if (output_only_pointer(output, began)) {
+		return;
+	}
 	output->cost.due++;
 	qoo_anim_tick(output->server);
 	qoo_plane_tick(output);
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
 	 * is not lost, but nothing else asks for a frame until something changes again. Not
 	 * for ever: on another console every one is refused, until this one is back. */
-	if (qoo_output_draw(output)) {
+	bool ok = qoo_output_draw(output);
+	uint32_t period = qoo_output_period(output);
+	output->turn = ok && output->hw && output->cost.pictures == pictures ? began + period / 4 : 0;
+	if (ok) {
 		output->refused = 0;
 	} else if (output->refused < REFUSED_MOST) {
 		wl_event_source_timer_update(output->again, 2 << output->refused++);
 	}
 
+	/* (The apps' turn is once for each picture that there could have been. After one that there
+	 * was, it is this.) */
+	if (output->turn && began < output->told + period) {
+		output_later(output, began, output->told + period);
+		return;
+	}
+	output->told = output->turn ? began : 0;
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(scene_output, &now);

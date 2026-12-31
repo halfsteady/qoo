@@ -49,10 +49,16 @@ uint64_t qoo_region_points(const pixman_region32_t *region) {
 	return points;
 }
 
-/* How long there is for one picture (us). More than 60 a second need not be reached. */
-static uint32_t time_for_one(const struct qoo_output *output) {
+/* From one picture of this monitor to the next (us). */
+uint32_t qoo_output_period(const struct qoo_output *output) {
 	int mhz = output->wlr_output->refresh;
-	return mhz <= 0 || mhz > 60000 ? 16667 : (uint32_t)(1000000000LL / mhz);
+	return mhz <= 0 ? 16667 : (uint32_t)(1000000000LL / mhz);
+}
+
+/* How long there is for one. More than 60 a second need not be reached. */
+static uint32_t time_for_one(const struct qoo_output *output) {
+	uint32_t period = qoo_output_period(output);
+	return period < 16667 ? 16667 : period;
 }
 
 /* What is waited for: the first that a hand did, and the first that an app drew, since the

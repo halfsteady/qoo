@@ -295,7 +295,8 @@ from cases.lock import (
 )
 from cases.monitor import (
     test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
-    test_pinching_faster_than_pictures, test_two_mice_and_one_pointer_of_the_monitors,
+    test_pinching_faster_than_pictures, test_the_next_frame_is_not_before_its_time,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_the_monitors_pointer_and_what_else_there_is,
 )
 from cases.people import (
@@ -722,7 +723,8 @@ TESTS = [
     test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor,
     test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
-    test_pinching_faster_than_pictures, test_two_mice_and_one_pointer_of_the_monitors,
+    test_pinching_faster_than_pictures, test_the_next_frame_is_not_before_its_time,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_the_monitors_pointer_and_what_else_there_is,
     test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
