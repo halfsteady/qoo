@@ -336,7 +336,7 @@ static void damage(struct wlr_output_state *state, int width, int height) {
 
 /* Nothing is new in this picture. (To say just that would be taken for "all of it" by the
  * kernel. So one point is.) */
-static void damage_nothing(struct wlr_output_state *state) {
+void qoo_damage_nothing(struct wlr_output_state *state) {
 	damage(state, 1, 1);
 }
 
@@ -367,7 +367,7 @@ static bool give_only(struct qoo_given *given, struct picture *picture,
 	if (whole) {
 		damage(state, base->width, base->height);
 	} else if (pixman_region32_empty(&state->damage)) {
-		damage_nothing(state);
+		qoo_damage_nothing(state);
 	}
 	return true;
 }

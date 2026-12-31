@@ -1070,6 +1070,7 @@ static struct qoo_cursor *pointer_wake(struct qoo_device *device) {
 	struct qoo_cursor *cursor = device->cursor;
 	cursor->pointer_seq = ++device->server->seq;
 	cursor->last_pointer = device;
+	qoo_hw_by_hand(cursor, device);
 	return cursor;
 }
 

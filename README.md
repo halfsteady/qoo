@@ -956,6 +956,15 @@ each panel lists only what is on the desktop its screen is showing.*
   their own pointer rather than asking for one by name get the same
   drawings as a theme, in a neutral dark ink.
 
+  In a virtual machine, the pointer of its own mouse is handed to the
+  window that shows the machine, which draws it where your hand is. So it
+  does not wait for a picture, and moving it costs next to nothing. Its
+  name goes while it moves and is back when it rests. While somebody
+  watches that screen from elsewhere, or records it, it is part of the
+  picture like all the others, and screenshots always have it.
+  `hardware_pointer = off` puts it back in the picture for good. `on` tries
+  the same on a real graphics card.
+
   ![The pointer shapes, each in a different cursor's colour](docs/pointers.png)
 
 - **Panel** along the top of each screen. *Apps* opens the launcher of the
@@ -1145,6 +1154,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     animations = on              # or off: nothing slides, grows or fades
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
+    hardware_pointer = auto      # the monitor draws your pointer itself: in a
+                                 # virtual machine; or on, or off
     cursor_size = 24             # how big pointers are drawn; 48 is double
     cursor_theme = Adwaita       # for apps that paint their own pointer
                                  # (default: qoo's own drawings)

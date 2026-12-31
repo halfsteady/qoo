@@ -324,12 +324,54 @@ static void paint_over(struct qoo_shot_job *job, ptrdiff_t origin,
 	}
 }
 
+/* The pointer that the monitor draws itself is not in its picture: paint it into what was
+ * read of that (`from`: which part of the buffer). False: it could not be read. */
+static bool paint_pointer(struct qoo_shot_job *job, struct qoo_output *output,
+		const struct wlr_box *from) {
+	int x, y;
+	struct wlr_buffer *image = qoo_hw_image(output, &x, &y);
+	if (!image) {
+		return true;
+	}
+	/* (Through the renderer: with GL the image is in the card's memory.) */
+	struct wlr_texture *texture = wlr_texture_from_buffer(output->server->renderer, image);
+	size_t stride = (size_t)image->width * 4;
+	uint32_t *pixels = malloc(stride * (size_t)image->height);
+	bool ok = texture && pixels &&
+		wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+			.data = pixels,
+			.format = DRM_FORMAT_ARGB8888,
+			.stride = (uint32_t)stride,
+		});
+	if (texture) {
+		wlr_texture_destroy(texture);
+	}
+	pixman_image_t *over = ok ? pixman_image_create_bits(PIXMAN_a8r8g8b8, image->width,
+		image->height, pixels, (int)stride) : NULL;
+	pixman_image_t *under = ok ? pixman_image_create_bits(PIXMAN_x8r8g8b8, from->width,
+		from->height, job->pixels, from->width * 4) : NULL;
+	ok = over && under;
+	if (ok) {
+		pixman_image_composite32(PIXMAN_OP_OVER, over, NULL, under, 0, 0, 0, 0, x - from->x,
+			y - from->y, image->width, image->height);
+	}
+	if (over) {
+		pixman_image_unref(over);
+	}
+	if (under) {
+		pixman_image_unref(under);
+	}
+	free(pixels);
+	return ok;
+}
+
 /* `shown`, which is what `on` shows at `box`, or the part of it inside
  * `crop` (both in the same coordinates), without what is in `hidden`, as a PNG: into the file at `path`,
- * or with no path as base64 text. *taken is the part pictured. `done` is
- * called with it once it is ready. NULL if there is no picture to take. */
+ * or with no path as base64 text. `screen` is the one whose own picture it is, if it is.
+ * *taken is the part pictured. `done` is called with it once it is ready. NULL if there is
+ * no picture to take. */
 struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
-		struct wlr_buffer *shown, const struct wlr_box *box,
+		struct qoo_output *screen, struct wlr_buffer *shown, const struct wlr_box *box,
 		const struct wlr_box *crop, const pixman_region32_t *hidden, const char *path,
 		struct wlr_box *taken, int *width, int *height, qoo_shot_done done, void *data) {
 	/* Which part: the whole screen, or what of `crop` is on it. */
@@ -367,6 +409,7 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 			.src_box = from,
 		});
 	wlr_texture_destroy(texture);
+	ok = ok && (!screen || paint_pointer(job, screen, &from));
 	if (ok) {
 		/* Where three points of the screen are in what was read says where all of
 		 * them are. */
@@ -430,7 +473,8 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 		if (output->sleeping) {
 			return qoo_sleep_picture(output);
 		}
-		return qoo_output_draw(output);
+		/* (A pointer that the monitor draws itself is painted in as it is now.) */
+		return (output->hw && !qoo_output_changed(output)) || qoo_output_draw(output);
 	}
 	return wlr_scene_output_commit(scene_output, NULL);
 }
@@ -449,7 +493,7 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 	if (cursor) {
 		not_for(cursor, output, view, &hidden);
 	}
-	struct qoo_shot_job *job = qoo_shot_of(server, output->wlr_output,
+	struct qoo_shot_job *job = qoo_shot_of(server, output->wlr_output, view ? NULL : output,
 		view ? view->shown : output->shown, &output->box, crop, &hidden, path, taken,
 		width, height, done, data);
 	pixman_region32_fini(&hidden);

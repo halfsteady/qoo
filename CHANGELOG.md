@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The pointer keeps up with your hand in a virtual machine.** The machine's window draws it, so it does not wait for a picture, and moving it no longer makes qoo draw. Its name is out of the way while it moves. Screenshots, viewers and recordings show it as before. `hardware_pointer = off` in your config turns this off.
 - **Less work for each picture on a monitor.** The graphics card is given only what changed, where it used to get the whole screen each time. On a large screen in a virtual machine, qoo takes less than a third of the processor time it did for typing and for carrying windows about.
 - **Agents can add widgets.** An agent with a cursor on loan puts one from the library on the desktop, or one it wrote, fills it in and keeps it up to date, and hears what somebody does in it: a list of what it is at, or a question with buttons. It can do so where it may open apps, and it may change what it made, as long as its loan lasts. Widgets like that ask before they read from an address, and only a person can allow it.
 - **Agents say what they are doing**: that they work, wait for a person, or have nothing to do, in a few words. You read it in *Qooers* and over their name in the bar, and widgets can show it.

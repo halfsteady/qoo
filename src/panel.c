@@ -1575,7 +1575,7 @@ static void tip_hide(struct qoo_cursor *cursor) {
 		cursor->tip_gone = qoo_now_msec();
 		qoo_mini_destroy(cursor->tip_mini);
 		cursor->tip_mini = NULL;
-		wlr_scene_node_set_enabled(&cursor->tag->node, cursor->shown);
+		qoo_cursor_tag(cursor);
 	}
 }
 
@@ -1774,10 +1774,7 @@ static int tip_show(void *data) {
 	} else if (item && !cursor->glass && !there) {
 		qoo_fade_in(output, cursor->tip);
 	}
-	/* (Its own name tag would lie across the note.) */
-	if (!cursor->glass) {
-		wlr_scene_node_set_enabled(&cursor->tag->node, false);
-	}
+	qoo_cursor_tag(cursor); // (it would lie across the note)
 	return 0;
 }
 

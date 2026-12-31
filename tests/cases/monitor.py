@@ -1,7 +1,8 @@
-"""What a monitor is given. (tests/card.c is the card.)"""
+"""What a monitor is given, and the pointer that it draws itself. (tests/card.c is the card.)"""
+import os
 import time
 
-from support import wait_for, Session, read, card
+from support import wait_for, Session, read, near, shot_image, card
 
 
 def shown(q):
@@ -17,6 +18,24 @@ def after(q, do, what="the monitor to show it"):
     return wait_for(lambda: shown(q)[before:], what)
 
 
+def hand(q, *words):
+    with open(q.env["HAND"], "w") as f:
+        f.write(" ".join(map(str, words)) + "\n")
+
+
+def bare(q):
+    """What the monitor has, without the pointer that it lays over it."""
+    from PIL import Image
+    path = os.path.join(q.dir, "bare")
+    if os.path.exists(path):
+        os.unlink(path)
+    hand(q, "save", path)
+    wait_for(lambda: os.path.exists(path), "what the monitor has")
+    output = q.outputs()["HEADLESS-1"]["mode"]
+    with open(path, "rb") as f:
+        return Image.frombytes("RGB", (output["width"], output["height"]), f.read(), "raw", "BGRX")
+
+
 def test_only_what_is_new_goes_to_the_card(s):
     """The card is given what is new in a picture, and has all of it then. (qoo looks itself
     each time, with QOO_CHECK_PICTURES, and gives up if it is not so.) The host of a virtual
@@ -24,7 +43,7 @@ def test_only_what_is_new_goes_to_the_card(s):
     for name, env in (("card", {"DRIVER": "other"}), ("host", {"DRIVER": "virtio_gpu"}),
                       ("blobs", {"DRIVER": "virtio_gpu", "BLOBS": "1"})):
         q = Session(f"{s.name}-{name}", env=card(
-            QOO_CHECK_PICTURES="1", QOO_ANIMATIONS="on", **env))
+            QOO_CHECK_PICTURES="1", QOO_HW_CURSOR="0", QOO_ANIMATIONS="on", **env))
         try:
             window = q.spawn_window(1, "foot -w 300x200")["id"]
             time.sleep(0.5)
@@ -58,3 +77,178 @@ def test_only_what_is_new_goes_to_the_card(s):
             q.alive()
         finally:
             q.close()
+
+
+def arrows(image, color, x, y):
+    """How much of a pointer in this colour there is at (x, y)."""
+    around = image.crop((x - 4, y - 4, x + 20, y + 26))
+    return sum(n for n, got in around.getcolors(9999) if near(got, color))
+
+
+def test_the_monitors_own_pointer(s):
+    """In a virtual machine the pointer of its own mouse lies over the picture, so it can move
+    without a new one. Whoever looks from elsewhere sees it all the same, and once."""
+    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu", QOO_CHECK_PICTURES="1"))
+    color = tuple(int(q.cursors()[1]["color"][i:i + 2], 16) for i in (1, 3, 5))
+    whose = lambda: q.outputs()["HEADLESS-1"]["hardware_pointer"]
+    width, height = 1600, 900
+
+    def go(x, y):
+        hand(q, "move", 0, (x + 0.1) / width, (y + 0.1) / height)
+        at = lambda: tuple(int(q.cursors()[1][axis]) for axis in "xy")
+        wait_for(lambda: at() == (x, y), f"it to be at {x}, {y}")
+    try:
+        assert whose() == 0
+        go(500, 500)
+        wait_for(lambda: whose() == 1, "the monitor to have it")
+        go(505, 500)
+        time.sleep(0.3)
+        # It moves, and nothing is drawn: its name is out of the way.
+        before = len(shown(q))
+        for i in range(12):
+            go(510 + 10 * i, 500 + 5 * i)
+            time.sleep(0.03)
+        assert shown(q)[before:] == []
+        x, y = 620, 555
+        over = [line for line in read(q.env["TOLD"]).splitlines() if line.startswith("over")]
+        assert len(over) >= 12 and over[-1] == f"over {x - 4},{y - 3}", over  # (its hot spot)
+        assert arrows(bare(q), color, x, y) == 0
+        # Once it rests its name is there again.
+        time.sleep(1)
+        named = shown(q)[before:]
+        assert len(named) <= 2 and named[-1][1] > 10, named
+        # A picture that qoo takes has it, and leaves everything as it is.
+        mine = shot_image(q.cmd("shot", "screen", "HEADLESS-1"))
+        assert arrows(mine, color, x, y) > 60 and whose() == 1
+        # One that another program takes has it, in the same place.
+        from PIL import Image, ImageChops
+        with Image.open(q.screenshot("theirs")) as theirs:
+            differ = ImageChops.difference(theirs.convert("RGB"), mine)
+            assert max(high for _, high in differ.crop((x - 40, y - 40, x + 60, y + 60)).getextrema()) <= 2
+        assert whose() == 0 and arrows(bare(q), color, x, y) > 60  # (it is drawn meanwhile)
+        time.sleep(1.1)
+        go(x + 1, y)
+        wait_for(lambda: whose() == 1, "the monitor to have it again")
+        assert arrows(bare(q), color, x, y) == 0
+        # Put somewhere by something else than its mouse, until that moves again.
+        q.cmd("move", 1, 400, 600)
+        wait_for(lambda: whose() == 0 and arrows(bare(q), color, 400, 600) > 60, "it to be drawn where it was put")
+        go(x, y)
+        wait_for(lambda: whose() == 1, "the monitor to have it with its mouse")
+        # Somebody who watches all the time.
+        viewer = q.vnc_server(5941)
+        wait_for(lambda: whose() == 0, "it to be drawn for them")
+        for at in ((700, 400), (900, 450)):
+            go(*at)
+            time.sleep(0.4)
+            pixel, pointers = viewer.frame()
+            seen = sum(near(pixel(at[0] + i, at[1] + j), color) for i in range(-4, 20) for j in range(-4, 26))
+            assert seen > 60 and all(size == (0, 0) for size in pointers), (seen, pointers)
+        viewer.close()
+        q.helpers[-1].terminate()
+        q.helpers.pop().wait()
+        time.sleep(1.1)
+        go(800, 500)
+        wait_for(lambda: whose() == 1, "the monitor to have it once they are gone")
+        # A picture of the window it is over has it too.
+        w = q.spawn_window(1, "foot -w 400x300")
+        go(w["x"] + 200, w["y"] + 150)
+        time.sleep(0.5)
+        part = q.cmd("shot", "window", w["id"])
+        beam = arrows(shot_image(part), color, w["x"] + 200 - part["x"], w["y"] + 150 - part["y"])
+        assert beam > 5 and arrows(bare(q), color, w["x"] + 200, w["y"] + 150) == 0, beam
+        q.cmd("close", w["id"])
+        go(800, 500)
+        # Another one is drawn, as ever, and moves by itself.
+        two = q.new_cursor("two")
+        q.cmd("move", two, 300, 650)
+        other = tuple(int(q.cursors()[two]["color"][i:i + 2], 16) for i in (1, 3, 5))
+        wait_for(lambda: arrows(bare(q), other, 300, 650) > 60, "the other to be drawn")
+        assert whose() == 1
+        # An image that is too large for the card is drawn; a smaller one is not.
+        q.cmd("set", "cursor_size", 72)
+        go(801, 500)
+        wait_for(lambda: whose() == 0 and arrows(bare(q), color, 801, 500) > 60, "a large one to be drawn")
+        q.cmd("set", "cursor_size", 24)
+        time.sleep(0.2)
+        go(803, 500)
+        wait_for(lambda: whose() == 1, "the small one to be the monitor's")
+        # Another mode, and a screen that stands on its side.
+        for words in (("scale", 2), ("scale", 1), ("transform", 90), ("transform", "normal")):
+            q.cmd("output", "HEADLESS-1", *words)
+            o = q.outputs()["HEADLESS-1"]
+            width, height = o["width"], o["height"]
+            time.sleep(0.3)
+            assert whose() == 0, words  # (where it was is not where the hand is, until that moves)
+            go(320, 310)
+            go(300, 310)
+            wait_for(lambda: whose() == 1, f"it to be the monitor's after {words}")
+            time.sleep(0.8)  # (its name is back)
+            mine = shot_image(q.cmd("shot", "screen", "HEADLESS-1"))
+            scale = mine.size[0] // width
+            with Image.open(q.screenshot("turned")) as theirs:
+                differ = ImageChops.difference(theirs.convert("RGB").resize(mine.size), mine)
+                box = [scale * n for n in (290, 300, 330, 340)]
+                assert max(high for _, high in differ.crop(box).getextrema()) <= 3, words
+            time.sleep(1.1)
+        q.alive()
+    finally:
+        q.close()
+    # A card that will not hear of the pointer alone is given the same picture once more.
+    width, height = 1600, 900
+    q = Session(f"{s.name}-stuck", env=card(DRIVER="virtio_gpu", STUCK="1"))
+    try:
+        go(500, 500)
+        wait_for(lambda: whose() == 1, "the monitor to have it")
+        go(505, 500)
+        time.sleep(0.3)
+        before = len(shown(q))
+        for i in range(12):
+            go(510 + 10 * i, 500 + 5 * i)
+            time.sleep(0.03)
+        assert len(shown(q)) > before + 5 and set(shown(q)[before:]) == {(True, 1, 1)}, shown(q)[before:]
+    finally:
+        q.close()
+    # Whoever does not want it has it in the picture, and so has a card of another kind.
+    for name, env in (("off", {"DRIVER": "virtio_gpu", "QOO_HW_CURSOR": "0"}), ("card", {"DRIVER": "other"})):
+        q = Session(f"{s.name}-{name}", env=card(**env))
+        try:
+            go(500, 500)
+            time.sleep(0.3)
+            assert "hardware_pointer" not in q.outputs()["HEADLESS-1"]
+            assert arrows(bare(q), color, 500, 500) > 60
+        finally:
+            q.close()
+
+
+def test_two_mice_and_one_pointer_of_the_monitors(s):
+    """The monitor can draw one pointer. With two mice it is that of whoever is at work, and
+    does not go to and fro while both are."""
+    q = Session(f"{s.name}-host", env=card(DRIVER="virtio_gpu", QOO_CHECK_PICTURES="1"))
+    whose = lambda: q.outputs()["HEADLESS-1"]["hardware_pointer"]
+    try:
+        hand(q, "move", 0, 0.3, 0.5)
+        wait_for(lambda: whose() == 1, "the first to have it")
+        had = set()
+        for i in range(20):
+            hand(q, "move", 0, 0.3 + i / 200, 0.5)
+            hand(q, "move", 1, 0.6 + i / 200, 0.5)
+            time.sleep(0.05)
+            had.add(whose())
+        two = max(q.cursors())
+        assert had == {1} and two != 1, had
+        colors = {n: tuple(int(q.cursors()[n]["color"][i:i + 2], 16) for i in (1, 3, 5)) for n in (1, two)}
+        places = {n: (round(q.cursors()[n]["x"]), round(q.cursors()[n]["y"])) for n in (1, two)}
+        drawn = lambda: {n for n in places if arrows(bare(q), colors[n], *places[n]) > 60}
+        assert drawn() == {two}
+        time.sleep(3.2)
+        hand(q, "move", 1, 0.7, 0.6)
+        wait_for(lambda: whose() == two, "the second to have it")
+        places[two] = (round(q.cursors()[two]["x"]), round(q.cursors()[two]["y"]))
+        wait_for(lambda: drawn() == {1}, "the first to be drawn")
+        # Whoever has it goes.
+        q.cmd("cursor-remove", two)
+        wait_for(lambda: whose() == 1 and not drawn() - {two}, "the first to have it again")
+        q.alive()
+    finally:
+        q.close()

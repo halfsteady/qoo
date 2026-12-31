@@ -221,7 +221,10 @@ from cases.lock import (
     test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen, test_told_to_stop,
     test_a_session_that_dies, test_programs_get_ordinary_signals,
 )
-from cases.monitor import test_only_what_is_new_goes_to_the_card
+from cases.monitor import (
+    test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
+    test_two_mice_and_one_pointer_of_the_monitors,
+)
 from cases.people import (
     test_what_is_said_of_whom, test_who_is_here_on_a_phone, test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop, test_an_admin_is_not_limited, test_what_sleeps_is_not_told,
@@ -572,7 +575,8 @@ TESTS = [
     test_a_screen_goes_from_under_an_agent,
     test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor,
-    test_only_what_is_new_goes_to_the_card,
+    test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,

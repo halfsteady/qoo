@@ -60,6 +60,8 @@ static void usage(const char *argv0) {
 		"  QOO_MINIMAP=on|off        the map of an infinite desktop: always, or never\n"
 		"  QOO_PANEL=off             no panel\n"
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
+		"  QOO_HW_CURSOR=0|1         the monitor draws your pointer: never, or also if this is\n"
+		"                            no virtual machine (default: only in one)\n"
 		"  QOO_DESKTOPS=N            desktops on each screen, 1 to 9 (default 4)\n"
 		"  QOO_VIRTUAL_SCREENS=LIST  screens with no monitor, e.g. \"1920x1080 1280x720\"\n"
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"

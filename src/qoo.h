@@ -693,6 +693,16 @@ struct qoo_output {
 	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
 	struct qoo_given *given;  // what of it the graphics card has (buffers.c)
+	/* The one pointer that the monitor draws itself, over the picture (hwcursor.c). */
+	bool hw_can;
+	struct qoo_cursor *hw;          // NULL: all of them are in the picture
+	struct wlr_output_cursor *hw_is; // ... which wlroots knows as that
+	uint32_t hw_crtc;               // ... and the card
+	struct wlr_buffer *hw_there;    // the image that the card has now
+	const void *hw_refused;         // an image it did not take, and when
+	uint32_t hw_refused_at;
+	bool hw_watched;                // somebody takes pictures of this screen; or did, then
+	uint32_t hw_watched_at;
 	struct wl_event_source *again; // the screen refused a picture: it is tried again
 	int refused;              // ... so many times in a row
 	uint32_t arrange;         // counts changes to what is where on it
@@ -855,7 +865,14 @@ struct qoo_cursor {
 	struct wlr_buffer *images[QOO_SHAPE_COUNT];
 	int hot[QOO_SHAPE_COUNT][2];
 	int shape;                        // the one showing; -1: an app's own image
+	struct wlr_surface *app_image;    // ... which is this (NULL: it shows none)
+	int app_hot[2];
+	struct wl_listener app_image_commit, app_image_destroy;
+	uint32_t by_hand;                 // when a mouse of this machine moved it last, or 0
 	struct wlr_scene_buffer *tag;     // little name tag that follows the arrow
+	bool tag_off;                     // ... but not now: it is on the move (hwcursor.c)
+	struct wl_event_source *tag_timer;
+	double tag_x, tag_y;              // where the pointer was when it was put there
 	struct wlr_buffer *label;         // (held on to, so that it can be copied)
 
 	struct qoo_device *last_pointer;  // most recently used devices
@@ -1241,6 +1258,7 @@ void qoo_sleep_schedule(struct qoo_output *output);
 
 /* output.c */
 bool qoo_output_enabled(struct qoo_output *output);
+bool qoo_output_changed(struct qoo_output *output);
 bool qoo_output_draw(struct qoo_output *output);
 void qoo_output_init(struct qoo_server *server);
 /* Personal desktops. The server's homes are qoo_outputs on a separate
@@ -1779,7 +1797,7 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 	const struct wlr_box *crop, const char *path, struct wlr_box *taken,
 	int *width, int *height, qoo_shot_done done, void *data);
 struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
-	struct wlr_buffer *shown, const struct wlr_box *box, const struct wlr_box *crop,
+	struct qoo_output *screen, struct wlr_buffer *shown, const struct wlr_box *box, const struct wlr_box *crop,
 	const pixman_region32_t *hidden,
 	const char *path, struct wlr_box *taken, int *width, int *height,
 	qoo_shot_done done, void *data);
@@ -1933,8 +1951,22 @@ struct wlr_allocator *qoo_allocator_over(struct wlr_allocator *card);
 struct qoo_given *qoo_given_create(struct wlr_output *output);
 void qoo_given_destroy(struct qoo_given *given);
 void qoo_given_wait(void);
+void qoo_damage_nothing(struct wlr_output_state *state);
 void qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
 void qoo_given_shown(struct qoo_given *given, const struct wlr_buffer *buffer);
+
+/* hwcursor.c: the pointer that a monitor draws by itself */
+void qoo_hw_init(struct qoo_output *output);
+void qoo_hw_settle(struct qoo_output *output);
+void qoo_hw_reset(struct qoo_output *output);
+void qoo_hw_cursor_gone(struct qoo_cursor *cursor);
+void qoo_hw_output_gone(struct qoo_output *output);
+struct wlr_buffer *qoo_hw_image(struct qoo_output *output, int *x, int *y);
+void qoo_hw_shown(struct qoo_output *output);
+bool qoo_hw_move(struct qoo_output *output);
+void qoo_hw_by_hand(struct qoo_cursor *cursor, const struct qoo_device *device);
+void qoo_hw_moved(struct qoo_cursor *cursor);
+void qoo_hw_rested(struct qoo_cursor *cursor);
 
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);
@@ -2139,6 +2171,11 @@ void qoo_cursor_drop_buttons(struct qoo_cursor *cursor);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
+void qoo_cursor_app_image(struct qoo_cursor *cursor, struct wlr_surface *surface,
+	int hot_x, int hot_y);
+const void *qoo_cursor_image(struct qoo_cursor *cursor);
+void qoo_cursor_image_again(struct qoo_cursor *cursor);
+void qoo_cursor_tag(struct qoo_cursor *cursor);
 void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape);
 enum qoo_shape qoo_cursor_drawn(struct qoo_cursor *cursor);
 void qoo_cursor_redraw(struct qoo_cursor *cursor);
