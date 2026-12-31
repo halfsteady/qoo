@@ -96,6 +96,7 @@ enum qoo_app_builtin {
 	QOO_APP_RUNNING,
 	QOO_APP_NOTICES,
 	QOO_APP_SOUND,
+	QOO_APP_PAGE, // of Settings
 };
 
 /* Where Apps has it, in the order they are listed. (Every app is in one of them.) */
@@ -118,6 +119,8 @@ struct qoo_app {
 	enum qoo_category category;
 	bool aside; // part of another app, or there already: only for who searches for it
 	enum qoo_app_builtin builtin;
+	const char *page; // which one of Settings it opens,
+	const char *const *words; // and what else people call what is there
 	int score;
 };
 
@@ -131,6 +134,7 @@ struct qoo_app_list {
 
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 	bool locks, bool ends, bool overview, bool contained);
+void qoo_apps_add_pages(struct qoo_app_list *list, struct qoo_cursor *cursor);
 void qoo_apps_free(struct qoo_app_list *list);
 bool qoo_app_looks(const struct qoo_app *app);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only,

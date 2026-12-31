@@ -176,7 +176,7 @@ struct qoo_sheet {
 	char left[24];   // and the one that was
 };
 
-extern const char *const sheet_page_ids[PAGE_COUNT];
+extern const char *const sheet_page_ids[PAGE_COUNT], *const sheet_page_names[PAGE_COUNT];
 
 /* sheet.c */
 struct sheet_row *sheet_add_row(struct qoo_sheet *sheet, enum row_kind kind,

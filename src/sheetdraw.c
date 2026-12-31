@@ -48,9 +48,6 @@ static const float dim_color[4] = {0.60f, 0.63f, 0.69f, 1.0f};
 static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
 static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
-static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
-	"Screens", "Mouse and keyboard", "Desktops", "Windows", "Qooers", "About"};
-
 /* The snaps of a window are in one line, or in two where there are more or it is touched. */
 static int snap_lines(const struct qoo_sheet *sheet, const struct sheet_row *row) {
 	return sheet->touch || row->thirds ? 2 : 1;
@@ -105,7 +102,7 @@ static int notice_draw(cairo_t *cr, struct qoo_sheet *sheet, struct sheet_row *r
 }
 
 static const char *page_label(struct qoo_cursor *cursor, int page) {
-	return page == PAGE_QOOERS && !qoo_cursor_admin(cursor) ? "Who is here" : page_names[page];
+	return page == PAGE_QOOERS && !qoo_cursor_admin(cursor) ? "Who is here" : sheet_page_names[page];
 }
 
 /* ---- drawing ------------------------------------------------------------- */

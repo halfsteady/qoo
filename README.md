@@ -1014,7 +1014,9 @@ each panel lists only what is on the desktop its screen is showing.*
   people can each have theirs open at once.
   Over the list are qoo's own apps, until you type: Widgets, Desktops, Mine,
   Qooers, Settings, Lock and Quit (those that you may use). *Shortcuts*,
-  *Running* and *Notifications* are found by typing.
+  *Running*, *Notifications* and *Sound* are found by typing, and so are the
+  pages of Settings: *resolution*, *trackpad* or *wallpaper* goes straight to
+  the one that has it.
   Beside the list are **categories** (Internet, Utilities, Office and so on), if there
   are more apps than fit. Click one, or press Left or Right. *All apps* has them one
   after the other, and first the four you start most: each person has their

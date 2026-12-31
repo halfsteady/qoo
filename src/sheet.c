@@ -15,6 +15,8 @@
 
 const char *const sheet_page_ids[PAGE_COUNT] = {"general", "appearance",
 	"screens", "input", "desktops", "windows", "qooers", "about"};
+const char *const sheet_page_names[PAGE_COUNT] = {"General", "Appearance",
+	"Screens", "Mouse and keyboard", "Desktops", "Windows", "Qooers", "About"};
 
 static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
 	const unsigned char *bytes = of;

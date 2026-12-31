@@ -71,6 +71,7 @@ from cases.devices import (
 )
 from cases.apps import (
     test_apps_by_category, test_categories_where_there_is_room, test_apps_that_are_not_for_here,
+    test_pages_of_settings_in_apps,
     test_often_used_apps, test_the_terminal_there_is, test_no_terminal_at_all,
     test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
     test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
@@ -653,6 +654,7 @@ TESTS = [
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
     test_apps_by_category, test_categories_where_there_is_room, test_apps_that_are_not_for_here,
+    test_pages_of_settings_in_apps,
     test_often_used_apps, test_the_terminal_there_is, test_no_terminal_at_all,
     test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
     test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
