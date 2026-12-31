@@ -1834,6 +1834,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/frame.c      title bars, edges and corners of windows, and who is in
                      one whose app draws its own title bar
     src/shade.c      the shadows of windows
+    src/ring.c       a line around something that is chosen, and where a window would go
     src/clipboard.c  per-cursor clipboards
     src/cliplink.c   one clipboard with the computer that shows this one in a window
     src/pointer.c    the pointer images, and the theme written from them

@@ -31,6 +31,8 @@ cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
 void qoo_canvas_end(cairo_t *cr);
 void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	double r);
+enum { QOO_CARD = 12 }; // how round is what comes up over windows
+enum { QOO_SNAP_IN = 6 }; // so far within the place a window would go to is the line that shows it
 void qoo_text_size(const char *font, const char *text, int max_width,
 	int *width, int *height);
 void qoo_draw_shield(cairo_t *cr, double x, double y);

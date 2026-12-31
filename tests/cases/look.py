@@ -265,6 +265,37 @@ def test_letters_in_one_colour(s):
     s.alive()
 
 
+def test_where_a_window_would_go(s):
+    """Carried to an edge, a window is shown the place it would have there: a line in the
+    colour of whoever carries it, with a little of that colour in it. It is a bit within
+    that place, and is gone when they turn back."""
+    plain_desktop(s)
+    app = Told(s, 1)
+    window = app.new("SSD-one")
+    w = stands(s, window, 500, 300)
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 900, 500)
+    beside = picture(s, "carried")
+    assert beside.getpixel((1500, 700)) == (128, 128, 128)
+    s.cmd("move", 1, 1599, 500)
+    shown = picture(s, "shown")
+    top = s.cmd("panel")["height"]
+    assert shown.getpixel((1200, 899 - 6)) == BLUE and shown.getpixel((800 + 6, 700)) == BLUE
+    assert shown.getpixel((1200, 899 - 2)) == (128, 128, 128) == shown.getpixel((790, 850))
+    inside = shown.getpixel((1000, 850))
+    assert inside[0] < 128 < inside[2] and not near(inside, BLUE, 40), inside
+    assert shown.getpixel((800 + 7, top + 7)) == (128, 128, 128), "its corner is not round"
+    s.cmd("move", 1, 900, 500)
+    assert same(picture(s, "back"), beside)
+    s.cmd("move", 1, 1599, 500)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: frame_of(s.windows()[window])[2] == 800, "it to fill the right half")
+    s.cmd("move", 1, 100, 890)
+    assert picture(s, "there").getpixel((100, 600)) == (128, 128, 128)
+    s.alive()
+
+
 def test_the_look_from_the_start(s):
     """What was chosen is so from the first window on."""
     s.cmd("cursor-color", 1, "#4299ff")

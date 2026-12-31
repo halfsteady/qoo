@@ -928,7 +928,7 @@ struct qoo_cursor {
 	uint32_t resize_edges;
 	/* While dragging a window against a screen edge: where it would land. */
 	enum qoo_tile snap;
-	struct wlr_scene_rect *snap_rect;
+	struct qoo_ring *snap_ring;
 
 	/* This cursor's pointer images, in its colour, drawn when first needed. */
 	struct wlr_buffer *images[QOO_SHAPE_COUNT];
@@ -2731,6 +2731,14 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 	enum qoo_shade kind, int width, int height, const int round[4]);
 void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity);
 void qoo_shade_forget(struct qoo_shade_around *shade);
+
+/* ring.c */
+struct qoo_ring *qoo_ring_create(struct wlr_scene_tree *parent);
+void qoo_ring_destroy(struct qoo_ring *ring, bool gone);
+struct wlr_scene_node *qoo_ring_node(struct qoo_ring *ring);
+void qoo_ring_place(struct qoo_ring *ring, const struct wlr_box *box, int round, int thick,
+	const float *color, float tint, double alpha, const struct wlr_box *clip);
+void qoo_ring_hide(struct qoo_ring *ring);
 
 /* frame.c */
 void qoo_frame_edges(struct qoo_toplevel *toplevel);
