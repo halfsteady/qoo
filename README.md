@@ -1232,11 +1232,13 @@ that clicked. To use a third-party bar instead of the built-in panel:
 
 ### Pictures of the screen
 
+To look up the keys, open *Apps → Shortcuts* and type `screenshot` there.
+
 `Print` or `Mod+Shift+S` darkens the screen of whoever pressed it. Drag over an area,
 click a window, or press Enter for all of it. Esc cancels. The picture goes on your own
 clipboard. If you can open apps, it also goes into `~/Pictures`. Click the notification
-to open the file. On a machine
-without `xdg-open`, the notification shows the folder and file name instead. `Shift+Print`
+to open the file. On a machine without `xdg-open`, the notification shows the folder
+and file name instead. `Shift+Print`
 takes the whole screen at once. An open menu stays open and can be in it.
 
 Everybody chooses for themselves, two at one monitor included, and on a screen of your own
@@ -1300,9 +1302,10 @@ the cursor that opened it.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
-- *Screens*: the resolution, scale and rotation of each, and how often a
-  second it is drawn if there is a choice. On a screen of your own, the page
-  says that its size follows your browser.
+- *Screens* has each display's resolution, scale, rotation and refresh rate.
+  Searching for `resolution` in Apps opens Settings on *General*. Choose
+  *Screens* or *Resolution and scale…* from there. On a screen of your own,
+  the page says that its size follows your browser.
 - *Mouse and keyboard*: how each mouse and touchpad moves, scrolls and clicks,
   what the keyboard writes and how fast a key repeats. See
   [below](#mouse-and-keyboard).
