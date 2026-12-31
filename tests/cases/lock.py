@@ -267,11 +267,14 @@ def refusing_monitor(made):
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 static bool refused(void) {
 	bool busy = !access(getenv("BUSY"), F_OK);
 	FILE *told = fopen(getenv("TOLD"), "a");
-	fputs(busy ? "refused\n" : "shown\n", told);
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	fprintf(told, "%s %.1f\n", busy ? "refused" : "shown", now.tv_sec * 1e3 + now.tv_nsec / 1e6);
 	fclose(told);
 	return busy;
 }
@@ -286,9 +289,10 @@ REFUSE(wlr_scene_output_commit)
     library = os.path.join(made, "refuse.so")
     subprocess.run(["cc", "-shared", "-fPIC", "-o", library, os.path.join(made, "refuse.c"), "-ldl"], check=True)
 
-    def lines():
+    def lines(when=False):
         with open(told) as f:
-            return f.read().split()
+            said = [line.split() for line in f.read().splitlines()]
+        return [float(at) if when else what for what, at in said]
     return busy, lines, {
         "LD_PRELOAD": library, "BUSY": busy, "TOLD": told,
         "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
@@ -315,7 +319,11 @@ def test_a_picture_the_monitor_refuses(s):
         q.cmd("place", window, 100, 100)
         time.sleep(3)
         tries = lines()[before:]
-        assert 5 < len(tries) < 20 and set(tries) == {"refused"}, tries
+        assert 5 < len(tries) < 24 and set(tries) == {"refused"}, tries
+        # ...the first time long before the next frame is due.
+        times = lines(when=True)[before:]
+        gaps = [round(b - a, 1) for a, b in zip(times, times[1:])]
+        assert min(gaps) < 12, gaps
         time.sleep(1)
         assert len(lines()) == before + len(tries), lines()[before:]
         # ...and has everything when it is back.

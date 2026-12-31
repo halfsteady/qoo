@@ -13,8 +13,9 @@
 #define OUTPUT_FAR 50000
 
 /* How often in a row a refused picture is tried again: over two seconds, less and less
- * often. */
-#define REFUSED_MOST 7
+ * often. The first time after 2 ms: some cards say that the picture before is on the screen,
+ * and still refuse the next one at that moment. (Then it is in time for the same frame.) */
+#define REFUSED_MOST 10
 
 static void output_manager_publish(struct qoo_server *server);
 
@@ -84,7 +85,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (qoo_output_draw(output)) {
 		output->refused = 0;
 	} else if (output->refused < REFUSED_MOST) {
-		wl_event_source_timer_update(output->again, 16 << output->refused++);
+		wl_event_source_timer_update(output->again, 2 << output->refused++);
 	}
 
 	struct timespec now;
