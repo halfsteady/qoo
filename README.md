@@ -1333,9 +1333,7 @@ the cursor that opened it.
   `what's new` in Apps to get here. The same notes are in
   [CHANGELOG.md](CHANGELOG.md).
 
-![The Appearance page in an earlier build](docs/appearance.png)
-
-*For agent settings, use Qooers. The separate Agents page shown here is gone.*
+![The Appearance page: how windows look, and how they move](docs/appearance.png)
 
 What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
