@@ -392,6 +392,23 @@ async function hardwareKeys(page, line, input) {
     assert.deepEqual(await keys(), [code, -code, 0x2d, -0x2d], key + ' released before x');
   }
 
+  // A German Z at the physical Y position. Leave translation to the chosen layout.
+  await canvas.focus();
+  for (const type of ['keydown', 'keyup'])
+    await canvas.dispatchEvent(type, { code: 'KeyY', key: 'z', bubbles: true });
+  assert.deepEqual(await keys(), [0x15, -0x15]);
+
+  // While the socket is backed up only the first press and the release should queue.
+  await page.evaluate(() => { window.pendingBytes = 512; });
+  try {
+    await page.keyboard.down('a');
+    for (let i = 0; i < 30; i++) await page.keyboard.down('a');
+    await page.keyboard.up('a');
+    assert.deepEqual(await keys(), [0x1e, -0x1e]);
+  } finally {
+    await page.evaluate(() => { window.pendingBytes = 0; });
+  }
+
   await page.keyboard.down('a');
   await page.keyboard.down('a'); // repeat while still held
   await page.evaluate(() => dispatchEvent(new Event('blur')));
@@ -497,6 +514,7 @@ async function run(page, main, phone = false) {
     window.WebSocket = class extends WebSocket {
       constructor(...args) {
         super(...args);
+        Object.defineProperty(this, 'bufferedAmount', { get: () => window.pendingBytes || 0 });
         // Like a native WebSocket the send method can be wrapped.
         Object.defineProperty(this, 'send', { enumerable: true, writable: true, value: this.send });
         for (const key of ['close', 'binaryType', 'onerror', 'onmessage', 'onopen', 'protocol', 'readyState']) {
