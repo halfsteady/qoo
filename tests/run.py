@@ -336,7 +336,7 @@ from cases.pick import (
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
-    test_a_dialog_of_another_program,
+    test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,
 )
 from cases.own import (
     test_a_screen_of_ones_own, test_a_screen_just_larger_than_the_desktop,
@@ -752,7 +752,7 @@ TESTS = [
     test_an_app_wants_to_share_a_screen,
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
-    test_a_dialog_of_another_program,
+    test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,
 ]
 
 

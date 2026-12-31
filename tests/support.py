@@ -1044,7 +1044,9 @@ class Told:
                               ("tag", f"{shared}/staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
                               ("idle", f"{shared}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"),
+                              ("idling", f"{shared}/staging/ext-idle-notify/ext-idle-notify-v1.xml"),
                               ("foreign", f"{shared}/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml"),
+                              ("presentation", f"{shared}/stable/presentation-time/presentation-time.xml"),
                               ("primary", f"{shared}/unstable/primary-selection/primary-selection-unstable-v1.xml"),
                               ("layer", f"{ROOT}/protocol/wlr-layer-shell-unstable-v1.xml")):
                 base = os.path.join(os.path.dirname(Told.program), name)

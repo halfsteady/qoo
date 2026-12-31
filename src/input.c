@@ -948,6 +948,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		return;
 	}
 	cursor->key_seq = ++server->seq;
+	qoo_active(cursor);
 	cursor->last_keyboard = device;
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)

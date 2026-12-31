@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
@@ -155,6 +156,9 @@ int main(int argc, char *argv[]) {
 	wlr_viewporter_create(server.display);
 	wlr_single_pixel_buffer_manager_v1_create(server.display);
 	wlr_fractional_scale_manager_v1_create(server.display, 1);
+	/* When a picture was really on the screen (the scene says so): a player keeps the
+	 * sound to it. */
+	wlr_presentation_create(server.display, server.backend, 2);
 
 	qoo_anim_init(&server);
 	qoo_plane_init(&server, compositor);

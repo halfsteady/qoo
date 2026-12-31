@@ -1460,7 +1460,7 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/overview.c   all desktops at once, previews of one, touchpad swipes
     src/anim.c       animations, and the live copies of windows they move
     src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
-    src/foreign.c    window list for taskbars, focus requests, dialogs of other programs, idle inhibition
+    src/foreign.c    window list for taskbars, focus requests, dialogs of other programs, idling
     src/config.c     the config file
     src/apps.c       installed apps (.desktop files), search, icons
     src/autostart.c  what starts with qoo

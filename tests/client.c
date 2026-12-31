@@ -38,6 +38,8 @@
  *     env NAME                     say what is in the environment
  *     name NAME                    name that window to other programs: says the handle
  *     of NAME HANDLE               it is a dialog of the window with that handle
+ *     timed NAME RRGGBB            draw it, and say when that was on the screen
+ *     quiet MS                     say when nobody has done anything for so long
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -60,7 +62,9 @@
 #include "fractional.h"
 #include "foreign.h"
 #include "idle.h"
+#include "idling.h"
 #include "layer.h"
+#include "presentation.h"
 #include "primary.h"
 #include "shell.h"
 #include "tag.h"
@@ -885,11 +889,40 @@ static const struct xdg_wm_base_listener shell_listener = {shell_ping};
 /* ---- other programs, and what is on the screen when ------------------------ */
 
 static struct zxdg_exporter_v2 *exporter;
+static struct wp_presentation *presentation;
+static struct ext_idle_notifier_v1 *idling;
 
 static void named(void *data, struct zxdg_exported_v2 *exported, const char *handle) {
 	say("named %s %s", name_of(data), handle);
 }
 static const struct zxdg_exported_v2_listener named_listener = {.handle = named};
+
+static void timed_on(void *data, struct wp_presentation_feedback *feedback,
+		struct wl_output *output) {
+}
+static void timed_shown(void *data, struct wp_presentation_feedback *feedback,
+		uint32_t hi, uint32_t lo, uint32_t nsec, uint32_t refresh, uint32_t seq_hi,
+		uint32_t seq_lo, uint32_t flags) {
+	say("shown %s %u.%09u", name_of(data), lo, nsec);
+	wp_presentation_feedback_destroy(feedback);
+}
+static void timed_never(void *data, struct wp_presentation_feedback *feedback) {
+	say("never %s", name_of(data));
+	wp_presentation_feedback_destroy(feedback);
+}
+static const struct wp_presentation_feedback_listener timed_listener = {
+	timed_on, timed_shown, timed_never,
+};
+
+static void quiet_since(void *data, struct ext_idle_notification_v1 *notice) {
+	say("quiet");
+}
+static void quiet_over(void *data, struct ext_idle_notification_v1 *notice) {
+	say("back");
+}
+static const struct ext_idle_notification_v1_listener quiet_listener = {
+	quiet_since, quiet_over,
+};
 
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
@@ -919,10 +952,14 @@ static void registry_global(void *data, struct wl_registry *registry,
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
 		idle = wl_registry_bind(registry, number, &zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (!strcmp(what, ext_idle_notifier_v1_interface.name)) {
+		idling = wl_registry_bind(registry, number, &ext_idle_notifier_v1_interface, 1);
 	} else if (!strcmp(what, zxdg_exporter_v2_interface.name)) {
 		exporter = wl_registry_bind(registry, number, &zxdg_exporter_v2_interface, 1);
 	} else if (!strcmp(what, zxdg_importer_v2_interface.name)) {
 		importer = wl_registry_bind(registry, number, &zxdg_importer_v2_interface, 1);
+	} else if (!strcmp(what, wp_presentation_interface.name)) {
+		presentation = wl_registry_bind(registry, number, &wp_presentation_interface, 1);
 	} else if (!strcmp(what, zwp_primary_selection_device_manager_v1_interface.name)) {
 		manager = wl_registry_bind(registry, number,
 			&zwp_primary_selection_device_manager_v1_interface, 1);
@@ -965,6 +1002,14 @@ static void obey(struct wl_display *display, char *line) {
 			&named_listener, it);
 	} else if (!strcmp(word[0], "of") && importer) {
 		belongs_to(it, word[2]);
+	} else if (!strcmp(word[0], "timed") && presentation) {
+		wp_presentation_feedback_add_listener(wp_presentation_feedback(presentation, it->wl),
+			&timed_listener, it);
+		it->color = color_of(word[2]);
+		draw(it);
+	} else if (!strcmp(word[0], "quiet") && idling) {
+		ext_idle_notification_v1_add_listener(ext_idle_notifier_v1_get_idle_notification(idling,
+			(uint32_t)atoi(word[1]), seat), &quiet_listener, NULL);
 	} else if (!strcmp(word[0], "tell")) { // (qoo itself, through its control socket)
 		struct sockaddr_un at = {.sun_family = AF_UNIX};
 		char said[600], back[600];

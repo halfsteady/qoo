@@ -244,3 +244,55 @@ def test_a_dialog_of_another_program(s):
     wait_for(lambda: window not in s.windows(), "the app to go")
     wait_for(lambda: all("parent" not in w for w in s.windows().values()), "nobody's any more")
     s.alive()
+
+
+def test_when_a_picture_was_on_the_screen(s):
+    """What a player asks to keep the sound to it, also while its window is out of sight."""
+    app = Told(s, 1)
+    window = app.new("film")
+    at = []
+    for color in ("ff0000", "00ff00", "0000ff"):
+        app.do("timed", "film", color)
+        at.append(float(wait_for(lambda: app.heard("shown"), "it on the screen")[0].split()[2]))
+    assert at == sorted(at) and 0 <= time.monotonic() - at[-1] < 5, at
+    s.cmd("minimize", window)
+    app.do("timed", "film", "ff0000")
+    app.do("timed", "film", "00ff00")
+    wait_for(lambda: "never film" in app.said(), "the word that this one was not")
+    s.cmd("focus", 1, window)
+    s.cmd("shot", "window", window)
+    app.do("timed", "film", "0000ff")
+    wait_for(lambda: app.heard("shown"), "it on the screen again")
+    s.alive()
+
+
+def test_when_nobody_is_here(s):
+    """A chat asks to hear when nobody has done anything for a while. An agent at work, or a
+    guest, is not somebody who is here."""
+    share, agent = lend(s, "apart=off", "claude")
+    s.cmd("move", 1, 300, 300)
+    chat = Told(s, 1)
+    chat.new("chat")
+    chat.do("quiet", 1000)
+    chat.listen()
+    wait_for(lambda: chat.heard("quiet"), "nobody to be here")
+    for n in range(5):
+        agent.cmd("move", share["cursor"], 700 + n, 400)
+        agent.cmd("key", share["cursor"], "Shift_L")
+    time.sleep(0.2)
+    assert not chat.heard("back"), "an agent has counted as somebody"
+    for act in (("move", 1, 320, 300), ("button", 1, "left"), ("scroll", 1, 1), ("key", 1, "Shift_L")):
+        chat.listen()
+        s.cmd(*act)
+        wait_for(lambda: chat.heard("back"), f"it to hear of {act}")
+        wait_for(lambda: chat.heard("quiet"), "nobody to be here again")
+    # While they keep at it nobody is away.
+    chat.listen()
+    s.cmd("move", 1, 330, 300)
+    wait_for(lambda: chat.heard("back"), "them to be back")
+    chat.listen()
+    for n in range(16):
+        s.cmd("move", 1, 330 + n, 300)
+        time.sleep(0.1)
+    assert not chat.heard("quiet", "back"), chat.heard("quiet", "back")
+    s.alive()

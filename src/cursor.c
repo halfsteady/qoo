@@ -1439,6 +1439,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		uint32_t button, enum wl_pointer_button_state state) {
 	struct qoo_server *server = cursor->server;
 	cursor->pointer_seq = ++server->seq;
+	qoo_active(cursor);
 	if (cursor->pick && qoo_pick_button(cursor, button,
 			state != WL_POINTER_BUTTON_STATE_RELEASED)) {
 		return;
@@ -1710,6 +1711,7 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
+	qoo_active(cursor);
 	if (cursor->pick) {
 		return;
 	}
@@ -1790,6 +1792,7 @@ void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 		return;
 	}
 	cursor->pointer_seq = ++cursor->server->seq;
+	qoo_active(cursor);
 	if (cursor->own) { // (a place in their picture, and they go there in it)
 		int width = 1, height = 1;
 		qoo_audience_size(cursor->server, cursor->guest, &width, &height);
@@ -1814,6 +1817,7 @@ void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 static void cursor_note_device(struct qoo_cursor *cursor,
 		struct wlr_pointer *pointer) {
 	cursor->pointer_seq = ++cursor->server->seq;
+	qoo_active(cursor);
 	if (pointer && pointer->base.data) {
 		cursor->last_pointer = pointer->base.data;
 	}

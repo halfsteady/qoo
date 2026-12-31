@@ -574,6 +574,7 @@ struct qoo_server {
 	struct wlr_xdg_activation_v1 *activation;
 	struct wl_listener request_activate;
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+	struct wlr_idle_notifier_v1 *idle_notify;
 	struct wl_listener new_inhibitor;
 
 	bool can_restart, restart; // the launcher understands exit 85, and it was asked for
@@ -759,6 +760,7 @@ struct qoo_cursor {
 	 * taken this cursor's keyboard for now; the window focus is kept. */
 	struct qoo_layer *layer_focus;
 	uint64_t focus_seq, key_seq, pointer_seq;
+	uint32_t active_at; // when programs were last told that somebody is here (foreign.c)
 	double scrolled; // over its launcher, short of a whole row so far
 	struct qoo_overview *scroll_overview;
 	double overview_scroll;
@@ -2363,6 +2365,7 @@ void qoo_foreign_unmap(struct qoo_toplevel *toplevel);
 void qoo_foreign_output_destroy(struct qoo_server *server,
 	struct wlr_output *output);
 bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output);
+void qoo_active(struct qoo_cursor *cursor);
 
 /* drag.c */
 void qoo_drag_keys(struct qoo_cseat *cs);

@@ -18,6 +18,8 @@
 #include <security/pam_appl.h>
 #endif
 
+#include <wlr/types/wlr_idle_notify_v1.h>
+
 #include "qoo.h"
 #include "audience.h"
 
@@ -552,7 +554,11 @@ static int lock_tick(void *data) {
 	struct qoo_server *server = lock->server;
 	uint32_t now = qoo_now_msec();
 	uint64_t done = last_done(server);
-	if (done != lock->seen_seq || qoo_idle_inhibited(server, NULL)) {
+	bool film = qoo_idle_inhibited(server, NULL);
+	if (server->idle_notify) { // (what waits for nobody to be here waits for its end too)
+		wlr_idle_notifier_v1_set_inhibited(server->idle_notify, film);
+	}
+	if (done != lock->seen_seq || film) {
 		lock->seen_seq = done;
 		lock->active_at = now;
 	}
