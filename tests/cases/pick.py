@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 
@@ -63,7 +64,9 @@ def test_a_picture_of_an_area(s):
         assert near(s.pixel("choosing", w["x"] + 260, w["y"] + 180), RED), "what they chose is dark"
     drag(s, 1, a, b, looked)
     said = note(s, "Screenshot saved and copied")
-    assert said["cursor"] == 1 and len(files(s)) == 1 and said["body"] == os.path.basename(files(s)[0]), said
+    assert said["cursor"] == 1 and len(files(s)) == 1, said
+    folder = "" if shutil.which("xdg-open", path=s.env["PATH"]) else "Pictures/"
+    assert said["body"] == folder + os.path.basename(files(s)[0]), said
     image = Image_open(files(s)[0])
     assert image.size == (200, 120), image.size
     assert {near(c, RED) for _, c in image.getcolors(100000)} == {True}, "there is something else in it"
@@ -226,6 +229,20 @@ def test_a_picture_has_only_what_they_may_see(s):
     time.sleep(0.4)
     assert len(files(s)) == 1 and len(s.notifications()) == 1
     s.alive()
+
+
+def test_a_picture_without_a_viewer(s):
+    """On a minimal installation the banner says where the picture is, without trying xdg-open."""
+    s.cmd("move", 1, 100, 100)
+    path = s.cmd("screenshot", 1, "area", 20, 80, 32, 24)["path"]
+    n = note(s, "Screenshot saved and copied")
+    assert n["body"] == "Pictures/" + os.path.basename(path) and files(s) == [path], n
+    s.cmd("click", 1, n["x"] + 100, n["y"] + 20)
+    assert not s.notifications()
+    s.alive()
+
+
+test_a_picture_without_a_viewer.env = {"PATH": "/nowhere"}
 
 
 def test_what_became_of_a_picture(first):
