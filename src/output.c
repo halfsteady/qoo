@@ -24,6 +24,51 @@ static int output_again(void *data) {
 	return 0;
 }
 
+/* Is there anything new in its picture? (A screen can be due for another reason: its pointer
+ * has moved, or somebody has asked for a frame. That is what `needs_frame` says.) */
+bool qoo_output_changed(struct qoo_output *output) {
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
+		output->server->scene, output->wlr_output);
+	bool due = output->wlr_output->needs_frame;
+	output->wlr_output->needs_frame = false;
+	bool changed = scene_output && wlr_scene_output_needs_frame(scene_output);
+	output->wlr_output->needs_frame = due;
+	return changed;
+}
+
+/* Show what is new on this screen, if anything is. False: it was refused. */
+bool qoo_output_draw(struct qoo_output *output) {
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
+		output->server->scene, output->wlr_output);
+	if (!scene_output || !wlr_scene_output_needs_frame(scene_output)) {
+		return true;
+	}
+	qoo_hw_settle(output);
+	bool still = output->hw && output->shown && !qoo_output_changed(output);
+	if (still && qoo_hw_move(output)) {
+		output->wlr_output->needs_frame = false;
+		return true;
+	}
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	bool ok = true;
+	if (still) {
+		/* The pointer that the monitor draws itself is another one, and nothing else. */
+		wlr_output_state_set_buffer(&state, output->shown);
+		qoo_damage_nothing(&state);
+	} else {
+		qoo_given_wait();
+		ok = wlr_scene_output_build_state(scene_output, &state, NULL);
+		qoo_given_add(output->given, ok ? &state : NULL);
+	}
+	ok = ok && wlr_output_commit_state(output->wlr_output, &state);
+	wlr_output_state_finish(&state);
+	if (ok) {
+		qoo_hw_shown(output);
+	}
+	return ok;
+}
+
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
@@ -36,7 +81,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
 	 * is not lost, but nothing else asks for a frame until something changes again. Not
 	 * for ever: on another console every one is refused, until this one is back. */
-	if (wlr_scene_output_commit(scene_output, NULL)) {
+	if (qoo_output_draw(output)) {
 		output->refused = 0;
 	} else if (output->refused < REFUSED_MOST) {
 		wl_event_source_timer_update(output->again, 16 << output->refused++);
@@ -52,9 +97,14 @@ static void output_frame(struct wl_listener *listener, void *data) {
 static void output_commit(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, commit);
 	const struct wlr_output_event_commit *event = data;
+	if (event->state->committed & (WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE |
+			WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM)) {
+		qoo_hw_reset(output);
+	}
 	if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) {
 		return;
 	}
+	qoo_given_shown(output->given, event->state->buffer);
 	if (output->shown) {
 		wlr_buffer_unlock(output->shown);
 	}
@@ -106,6 +156,8 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	if (output->shown) {
 		wlr_buffer_unlock(output->shown);
 	}
+	qoo_hw_output_gone(output);
+	qoo_given_destroy(output->given);
 	if (output->wallpaper) {
 		wlr_scene_node_destroy(&output->wallpaper->node);
 	}
@@ -506,7 +558,11 @@ void qoo_output_describe(struct qoo_server *server, FILE *out) {
 				mode->preferred ? "true" : "false");
 			first_mode = false;
 		}
-		fputs(output->sleeping ? "],\"sleeping\":true}" : "]}", out);
+		fputs("]", out);
+		if (output->hw_can) { // (whose pointer the monitor draws itself)
+			fprintf(out, ",\"hardware_pointer\":%u", output->hw ? output->hw->id : 0);
+		}
+		fputs(output->sleeping ? ",\"sleeping\":true}" : "}", out);
 	}
 	fputs("]}", out);
 }
@@ -679,11 +735,12 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		return;
 	}
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
-	/* Every cursor is drawn into the picture, never on the screen's one
+	/* Every cursor is drawn into the picture, not on the screen's one
 	 * hardware cursor plane: there are several of them, and a screen
 	 * capture (a remote viewer, a screenshot) has to show them all. A cursor
 	 * on the plane would be left out of the picture and handed to each
-	 * viewer as its own pointer instead. */
+	 * viewer as its own pointer instead. (There is one exception, and it sees
+	 * to that: hwcursor.c.) */
 	wlr_output_lock_software_cursors(wlr_output, true);
 
 	struct wlr_output_state state;
@@ -706,6 +763,8 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = calloc(1, sizeof(*output));
 	output->wlr_output = wlr_output;
 	output->server = server;
+	output->given = qoo_given_create(wlr_output);
+	qoo_hw_init(output);
 	output->serial = ++server->outputs_made;
 	output->last_local = qoo_now_msec();
 	output->any_size = qoo_screen_is_window(wlr_output);

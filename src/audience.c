@@ -1161,7 +1161,7 @@ struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 		return NULL;
 	}
 	struct wlr_box all = {0, 0, audience->width, audience->height}, taken;
-	return qoo_shot_of(audience->server, audience->wlr_output, audience->shown, &all,
+	return qoo_shot_of(audience->server, audience->wlr_output, NULL, audience->shown, &all,
 		NULL, NULL, path, false, &taken, width, height, done, data);
 }
 

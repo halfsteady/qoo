@@ -159,6 +159,49 @@ struct wlr_keyboard *qoo_cursor_keyboard(struct qoo_cursor *cursor) {
 	return &cursor->server->idle_keyboard;
 }
 
+/* ---- an app's own pointer image ---- */
+
+static void app_image_forget(struct qoo_cursor *cursor) {
+	if (cursor->app_image) {
+		wl_list_remove(&cursor->app_image_commit.link);
+		wl_list_remove(&cursor->app_image_destroy.link);
+		cursor->app_image = NULL;
+	}
+}
+
+static void app_image_commit(struct wl_listener *listener, void *data) {
+	struct qoo_cursor *cursor = wl_container_of(listener, cursor, app_image_commit);
+	cursor->app_hot[0] -= cursor->app_image->current.dx;
+	cursor->app_hot[1] -= cursor->app_image->current.dy;
+}
+
+static void app_image_destroy(struct wl_listener *listener, void *data) {
+	struct qoo_cursor *cursor = wl_container_of(listener, cursor, app_image_destroy);
+	app_image_forget(cursor);
+}
+
+/* An app paints its pointer itself (`surface` NULL: it wants none to be seen). */
+void qoo_cursor_app_image(struct qoo_cursor *cursor, struct wlr_surface *surface,
+		int hot_x, int hot_y) {
+	app_image_forget(cursor);
+	cursor->shape = -1;
+	if (surface) {
+		cursor->app_image = surface;
+		cursor->app_hot[0] = hot_x;
+		cursor->app_hot[1] = hot_y;
+		cursor->app_image_commit.notify = app_image_commit;
+		wl_signal_add(&surface->events.commit, &cursor->app_image_commit);
+		cursor->app_image_destroy.notify = app_image_destroy;
+		wl_signal_add(&surface->events.destroy, &cursor->app_image_destroy);
+	}
+	wlr_cursor_set_surface(cursor->wlr_cursor, surface, hot_x, hot_y);
+}
+
+/* What its image is (only to tell one from another). NULL: it has none. */
+const void *qoo_cursor_image(struct qoo_cursor *cursor) {
+	return cursor->shape < 0 ? (const void *)cursor->app_image : cursor->images[cursor->shape];
+}
+
 /* Put the pointer image where the cursor is: on its screen, or, on a
  * desktop kept going out of sight, in the picture of that desktop (no
  * screen draws a pointer there). */
@@ -171,6 +214,7 @@ static void cursor_show_image(struct qoo_cursor *cursor) {
 		return;
 	}
 	if (!cursor->in_view) {
+		app_image_forget(cursor);
 		wlr_cursor_set_buffer(cursor->wlr_cursor, cursor->images[shape],
 			cursor->hot[shape][0], cursor->hot[shape][1],
 			(float)qoo_draw_scale());
@@ -185,6 +229,20 @@ static void cursor_show_image(struct qoo_cursor *cursor) {
 	wlr_scene_node_set_position(&cursor->sprite->node,
 		(int)cursor->wlr_cursor->x - cursor->hot[shape][0] + (view ? view->dx : 0),
 		(int)cursor->wlr_cursor->y - cursor->hot[shape][1] + (view ? view->dy : 0));
+}
+
+/* Set the same image once more: how it is shown is settled then. (wlroots takes one that it
+ * has already for no change.) */
+void qoo_cursor_image_again(struct qoo_cursor *cursor) {
+	if (cursor->shape < 0 && cursor->app_image) {
+		wlr_cursor_set_surface(cursor->wlr_cursor, cursor->app_image, cursor->app_hot[0] + 1,
+			cursor->app_hot[1]);
+		wlr_cursor_set_surface(cursor->wlr_cursor, cursor->app_image, cursor->app_hot[0],
+			cursor->app_hot[1]);
+	} else {
+		wlr_cursor_unset_image(cursor->wlr_cursor);
+		cursor_show_image(cursor);
+	}
 }
 
 static void shape_draw(struct qoo_cursor *cursor, enum qoo_shape shape) {
@@ -238,7 +296,19 @@ void qoo_cursor_tags_fade(struct qoo_server *server) {
 	}
 }
 
+/* Is the name tag to be seen? (Not while it would lie across a note about what is under the
+ * pointer.) */
+void qoo_cursor_tag(struct qoo_cursor *cursor) {
+	wlr_scene_node_set_enabled(&cursor->tag->node, cursor->shown && !cursor->tag_off &&
+		!(cursor->tip && !cursor->glass));
+}
+
 static void cursor_update_tag(struct qoo_cursor *cursor) {
+	if (cursor->wlr_cursor->x != cursor->tag_x || cursor->wlr_cursor->y != cursor->tag_y) {
+		cursor->tag_x = cursor->wlr_cursor->x;
+		cursor->tag_y = cursor->wlr_cursor->y;
+		qoo_hw_moved(cursor);
+	}
 	qoo_drag_icon_move(cursor);
 	if (!wl_list_empty(&cursor->server->audiences)) {
 		qoo_own_moved(cursor);
@@ -586,8 +656,8 @@ void qoo_cursor_drag_ended(struct qoo_cursor *cursor) {
  * out of sight; back, it gets its arrow and the window it was typing in. */
 static void cursor_set_shown(struct qoo_cursor *cursor, bool shown) {
 	cursor->shown = shown;
+	qoo_cursor_tag(cursor);
 	if (shown) {
-		wlr_scene_node_set_enabled(&cursor->tag->node, true);
 		qoo_cursor_default_image(cursor);
 		qoo_cursor_unpark(cursor);
 	} else {
@@ -601,7 +671,6 @@ static void cursor_set_shown(struct qoo_cursor *cursor, bool shown) {
 		qoo_cursor_set_layer_focus(cursor, NULL);
 		qoo_cursor_park(cursor);
 		wlr_cursor_unset_image(cursor->wlr_cursor);
-		wlr_scene_node_set_enabled(&cursor->tag->node, false);
 		if (cursor->sprite) {
 			wlr_scene_node_set_enabled(&cursor->sprite->node, false);
 		}
@@ -1875,6 +1944,7 @@ void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 	}
 	cursor->pointer_seq = ++cursor->server->seq;
 	qoo_active(cursor);
+	cursor->by_hand = 0; // (it is not where the hand is: see hwcursor.c)
 	if (cursor->own) { // (a place in their picture, and they go there in it)
 		int width = 1, height = 1;
 		qoo_audience_size(cursor->server, cursor->guest, &width, &height);
@@ -1902,6 +1972,7 @@ static void cursor_note_device(struct qoo_cursor *cursor,
 	qoo_active(cursor);
 	if (pointer && pointer->base.data) {
 		cursor->last_pointer = pointer->base.data;
+		qoo_hw_by_hand(cursor, cursor->last_pointer);
 	}
 }
 
@@ -2220,6 +2291,11 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	wl_list_remove(&cursor->pinch_update.link);
 	wl_list_remove(&cursor->pinch_end.link);
 	qoo_panel_cursor_gone(cursor);
+	qoo_hw_cursor_gone(cursor);
+	if (cursor->tag_timer) {
+		wl_event_source_remove(cursor->tag_timer);
+	}
+	app_image_forget(cursor);
 	wlr_cursor_destroy(cursor->wlr_cursor);
 	wlr_scene_node_destroy(&cursor->tag->node);
 	wlr_buffer_unlock(cursor->label);

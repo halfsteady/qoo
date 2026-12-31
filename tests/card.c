@@ -7,19 +7,40 @@
  *   read               somebody means to read it there, which is very slow on a real one
  *   same, differs      the monitor shows one: is it what qoo has drawn?
  *   none               there is none to show (while $FULL exists, the card has no room)
+ *
+ * With $DRIVER (virtio_gpu) it is the screen of a virtual machine, with $BLOBS one whose
+ * host looks into the machine's memory. Then there is also, for each picture shown,
+ *
+ *   again WxH, other WxH   the one that was there already, or another; and what is new in it
+ *
+ *   over X,Y               the pointer that lies over it goes there, and there is no picture
+ *                          (not with $STUCK: then that is refused)
+ *
+ * for a pointer can lie over the picture (one of 64x64 at most), and there are two mice of the
+ * machine's own. $HAND is a pipe that takes "move N X Y" for them (N: 0 or 1; the place: from
+ * 0 to 1), "pinch N SCALE DX DY" (SCALE 0 begins one), and "save FILE" for what the monitor shows, without a pointer that lies over it.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <drm_fourcc.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <virtgpu_drm.h>
+#include <wlr/backend.h>
+#include <wlr/backend/drm.h>
 #include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/interfaces/wlr_output.h>
+#include <wlr/interfaces/wlr_pointer.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/drm_format_set.h>
 #include <wlr/types/wlr_output.h>
+#include <xf86drm.h>
+#include <xf86drmMode.h>
 
 struct card_picture {
 	struct wlr_buffer base;
@@ -28,7 +49,14 @@ struct card_picture {
 };
 
 struct monitor {
+	struct wlr_output *output;
 	struct wl_listener commit, destroy;
+	struct wlr_buffer *shown;
+	struct wl_event_source *hand;
+	struct wlr_pointer mice[2];
+	bool plugged[2];
+	const struct wlr_output_impl *real;
+	struct wlr_output_impl impl; // the same, and how large a pointer can be
 };
 
 static void tell(const char *what, int width, int height) {
@@ -148,13 +176,174 @@ static void monitor_commit(struct wl_listener *listener, void *data) {
 	wlr_buffer_end_data_ptr_access(buffer);
 	munmap(there, length);
 	tell(same ? "same" : "differs", 0, 0);
+	struct monitor *monitor = wl_container_of(listener, monitor, commit);
+	if (getenv("DRIVER")) {
+		const pixman_box32_t *new = pixman_region32_extents(&event->state->damage);
+		bool all = !(event->state->committed & WLR_OUTPUT_STATE_DAMAGE);
+		char said[64];
+		snprintf(said, sizeof(said), "%s %dx%d", buffer == monitor->shown ? "again" : "other",
+			all ? card.width : new->x2 - new->x1, all ? card.height : new->y2 - new->y1);
+		tell(said, 0, 0);
+	}
+	wlr_buffer_lock(buffer);
+	wlr_buffer_unlock(monitor->shown);
+	monitor->shown = buffer;
+}
+
+/* ---- the screen of a virtual machine ---- */
+
+bool wlr_output_is_drm(struct wlr_output *output) {
+	return getenv("DRIVER") && !strcmp(output->name, "HEADLESS-1");
+}
+
+/* (It is by its `impl` that this is known. There is no other kind here.) */
+bool wlr_output_is_headless(struct wlr_output *output) {
+	return true;
+}
+
+drmVersionPtr drmGetVersion(int fd) {
+	if (!getenv("DRIVER")) {
+		return NULL;
+	}
+	drmVersion *version = calloc(1, sizeof(*version));
+	version->name = strdup(getenv("DRIVER"));
+	return version;
+}
+
+int drmIoctl(int fd, unsigned long request, void *data) {
+	if (request != DRM_IOCTL_VIRTGPU_GETPARAM) {
+		errno = EINVAL;
+		return -1;
+	}
+	struct drm_virtgpu_getparam *ask = data;
+	*(int *)(uintptr_t)ask->value =
+		ask->param == VIRTGPU_PARAM_RESOURCE_BLOB && getenv("BLOBS");
+	return 0;
+}
+
+uint32_t wlr_drm_connector_get_id(struct wlr_output *output) {
+	return 1;
+}
+
+struct wlr_backend *wlr_drm_backend_get_parent(struct wlr_backend *backend) {
+	return NULL; // (it is the only card)
+}
+
+drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t id) {
+	drmModeConnector *connector = calloc(1, sizeof(*connector));
+	connector->encoder_id = 2;
+	return connector;
+}
+
+drmModeEncoderPtr drmModeGetEncoder(int fd, uint32_t id) {
+	drmModeEncoder *encoder = calloc(1, sizeof(*encoder));
+	encoder->crtc_id = 3;
+	return encoder;
+}
+
+int drmModeMoveCursor(int fd, uint32_t crtc, int x, int y) {
+	char said[64];
+	if (getenv("STUCK") || crtc != 3) {
+		return -EBUSY;
+	}
+	snprintf(said, sizeof(said), "over %d,%d", x, y);
+	tell(said, 0, 0);
+	return 0;
+}
+
+static const struct wlr_output_cursor_size *pointer_sizes(struct wlr_output *output, size_t *n) {
+	static const struct wlr_output_cursor_size size = {64, 64};
+	*n = 1;
+	return &size;
+}
+
+/* (Its own functions want to see their own `impl`.) */
+static bool output_test(struct wlr_output *output, const struct wlr_output_state *state) {
+	struct monitor *monitor = wl_container_of(output->impl, monitor, impl);
+	output->impl = monitor->real;
+	bool ok = output->impl->test(output, state);
+	output->impl = &monitor->impl;
+	return ok;
+}
+
+static bool output_commit(struct wlr_output *output, const struct wlr_output_state *state) {
+	struct monitor *monitor = wl_container_of(output->impl, monitor, impl);
+	output->impl = monitor->real;
+	bool ok = output->impl->commit(output, state);
+	output->impl = &monitor->impl;
+	return ok;
+}
+
+static void output_destroy(struct wlr_output *output) {
+	struct monitor *monitor = wl_container_of(output->impl, monitor, impl);
+	output->impl = monitor->real;
+	output->impl->destroy(output);
+}
+
+static void save(struct wlr_buffer *buffer, const char *path) {
+	void *data;
+	uint32_t format;
+	size_t stride;
+	char part[512];
+	snprintf(part, sizeof(part), "%s.part", path);
+	FILE *file = fopen(part, "w");
+	wlr_buffer_begin_data_ptr_access(buffer, 0, &data, &format, &stride);
+	for (int y = 0; y < buffer->height; y++) {
+		fwrite((char *)data + (size_t)y * stride, 4, (size_t)buffer->width, file);
+	}
+	wlr_buffer_end_data_ptr_access(buffer);
+	fclose(file);
+	rename(part, path);
+}
+
+static struct wlr_pointer *mouse_of(struct monitor *monitor, int n) {
+	static const struct wlr_pointer_impl impl = {.name = "mouse"};
+	if (!monitor->plugged[n]) {
+		wlr_pointer_init(&monitor->mice[n], &impl, "mouse");
+		wl_signal_emit_mutable(&monitor->output->backend->events.new_input,
+			&monitor->mice[n].base);
+		monitor->plugged[n] = true;
+	}
+	return &monitor->mice[n];
+}
+
+static int hand(int fd, uint32_t mask, void *data) {
+	struct monitor *monitor = data;
+	char said[4096];
+	ssize_t length = read(fd, said, sizeof(said) - 1);
+	said[length > 0 ? length : 0] = 0;
+	for (char *next, *line = strtok_r(said, "\n", &next); line; line = strtok_r(NULL, "\n", &next)) {
+		struct wlr_pointer_motion_absolute_event event = {0};
+		struct wlr_pointer_pinch_update_event pinch = {.fingers = 2};
+		int n;
+		if (!strncmp(line, "save ", 5)) {
+			save(monitor->shown, line + 5);
+		} else if (sscanf(line, "move %d %lf %lf", &n, &event.x, &event.y) == 3) {
+			struct wlr_pointer *mouse = event.pointer = mouse_of(monitor, n);
+			wl_signal_emit_mutable(&mouse->events.motion_absolute, &event);
+			wl_signal_emit_mutable(&mouse->events.frame, mouse);
+		} else if (sscanf(line, "pinch %d %lf %lf %lf", &n, &pinch.scale, &pinch.dx,
+				&pinch.dy) == 4) {
+			pinch.pointer = mouse_of(monitor, n);
+			if (pinch.scale > 0) {
+				wl_signal_emit_mutable(&pinch.pointer->events.pinch_update, &pinch);
+			} else {
+				struct wlr_pointer_pinch_begin_event begin = {pinch.pointer, 0, 2};
+				wl_signal_emit_mutable(&pinch.pointer->events.pinch_begin, &begin);
+			}
+		}
+	}
+	return 0;
 }
 
 static void monitor_destroy(struct wl_listener *listener, void *data) {
 	struct monitor *monitor = wl_container_of(listener, monitor, destroy);
 	wl_list_remove(&monitor->commit.link);
 	wl_list_remove(&monitor->destroy.link);
-	free(monitor);
+	wlr_buffer_unlock(monitor->shown);
+	if (monitor->hand) {
+		wl_event_source_remove(monitor->hand);
+	} // (the rest is wanted to the very end)
 }
 
 bool wlr_output_init_render(struct wlr_output *output, struct wlr_allocator *allocator,
@@ -165,6 +354,21 @@ bool wlr_output_init_render(struct wlr_output *output, struct wlr_allocator *all
 	}
 	if (!strcmp(output->name, "HEADLESS-1")) {
 		struct monitor *monitor = calloc(1, sizeof(*monitor));
+		monitor->output = output;
+		if (getenv("DRIVER")) {
+			monitor->real = output->impl;
+			monitor->impl = *output->impl;
+			monitor->impl.get_cursor_sizes = pointer_sizes;
+			monitor->impl.test = monitor->impl.test ? output_test : NULL;
+			monitor->impl.commit = output_commit;
+			monitor->impl.destroy = output_destroy;
+			output->impl = &monitor->impl;
+		}
+		if (getenv("HAND")) {
+			monitor->hand = wl_event_loop_add_fd(output->event_loop,
+				open(getenv("HAND"), O_RDWR | O_NONBLOCK | O_CLOEXEC), WL_EVENT_READABLE, hand,
+				monitor);
+		}
 		monitor->commit.notify = monitor_commit;
 		wl_signal_add(&output->events.commit, &monitor->commit);
 		monitor->destroy.notify = monitor_destroy;

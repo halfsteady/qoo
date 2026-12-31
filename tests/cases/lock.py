@@ -12,7 +12,7 @@ import types
 
 from support import (
     ROOT, qooctl, wait_for, Session, read, expect_file, sheet, sheet_row, person, pick, click_row,
-    qooers, shot_image, Reopening, Wire, lend, screen_name, Told, Browser, Own, the_door, watched,
+    qooers, shot_image, card, Reopening, Wire, lend, screen_name, Told, Browser, Own, the_door, watched,
 )
 
 
@@ -268,15 +268,20 @@ def refusing_monitor(made):
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-bool wlr_scene_output_commit(void *output, const void *options) {
-	static bool (*real)(void *, const void *);
-	if (!real) real = dlsym(RTLD_NEXT, "wlr_scene_output_commit");
-	bool refused = !access(getenv("BUSY"), F_OK);
+static bool refused(void) {
+	bool busy = !access(getenv("BUSY"), F_OK);
 	FILE *told = fopen(getenv("TOLD"), "a");
-	fputs(refused ? "refused\n" : "shown\n", told);
+	fputs(busy ? "refused\n" : "shown\n", told);
 	fclose(told);
-	return !refused && real(output, options);
+	return busy;
 }
+// (A monitor's picture, and one for somebody's own screen.)
+#define REFUSE(name) bool name(void *output, const void *what) { \
+	static bool (*real)(void *, const void *); \
+	if (!real) real = dlsym(RTLD_NEXT, #name); \
+	return !refused() && real(output, what); }
+REFUSE(wlr_output_commit_state)
+REFUSE(wlr_scene_output_commit)
 """)
     library = os.path.join(made, "refuse.so")
     subprocess.run(["cc", "-shared", "-fPIC", "-o", library, os.path.join(made, "refuse.c"), "-ldl"], check=True)
@@ -326,12 +331,8 @@ def test_pictures_for_a_monitor(s):
     """What a monitor shows is drawn in ordinary memory, and the graphics card is given it
     whole: to read there, as for all that one can see through, takes very long. A screen
     that is on no monitor has nothing on the card."""
-    made = tempfile.mkdtemp(prefix="qoo-card-")
-    library, told, full = (os.path.join(made, name) for name in ("card.so", "told", "full"))
-    flags = subprocess.run(["pkg-config", "--cflags", "wlroots-0.19", "libdrm"],
-                           capture_output=True, text=True, check=True).stdout.split()
-    subprocess.run(["cc", "-g", "-Wall", "-shared", "-fPIC", "-DWLR_USE_UNSTABLE", *flags, "-o", library,
-                    os.path.join(ROOT, "tests", "card.c"), "-ldl"], check=True)
+    env = card()
+    told, full = env["TOLD"], env["FULL"]
     said = lambda: read(told).splitlines()
     shown = lambda: [line for line in said() if line in ("same", "differs", "none")]
     there = lambda: sum(line.startswith("made") for line in said()) - said().count("gone")
@@ -340,9 +341,7 @@ def test_pictures_for_a_monitor(s):
         before = len(shown())
         do()
         return wait_for(lambda: shown()[before:], "the monitor to show it")
-    q = Session(s.name + "-card", env={
-        "LD_PRELOAD": library, "TOLD": told, "FULL": full,
-        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"})
+    q = Session(s.name + "-card", env=env)
     try:
         window = q.spawn_window(1, "foot -w 300x200")["id"]
         for x in (100, 400, 700):

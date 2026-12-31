@@ -51,6 +51,7 @@ static const struct {
 	{"minimap", "QOO_MINIMAP"},
 	{"panel", "QOO_PANEL"},
 	{"pointers", "QOO_POINTERS"},
+	{"hardware_pointer", "QOO_HW_CURSOR"},
 	{"desktops", "QOO_DESKTOPS"},
 	{"virtual_screens", "QOO_VIRTUAL_SCREENS"},
 	{"lock_after", "QOO_LOCK_AFTER"},

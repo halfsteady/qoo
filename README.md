@@ -979,6 +979,15 @@ each panel lists only what is on the desktop its screen is showing.*
   their own pointer rather than asking for one by name get the same
   drawings as a theme, in a neutral dark ink.
 
+  In a virtual machine, the pointer of its own mouse is handed to the
+  window that shows the machine, which draws it where your hand is. So it
+  does not wait for a picture, and moving it costs next to nothing. Its
+  name goes while it moves and is back when it rests. While somebody
+  watches that screen from elsewhere, or records it, it is part of the
+  picture like all the others, and screenshots always have it.
+  `hardware_pointer = off` puts it back in the picture for good. `on` tries
+  the same on a real graphics card.
+
   ![The pointer shapes, each in a different cursor's colour](docs/pointers.png)
 
 - **Panel** along the top of each screen. *Apps* opens the launcher of the
@@ -1323,6 +1332,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     animations = on              # or off: nothing slides, grows or fades
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
+    hardware_pointer = auto      # the monitor draws your pointer itself: in a
+                                 # virtual machine; or on, or off
     cursor_size = 24             # how big pointers are drawn; 48 is double
     cursor_theme = Adwaita       # for apps that paint their own pointer
                                  # (default: qoo's own drawings)
@@ -1630,6 +1641,9 @@ for tests, screen capture and synthetic input. For more background, see
   overview took less than half the processor time. But people watching a
   changing window on screens of their own got 32 pictures a second instead
   of 57, and the limit on memory for pictures does not count there.
+  The graphics card is given only what is new in each picture. In a virtual
+  machine (virtio-gpu) Linux before 7.4 still sends all of it on to the
+  host each time.
 - **Hardware coverage.** qoo has run on a real monitor from a console login.
   The automated tests drive cursors through the control socket and VNC,
   with virtual screens. They do not exercise physical mice, keyboards or

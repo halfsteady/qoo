@@ -155,10 +155,8 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		return;
 	}
 	cs->pointer_owner->shape = -1; // the app paints its own
-	if (driver) {
-		driver->shape = -1; // (it is their pointer that is there to be seen)
-	}
-	wlr_cursor_set_surface((driver ? driver : cs->pointer_owner)->wlr_cursor, event->surface,
+	/* (With a driver it is their pointer that is there to be seen.) */
+	qoo_cursor_app_image(driver ? driver : cs->pointer_owner, event->surface,
 		event->hotspot_x, event->hotspot_y);
 }
 

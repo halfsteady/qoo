@@ -244,6 +244,7 @@ void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 static void carry(struct qoo_cursor *cursor, struct qoo_output *output, int desktop) {
 	if (qoo_cursor_output(cursor) != output) {
 		qoo_cursor_keep_on(cursor, NULL);
+		cursor->by_hand = 0;
 		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL,
 			output->box.x + output->box.width / 2.0,
 			output->box.y + output->box.height / 2.0);
