@@ -14,7 +14,7 @@ from support import (
     wait_for, Vnc, read, expect_file, panel_item, sheet, sheet_row, person, CAN, pick, row_in_view,
     click_row, right_click, desktop_names, desktops, shot_pixel, shot_image, steady, Guest, overview,
     infinite, lend, screen_name, Told, titled, refused, no_admin, level, Browser, Own, tap, where,
-    view_of, the_door, started_by, items, find_rows, watched,
+    view_of, the_door, started_by, items, find_rows, find_shortcuts, shortcut_keys, watched,
 )
 
 
@@ -588,19 +588,6 @@ def test_qoos_own_apps_are_one_press_away(s):
     s.cmd("launcher", two, "open")
     assert "Settings" in names(menu(two)) and "Quit qoo" not in names(menu(two)), menu(two)
     s.cmd("launcher", two, "close")
-
-
-def shortcut_keys(menu):
-    assert menu["kind"] == "shortcuts" and not menu["windows"] and not menu["results"]
-    assert menu["run_row"] == -1 and not menu["runs"]
-    return {r["action"]: r["keys"] for r in menu["shortcuts"]}
-
-
-def find_shortcuts(s, cursor, query, by=None):
-    found = find_rows(s, cursor, query, by)
-    assert found["query"] == query and found["results"][0] == "Shortcuts", found
-    assert (by or s).cmd("key", cursor, "Return")["ok"]
-    return (by or s).cmd("launcher", cursor)["launcher"]
 
 
 def test_shortcuts_in_apps(s):

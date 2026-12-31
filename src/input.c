@@ -30,6 +30,7 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "shell.h"
+#include "sound.h"
 #include "qoo.h"
 
 uint32_t qoo_now_msec(void) {
@@ -564,6 +565,10 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	}
 	/* (Every screenshot key runs the same command, if they have chosen one.) */
 	bool whole = live && !qoo_lent(cursor) && (cursor->own || !server->screenshot_cmd);
+	/* (Those of the machine's keyboard, where there is something for them to change: sound.c.) */
+	bool media = live && !cursor->own && qoo_sound_may(cursor);
+	struct qoo_sound_device d;
+	struct qoo_player players[QOO_PLAYERS];
 	const struct {
 		bool show;
 		const char *action, *keys, *mac; // (mackeys.c)
@@ -600,6 +605,14 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{live && !qoo_lent(cursor), "Open Settings", ",", "Cmd+,"},
 		{live && !qoo_lent(cursor), "Take a screenshot", "Shift+S", "Cmd+Shift+4"},
 		{whole, "Take a screenshot of the whole screen", "Shift+Print", "Cmd+Shift+3", true},
+		{media && qoo_pulse_device(QOO_SPEAKER, &d), "Louder or softer", "Volume keys", "Volume keys", true},
+		{media && qoo_pulse_device(QOO_SPEAKER, &d), "Mute the sound", "Mute key", "Mute key", true},
+		{media && qoo_pulse_device(QOO_MICROPHONE, &d), "Mute the microphone", "Microphone key",
+			"Microphone key", true},
+		{media && qoo_media_players(players) > 0, "Play, pause or skip", "Play / Next / Previous",
+			"Play / Next / Previous", true},
+		{media && qoo_power_lights(server), "Make the screen brighter or darker", "Brightness keys",
+			"Brightness keys", true},
 		{live && (!lent || (cursor->own && admin)) && qoo_lock_available(server), "Lock screen", "L", "Ctrl+Cmd+Q"},
 		{live && !lent && admin, "Quit qoo", "Shift+E", "Cmd+Shift+Q"},
 	};

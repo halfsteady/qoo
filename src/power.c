@@ -152,6 +152,13 @@ void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
 	power_ready(-1, 0, NULL);
 }
 
+/* Is there a screen here that can be brighter or darker? */
+bool qoo_power_lights(struct qoo_server *server) {
+	char name[sizeof(power.light)];
+	int now, most;
+	return power.server && qoo_backlight(name, sizeof(name), &now, &most);
+}
+
 /* A step brighter or darker, in percent. Returns how bright it is then, or -1: there is
  * nothing here that could be. It never goes dark altogether: nobody could see how to get it
  * back. */
@@ -206,6 +213,10 @@ bool qoo_power_can(struct qoo_server *server, enum qoo_power what) {
 }
 
 void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
+}
+
+bool qoo_power_lights(struct qoo_server *server) {
+	return false;
 }
 
 int qoo_power_brightness(struct qoo_server *server, int by) {

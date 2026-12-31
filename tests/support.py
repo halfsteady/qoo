@@ -1688,6 +1688,19 @@ def find_rows(s, cursor, text, by=None):
     return control.cmd("launcher", cursor)["launcher"]
 
 
+def shortcut_keys(menu):
+    assert menu["kind"] == "shortcuts" and not menu["windows"] and not menu["results"]
+    assert menu["run_row"] == -1 and not menu["runs"]
+    return {r["action"]: r["keys"] for r in menu["shortcuts"]}
+
+
+def find_shortcuts(s, cursor, query, by=None):
+    found = find_rows(s, cursor, query, by)
+    assert found["query"] == query and found["results"][0] == "Shortcuts", found
+    assert (by or s).cmd("key", cursor, "Return")["ok"]
+    return (by or s).cmd("launcher", cursor)["launcher"]
+
+
 def in_picture(one, title):
     """Where that window is in somebody's picture, in points of theirs."""
     w = next(w for w in one.see()["windows"] if w.get("title") == title)

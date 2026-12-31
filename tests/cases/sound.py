@@ -10,7 +10,7 @@ import time
 from pulse import Device, Pulse
 from support import (
     ROOT, Session, wait_for, panel_item, sheet, sheet_row, click_row, press, person, items, lend, refused, middle,
-    right_click, no_admin, Own, read,
+    right_click, no_admin, Own, read, find_shortcuts, shortcut_keys,
 )
 from cases.apps import Logind
 from cases.running import machine
@@ -37,6 +37,13 @@ def with_sound(s, name, env=None, dbus=False, **there):
 
 def kinds(s, cursor=None):
     return [kind for kind, _ in items(s, cursor)]
+
+
+def keys_told(s, cursor=1, by=None):
+    """Those of the machine's keyboard, as Shortcuts in Apps has them."""
+    told = shortcut_keys(find_shortcuts(s, cursor, "shortcuts", by))
+    (by or s).cmd("launcher", cursor, "close")
+    return {keys for keys in told.values() if "ey" in keys or keys.startswith("Play")}
 
 
 def sign(s, cursor=None):
@@ -525,7 +532,7 @@ def players(s):
 def test_what_is_playing(s):
     """The keys for it go to what is playing, or did last. The sheet says what that is, and has
     the same to press. With nothing that plays they are an app's."""
-    with with_sound(s, "playing", dbus=True) as (q, pulse):
+    with with_sound(s, "playing", dbus=True, inputs=[Device(9, "mic", "Microphone")]) as (q, pulse):
         q.cmd("key", 1, "XF86AudioPlay")
         assert not q.q.cmd("media", "next")["ok"]
         music = Player(q, "music", title="A song", artist="Somebody", status="Playing")
@@ -539,6 +546,9 @@ def test_what_is_playing(s):
         wait_for(lambda: [p[0] for p in players(q)] == ["film", "music"], "both")
         q.cmd("key", 1, "XF86AudioPlay")
         wait_for(lambda: film.asked() == ["PlayPause"], "the film")
+        assert keys_told(q) == {"Volume keys", "Mute key", "Microphone key", "Play / Next / Previous"}
+        share, agent = lend(q, "helper")
+        assert not keys_told(q, share["cursor"], agent)
         film.say(status="Paused")
         wait_for(lambda: [p[0] for p in players(q)] == ["music", "film"], "the music first")
         q.cmd("media", "play-pause")
@@ -644,6 +654,7 @@ def test_brightness_keys(s):
         wait_for(lambda: logind.asked() == ["SetBrightness backlight panel 66"], "logind to be asked")
         assert showing(q) == [("HEADLESS-1", "brightness", 55, False)]
         q.screenshot("brighter")
+        assert keys_told(q) == {"Brightness keys"}
         q.cmd("key", 1, down, "down")
         wait_for(lambda: now() == 1, "it to be as dark as it gets", timeout=5)
         q.cmd("key", 1, down, "up")
@@ -667,7 +678,7 @@ def test_brightness_keys(s):
         shutil.rmtree(f"{root}/sys/class/backlight")
         wait_for(lambda: not showing(q), "the display to go")
         q.cmd("key", 1, up)
-        assert not showing(q)
+        assert not showing(q) and not keys_told(q)
         q.alive()
     finally:
         q.close()

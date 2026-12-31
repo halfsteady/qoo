@@ -1316,6 +1316,7 @@ void qoo_power_finish(void);
 void qoo_power_look(struct qoo_server *server);
 bool qoo_power_can(struct qoo_server *server, enum qoo_power what);
 void qoo_power_do(struct qoo_cursor *by, enum qoo_power what);
+bool qoo_power_lights(struct qoo_server *server);
 int qoo_power_brightness(struct qoo_server *server, int by);
 
 /* sound.c (and what is only for that: sound.h) */
