@@ -491,7 +491,7 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 		app->name = strdup("Take a screenshot…");
 		app->detail = strdup("The same as pressing Print");
 		app->exec = strdup("");
-		app->icon = strdup("camera-photo");
+		app->icon = strdup("qoo-screenshot");
 		app->builtin = QOO_APP_SCREENSHOT;
 		app->words = capture;
 		int level;
@@ -1306,6 +1306,18 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		cairo_close_path(cr);
 		cairo_fill(cr);
 		cairo_arc(cr, 12, 19.2, 2.8, 0, M_PI);
+		cairo_fill(cr);
+	} else if (!strcmp(icon, "qoo-screenshot")) {
+		ink(cr, 0xc99cff);
+		qoo_rounded_rect(cr, 1, 6, 22, 15, 3);
+		cairo_fill(cr);
+		qoo_rounded_rect(cr, 7, 3, 10, 6, 2);
+		cairo_fill(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+		cairo_set_line_width(cr, 2.2);
+		cairo_arc(cr, 12, 13, 4.6, 0, 2 * M_PI);
+		cairo_stroke(cr);
+		cairo_arc(cr, 19.6, 9.2, 1.1, 0, 2 * M_PI);
 		cairo_fill(cr);
 	} else if (!strcmp(icon, "qoo-shortcuts")) {
 		ink(cr, 0x6b9eff);

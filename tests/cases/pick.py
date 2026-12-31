@@ -9,7 +9,7 @@ import time
 
 from support import (
     ROOT, answer, wait_for, find_rows, Session, Own, Told, Image_open, expect_file, in_picture,
-    lend, near, person, put, qooctl, red_terminal, screen_name, settled, titled, RED, tap, sheet, click_row,
+    lend, near, person, put, qooctl, red_terminal, screen_name, settled, shot_image, titled, RED, tap, sheet, click_row,
 )
 
 
@@ -39,6 +39,28 @@ def drag(s, cursor, a, b, look=None):
     if look:
         look()
     s.cmd("button", cursor, "left", "up")
+
+
+def test_screenshot_icon(s):
+    """A camera at each scale, even without a theme providing any icons."""
+    for scale in (1, 1.5, 2):
+        s.cmd("output", screen_name(s), "scale", scale)
+        menu = find_rows(s, 1, "screenshot")
+        assert menu["results"][0] == "Take a screenshot…"
+        s.cmd("move", 1, 4, 4)
+        image = shot_image(s.cmd("shot", "screen", screen_name(s)))
+        x = menu["x"] + 32
+        y = menu["first_row_y"] + menu["row_height"] // 2
+
+        def lilac(dx, dy):
+            return near(image.getpixel((round((x + dx) * scale), round((y + dy) * scale))), (201, 156, 255))
+
+        assert lilac(-9, 1) and lilac(0, 1) and lilac(9, 1), scale
+        assert not lilac(-5, 1) and not lilac(5, 1), scale  # the ring around the lens
+        s.cmd("launcher", 1, "close")
+
+
+test_screenshot_icon.env = {"XDG_DATA_DIRS": "/nowhere"}
 
 
 def test_screenshot_from_apps(s):
