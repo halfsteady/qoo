@@ -49,8 +49,8 @@ def test_screenshots_in_one_second(s):
             assert f.read() != original
         assert len(os.listdir(pictures)) == 2 * tries + 2
         s.cmd("launcher", 1, "close")
-        if second == first[:-4] + " (2).png":
-            break
+        if second[:-4].split(" (")[0] == first[:-4].split(" (")[0]:
+            break  # (the first of them may have a number too, from the try before)
     else:
         raise AssertionError(f"never two in one second: {os.listdir(pictures)}")
 
