@@ -400,7 +400,8 @@ def test_an_app_asks_for_a_picture(s):
     answer(s, 1, question())
     s.screenshot("choose")
     assert app.poll() is None
-    drag(s, 1, (w["x"] + 100, w["y"] + 100), (w["x"] + 180, w["y"] + 150))
+    # (A mouse is hardly ever right on a point: it is the nearest one that counts.)
+    drag(s, 1, (w["x"] + 100.4, w["y"] + 100.4), (w["x"] + 180.3, w["y"] + 150.3))
     got = said(app)
     path = re.fullmatch(r"\(uint32 0, \{'uri': <'file://(.*)'>\}\)", got)
     assert path, got

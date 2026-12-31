@@ -460,9 +460,10 @@ static void follow(struct qoo_pick *pick) {
 	if (pick->dragged) {
 		x = between(x, all.x, all.x + all.width);
 		y = between(y, all.y, all.y + all.height);
-		int l = (int)floor(fmin(x, pick->from_x)), t = (int)floor(fmin(y, pick->from_y));
-		lit = (struct wlr_box){l, t, (int)ceil(fmax(x, pick->from_x)) - l,
-			(int)ceil(fmax(y, pick->from_y)) - t};
+		/* (A hand is between two points as often as not: to the nearest.) */
+		int l = (int)lround(fmin(x, pick->from_x)), t = (int)lround(fmin(y, pick->from_y));
+		lit = (struct wlr_box){l, t, (int)lround(fmax(x, pick->from_x)) - l,
+			(int)lround(fmax(y, pick->from_y)) - t};
 	} else if (pick->what == QOO_PICK_PICTURE && !pick->pressed) {
 		struct wlr_box box;
 		struct qoo_toplevel *toplevel = window_at(pick, &box);
