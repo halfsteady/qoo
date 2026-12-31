@@ -162,6 +162,7 @@ void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 
 /* Somebody has clicked or typed there: what the app does next is theirs. */
 void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	qoo_hang_ask(cs);
 	/* (The same cursor may have been lent since, or is so no more.) */
 	qoo_hands_point(cs, cs->pointer_owner);
 	qoo_hands_type(cs, cs->keyboard_owner);

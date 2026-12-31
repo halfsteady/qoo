@@ -127,7 +127,7 @@ static bool run_listed(struct qoo_launcher *launcher, int action, const struct s
 			qoo_notice_remove(cursor, row->notice);
 		} else if (qoo_may_find(cursor, window) && sheet_may_do(cursor->server, cursor,
 				ACT_WIN_CLOSE, window->id, 0, "")) {
-			qoo_toplevel_close(window, cursor); // (its row goes with it: it may ask first)
+			if (qoo_toplevel_close(window, cursor)) return false; // (it asks first, in place of this)
 		}
 	}
 	if (cursor->launcher != launcher) return false;
@@ -496,9 +496,9 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 			qoo_cursor_roams(cursor));
 		break;
 	case ACT_WIN_TILE:
-		if (row.b >= 0 && row.b < SNAP_CELLS) {
-			qoo_toplevel_set_tile(window, window->tile == snap_cells[row.b] ?
-				QOO_TILE_NONE : snap_cells[row.b]);
+		if (row.b >= 0 && row.b < sheet_snaps(&row)) {
+			enum qoo_tile tile = sheet_snap(&row, row.b);
+			qoo_toplevel_set_tile(window, window->tile == tile ? QOO_TILE_NONE : tile);
 		}
 		break;
 	case ACT_WIN_TOP:
@@ -514,7 +514,13 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_mine_open(cursor, NULL, qoo_window_whole(window)->id);
 		return false;
 	case ACT_WIN_CLOSE:
-		wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+	case ACT_WIN_FORCE:
+		if (qoo_toplevel_close(window, cursor)) {
+			return false; // (it asks first)
+		}
+		break;
+	case ACT_WIN_KILL:
+		qoo_force_quit(cursor, window);
 		break;
 	case ACT_WIDGET:
 		if (!strcmp(row.ref, "window")) {

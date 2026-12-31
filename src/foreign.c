@@ -51,7 +51,7 @@ static void foreign_handle_activate(struct wl_listener *listener, void *data) {
 static void foreign_handle_close(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel =
 		wl_container_of(listener, toplevel, foreign_close);
-	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+	qoo_toplevel_close(toplevel, NULL);
 }
 
 static void foreign_handle_minimize(struct wl_listener *listener, void *data) {

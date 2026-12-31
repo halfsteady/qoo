@@ -132,6 +132,11 @@ static void clock_text(struct qoo_server *server, char *buf, size_t size, bool b
 		(twelve ? "%-I:%M %p" : "%H:%M"), &tm);
 }
 
+/* No more than the time, as it is in the bar. */
+void qoo_clock_brief(struct qoo_server *server, char *buf, size_t size) {
+	clock_text(server, buf, size, true);
+}
+
 /* The windows on the desktop this screen is showing, in the order they
  * were opened, so buttons do not jump around. */
 static bool panel_has(struct qoo_panel *panel, struct qoo_toplevel *toplevel) {
@@ -1588,7 +1593,12 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	} while (0)
 	if (cursor->refused) {
 		enum qoo_level to = cursor->refused_to;
-		if (!refused || !refused->mapped || qoo_may(cursor, refused, to)) {
+		if (refused && refused->mapped && to == QOO_USE && !qoo_responds(refused) &&
+				qoo_may(cursor, refused, QOO_SEE)) {
+			SAY("This app is not responding\n%s", qoo_force_count(cursor, refused) ?
+				"Wait, or close it to force it to quit" : "It may just need a moment");
+			return;
+		} else if (!refused || !refused->mapped || qoo_may(cursor, refused, to)) {
 			return;
 		} else if (!qoo_may(cursor, refused, QOO_SEE)) {
 			SAY("This window is not open to you\nAn admin can let you use it");
@@ -2539,7 +2549,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			bool own = qoo_may(cursor, toplevel, QOO_MOVE), use = qoo_may_use(cursor, toplevel);
 			if (button == BTN_MIDDLE) {
 				if (qoo_may(cursor, toplevel, QOO_CLOSE)) {
-					wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+					qoo_toplevel_close(toplevel, cursor);
 				} else {
 					qoo_panel_refused(cursor, toplevel, QOO_CLOSE);
 				}

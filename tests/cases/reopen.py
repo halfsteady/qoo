@@ -823,6 +823,26 @@ def test_reopen_infinite_tile(s):
         assert place(q, w) == (300 - now["x"], 200)
 
 
+def test_reopen_newer_tiles(s):
+    """The whole of the top, and a third, come back as those too."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        put(q, w, 300, 200)
+        q.cmd("tile", w, "top")
+        q.cmd("tile", home.launch(q, "notebook"), "right-third")
+        time.sleep(0.3)
+    with home.session("again") as q:
+        home.offer(q, 2)
+        home.back(q)
+        tiles = lambda: {w["title"]: w["tile"] for w in q.windows().values()}
+        wait_for(lambda: tiles() == {"SCRIBBLE_MARKER": "top", "NOTEBOOK_MARKER": "right-third"},
+                 "them to come back in their places")
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        q.cmd("tile", w, "none")
+        assert place(q, w) == (300, 200)
+
+
 def test_reopen_infinite_tile_picture(s):
     """A tile far from the other window looks just like one floating in the same place."""
     home = Reopening(s)

@@ -347,18 +347,26 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 
 static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	const char *mod = qoo_chord_mod(server, sheet->launcher->cursor);
-	char line[320];
+	char line[480];
 	struct sheet_row *row = sheet_add_item(sheet, "fullscreen",
 		"A full-screen app gets a desktop of its own", ACT_SET_FULLSCREEN);
 	row->check = server->fullscreen_desktop;
 	sheet_add_text(sheet, "The new desktop takes the app’s name and disappears when you leave "
 		"full screen. Turn this off to stay on the current desktop. Move the pointer "
 		"to the top edge to show the bar.");
+	row = sheet_add_item(sheet, "window_sizes", "Apps open at the size they last had", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "window_sizes");
+	row->check = strcmp(sheet_setting_or_env(server, "window_sizes", NULL), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	sheet_add_text(sheet, "That goes for windows you have made larger or smaller, or that filled "
+		"the screen, but not at Home or on a phone. An app that remembers its own size is "
+		"left alone.");
 	sheet_add_header(sheet, "Snapping");
 	snprintf(line, sizeof(line), "Drag a window to a side to fill half the screen, "
 		"to a corner for a quarter or to the top to fill the screen. "
-		"Press %s+Left or %s+Right for a half, then %s+Up or %s+Down for a quarter.",
-		mod, mod, mod, mod);
+		"Press %s+Left or %s+Right for a half, then %s+Up or %s+Down for a quarter, and "
+		"again for all of the top or bottom. On a wide screen, Left or Right again gives "
+		"a third. All of them are in the window’s menu too.", mod, mod, mod, mod);
 	sheet_add_text(sheet, line);
 	sheet_add_text(sheet, "Snapping is unavailable on infinite desktops.");
 	sheet_add_header(sheet, "Pinning");

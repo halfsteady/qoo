@@ -297,7 +297,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			row->cell = row->tail_action && sym == XKB_KEY_Right ? 0 : -1;
 		} else if (row && row->kind == ROW_SNAP) {
 			row->b = ((row->b < 0 ? 0 : row->b) +
-				(sym == XKB_KEY_Right ? 1 : SNAP_CELLS - 1)) % SNAP_CELLS;
+				(sym == XKB_KEY_Right ? 1 : sheet_snaps(row) - 1)) % sheet_snaps(row);
 		} else if (row && row->kind == ROW_CHOICE && (row->nchoices > 0 ||
 				(row->tail_action && (sym == XKB_KEY_Right || row->cell == 0)))) {
 			/* (Past the last of them is the small button.) */
@@ -430,11 +430,11 @@ static bool tail_at(struct qoo_sheet *sheet, struct sheet_row *row, double x, do
 
 static int snap_cell_at(struct qoo_sheet *sheet, struct sheet_row *row, double x,
 		double y) {
-	for (int cell = 0; cell < SNAP_CELLS; cell++) {
-		struct wlr_box b = sheet_snap_cell_box(sheet, cell);
+	for (int cell = 0; cell < sheet_snaps(row); cell++) {
+		struct wlr_box b = sheet_snap_cell_box(sheet, row, cell);
 		double rx = x - sheet->cx, ry = y - sheet->cy + sheet->scroll - row->y;
 		if (rx >= b.x - 2 && rx < b.x + b.width + 3 && ry >= b.y - 4 &&
-				ry < b.y + b.height + 4) {
+				ry < b.y + b.height + 3) {
 			return cell;
 		}
 	}
@@ -686,7 +686,8 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 		return output != NULL;
 	}
 	bool list = sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOWS;
-	if (!list && (sheet->kind != SHEET_MENU || sheet->menu != MENU_WINDOW)) {
+	if (!list && (sheet->kind != SHEET_MENU || (sheet->menu != MENU_WINDOW &&
+			sheet->menu != MENU_FORCE))) {
 		return true;
 	}
 	for (int i = 0; i < (list ? sheet->nrows : 1); i++) {
@@ -762,6 +763,9 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	} else if (sheet->menu == MENU_WINDOW) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
 		there = window && window->mapped;
+	} else if (sheet->menu == MENU_FORCE) {
+		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
+		there = window && window->mapped && !qoo_responds(window);
 	} else if (sheet->menu == MENU_DESKTOP) {
 		struct qoo_output *output = sheet_screen_of(launcher->cursor->server, sheet->output);
 		struct qoo_person *owner = output ? qoo_home_owner(output) : NULL;
@@ -1028,6 +1032,29 @@ void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	window_menu(cursor, toplevel, false);
 }
 
+/* Its app is not responding, and they want it gone: wait for it, or force it to quit? The
+ * keys start from the first of these. False: there is nothing to ask. */
+bool qoo_menu_force(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (qoo_responds(toplevel) || sheet_is_lent(cursor) || (cursor->guest && !cursor->own) ||
+			cursor->server->locked) {
+		return false;
+	}
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (!sheet) {
+		return false;
+	}
+	sheet->menu = MENU_FORCE;
+	sheet->window = toplevel->id;
+	sheet->since = qoo_now_msec();
+	if (!sheet_rebuild(sheet->launcher)) {
+		qoo_launcher_close(cursor);
+		return false;
+	}
+	sheet->selected = sheet->nrows - 1;
+	qoo_sheet_render(sheet->launcher);
+	return true;
+}
+
 void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	window_menu(cursor, toplevel, true);
 }
@@ -1126,10 +1153,12 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 	qoo_sheet_render(launcher);
 }
 
-/* It has only just come up, by itself: a press now was meant for something else. */
+/* It has only just come up, by itself or under a second click: a press now was meant for
+ * something else. */
 bool qoo_sheet_settles(struct qoo_cursor *cursor) {
 	struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
-	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK && sheet->returned &&
+	return sheet && sheet->kind == SHEET_MENU && (sheet->menu == MENU_FORCE ||
+		(sheet->menu == MENU_BACK && sheet->returned)) &&
 		qoo_now_msec() - sheet->since < BACK_SETTLE_MS;
 }
 
@@ -1275,11 +1304,11 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		}
 		if (row->kind == ROW_SNAP) {
 			fputs(",\"cells\":[", out);
-			for (int cell = 0; cell < SNAP_CELLS; cell++) {
-				struct wlr_box b = sheet_snap_cell_box(sheet, cell);
+			for (int cell = 0; cell < sheet_snaps(row); cell++) {
+				struct wlr_box b = sheet_snap_cell_box(sheet, row, cell);
 				fprintf(out, "%s{\"tile\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
 					"\"height\":%d}", cell ? "," : "",
-					qoo_tile_name(snap_cells[cell]), launcher->x + sheet->cx + b.x,
+					qoo_tile_name(sheet_snap(row, cell)), launcher->x + sheet->cx + b.x,
 					launcher->y + y + b.y, b.width, b.height);
 			}
 			fputc(']', out);

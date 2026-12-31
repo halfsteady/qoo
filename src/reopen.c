@@ -1542,6 +1542,7 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat) {
 	struct qoo_reopen *r = server->reopen;
 	char key[44];
 	snprintf(key, sizeof(key), "c:%u", seat);
+	qoo_sizes_forgotten(server, 0, key);
 	for (int i = 0; r && i < r->count; i++) {
 		if (!strcmp(r->offers[i].place.person, key)) {
 			r->offers[i].place.id[0] = '\0';
@@ -1559,6 +1560,7 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat) {
 
 void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id) {
 	struct qoo_reopen *r = server->reopen;
+	qoo_sizes_forgotten(server, id, NULL);
 	if (!r) return;
 	for (int i = 0; i < r->count; i++) {
 		if (r->offers[i].who == id) r->offers[i].place.id[0] = '\0';
@@ -1742,6 +1744,7 @@ static int tick(void *data) {
 	qoo_plane_flush(r->server);
 	remember(r, false);
 	remember_views(r, false);
+	qoo_sizes_save(r->server);
 	qoo_homes_tick(r->server);
 	wl_event_source_timer_update(r->timer, 4000);
 	return 0;
@@ -1813,7 +1816,35 @@ void qoo_reopen_init(struct qoo_server *server) {
 			if (qoo_plane_on(out, d)) qoo_reopen_plane(out, d, true);
 		}
 	}
+	qoo_sizes_init(server, base);
 	wl_event_source_timer_update(r->timer, 4000);
+}
+
+/* For sizes.c, which is about the same people, and keeps its file in the same way. */
+bool qoo_reopen_key(char key[44], struct qoo_person *who) {
+	if (!person(who)) return false;
+	identify(key, who, false);
+	return true;
+}
+
+bool qoo_reopen_known(struct qoo_server *server, char *key, uint32_t *id) {
+	return resolve(server, key, id, false);
+}
+
+bool qoo_reopen_word(const char *s, size_t size) {
+	return word(s, size);
+}
+
+bool qoo_reopen_ordinary(struct qoo_toplevel *w) {
+	return ordinary(w);
+}
+
+bool qoo_reopen_read(const char *path, char *text, size_t size) {
+	return read_file(path, text, size);
+}
+
+bool qoo_reopen_write(const char *path, const char *tmp, const char *text) {
+	return save_file(path, tmp, text);
 }
 
 void qoo_reopen_finish(struct qoo_server *server) {
@@ -1825,6 +1856,7 @@ void qoo_reopen_finish(struct qoo_server *server) {
 		if (server->restart) r->ngone = 0;
 		remember(r, false);
 		remember_views(r, true);
+		qoo_sizes_finish(server);
 		struct away_view *v, *next;
 		wl_list_for_each_safe(v, next, &r->views.away, link) free(v);
 		free(r->views.last);

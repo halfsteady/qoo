@@ -943,7 +943,9 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		return false;
 	case DO_WIN_CLOSE:
 		if (qoo_may(by, window, QOO_CLOSE)) {
-			qoo_toplevel_close(window, by);
+			if (qoo_toplevel_close(window, by)) {
+				return false; // (there is a question about it in place of this)
+			}
 		}
 		break;
 	case DO_SENDS:

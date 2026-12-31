@@ -372,10 +372,10 @@ static void machine_row(struct qoo_sheet *sheet) {
 		METER_GAP "Network %s", cpu, m->used / gb, m->total / gb, battery, m->network ? "on" : "off");
 }
 
-/* How a window is, in a word: the first of these that is so. (Whatever else can be wrong
- * with one, as that it does not answer, belongs before them, and in "state" below.) */
+/* How a window is, in a word or two: the first of these that is so. */
 static const char *state_of(struct qoo_cursor *by, struct qoo_toplevel *w) {
-	return !qoo_may_touch(by, w) ? "view only" : w->minimized ? "minimized" : "";
+	return !qoo_responds(w) ? "not responding" : !qoo_may_touch(by, w) ? "view only" :
+		w->minimized ? "minimized" : "";
 }
 
 static void window_row(struct qoo_sheet *sheet, struct qoo_cursor *by, struct qoo_toplevel *w,

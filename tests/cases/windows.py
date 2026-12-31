@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import select
+import signal
 import tempfile
 import time
 
@@ -10,7 +11,7 @@ from support import (
     qooctl, wait_for, read, expect_file, inside, panel_item, sheet, sheet_row, person, pick, click_row,
     right_click, desktop_names, frame_of, panel_windows, arrange_and_carry, drawing_and_palette,
     desktops, near, shot_image, Reopening, put, settled, look, lend, screen_name, Told, titled, usable,
-    refused, level, Own, tap, in_picture, own_bar,
+    refused, level, Own, tap, in_picture, own_bar, wait_for_home_size,
 )
 
 
@@ -30,6 +31,466 @@ def test_new_windows_at_an_edge(s):
         assert area["x"] <= w["x"] <= right - w["width"], w
         assert area["y"] <= w["y"] <= bottom - w["height"], w
     assert s.cursors()[1]["focus"] == ids[-1]
+    s.alive()
+
+
+def test_opens_as_it_asks(s):
+    """An app that was maximized when it was closed asks for that before its window is
+    there. It gets it, and has its own size when it is restored. One that is to start in
+    the panel is there, and nobody's keys go to it. An infinite desktop has nothing to
+    fill, so what opens there is as large as it is."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    s.cmd("move", 1, 800, 450)
+    app = Told(s, 1)
+    box = lambda i: {k: s.windows()[i][k] for k in ("x", "y", "width", "height")}
+
+    window = app.new("SSD-large", "first=max", "size=640x400")
+    wait_for(lambda: box(window) == {k: area[k] for k in box(window)}, "it to fill the screen")
+    w = s.windows()[window]
+    assert w["tile"] == "maximized" and w["focused_by"] == [1], w
+    s.cmd("tile", window, "none")
+    wait_for(lambda: s.windows()[window]["content"]["width"] == 640 and
+             s.windows()[window]["content"]["height"] == 400, "its own size")
+    assert s.windows()[window]["tile"] == "none"
+
+    # In the panel, and the keys are where they were.
+    small = app.new("SSD-small", "first=min")
+    w = s.windows()[small]
+    assert w["minimized"] and not w["visible"] and not w["focused_by"], w
+    assert s.cursors()[1]["focus"] == window
+    s.cmd("move", 1, *panel_item(s, "window", small))
+    s.cmd("button", 1, "left")
+    assert s.cursors()[1]["focus"] == small and not s.windows()[small]["minimized"]
+
+    # (A real one.)
+    foot = s.spawn_window(1, "foot --maximized sh -c 'sleep 1000'")["id"]
+    wait_for(lambda: s.windows()[foot]["tile"] == "maximized" and
+             box(foot)["width"] == area["width"], "a terminal to open maximized")
+
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    s.cmd("desktop", 1, 2)
+    free = app.new("SSD-free", "first=max", "size=640x400")
+    time.sleep(0.3)
+    w = s.windows()[free]
+    assert w["tile"] == "none" and (w["content"]["width"], w["content"]["height"]) == (640, 400), w
+    s.alive()
+
+
+def test_an_app_knows_how_much_room_there_is(s):
+    """Before its window is there an app hears how large that can be, on the screen where
+    it will be. So one that would like more opens a window that fits, frame and all, and
+    is not made smaller afterwards. It hears of it again when that is something else."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    other = s.cmd("output-add", "1024x600")["name"]
+    small = s.outputs()[other]["usable"]
+    s.cmd("move", 1, 800, 450)
+    app = Told(s, 1)
+    said = lambda *kinds: [line for line in app.said() if line.split()[0] in kinds]
+    inner = lambda a: (a["width"] - 6, a["height"] - 32)
+    huge = app.new("SSD-huge", "size=4000x3000x")
+    time.sleep(0.3)
+    w, h = inner(area)
+    # (And then what it has: the keys. It never hears of another size.)
+    assert said("most", "size")[:2] == [f"most SSD-huge {w} {h}", "size SSD-huge 0 0"], said("most", "size")
+    assert said("most") == [f"most SSD-huge {w} {h}"]
+    assert all(line == "size SSD-huge 0 0" for line in said("size")), said("size")
+    box = s.windows()[huge]
+    assert {k: box[k] for k in area} == area, box
+
+    # A plain one has no title bar: there is that much more.
+    app.new("plain")
+    assert said("most")[-1] == f"most plain {w} {area['height'] - 6}", said("most")
+
+    # On the smaller screen, and what a window there asks from anywhere.
+    s.cmd("move", 1, 2000, 300)
+    there = app.new("SSD-there", "size=4000x3000x")
+    w, h = inner(small)
+    assert said("most")[-1] == f"most SSD-there {w} {h}", said("most")
+    box = s.windows()[there]
+    assert box["output"] == other and {k: box[k] for k in small} == small, box
+    s.cmd("move", 1, 800, 450)
+    app.new("SSD-asks", "SSD-there")
+    assert said("most")[-1] == f"most SSD-asks {w} {h}", said("most")
+
+    app.listen()
+    s.cmd("send", there, "screen", "HEADLESS-1")
+    wait_for(lambda: app.heard("most") == ["most SSD-there %d %d" % inner(area)], "it to hear of the other one")
+    s.alive()
+
+
+def comes_out(app, name, *words):
+    """Have a menu come out, or somewhere else: its place in the window, and its size."""
+    app.do(*words)
+    return [int(n) for n in wait_for(lambda: app.heard("popup"), f"{name}")[-1].split()[2:]]
+
+
+def test_a_menu_stays_in_sight(s):
+    """It comes out where the app wants it, or as near to that as there is room, on the
+    screen that place is on. The same when the app has it somewhere else, or larger,
+    while it is there. A shadow that the app draws around its window is no part of that."""
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    notes = app.new("SSD-notes", "size=500x400")
+    put(s, notes, 1090, 480)
+    at = lambda window=notes: s.windows()[window]["content"]
+    edge = lambda m: (at()["x"] + m[0] + m[2], at()["y"] + m[1] + m[3])
+    assert comes_out(app, "a menu", "menu", "pop", "SSD-notes", "at=20,30", "size=100x80") == [21, 31, 100, 80]
+    s.screenshot("free")
+    # It has grown, as a list does while somebody types: then it moves up.
+    long = comes_out(app, "a longer one", "menu-to", "pop", 7, 450, 300, 200, 420)
+    assert app.heard("repositioned") == ["repositioned pop 7"]
+    assert long[2:] == [200, 420] and edge(long) == (1600, 900), (long, at())
+    s.screenshot("moved")
+    app.do("hide", "pop")
+
+    # The app draws a shadow of 30 points itself.
+    app.do("geometry", "SSD-notes", 30, 30, 440, 340)
+    wait_for(lambda: at()["width"] == 440, "the window to be less than its surface")
+    corner = comes_out(app, "a menu at the edge", "menu", "far", "SSD-notes", "at=430,330", "size=200x300")
+    assert edge(corner) == (1600, 900), (corner, at())
+    app.do("hide", "far")
+
+    # Half of the window is on the next screen, which is not as high.
+    s.cmd("output-add", "1024x600")
+    put(s, notes, 1400, 250)
+    beside = comes_out(app, "a menu there", "menu", "next", "SSD-notes", "at=350,280", "size=300x200")
+    assert beside[0] == 351 and edge(beside)[1] == 600, (beside, at())
+
+    # The same for what comes out of another program's bar, at the foot of the screen.
+    s.cmd("move", 1, 700, 450)
+    app.do("panel", "bar", "top")
+    up = comes_out(app, "a menu of the bar", "menu", "tray", "bar", "at=20,150", "size=100x120")
+    assert up == [21, 80, 100, 120], up
+    up = comes_out(app, "a longer one", "menu-to", "tray", 8, 20, 150, 100, 420)
+    assert up == [21, -220, 100, 420], up
+    s.alive()
+
+
+def test_a_menu_on_a_screen_of_ones_own(s):
+    """There is as much room for it there as that screen has, not the monitor. On an
+    infinite desktop it is by its window, however far away that is."""
+    alex = Own(s, "Alex", "1000x600", home=True)
+    s.cmd("desktop-infinite", f"home:{alex.who}", 1, "off")
+    wait_for_home_size(s, alex.who, 1000, 600)
+    app = Told(s, alex.cursor)
+    page = app.new("SSD-page", "size=900x500")
+    w = s.windows()[page]["content"]
+    menu = comes_out(app, "a menu", "menu", "pop", "SSD-page", "at=850,450", "size=200x300")
+    assert w["x"] + menu[0] + menu[2] == 1000 and w["y"] + menu[1] + menu[3] == 600, (menu, w)
+
+    kim = Own(s, "Kim", "1000x700")
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    kim.cmd("desktop", 2)
+    look(s, kim.cursor, "pan", 5000, 3000)
+    app = Told(s, kim.cursor)
+    far = app.new("SSD-far", "size=360x300")
+    w = s.windows()[far]["content"]
+    menu = comes_out(app, "a menu", "menu", "pop", "SSD-far", "at=20,30", "size=200x100")
+    assert menu == [21, 31, 200, 100], (menu, w)
+    s.alive()
+
+
+def inner(s, window):
+    """How large what its app draws is, on an ordinary desktop."""
+    w = s.windows()[window]["content"]
+    return w["width"], w["height"]
+
+
+def test_an_app_opens_as_large_as_it_was(s):
+    """A window that was made larger, or filled the screen, comes back like that: where
+    it is asked for, not where it was. An app with a size of its own in mind has that,
+    and what comes beside a window, asks something or is an agent's is no matter here."""
+    kept = os.path.join(s.dir, ".config", "qoo", "settings.sizes")
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+
+    def opens(name, *more, size, tile="none", to=app):
+        window = to.new(name, *more)
+        time.sleep(0.4)
+        assert (*inner(s, window), s.windows()[window]["tile"]) == (*size, tile), s.windows()[window]
+        return window
+    # Nobody has done anything to it: there is nothing to keep.
+    opens("SSD-a", size=(300, 200))
+    app.do("hide", "SSD-a")
+    b = opens("SSD-b", size=(300, 200))
+    w = s.windows()[b]
+    corner = w["x"] + w["width"] - 1, w["y"] + w["height"] - 1
+    s.cmd("drag", 1, *corner, corner[0] + 220, corner[1] + 160)
+    wait_for(lambda: inner(s, b) == (520, 360), "it to be larger")
+    # Another one beside it is as large as its app wants. And so is a dialog.
+    opens("SSD-c", size=(300, 200))
+    app.do("hide", "SSD-c")
+    opens("SSD-asks", "SSD-b", size=(300, 200))
+    app.do("hide", "SSD-asks")
+    app.do("hide", "SSD-b")
+    s.cmd("move", 1, 1100, 500)
+    d = opens("SSD-d", size=(520, 360))
+    w = s.windows()[d]
+    assert abs(middle_of(w)[0] - 1100) < 170 and abs(middle_of(w)[1] - 500) < 170, w
+    s.screenshot("again")
+    # It has asked for another size by itself, as an app does that remembers it.
+    app.do("hide", "SSD-d")
+    opens("SSD-e", "size=640x300", size=(640, 300))
+    app.do("hide", "SSD-e")
+
+    # It fills the screen, and comes back like that; and can go back to its own size.
+    f = opens("SSD-f", size=(520, 360))
+    s.cmd("tile", f, "maximized")
+    wait_for(lambda: inner(s, f)[0] == 1594, "it to fill the screen")
+    app.do("hide", "SSD-f")
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    whole = area["width"] - 6, area["height"] - 32
+    g = opens("SSD-g", size=whole, tile="maximized")
+    s.cmd("tile", g, "none")
+    wait_for(lambda: inner(s, g) == (520, 360), "its own size")
+    s.cmd("tile", g, "maximized")
+    app.do("hide", "SSD-g")
+    # There is nothing to fill on an infinite desktop. (Nor is anything learnt from that.)
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    s.cmd("desktop", 1, 2)
+    opens("SSD-h", size=(520, 360))
+    app.do("hide", "SSD-h")
+    s.cmd("desktop", 1, 1)
+    opens("SSD-i", size=whole, tile="maximized")
+
+    # What an agent opens is no matter of anybody's.
+    share, agent = lend(s, "claude")
+    its = Told(s, share["cursor"], agent=agent)
+    j = opens("SSD-j", size=(300, 200), to=its)
+    its.do("size", "SSD-j", 700, 500)
+    its.do("hide", "SSD-j")
+    app.do("hide", "SSD-i")
+    s.cmd("unshare", share["id"])
+
+    # A smaller screen: no larger than that.
+    k = opens("SSD-k", size=whole, tile="maximized")
+    s.cmd("tile", k, "none")
+    wait_for(lambda: inner(s, k) == (520, 360), "its own size")
+    app.do("size", "SSD-k", 1400, 700)
+    app.do("hide", "SSD-k")
+    s.cmd("output-add", "1024x600")
+    s.cmd("move", 1, 2000, 300)
+    small = s.outputs()["HEADLESS-2"]["usable"]
+    opens("SSD-l", size=(1018, small["height"] - 32))
+    app.do("hide", "SSD-l")
+
+    # It is kept beside the settings, for the next time; and not if that is turned off.
+    s.cmd("move", 1, 500, 400)
+    wait_for(lambda: os.path.exists(kept), "the sizes to be saved")
+    assert os.stat(kept).st_mode & 0o777 == 0o600
+    wait_for(lambda: read(kept) == "300 200 1400 700 0 told|c:1\n", "what is kept to be right")
+    s.cmd("set", "window_sizes", "off")
+    assert not os.path.exists(kept)
+    m = opens("SSD-m", size=(300, 200))
+    app.do("size", "SSD-m", 700, 500)
+    app.do("hide", "SSD-m")
+    s.cmd("set", "window_sizes", "on")
+    opens("SSD-n", size=(300, 200))
+    s.alive()
+
+
+def test_sizes_outlast_a_restart(s):
+    """They are there the next time, by person, also of what was still open. What comes
+    back by itself is where and as large as it was. A file that is no good is left aside."""
+    home = Reopening(s)
+    kept = home.env["QOO_SETTINGS"] + ".sizes"
+
+    def larger(q, window, by=140):
+        w = q.windows()[window]
+        corner = w["x"] + w["width"] - 1, w["y"] + w["height"] - 1
+        was = inner(q, window)
+        q.cmd("drag", 1, *corner, corner[0] + by, corner[1] + 60)
+        wait_for(lambda: inner(q, window)[0] > was[0] + by - 30, "it to be larger")
+        return inner(q, window)
+    with home.session("first") as q:
+        own = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")
+        natural = inner(q, own["id"])
+        size = larger(q, own["id"])
+        q.cmd("close", own["id"])
+        wait_for(lambda: not q.windows(), "it to close")
+        # One more, still open at the end, with a size it was started with.
+        again = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")["id"]
+        wait_for(lambda: inner(q, again) == size, "it to be as it was")
+        size = larger(q, again, 200)
+        said = q.spawn_window(1, "foot -a pad -w 400x300 sh -c 'sleep 1000'")["id"]
+        time.sleep(0.5)
+        assert inner(q, said)[0] <= 400, q.windows()[said]
+        q.cmd("close", said)
+        wait_for(lambda: said not in q.windows(), "it to close")
+    assert read(kept) == "%d %d %d %d 0 pad|c:1\n" % (*natural, *size), read(kept)
+    with home.session("second", asks=True) as q:
+        q.cmd("move", 1, 400, 300)
+        one = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")["id"]
+        wait_for(lambda: inner(q, one) == size, "the size from before the restart")
+        # Somebody else has not made it larger.
+        two = q.new_cursor("Robin")
+        q.cmd("move", two, 900, 500)
+        theirs = q.spawn_window(two, "foot -a pad sh -c 'sleep 1000'")["id"]
+        time.sleep(0.5)
+        assert inner(q, theirs) == natural, q.windows()[theirs]
+    for text in ("300 200 no\n", "300 200 1 1 0 pad\n", "0 0 0 0 0 pad|c:1\n", "x" * 60000):
+        with open(kept, "w") as f:
+            f.write(text)
+        with home.session("third") as q:
+            q.cmd("move", 1, 400, 300)
+            one = q.spawn_window(1, "foot -a pad sh -c 'sleep 1000'")["id"]
+            time.sleep(0.5)
+            assert inner(q, one) == natural, (text[:40], q.windows()[one])
+
+
+def middle_of(w):
+    return w["x"] + w["width"] / 2, w["y"] + w["height"] / 2
+
+
+def on_it(dialog, parent):
+    """Is the one in the middle of the other?"""
+    (ax, ay), (bx, by) = middle_of(dialog), middle_of(parent)
+    return abs(ax - bx) <= 1 and abs(ay - by) <= 1
+
+
+def test_a_dialog_is_on_its_window(s):
+    """What a window asks is in the middle of that window, on its screen and desktop,
+    wherever the pointer is by then. Its keys are for who works in that window: who has
+    gone on to something else keeps typing there."""
+    area = s.outputs()["HEADLESS-1"]["usable"]
+    s.cmd("move", 1, 400, 400)
+    app = Told(s, 1)
+    letter = app.new("SSD-letter", "size=500x400")
+    put(s, letter, 100, 120)
+    s.cmd("focus", 1, letter)
+    s.cmd("move", 1, 1500, 850)
+    w = lambda i: s.windows()[i]
+    first = app.new("SSD-first", "SSD-letter", "size=240x120")
+    assert on_it(w(first), w(letter)), (w(first), w(letter))
+    assert w(first)["focused_by"] == [1]
+    s.screenshot("dialog")
+    # Another one is not exactly over that, and one as large as the window leaves its edge.
+    second = app.new("SSD-second", "SSD-letter", "size=240x120")
+    assert (w(second)["x"], w(second)["y"]) == (w(first)["x"] + 28, w(first)["y"] + 28), w(second)
+    app.do("hide", "SSD-second")
+    app.do("hide", "SSD-first")
+
+    # By the edge of the screen it is all there, and never larger than that.
+    put(s, letter, area["width"] - 120, area["y"] + area["height"] - 100)
+    s.cmd("focus", 1, letter)
+    edge = app.new("SSD-edge", "SSD-letter", "size=640x480")
+    e = w(edge)
+    assert (e["x"] + e["width"], e["y"] + e["height"]) == \
+        (area["x"] + area["width"], area["y"] + area["height"]), e
+    app.do("hide", "SSD-edge")
+    s.cmd("focus", 1, letter)
+    huge = app.new("SSD-huge", "SSD-letter", "size=2400x1800")
+    wait_for(lambda: (w(huge)["width"], w(huge)["height"]) == (area["width"], area["height"]),
+             "it to be no larger than the screen")
+    app.do("hide", "SSD-huge")
+
+    # They have gone on to another screen, and type there.
+    other = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("move", 1, 2200, 300)
+    b = s.spawn_window(1, "foot -T notes sh -c 'sleep 1000'")["id"]
+    assert w(b)["output"] == other and s.cursors()[1]["focus"] == b
+    late = app.new("SSD-late", "SSD-letter", "size=240x120")
+    assert w(late)["output"] == w(letter)["output"] == "HEADLESS-1", w(late)
+    assert s.cursors()[1]["focus"] == b and not w(late)["focused_by"]
+    app.do("hide", "SSD-late")
+
+    # The same on another desktop, which does not come up for it.
+    s.cmd("move", 1, 700, 850)
+    s.cmd("desktop", 1, 3)
+    c = s.spawn_window(1, "foot -T more sh -c 'sleep 1000'")["id"]
+    late = app.new("SSD-late", "SSD-letter", "size=240x120")
+    assert w(late)["desktop"] == 1 and not w(late)["visible"], w(late)
+    assert s.outputs()["HEADLESS-1"]["desktop"] == 3 and s.cursors()[1]["focus"] == c
+    s.cmd("desktop", 1, 1)
+
+    # A window that is on every desktop has what it asks there too.
+    s.cmd("pin", letter, "desktops")
+    s.cmd("focus", 1, letter)
+    every = app.new("SSD-every", "SSD-letter", "size=240x120")
+    s.cmd("desktop", 1, 2)
+    assert w(every)["visible"] and w(letter)["visible"]
+    s.cmd("pin", letter, "desktops", "off")
+    s.alive()
+
+
+def test_a_dialog_on_an_infinite_desktop(s):
+    """There it is by its window too, out of sight or not, and as large as it is however
+    far away that is looked at from."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    letter = app.new("SSD-letter", "size=500x400")
+    b = s.spawn_window(1, "foot -T notes sh -c 'sleep 1000'")["id"]
+    w = lambda i: s.windows()[i]
+    s.cmd("place", letter, 5000, 3000)
+    s.cmd("focus", 1, b)
+    view = look(s)
+    late = app.new("SSD-late", "SSD-letter", "size=240x120")
+    assert on_it(w(late), w(letter)), (w(late), w(letter))
+    assert s.cursors()[1]["focus"] == b and look(s) == view
+    # Who works in that window goes to it.
+    app.do("hide", "SSD-late")
+    s.cmd("focus", 1, letter)
+    look(s, 1, "zoom", 0.4)
+    asks = app.new("SSD-asks", "SSD-letter", "size=900x500")
+    assert on_it(w(asks), w(letter)) and w(asks)["content"]["width"] == 360, w(asks)
+    assert s.cursors()[1]["focus"] == asks
+    s.alive()
+
+
+def test_a_question_comes_first(s):
+    """An app can say of a dialog that it has to be answered before anything else is done
+    in its window. A click in that window leads to it then, and nowhere else. The frame
+    is qoo's: that works as ever. Whoever may not use the dialog is not led there."""
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    letter = app.new("SSD-letter", "size=500x400")
+    asks = app.new("SSD-asks", "SSD-letter", "size=240x120")
+    sure = app.new("SSD-sure", "SSD-asks", "size=160x60")
+    focus = lambda cursor=1: s.cursors()[cursor]["focus"]
+    heard = lambda: app.heard("button")
+
+    def click(cursor=1, window=letter):
+        s.cmd("focus", 1, letter)
+        app.listen()
+        s.cmd("move", cursor, *inside(s, window, 20, 60))
+        s.cmd("button", cursor, "left")
+        time.sleep(0.2)
+    click()
+    assert focus() == letter and heard() == ["button SSD-letter down", "button SSD-letter up"], heard()
+    app.do("modal", "SSD-asks")
+    b = s.spawn_window(1, "foot -T over -w 700x600 sh -c 'sleep 1000'")["id"]
+    put(s, b, 700, 100)
+    click()
+    assert focus() == asks and not heard(), (focus(), heard())
+    front = [w["id"] for w in s.cmd("windows")["windows"]]
+    assert abs(front.index(asks) - front.index(letter)) < 3 > abs(front.index(sure) - front.index(letter)), front
+    app.do("modal", "SSD-sure")
+    click()
+    assert focus() == sure and not heard()
+
+    # By its title bar the window is moved all the same.
+    was = s.windows()[letter]
+    s.cmd("drag", 1, was["x"] + 60, was["y"] + 10, was["x"] + 90, was["y"] + 30)
+    now = s.windows()[letter]
+    assert (now["x"], now["y"]) == (was["x"] + 30, was["y"] + 20), now
+
+    # Out of sight, it is in nobody's way.
+    s.cmd("minimize", asks)
+    click()
+    assert focus() == letter and len(heard()) == 2
+    s.cmd("focus", 1, asks)
+    two = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    level(s, two, "admin", "off")
+    level(s, two, "window", asks, "see")
+    click(two)
+    assert focus(two) == letter and len(heard()) == 2
+    level(s, two, "window", asks, "use")
+    click(two)
+    assert focus(two) == sure and not heard() and focus() == letter
+    app.do("modal", "SSD-asks", "off")
+    click()
+    assert focus() == letter and len(heard()) == 2
     s.alive()
 
 
@@ -356,6 +817,328 @@ def test_full_screen(s):
 test_full_screen.config = "fullscreen = window\n"
 
 
+def running(pid):
+    """Is that still a process? (One that is stopped is.)"""
+    status = read(f"/proc/{pid}/status")
+    return bool(status) and "\nState:\tZ" not in status
+
+
+@contextlib.contextmanager
+def stopped(pid):
+    """It does nothing meanwhile, as an app that hangs."""
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        yield
+    finally:
+        if running(pid):
+            os.kill(pid, signal.SIGCONT)
+
+
+def responding(s):
+    return {w["title"]: w["responding"] for w in s.windows().values()}
+
+
+def test_an_app_that_hangs(s):
+    """An app that somebody is at, and that no longer answers, is seen to be like that.
+    When it does answer all of that is over, and the clicks it was given meanwhile are not
+    done after all. What closes it asks whether to force it to quit."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one = app.new("SSD-one", "size=500x300")
+    app.new("plain", "size=300x200")
+    s.cmd("move", 1, 1200, 600)
+    Told(s, 1, "other").new("SSD-other", "size=300x200")
+    pid = s.windows()[one]["pid"]
+    s.cmd("place", one, 100, 100)
+    s.cmd("place", titled(s, "plain")["id"], 100, 500)
+    fine = {"SSD-one": True, "plain": True, "SSD-other": True}
+    hangs = {**fine, "SSD-one": False, "plain": False}
+    middle = lambda: middle_of(s.windows()[one])
+    app.listen()
+    with stopped(pid):
+        time.sleep(1)
+        assert responding(s) == fine  # (nobody has wanted anything of it)
+        s.cmd("click", 1, *middle())
+        assert responding(s) == fine
+        wait_for(lambda: responding(s) == hangs, "it to be missed")
+        s.screenshot("hangs")
+        # The window can be put somewhere else, by any part of it. A click there says why
+        # nothing happens.
+        x, y = middle()
+        s.cmd("drag", 1, x, y, x + 60, y + 40)
+        assert (s.windows()[one]["x"], s.windows()[one]["y"]) == (160, 140), s.windows()[one]
+        s.cmd("move", 1, *middle())
+        assert s.q.raw("button 1 left")["code"] == "busy"  # (a program that asks for it hears that)
+        s.cmd("button", 1, "left", "down")
+        s.cmd("button", 1, "left", "up")
+        tip = s.cmd("tips")["cursors"][0]
+        assert tip["showing"] and tip["text"].startswith("This app is not responding"), tip
+        s.cmd("key", 1, "k")
+    wait_for(lambda: responding(s) == fine, "it to be back")
+    wait_for(lambda: "key SSD-one up" in app.heard("key"), "it to hear what was typed")
+    clicked = ["button SSD-one down", "button SSD-one up"]
+    assert app.heard("button") == clicked, app.heard("button")  # (the one before)
+    app.listen()
+    s.cmd("click", 1, *middle())
+    wait_for(lambda: app.heard("button") == clicked, "it to take clicks again")
+
+    # It is asked to close. If it does not hear that, the next time it is a question; and
+    # the keys start from what does no harm. That goes when the app is back.
+    app.listen()
+    with stopped(pid):
+        s.cmd("key", 1, "alt+q")
+        assert sheet(s) is None
+        wait_for(lambda: responding(s) == hangs, "it to be missed again")
+        s.cmd("key", 1, "alt+q")
+        asks = sheet(s)
+        assert asks["title"] == "Told is not responding", asks
+        assert [r["label"] for r in asks["rows"]] == [
+            "Force quit closes both windows of Told. What was not saved is lost.",
+            "Force quit", "Wait"] and asks["selected"] == 2, asks
+        s.screenshot("question")
+        time.sleep(0.6)
+        s.cmd("key", 1, "Return")
+        assert sheet(s) is None and responding(s) == hangs
+        s.cmd("key", 1, "alt+q")
+        assert sheet(s)
+    wait_for(lambda: sheet(s) is None, "the question to go with what it was about")
+    assert responding(s) == fine and app.heard("close") == ["close SSD-one"], app.heard("close")
+    s.alive()
+
+
+test_an_app_that_hangs.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_hanging_is_seen_in_copies(s):
+    """On an infinite desktop that is not at 100%, and on a screen of somebody's own, what
+    is seen are copies: they are dimmed as well, and are as before when it is back."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    w = app.new("SSD-notes", "size=500x360")
+    look(s, 1, "zoom", 0.6)
+    kim = Own(s, "Kim", "390x700")
+    screen = lambda: shot_image(s.cmd("shot", "screen", "HEADLESS-1"))
+
+    def shades():
+        """How bright what the app shows is, a little beside its middle."""
+        x, y = middle_of(s.windows()[w])
+        kx, ky, kw, kh = in_picture(kim, "SSD-notes")
+        picture = kim.picture()
+        scale = picture.width / 390
+        return (sum(screen().getpixel((int(x) - 60, int(y) - 40))),
+                sum(picture.getpixel((int((kx + kw * 0.3) * scale), int((ky + kh * 0.7) * scale)))))
+    before = wait_for(lambda: (lambda now: now if min(now) > 300 else None)(shades()), "both to show it")
+    with stopped(s.windows()[w]["pid"]):
+        s.cmd("click", 1, *middle_of(s.windows()[w]))
+        wait_for(lambda: not s.windows()[w]["responding"], "it to be missed")
+        wait_for(lambda: all(now < was * 0.7 for now, was in zip(shades(), before)), "both to be dimmed")
+        x, y, wide, high = in_picture(kim, "SSD-notes")
+        kim.cmd("move", x + wide // 2, y + high // 2)
+        assert refused(s.q.raw(f"button {kim.cursor} left"), "busy")
+    wait_for(lambda: s.windows()[w]["responding"], "it to be back")
+    wait_for(lambda: shades() == before, "both to be as before")
+    s.alive()
+
+
+test_hanging_is_seen_in_copies.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_an_app_is_forced_to_quit(s):
+    """By its close button, or its menu. All of its windows go, and nobody else's. The second
+    click of two on the button is no answer."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one = app.new("SSD-one", "size=500x300")
+    app.new("SSD-two", "size=300x200")
+    app.new("plain", "size=200x100")
+    s.cmd("move", 1, 1200, 600)
+    third = Told(s, 1, "other").new("SSD-other", "size=300x200")
+    s.cmd("focus", 1, one)
+    w = s.windows()[one]
+    with stopped(w["pid"]):
+        s.cmd("click", 1, *middle_of(w))
+        wait_for(lambda: not responding(s)["SSD-two"], "it to be missed")
+        right_click(s, 1, w["x"] + 80, w["y"] + 14)
+        assert "close" not in {r["id"] for r in sheet(s)["rows"]}
+        assert sheet_row(s, "force-quit")["label"] == "Force quit…"
+        s.screenshot("menu")
+        click_row(s, "force-quit")
+        asks = sheet(s)
+        assert asks["title"] == "Told is not responding", asks
+        assert asks["rows"][0]["label"].startswith("Force quit closes all 3 windows of Told."), asks
+        time.sleep(0.6)
+        click_row(s, "wait")
+        assert sheet(s) is None and running(w["pid"])
+
+        s.cmd("click", 1, w["x"] + w["width"] - 18, w["y"] + 14)
+        click_row(s, "force-quit")
+        assert sheet(s)["title"] == "Told is not responding" and running(w["pid"])
+        time.sleep(0.6)
+        click_row(s, "force-quit")
+        wait_for(lambda: set(s.windows()) == {third}, "its windows to go")
+        assert not running(w["pid"]) and sheet(s) is None
+    assert responding(s) == {"SSD-other": True}
+    s.alive()
+
+
+test_an_app_is_forced_to_quit.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_an_app_that_cannot_be_stopped_is_let_go(s):
+    """The program that connected is gone and a child of it has gone on: that is nobody whom
+    we can stop. Its windows go all the same."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1, "told leaves")
+    one = app.new("SSD-one", "size=500x300")
+    s.cmd("move", 1, 1200, 600)
+    other = Told(s, 1, "other").new("SSD-other", "size=300x200")
+    s.cmd("focus", 1, one)
+    child = int(next(line for line in app.said() if line.startswith("pid ")).split()[1])
+    assert child != s.windows()[one]["pid"] and running(child)
+    with stopped(child):
+        s.cmd("click", 1, *middle_of(s.windows()[one]))
+        wait_for(lambda: not responding(s)["SSD-one"], "it to be missed")
+        s.cmd("key", 1, "alt+q")
+        time.sleep(0.6)
+        click_row(s, "force-quit")
+        wait_for(lambda: set(s.windows()) == {other}, "its window to go")
+        assert running(child)
+    wait_for(lambda: not running(child), "it to see that it was let go of")
+    assert responding(s) == {"SSD-other": True}
+    s.alive()
+
+
+test_an_app_that_cannot_be_stopped_is_let_go.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_who_may_force_an_app_to_quit(s):
+    """It takes all the windows of the app: so whoever may not close one of them may not do
+    it. Nor may an agent, whatever windows it may use."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    one, two = app.new("SSD-one", "size=500x300"), app.new("SSD-two", "size=300x200")
+    kim = s.new_cursor("Kim")
+    level(s, kim, "admin", "off")
+    level(s, kim, "window", two, "see")
+    share, agent = lend(s, "windows=all", "claude")
+    lent = share["cursor"]
+    w = s.windows()[one]
+    close = w["x"] + w["width"] - 18, w["y"] + 14
+    s.cmd("focus", 1, one)
+    with stopped(w["pid"]):
+        s.cmd("click", 1, *middle_of(w))
+        wait_for(lambda: not responding(s)["SSD-one"], "it to be missed")
+        s.cmd("click", kim, *close)
+        asks = sheet(s, kim)
+        assert [r["id"] for r in asks["rows"] if r["id"]] == ["wait"], asks
+        assert "cannot be forced to quit from here" in asks["rows"][0]["label"], asks
+        s.cmd("key", kim, "Escape")
+        # An agent hears why its click would do nothing, and its close is no more than that.
+        reply = agent.raw(f"click {lent} %d %d" % middle_of(w))
+        assert refused(reply, "busy") and "not responding" in reply["error"], reply
+        assert next(x for x in agent.cmd("windows")["windows"] if x["id"] == one)["responding"] is False
+        agent.cmd("close", one)
+        agent.cmd("click", lent, *close)
+        assert sheet(s, lent) is None and running(w["pid"])
+        agent.cmd("click", lent, w["x"] + 80, w["y"] + 14, "right")
+        rows = {r["id"] for r in sheet(s, lent)["rows"]}
+        assert "close" in rows and "force-quit" not in rows, rows
+        agent.cmd("key", lent, "Escape")
+        # Kim may close both now.
+        level(s, kim, "window", two, "default")
+        time.sleep(0.5)
+        s.cmd("click", kim, *close)
+        assert "force-quit" in {r["id"] for r in sheet(s, kim)["rows"]}, sheet(s, kim)
+        time.sleep(0.6)
+        # ... and while the question is there, no more.
+        level(s, kim, "window", two, "see")
+        if sheet(s, kim):
+            click_row(s, "force-quit", kim)
+        time.sleep(0.3)
+        assert running(w["pid"]) and one in s.windows()
+    wait_for(lambda: responding(s) == {"SSD-one": True, "SSD-two": True}, "it to be back")
+    s.alive()
+
+
+test_who_may_force_an_app_to_quit.env = {"QOO_NOT_RESPONDING_MS": "600"}
+
+
+def test_top_bottom_and_thirds(s):
+    """All of the top or bottom, with the key that gave a quarter; and on a wide screen
+    thirds, with the key that gave a half. Pulled away it is as large as it was before."""
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def steps(window, *all_of_them):
+        for key, tile, want in all_of_them:
+            s.cmd("key", 1, key)
+            wait_for(lambda: s.windows()[window]["tile"] == tile, f"{key} to give {tile}")
+            if want:
+                wait_for(lambda: box(window) == want, f"it to be the {tile}")
+
+    def snaps(window):
+        w = s.windows()[window]
+        right_click(s, 1, w["x"] + 80, (w["y"] + w["content"]["y"]) // 2)
+        return sheet_row(s, "snap")["cells"]
+    s.cmd("move", 1, 700, 400)
+    app = Told(s, 1)
+    window = app.new("SSD-notes", "size=500x300")
+    floating = box(window)
+    top = s.cmd("panel")["height"]
+    half = (900 - top) // 2
+    upper, lower = (0, top, 1600, half), (0, top + half, 1600, 900 - top - half)
+    steps(window, ("alt+Left", "left", None), ("alt+Up", "top-left", None),
+          ("alt+Up", "top", upper), ("alt+Right", "top-right", None), ("alt+Up", "top", upper),
+          ("alt+Up", "maximized", None), ("alt+Down", "none", floating),
+          ("alt+Right", "right", None), ("alt+Down", "bottom-right", None),
+          ("alt+Down", "bottom", lower), ("alt+Left", "bottom-left", None),
+          ("alt+Down", "bottom", lower), ("alt+Down", "none", floating),
+          # No thirds on this screen: they would be narrow.
+          ("alt+Left", "left", None), ("alt+Left", "none", floating))
+
+    # From the menu, and pulled away.
+    cells = {c["tile"]: c for c in snaps(window)}
+    assert list(cells) == ["left", "right", "top", "bottom", "maximized", "top-left", "top-right",
+                           "bottom-left", "bottom-right"], cells
+    menu = sheet(s)
+    assert len({c["y"] for c in cells.values()}) == 1 and all(
+        menu["x"] <= c["x"] and c["x"] + c["width"] <= menu["x"] + menu["width"] for c in cells.values()), menu
+    s.screenshot("menu")
+    cell = cells["bottom"]
+    s.cmd("click", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+    wait_for(lambda: box(window) == lower, "the bottom half")
+    s.cmd("drag", 1, 400, lower[1] + 14, 500, 300)
+    wait_for(lambda: box(window)[2:] == floating[2:], "it to be as large as it was")
+    assert s.windows()[window]["tile"] == "none"
+
+    # A wide screen.
+    s.cmd("output-add", "2560x1080")
+    wide = s.outputs()["HEADLESS-2"]["usable"]
+    x, y, w, h = (wide[k] for k in ("x", "y", "width", "height"))
+    s.cmd("send", window, "screen", "HEADLESS-2")
+    s.cmd("focus", 1, window)
+    s.cmd("move", 1, x + 1200, 500)
+    floating = box(window)
+    first, second, third = (x, y, 853, h), (x + 853, y, 853, h), (x + 1706, y, 854, h)
+    steps(window, ("alt+Left", "left", (x, y, 1280, h)), ("alt+Left", "left-third", first),
+          ("alt+Right", "middle-third", second), ("alt+Right", "right-third", third),
+          ("alt+Right", "none", floating),
+          ("alt+Right", "right", None), ("alt+Right", "right-third", third),
+          ("alt+Left", "middle-third", second), ("alt+Left", "left-third", first),
+          ("alt+Left", "none", floating))
+    cells = {c["tile"]: c for c in snaps(window)}
+    assert len(cells) == 12 and len({c["y"] for c in cells.values()}) == 2, cells
+    s.screenshot("menu-wide")
+    cell = cells["middle-third"]
+    s.cmd("click", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+    wait_for(lambda: box(window) == second, "the middle third")
+    s.cmd("tile", window, "right-third")
+    wait_for(lambda: box(window) == third, "the right third")
+    s.alive()
+
+
 def test_snap_and_pin(s):
     """Windows snap to quarters as well as halves, and can be pinned: on top
     of the others, or to every desktop. All of it is in the menu a right
@@ -420,7 +1203,7 @@ def test_snap_and_pin(s):
         {r["id"] for r in menu["rows"]} and "every-desktop" not in {r["id"] for r in menu["rows"]}, menu
     s.screenshot("window-menu")
     cells = {c["tile"]: c for c in sheet_row(s, "snap")["cells"]}
-    assert set(cells) == set(quarters) | {"left", "right", "maximized"}
+    assert set(cells) == set(quarters) | {"left", "right", "top", "bottom", "maximized"}
     cell = cells["top-right"]
     s.cmd("move", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
     s.cmd("button", 1, "left")

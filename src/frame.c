@@ -190,6 +190,9 @@ static void add(char *said, size_t size, const char *more) {
 static void said_of(struct qoo_toplevel *toplevel, char *said, size_t size) {
 	char part[160];
 	said[0] = '\0';
+	if (!qoo_responds(toplevel)) {
+		add(said, size, "Not responding");
+	}
 	if (toplevel->started_by[0]) {
 		snprintf(part, sizeof(part), "Started by %.40s", toplevel->started_by);
 		add(said, size, part);

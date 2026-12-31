@@ -1273,7 +1273,9 @@ def test_sheets_on_a_phone(s):
                 assert box["width"] >= 36 and box["height"] >= 40, box
                 for key, length in (("x", "width"), ("y", "height")):
                     assert row[key] <= box[key] <= row[key] + row[length] - box[length], row
-            assert all(a["x"] + a["width"] <= b["x"] for a, b in zip(cells, cells[1:])), row
+            # (Many of them are in two lines.)
+            assert all(a["x"] + a["width"] <= b["x"] or a["y"] + a["height"] <= b["y"]
+                       for a, b in zip(cells, cells[1:])), row
         return m
 
     def last():

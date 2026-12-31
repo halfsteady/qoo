@@ -7,15 +7,24 @@
  *
  * It reads commands from FIFO, one to a line, and says in LOG what it hears.
  *
- *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...]
+ *     new NAME [PARENT|- [TOKEN]] [tag=VALUE ...] [first=WHAT] [size=WxH]
  *                                  open a window (for the launch with TOKEN)
  *                                  SSD- asks for a frame, FULL for full screen,
- *                                  MAX- to maximize as soon as it maps
+ *                                  MAX- to maximize as soon as it maps; first=max
+ *                                  asks for that before it is there, first=min to
+ *                                  be minimized; size= is what it takes by itself,
+ *                                  or less with a third x, if that does not fit
+ *     modal NAME [off]             it has to be answered before its parent is used
  *     tag NAME VALUE               set a tag on a window already open
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
  *                                  let go, in NAME
- *     menu NAME PARENT             open a menu that takes the keyboard
+ *     menu NAME PARENT [at=X,Y [size=WxH]]
+ *                                  open a menu that takes the keyboard; or, with a
+ *                                  place in that window, one that does not and comes
+ *                                  out to the bottom right of it, or as far that way
+ *                                  as there is room
+ *     menu-to NAME TOKEN X Y W H   have it come out there from now on, and be that large
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
  *     call NAME TITLE              have another title from now on (_ is a space)
@@ -57,6 +66,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "activation.h"
+#include "dialog.h"
 #include "fractional.h"
 #include "idle.h"
 #include "layer.h"
@@ -82,6 +92,9 @@ struct surface {
 	struct xdg_toplevel *toplevel;
 	struct zxdg_toplevel_decoration_v1 *bar;
 	struct org_kde_kwin_server_decoration *kde;
+	struct xdg_popup *popup;
+	struct xdg_dialog_v1 *dialog;
+	bool fits; // it takes no more than it is told there is
 	int width, height;
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
@@ -99,6 +112,7 @@ static struct wl_subcompositor *parts;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scales;
 static struct xdg_wm_base *shell;
+static struct xdg_wm_dialog_v1 *dialogs;
 static struct zxdg_decoration_manager_v1 *decorations;
 static struct org_kde_kwin_server_decoration_manager *kde;
 static struct wl_seat *seat;
@@ -408,11 +422,17 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
 	}
 	say("size %s %d %d%s", surface->name, width, height, resizing ? " resizing" : "");
 }
-static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
-	say("close %s", name_of(data));
-}
 static void toplevel_bounds(void *data, struct xdg_toplevel *toplevel, int32_t width,
 		int32_t height) {
+	struct surface *surface = data;
+	say("most %s %d %d", surface->name, width, height);
+	if (surface->fits) {
+		surface->width = surface->width > width ? width : surface->width;
+		surface->height = surface->height > height ? height : surface->height;
+	}
+}
+static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
+	say("close %s", name_of(data));
 }
 static void toplevel_buttons(void *data, struct xdg_toplevel *toplevel, struct wl_array *all) {
 	uint32_t *each;
@@ -462,9 +482,25 @@ static void bar_wanted(struct surface *surface, bool own) {
 	}
 }
 
+/* What is said of a window with KEY=, or NULL. */
+static const char *said_of(char **more, int count, const char *key) {
+	for (int i = 0; i < count; i++) {
+		if (!strncmp(more[i], key, strlen(key))) {
+			return more[i] + strlen(key);
+		}
+	}
+	return NULL;
+}
+
 static void window_new(const char *name, const char *parent, const char *token,
-		char **tag, int count) {
-	struct surface *surface = surface_new(name, 300, 200), *of = by_name(parent);
+		char **more, int count) {
+	int width = 300, height = 200;
+	const char *size = said_of(more, count, "size="), *first = said_of(more, count, "first=");
+	if (size) {
+		sscanf(size, "%dx%d", &width, &height);
+	}
+	struct surface *surface = surface_new(name, width, height), *of = by_name(parent);
+	surface->fits = size && size[strlen(size) - 1] == 'x';
 	/* (KDE-: as GTK does it, before there is a window. OWN: it is to draw it itself.) */
 	if (kde && !strncmp(name, "KDE-", 4)) {
 		surface->kde = org_kde_kwin_server_decoration_manager_create(kde, surface->wl);
@@ -478,7 +514,9 @@ static void window_new(const char *name, const char *parent, const char *token,
 	xdg_toplevel_set_title(surface->toplevel, name);
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
 	for (int i = 0; tags && i < count; i++) {
-		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, tag[i] + 4);
+		if (!strncmp(more[i], "tag=", 4)) {
+			xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, surface->toplevel, more[i] + 4);
+		}
 	}
 	if (decorations && !strncmp(name, "SSD-", 4)) {
 		surface->bar = zxdg_decoration_manager_v1_get_toplevel_decoration(decorations,
@@ -492,6 +530,11 @@ static void window_new(const char *name, const char *parent, const char *token,
 	if (!strncmp(name, "FULL", 4)) {
 		xdg_toplevel_set_fullscreen(surface->toplevel, NULL);
 	}
+	if (first && !strcmp(first, "max")) {
+		xdg_toplevel_set_maximized(surface->toplevel);
+	} else if (first && !strcmp(first, "min")) {
+		xdg_toplevel_set_minimized(surface->toplevel);
+	}
 	if (of) {
 		xdg_toplevel_set_parent(surface->toplevel, of->toplevel);
 	}
@@ -503,24 +546,57 @@ static void window_new(const char *name, const char *parent, const char *token,
 
 static void popup_configure(void *data, struct xdg_popup *popup, int32_t x,
 		int32_t y, int32_t width, int32_t height) {
+	struct surface *surface = data;
+	surface->width = width;
+	surface->height = height;
+	say("popup %s %d %d %d %d", surface->name, x, y, width, height);
+}
+static void popup_moved(void *data, struct xdg_popup *popup, uint32_t token) {
+	say("repositioned %s %u", name_of(data), token);
 }
 static void popup_done(void *data, struct xdg_popup *popup) {
 	say("done %s", name_of(data));
 }
 static const struct xdg_popup_listener popup_listener = {
-	.configure = popup_configure, .popup_done = popup_done,
+	.configure = popup_configure, .popup_done = popup_done, .repositioned = popup_moved,
 };
 
-static void menu_new(const char *name, struct surface *parent) {
-	struct surface *surface = surface_new(name, 120, 100);
+static struct xdg_positioner *comes_out(int x, int y, int width, int height) {
+	struct xdg_positioner *where = xdg_wm_base_create_positioner(shell);
+	xdg_positioner_set_size(where, width, height);
+	xdg_positioner_set_anchor_rect(where, x, y, 1, 1);
+	xdg_positioner_set_anchor(where, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+	xdg_positioner_set_gravity(where, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	xdg_positioner_set_constraint_adjustment(where,
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+	return where;
+}
+
+static void menu_new(const char *name, struct surface *parent, char **more, int count) {
+	int x, y, width = 120, height = 100;
+	const char *at = said_of(more, count, "at="), *size = said_of(more, count, "size=");
+	bool loose = at && sscanf(at, "%d,%d", &x, &y) == 2;
+	if (size) {
+		sscanf(size, "%dx%d", &width, &height);
+	}
+	struct surface *surface = surface_new(name, width, height);
 	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
 	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
-	struct xdg_positioner *where = xdg_wm_base_create_positioner(shell);
-	xdg_positioner_set_size(where, surface->width, surface->height);
-	xdg_positioner_set_anchor_rect(where, 10, 10, 1, 1);
-	struct xdg_popup *popup = xdg_surface_get_popup(surface->xdg, parent->xdg, where);
-	xdg_popup_add_listener(popup, &popup_listener, surface);
-	xdg_popup_grab(popup, seat, last_serial);
+	struct xdg_positioner *where = loose ? comes_out(x, y, width, height) :
+		xdg_wm_base_create_positioner(shell);
+	if (!loose) {
+		xdg_positioner_set_size(where, surface->width, surface->height);
+		xdg_positioner_set_anchor_rect(where, 10, 10, 1, 1);
+	}
+	surface->popup = xdg_surface_get_popup(surface->xdg, parent->xdg, where);
+	if (parent->layer) {
+		zwlr_layer_surface_v1_get_popup(parent->layer, surface->popup);
+	}
+	xdg_popup_add_listener(surface->popup, &popup_listener, surface);
+	if (!loose) {
+		xdg_popup_grab(surface->popup, seat, last_serial);
+	}
 	wl_surface_commit(surface->wl);
 }
 
@@ -928,8 +1004,11 @@ static void registry_global(void *data, struct wl_registry *registry,
 		scales = wl_registry_bind(registry, number, &wp_fractional_scale_manager_v1_interface, 1);
 	} else if (!strcmp(what, wp_viewporter_interface.name)) {
 		viewporter = wl_registry_bind(registry, number, &wp_viewporter_interface, 1);
+	} else if (!strcmp(what, xdg_wm_dialog_v1_interface.name)) {
+		dialogs = wl_registry_bind(registry, number, &xdg_wm_dialog_v1_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
-		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 5);
+		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface,
+			version < 5 ? version : 5);
 		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
 	} else if (!strcmp(what, wl_seat_interface.name)) {
 		seat = wl_registry_bind(registry, number, &wl_seat_interface, 5);
@@ -977,7 +1056,7 @@ static void obey(struct wl_display *display, char *line) {
 	struct surface *it = by_name(word[1]);
 	if (!strcmp(word[0], "new")) {
 		int first = count;
-		while (first > 2 && !strncmp(word[first - 1], "tag=", 4)) first--;
+		while (first > 2 && strchr(word[first - 1], '=')) first--;
 		window_new(word[1], first > 2 ? word[2] : "", first > 3 ? word[3] : "",
 			word + first, count - first);
 	} else if (!strcmp(word[0], "env")) {
@@ -1007,12 +1086,20 @@ static void obey(struct wl_display *display, char *line) {
 		part->color = color_of(word[7]);
 		part_show(part);
 	} else if (!strcmp(word[0], "menu") && by_name(word[2])) {
-		menu_new(word[1], by_name(word[2]));
+		menu_new(word[1], by_name(word[2]), word + 3, count - 3);
 	} else if (!it) {
 		say("cannot %s", word[0]);
 		return;
+	} else if (!strcmp(word[0], "menu-to") && it->popup) {
+		xdg_popup_reposition(it->popup, comes_out(atoi(word[3]), atoi(word[4]),
+			atoi(word[5]), atoi(word[6])), (uint32_t)atoi(word[2]));
 	} else if (!strcmp(word[0], "tag") && tags && it->toplevel) {
 		xdg_toplevel_tag_manager_v1_set_toplevel_tag(tags, it->toplevel, word[2]);
+	} else if (!strcmp(word[0], "modal") && dialogs && it->toplevel) {
+		if (!it->dialog) {
+			it->dialog = xdg_wm_dialog_v1_get_xdg_dialog(dialogs, it->toplevel);
+		}
+		(*word[2] ? xdg_dialog_v1_unset_modal : xdg_dialog_v1_set_modal)(it->dialog);
 	} else if (!strcmp(word[0], "activate")) {
 		xdg_activation_v1_activate(activation, word[2], it->wl);
 	} else if (!strcmp(word[0], "next")) {
@@ -1178,6 +1265,12 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	app_id = argc > 3 ? argv[3] : app_id;
+	if (argc > 4 && !strcmp(argv[4], "leaves")) { // (it goes, and a child of it goes on)
+		if (fork() != 0) {
+			_exit(0);
+		}
+		say("pid %d", (int)getpid());
+	}
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);

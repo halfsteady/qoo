@@ -321,7 +321,8 @@ static const char *setting_env(const char *key) {
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
 	if (!strcmp(key, "reopen") || !strcmp(key, "sleep_after") || !strcmp(key, "widgets") ||
-			!strcmp(key, "widgets_ask") || !strcmp(key, "often")) {
+			!strcmp(key, "widgets_ask") || !strcmp(key, "often") ||
+			!strcmp(key, "window_sizes")) {
 		return true;
 	}
 	if (qoo_desktop_setting_screen(key) || qoo_screen_setting(key)) return true;
@@ -417,6 +418,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_reopen_changed(server);
 	} else if (!strcmp(key, "often") && value && !strcmp(value, "off")) {
 		qoo_often_forget(server, NULL);
+	} else if (!strcmp(key, "window_sizes")) {
+		qoo_sizes_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
 	}

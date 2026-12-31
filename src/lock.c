@@ -101,7 +101,7 @@ static void lock_render(struct qoo_lock *lock) {
 	time_t now = time(NULL);
 	struct tm tm;
 	localtime_r(&now, &tm);
-	strftime(clock, sizeof(clock), "%H:%M", &tm);
+	qoo_clock_brief(server, clock, sizeof(clock));
 	strftime(date, sizeof(date), "%A %-d %B", &tm);
 
 	snprintf(lock->drawn_clock, sizeof(lock->drawn_clock), "%s", clock);
@@ -562,10 +562,7 @@ static int lock_tick(void *data) {
 		}
 #endif
 		char clock[16];
-		time_t wall = time(NULL);
-		struct tm tm;
-		localtime_r(&wall, &tm);
-		strftime(clock, sizeof(clock), "%H:%M", &tm);
+		qoo_clock_brief(server, clock, sizeof(clock));
 		if (strcmp(clock, lock->drawn_clock)) {
 			lock_render(lock);
 		}
@@ -587,11 +584,12 @@ void qoo_lock_set_after(struct qoo_server *server, double minutes) {
 void qoo_lock_describe(struct qoo_server *server, FILE *out) {
 	struct qoo_lock *lock = server->lock;
 	fprintf(out, "{\"ok\":true,\"locked\":%s,\"available\":%s,\"entered\":%d,"
-		"\"failed\":%s,\"checking\":%s,\"after_seconds\":%d}",
+		"\"failed\":%s,\"checking\":%s,\"clock\":\"%s\",\"after_seconds\":%d}",
 		server->locked ? "true" : "false",
 		qoo_lock_available(server) ? "true" : "false",
 		lock ? lock->len : 0, lock && lock->failed ? "true" : "false",
 		lock && lock->checking ? "true" : "false",
+		lock && server->locked ? lock->drawn_clock : "",
 		lock ? lock->after_ms / 1000 : 0);
 }
 

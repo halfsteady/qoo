@@ -356,6 +356,7 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 		if (!old || old->cseat != toplevel->cseat) {
 			qoo_cseat_sync_keyboard(toplevel->cseat, -1);
 		}
+		qoo_hang_ask(toplevel->cseat);
 	}
 }
 
@@ -760,7 +761,9 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
  * may not click in it, but move or close it, all of it is what its title is otherwise.
  * False: there is nothing they may do. */
 bool qoo_hit_settle(struct qoo_cursor *cursor, struct qoo_hit *hit) {
-	if (qoo_may_use(cursor, hit->toplevel)) {
+	/* (Nor does it for an app that has stopped responding. See hang.c.) */
+	bool there = hit->part != QOO_HIT_SURFACE || qoo_responds(hit->toplevel);
+	if (qoo_may_use(cursor, hit->toplevel) && there) {
 		return true;
 	} else if (!qoo_may_touch(cursor, hit->toplevel)) {
 		return false;
@@ -778,6 +781,9 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 		struct qoo_hit *hit) {
 	if (cursor->guest) {
 		qoo_guest_hit(cursor, hit); // (it is in their picture that they point)
+		if (!cursor->own && hit->toplevel && !qoo_responds(hit->toplevel)) {
+			*hit = (struct qoo_hit){.part = QOO_HIT_BARRED};
+		}
 		return;
 	}
 	qoo_hit_test(cursor->server, qoo_cursor_view(cursor), lx, ly, hit);
@@ -862,7 +868,7 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
 		return NULL;
 	}
 	if (hit.whole && button != BTN_RIGHT && !held) {
-		return QOO_NOT_TO_TYPE;
+		return qoo_responds(hit.toplevel) ? QOO_NOT_TO_TYPE : QOO_NOT_THERE;
 	}
 	enum qoo_level what = frame_needs(cursor, &hit, button);
 	return !what ? NULL : what == QOO_CLOSE ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
@@ -1462,7 +1468,7 @@ static void control_release(struct qoo_cursor *cursor, uint32_t window,
 		return;
 	}
 	if (control == QOO_CONTROL_CLOSE) {
-		wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);
+		qoo_toplevel_close(hit.toplevel, cursor);
 	} else if (control == QOO_CONTROL_MAXIMIZE) {
 		qoo_toplevel_toggle_maximize(hit.toplevel);
 	} else if (control == QOO_CONTROL_MINIMIZE) {
@@ -1683,6 +1689,15 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor->desktop_click_time = 0;
 	/* Clicking a window focuses it for this cursor, and only this cursor. */
 	cursor_take(cursor, hit.toplevel);
+	/* (While an app waits for an answer, that is where a click in its window leads. Its
+	 * frame is qoo's, and goes on as ever; so does a menu.) */
+	struct qoo_toplevel *asks = hit.part == QOO_HIT_SURFACE && !(mods & server->mod) &&
+		wlr_surface_get_root_surface(hit.surface) == hit.toplevel->xdg_toplevel->base->surface ?
+		qoo_toplevel_asks(hit.toplevel, cursor) : NULL;
+	if (asks) {
+		qoo_cursor_set_focus(cursor, asks);
+		return;
+	}
 	enum qoo_level what = hit.part == QOO_HIT_SURFACE ? QOO_UNSAID :
 		frame_needs(cursor, &hit, button);
 	cursor->held_whole = hit.whole && button == BTN_LEFT ? hit.toplevel->id : 0;

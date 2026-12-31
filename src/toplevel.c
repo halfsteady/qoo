@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_xdg_dialog_v1.h>
 
 #include "shell.h"
 #include "xdg-toplevel-tag-v1-protocol.h"
@@ -12,6 +13,7 @@ struct qoo_popup {
 	struct wlr_xdg_popup *xdg_popup;
 	struct qoo_server *server;
 	struct wl_listener commit;
+	struct wl_listener reposition;
 	struct wl_listener destroy;
 };
 
@@ -598,6 +600,30 @@ static bool together(struct qoo_toplevel *one, struct qoo_toplevel *two) {
 		one->output == two->output && drawn_on(one) == drawn_on(two);
 }
 
+/* What has to be answered before anything else is done in that window, if it is there
+ * with it for this cursor to answer: a dialog that says so of itself, or what that asks
+ * in turn. NULL: nothing. */
+struct qoo_toplevel *qoo_toplevel_asks(struct qoo_toplevel *toplevel,
+		struct qoo_cursor *cursor) {
+	struct qoo_toplevel *asks = NULL, *each;
+	for (int depth = 0; depth < 16; depth++) {
+		struct qoo_toplevel *of = asks ? asks : toplevel;
+		wl_list_for_each(each, &toplevel->server->toplevels, link) {
+			struct wlr_xdg_dialog_v1 *dialog = each->xdg_toplevel->parent == of->xdg_toplevel ?
+				wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(each->xdg_toplevel) : NULL;
+			if (dialog && dialog->modal && together(each, of) &&
+					!qoo_cursor_kept_from(cursor, each)) {
+				break;
+			}
+		}
+		if (&each->link == &toplevel->server->toplevels) {
+			break;
+		}
+		asks = each;
+	}
+	return asks;
+}
+
 /* Is it above the windows that are not pinned on top: is it pinned itself, or a
  * dialog of one that is? */
 bool qoo_toplevel_over(struct qoo_toplevel *toplevel) {
@@ -852,10 +878,11 @@ void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky) {
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
-/* ---- tiles: halves and quarters of a screen ----------------------------- */
+/* ---- tiles: halves, quarters and thirds of a screen --------------------- */
 
 static const char *const tile_names[QOO_TILE_COUNT] = {"none", "maximized",
-	"left", "right", "top-left", "top-right", "bottom-left", "bottom-right"};
+	"left", "right", "top-left", "top-right", "bottom-left", "bottom-right",
+	"top", "bottom", "left-third", "middle-third", "right-third"};
 
 const char *qoo_tile_name(enum qoo_tile tile) {
 	return tile < QOO_TILE_COUNT ? tile_names[tile] : "none";
@@ -882,11 +909,15 @@ static bool tile_is_right(enum qoo_tile t) {
 }
 
 static bool tile_is_top(enum qoo_tile t) {
-	return t == QOO_TILE_TOP_LEFT || t == QOO_TILE_TOP_RIGHT;
+	return t == QOO_TILE_TOP_LEFT || t == QOO_TILE_TOP_RIGHT || t == QOO_TILE_TOP;
 }
 
 static bool tile_is_bottom(enum qoo_tile t) {
-	return t == QOO_TILE_BOTTOM_LEFT || t == QOO_TILE_BOTTOM_RIGHT;
+	return t == QOO_TILE_BOTTOM_LEFT || t == QOO_TILE_BOTTOM_RIGHT || t == QOO_TILE_BOTTOM;
+}
+
+static bool tile_is_third(enum qoo_tile t) {
+	return t >= QOO_TILE_LEFT_THIRD && t <= QOO_TILE_RIGHT_THIRD;
 }
 
 /* The part of `area` a tile takes. */
@@ -898,6 +929,10 @@ void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
 	} else if (tile_is_right(tile)) {
 		box->x += area->width / 2;
 		box->width -= area->width / 2;
+	} else if (tile_is_third(tile)) {
+		int which = tile - QOO_TILE_LEFT_THIRD;
+		box->x += area->width * which / 3;
+		box->width = area->width * (which + 1) / 3 - area->width * which / 3;
 	}
 	if (tile_is_top(tile)) {
 		box->height = area->height / 2;
@@ -907,23 +942,46 @@ void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
 	}
 }
 
+/* Is there room for three windows side by side on its screen? (On an ordinary one a third
+ * is too narrow for most of what is in a window.) */
+bool qoo_toplevel_thirds(struct qoo_toplevel *toplevel) {
+	const struct wlr_box *area = toplevel->output ? &toplevel->output->usable : NULL;
+	return area && area->width >= 1800 && area->width >= 2 * area->height;
+}
+
 /*
  * Where an arrow key takes a tiled window. A half goes to its quarters with
  * Up and Down, a quarter goes back to its half, or across to the other
- * side. Returns the same tile where the arrow means something else.
+ * side; and from a quarter the same key once more gives the whole of the top or
+ * bottom. Where there is room for thirds a half becomes one with the key that made it,
+ * and that goes from side to side, and back to what the window was. Returns the same
+ * tile where the arrow means something else.
  */
-enum qoo_tile qoo_tile_step(enum qoo_tile tile, int dx, int dy) {
+enum qoo_tile qoo_toplevel_step(struct qoo_toplevel *toplevel, int dx, int dy) {
+	enum qoo_tile tile = toplevel->tile;
 	bool left = tile_is_left(tile), right = tile_is_right(tile);
 	bool top = tile_is_top(tile), bottom = tile_is_bottom(tile);
+	if (dx && tile_is_third(tile)) {
+		tile += dx;
+		return tile_is_third(tile) ? tile : QOO_TILE_NONE;
+	}
+	if (dx && qoo_toplevel_thirds(toplevel) &&
+			tile == (dx < 0 ? QOO_TILE_LEFT : QOO_TILE_RIGHT)) {
+		return dx < 0 ? QOO_TILE_LEFT_THIRD : QOO_TILE_RIGHT_THIRD;
+	}
+	if (dx && (tile == QOO_TILE_TOP || tile == QOO_TILE_BOTTOM)) {
+		return top ? (dx < 0 ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT) :
+			(dx < 0 ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
+	}
 	if (!left && !right) {
 		return tile;
 	}
 	if (dy < 0) {
 		return bottom ? (left ? QOO_TILE_LEFT : QOO_TILE_RIGHT) :
-			top ? tile : (left ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT);
+			top ? QOO_TILE_TOP : (left ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT);
 	} else if (dy > 0) {
 		return top ? (left ? QOO_TILE_LEFT : QOO_TILE_RIGHT) :
-			bottom ? tile : (left ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
+			bottom ? QOO_TILE_BOTTOM : (left ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
 	} else if ((dx < 0 && right) || (dx > 0 && left)) {
 		if (top) {
 			return left ? QOO_TILE_TOP_RIGHT : QOO_TILE_TOP_LEFT;
@@ -949,10 +1007,13 @@ static void toplevel_send_tile_state(struct qoo_toplevel *toplevel) {
 	wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel,
 		tile == QOO_TILE_MAXIMIZED);
 	uint32_t edges = 0;
-	if (tile_is_left(tile) || tile_is_right(tile)) {
-		edges = (tile_is_left(tile) ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) |
-			(tile_is_top(tile) ? WLR_EDGE_TOP : tile_is_bottom(tile) ?
-				WLR_EDGE_BOTTOM : WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
+	if (tile != QOO_TILE_NONE && tile != QOO_TILE_MAXIMIZED) {
+		/* (The sides of the screen that it is against.) */
+		edges = (tile_is_right(tile) || tile == QOO_TILE_RIGHT_THIRD ||
+				tile == QOO_TILE_MIDDLE_THIRD ? 0 : WLR_EDGE_LEFT) |
+			(tile_is_left(tile) || tile == QOO_TILE_LEFT_THIRD ||
+				tile == QOO_TILE_MIDDLE_THIRD ? 0 : WLR_EDGE_RIGHT) |
+			(tile_is_bottom(tile) ? 0 : WLR_EDGE_TOP) | (tile_is_top(tile) ? 0 : WLR_EDGE_BOTTOM);
 	}
 	wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, edges);
 }
@@ -998,6 +1059,34 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 	qoo_effect_reshape_to(toplevel, &box);
 }
 
+/* How large a window may be there, frame and all: as its screen, less the bars. However
+ * much of an infinite desktop there is to be seen, it is not to be larger than that; or,
+ * for who has a screen of their own, than theirs. */
+static void most_on(struct qoo_output *output, int desktop, struct qoo_cursor *owner,
+		int *width, int *height) {
+	*width = output->usable.width;
+	*height = output->usable.height;
+	if (owner && owner->own && qoo_plane_on(output, desktop)) {
+		struct wlr_box room;
+		qoo_cursor_glass_area(owner, 0, 0, &room);
+		*width = room.width;
+		*height = room.height;
+	}
+}
+
+/* Have its app know that, so that what it opens by itself fits. (Only what is news: each
+ * time, it draws the window anew.) */
+static void tell_most(struct qoo_toplevel *toplevel, int width, int height) {
+	width -= 2 * QOO_BORDER;
+	height -= 2 * QOO_BORDER + (toplevel->ssd ? QOO_TITLEBAR : 0);
+	if (!toplevel->widget && width > 0 && height > 0 &&
+			(width != toplevel->most_w || height != toplevel->most_h)) {
+		toplevel->most_w = width;
+		toplevel->most_h = height;
+		wlr_xdg_toplevel_set_bounds(toplevel->xdg_toplevel, width, height);
+	}
+}
+
 /*
  * The room for windows has changed (a screen was resized or rescaled, a bar
  * appeared): fit tiled windows to it again and pull stranded ones back.
@@ -1039,6 +1128,9 @@ static void fit_at_home(struct qoo_toplevel *w, struct wlr_box *box) {
 
 /* One window: fit it to its screen as it is now. */
 void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
+	if (toplevel->mapped && toplevel->output) {
+		tell_most(toplevel, toplevel->output->usable.width, toplevel->output->usable.height);
+	}
 	if (!toplevel->mapped || toplevel_being_dragged(toplevel) ||
 			(qoo_toplevel_on_plane(toplevel) && toplevel->tile == QOO_TILE_NONE)) {
 		return; // (on an infinite desktop, nothing is out of reach)
@@ -1761,8 +1853,8 @@ static bool occupied(struct qoo_toplevel *w, struct qoo_cursor *owner,
  * towards the corner with most room, one title bar at a time. */
 static void cascade(struct qoo_toplevel *w, struct qoo_cursor *owner,
 		struct wlr_box *frame, const struct wlr_box *area) {
-	if (w->hands || w->widget || w->xdg_toplevel->parent ||
-			w->xdg_toplevel->requested.fullscreen || !occupied(w, owner, frame)) return;
+	if (w->hands || w->widget || w->xdg_toplevel->requested.fullscreen ||
+			!occupied(w, owner, frame)) return;
 	int width = area->width > frame->width ? area->width - frame->width : 0;
 	int height = area->height > frame->height ? area->height - frame->height : 0;
 	int dx = frame->x - area->x > width / 2 ? -CASCADE : CASCADE;
@@ -1790,6 +1882,46 @@ static void cascade(struct qoo_toplevel *w, struct qoo_cursor *owner,
 			}
 		}
 	}
+}
+
+/* Where a window that is not there yet will open, and for whom, as far as that can be told
+ * by now. See toplevel_handle_map, which has the last word. */
+static struct qoo_output *will_open(struct qoo_toplevel *toplevel, int *desktop,
+		struct qoo_cursor **owner) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_launch *launch = qoo_launch_by_number(server, toplevel->asked_by);
+	*owner = launch ? qoo_cursor_by_id(server, launch->cursor_id) : qoo_widget_asker(toplevel);
+	if (!*owner) {
+		*owner = qoo_cseat_owner_cursor(toplevel->cseat, false);
+	}
+	struct qoo_toplevel *of = qoo_toplevel_parent(toplevel);
+	if (of && of->mapped && of->output) {
+		*desktop = drawn_on(of);
+		return of->output;
+	}
+	uint32_t by;
+	struct qoo_output *home = launch ? qoo_reopen_home(server, launch) :
+		at_home(toplevel, desktop, &by);
+	if (launch) {
+		*desktop = 0;
+		home = home ? home : qoo_home_host(server, launch->home);
+	}
+	struct qoo_cursor *near = *owner ? *owner : qoo_cursor_most_recent(server);
+	if (home || !near) {
+		return home;
+	}
+	struct qoo_output *output = NULL;
+	*desktop = qoo_cursor_desktop(near, &output);
+	return output;
+}
+
+/* Is this cursor at work in that window, or in one that goes with it? Then what that
+ * asks is for them. (And one that is in no window at all is not taken away from
+ * anything.) */
+static bool at_work_in(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel), *in = cursor->focus;
+	return in ? in == whole || qoo_toplevel_belongs(in, whole) :
+		!cursor->layer_focus && qoo_toplevel_in_reach(toplevel, cursor);
 }
 
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
@@ -1835,6 +1967,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			launch->used = true;
 		}
 	}
+	bool first = !toplevel->cseat->had_window;
 	toplevel->cseat->had_window = true;
 	uint32_t came_of = owner && launch ? launch->number : 0;
 	struct qoo_launch *start = came_of ? launch : direct;
@@ -1877,6 +2010,18 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			qoo_window_opened(toplevel, home_by, 0);
 		}
 	}
+	/* What a window asks is where that window is, wherever whoever caused it has gone
+	 * since. (Something they have started is where they are.) */
+	struct qoo_toplevel *of = toplevel->widget ? NULL : qoo_toplevel_parent(toplevel);
+	if (of && (!of->mapped || !of->output || (start && (of->output != toplevel->output ||
+			drawn_on(of) != toplevel->desktop)))) {
+		of = NULL;
+	}
+	if (of) {
+		toplevel->output = of->output;
+		toplevel->desktop = drawn_on(of);
+		toplevel->sticky = of->sticky;
+	}
 	toplevel->nparked = 0;
 	qoo_toplevel_apply_view(toplevel);
 
@@ -1903,18 +2048,36 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	 * to be bigger than the screen.) */
 	int most_w = area.width, most_h = area.height;
 	if (qoo_toplevel_on_plane(toplevel)) {
-		most_w = toplevel->output->usable.width;
-		most_h = toplevel->output->usable.height;
-		if (owner && owner->own) {
-			struct wlr_box room;
-			qoo_cursor_glass_area(owner, 0, 0, &room);
-			most_w = room.width;
-			most_h = room.height;
-		}
+		most_on(toplevel->output, toplevel->desktop, owner, &most_w, &most_h);
 	}
-	int step = (int)(toplevel->id % 6) * CASCADE;
-	frame.x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
-	frame.y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
+	if (of) {
+		/* In the middle of it, and of an infinite desktop on the screenful there. */
+		struct wlr_box from;
+		qoo_toplevel_frame_box(of, &from);
+		if (qoo_toplevel_on_plane(toplevel)) {
+			area = (struct wlr_box){from.x + (from.width - most_w) / 2,
+				from.y + (from.height - most_h) / 2, most_w, most_h};
+		} else {
+			toplevel_area(toplevel, &area);
+			most_w = area.width;
+			most_h = area.height;
+		}
+		lx = from.x + from.width / 2;
+		ly = from.y + from.height / 2;
+	}
+	tell_most(toplevel, most_w, most_h);
+	/* (Placed by the size it is to have. It draws that a moment later.) */
+	const struct wlr_xdg_toplevel_requested *asks = &toplevel->xdg_toplevel->requested;
+	int width, height;
+	bool full = false, sized = qoo_sizes_find(toplevel, first, &width, &height, &full) &&
+		!asks->fullscreen;
+	if (sized) {
+		frame.width += width - toplevel->content_w;
+		frame.height += height - toplevel->content_h;
+	}
+	int step = of ? 0 : (int)(toplevel->id % 6) * CASCADE;
+	frame.x = owner || of ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
+	frame.y = owner || of ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
 	if (toplevel->hands) { // (where widgets are found: a large one, and it opens by itself)
 		frame.x = area.x + (area.width - frame.width) / 2;
 		frame.y = area.y + (area.height - frame.height) / 2;
@@ -1925,14 +2088,20 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	}
 	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
 	qoo_arrange_changed_of(toplevel);
-	if (area.width > 0 && area.height > 0 &&
-			(frame.width > most_w || frame.height > most_h)) {
-		/* It asked for more room than there is: it gets what there is. */
+	if (area.width > 0 && area.height > 0) {
+		/* If it asks for more room than there is, it gets what there is. */
 		struct wlr_box fit = {frame.x, frame.y,
 			frame.width > most_w ? most_w : frame.width,
 			frame.height > most_h ? most_h : frame.height};
-		qoo_toplevel_set_frame_box(toplevel, &fit);
+		if (sized || fit.width != frame.width || fit.height != frame.height) {
+			qoo_toplevel_set_frame_box(toplevel, &fit);
+		}
+		frame = fit;
 	}
+	toplevel->own_w = toplevel->content_w;
+	toplevel->own_h = toplevel->content_h;
+	toplevel->opened_w = frame.width - 2 * border_width(toplevel);
+	toplevel->opened_h = frame.height - 2 * border_width(toplevel) - titlebar_height(toplevel);
 	qoo_toplevel_apply_view(toplevel);
 	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
@@ -1941,14 +2110,26 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_home_used(toplevel->output);
 	qoo_toplevel_refresh_focus(toplevel);
-	if (owner && !toplevel->widget && !(start && start->orphan && placed)) {
+	/* What it has asked for before it was there: to fill the screen (as an app does that
+	 * did so when it was closed), or to begin in the panel. Where it was put back, that
+	 * says how it is; and one that came by the widgets' door does not ask for that. */
+	bool heard = !placed && !users_doing(toplevel) && !toplevel->hands;
+	if (heard && asks->minimized && !toplevel->xdg_toplevel->parent) {
+		qoo_toplevel_set_minimized(toplevel, true);
+		qoo_effect_drop(toplevel);
+	}
+	if (owner && !toplevel->widget && !(start && start->orphan && placed) &&
+			(!toplevel->minimized || placed) && (!of || start || at_work_in(owner, of))) {
 		focus_opened(owner, toplevel, placed || restore);
 		if (start && start->cursor_id == owner->id && !start->orphan && !placed) {
 			qoo_own_opened(owner, toplevel);
 		}
 	}
-	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel) &&
-			!toplevel->hands) { // (one that came by the widgets' door does not ask for that)
+	if (heard && (asks->maximized || (sized && full)) && !qoo_toplevel_on_plane(toplevel)) {
+		qoo_toplevel_set_tile(toplevel, QOO_TILE_MAXIMIZED);
+	}
+	toplevel->opened_maximized = toplevel->tile == QOO_TILE_MAXIMIZED;
+	if (heard && asks->fullscreen) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
 	}
@@ -2035,13 +2216,18 @@ void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 }
 
 /* They want it closed. (It was asked whether they may.) A widget is told who takes it away:
- * they can put it back. */
-void qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
+ * they can put it back. True: its app is not responding, and they have a question about
+ * that before them. */
+bool qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
 	if (toplevel->widget) {
 		qoo_widget_chosen(toplevel, cursor, "remove");
-	} else {
-		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		return false;
+	} else if (cursor && qoo_menu_force(cursor, toplevel)) {
+		return true;
 	}
+	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+	qoo_hang_ask(toplevel->cseat);
+	return false;
 }
 
 /* A window that has just opened turns out to have been asked for by
@@ -2105,6 +2291,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
 	qoo_reopen_gone(toplevel);
+	qoo_sizes_note(toplevel);
 	qoo_window_cancel(toplevel->server, 0, toplevel->id);
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;
@@ -2122,6 +2309,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	toplevel->fullscreen = false;
 	toplevel->on_top = false;
 	toplevel->sticky = false;
+	toplevel->most_w = toplevel->most_h = 0;
 	toplevel->planar = false;
 	qoo_foreign_unmap(toplevel);
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
@@ -2156,6 +2344,13 @@ static void toplevel_handle_commit(struct wl_listener *listener, void *data) {
 	if (xdg_surface->initial_commit) {
 		decoration_settle(toplevel);
 		tell_buttons(toplevel);
+		struct qoo_cursor *owner;
+		int desktop = 0, width, height;
+		struct qoo_output *output = will_open(toplevel, &desktop, &owner);
+		if (output) {
+			most_on(output, desktop, owner, &width, &height);
+			tell_most(toplevel, width, height);
+		}
 		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
 		return;
 	}
@@ -2476,40 +2671,83 @@ static void server_new_old_decoration(struct wl_listener *listener, void *data) 
 
 /* ---- popups (menus, tooltips) ------------------------------------------ */
 
-static void popup_handle_commit(struct wl_listener *listener, void *data) {
-	struct qoo_popup *popup = wl_container_of(listener, popup, commit);
-	if (!popup->xdg_popup->base->initial_commit) {
+/* Where a menu can be that comes out at (x, y): on the screen there, which is not always
+ * the one that most of its window is on. Of an infinite desktop, on the part that whoever
+ * opened it sees; or, if that is somewhere else, on the screenful around it. */
+static void popup_area(struct qoo_toplevel *toplevel, double x, double y,
+		struct wlr_box *area) {
+	struct qoo_output *output = toplevel->output;
+	if (!qoo_toplevel_on_plane(toplevel)) {
+		if (output && output->home) {
+			*area = output->usable; // (no monitor, so none is there)
+		} else {
+			qoo_output_usable_box(toplevel->server, x, y, area);
+		}
 		return;
 	}
-	/* Keep the popup on the screen its window is on. */
+	struct qoo_cursor *user = qoo_cseat_user(toplevel->cseat);
+	if (user && user->own && qoo_toplevel_with(toplevel, user)) {
+		qoo_own_area(user, true, area);
+	} else {
+		toplevel_area(toplevel, area);
+	}
+	if (!wlr_box_contains_point(area, x, y)) {
+		*area = output->usable;
+		area->x = (int)x - area->width / 2;
+		area->y = (int)y - area->height / 2;
+	}
+}
+
+/* Keep it in sight. */
+static void popup_fit(struct qoo_popup *popup) {
 	struct wlr_scene_tree *tree = popup->xdg_popup->base->data;
 	struct qoo_toplevel *toplevel = tree ? qoo_toplevel_from_node(&tree->node) : NULL;
-	if (toplevel) {
-		int lx, ly;
-		wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);
-		struct qoo_shadow *view = qoo_toplevel_view(toplevel);
-		if (view) {
-			lx -= view->dx; // (where it would be on its screen)
-			ly -= view->dy;
-		}
-		struct wlr_box area;
-		if (qoo_toplevel_on_plane(toplevel)) {
-			toplevel_area(toplevel, &area); // (as much as can be seen of it)
-		} else {
-			qoo_output_usable_box(popup->server, lx, ly, &area);
-		}
-		if (area.width > 0 && area.height > 0) {
-			area.x -= lx;
-			area.y -= ly;
-			wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &area);
-		}
+	if (!toplevel) {
+		return;
 	}
-	wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	int lx, ly, px, py;
+	wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);
+	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
+	if (view) {
+		lx -= view->dx; // (where it would be on its screen)
+		ly -= view->dy;
+	}
+	/* (wlroots counts from the corner of the surface, and with a shadow that an app
+	 * draws itself that is further out than the window's.) */
+	lx -= toplevel->xdg_toplevel->base->geometry.x;
+	ly -= toplevel->xdg_toplevel->base->geometry.y;
+	wlr_xdg_popup_get_toplevel_coords(popup->xdg_popup, 0, 0, &px, &py);
+	const struct wlr_box *from = &popup->xdg_popup->scheduled.rules.anchor_rect;
+	struct wlr_box area;
+	popup_area(toplevel, lx + px + from->x + from->width / 2.0,
+		ly + py + from->y + from->height / 2.0, &area);
+	if (area.width > 0 && area.height > 0) {
+		area.x -= lx;
+		area.y -= ly;
+		wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &area);
+	}
+}
+
+static void popup_handle_commit(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, commit);
+	if (popup->xdg_popup->base->initial_commit) {
+		popup_fit(popup);
+		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	}
+}
+
+/* It is to be somewhere else, or another size: a list that has grown, say. */
+static void popup_handle_reposition(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, reposition);
+	if (popup->xdg_popup->base->initialized) {
+		popup_fit(popup);
+	}
 }
 
 static void popup_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_popup *popup = wl_container_of(listener, popup, destroy);
 	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->reposition.link);
 	wl_list_remove(&popup->destroy.link);
 	free(popup);
 }
@@ -2534,6 +2772,8 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 
 	popup->commit.notify = popup_handle_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
+	popup->reposition.notify = popup_handle_reposition;
+	wl_signal_add(&xdg_popup->events.reposition, &popup->reposition);
 	popup->destroy.notify = popup_handle_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
@@ -2583,6 +2823,7 @@ static void tag_bind(struct wl_client *client, void *data, uint32_t version, uin
 void qoo_toplevel_init(struct qoo_server *server) {
 	wl_list_init(&server->toplevels);
 	server->xdg_shell = wlr_xdg_shell_create(server->display, 5);
+	wlr_xdg_wm_dialog_v1_create(server->display, 1);
 	wl_global_create(server->display, &xdg_toplevel_tag_manager_v1_interface, 1, NULL, tag_bind);
 	server->new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server->xdg_shell->events.new_toplevel,

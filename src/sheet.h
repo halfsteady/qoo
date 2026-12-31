@@ -12,7 +12,7 @@
 #define CHOICES 6
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
-enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
+enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT, MENU_FORCE,
 	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES,
 	MENU_RUNNING };
 enum page {
@@ -31,7 +31,7 @@ enum action {
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
 	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES, ACT_CLEAR_FIND, ACT_PLACES,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
-	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_PLACE, ACT_WIN_SEND_SCREEN,
+	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_FORCE, ACT_WIN_KILL, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_PLACE, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_OUT, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
@@ -53,10 +53,14 @@ enum action {
 	ACT_SCREEN_TURN, ACT_SCREEN_RATE, ACT_SCREEN_ON, ACT_SCREEN_KEEP,
 };
 
-static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
-	QOO_TILE_TOP_LEFT, QOO_TILE_TOP_RIGHT, QOO_TILE_BOTTOM_LEFT,
-	QOO_TILE_BOTTOM_RIGHT, QOO_TILE_MAXIMIZED};
-#define SNAP_CELLS ((int)(sizeof(snap_cells) / sizeof(snap_cells[0])))
+/* What a ROW_SNAP offers; on a wide screen the thirds too, in two lines of six. */
+static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT, QOO_TILE_TOP,
+	QOO_TILE_BOTTOM, QOO_TILE_MAXIMIZED, QOO_TILE_TOP_LEFT, QOO_TILE_TOP_RIGHT,
+	QOO_TILE_BOTTOM_LEFT, QOO_TILE_BOTTOM_RIGHT};
+static const enum qoo_tile snap_cells_wide[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
+	QOO_TILE_LEFT_THIRD, QOO_TILE_MIDDLE_THIRD, QOO_TILE_RIGHT_THIRD, QOO_TILE_MAXIMIZED,
+	QOO_TILE_TOP, QOO_TILE_BOTTOM, QOO_TILE_TOP_LEFT, QOO_TILE_TOP_RIGHT,
+	QOO_TILE_BOTTOM_LEFT, QOO_TILE_BOTTOM_RIGHT};
 
 struct sheet_row {
 	enum row_kind kind;
@@ -84,6 +88,7 @@ struct sheet_row {
 	 * the pointer or the keys are at. */
 	char choice[CHOICES][24];
 	int nchoices, pick, cell;
+	bool thirds;      // a ROW_SNAP: with those
 	int edge[CHOICES + 1]; // where each begins, from the first
 	bool implied;     // nobody has said so: it follows from something else
 	/* Or its choices are switches, each on or off: those of `level`. In general there is a
@@ -239,7 +244,15 @@ bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box);
 int sheet_foot_height(const struct qoo_sheet *sheet);
 const char *sheet_choice_note(const struct qoo_sheet *sheet, const struct sheet_row *row);
 void sheet_layout(struct qoo_launcher *launcher, int *width, int *height);
-struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet, int cell);
+struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet,
+	const struct sheet_row *row, int cell);
+static inline int sheet_snaps(const struct sheet_row *row) {
+	return row->thirds ? (int)(sizeof(snap_cells_wide) / sizeof(snap_cells_wide[0])) :
+		(int)(sizeof(snap_cells) / sizeof(snap_cells[0]));
+}
+static inline enum qoo_tile sheet_snap(const struct sheet_row *row, int cell) {
+	return row->thirds ? snap_cells_wide[cell] : snap_cells[cell];
+}
 void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		int cell, struct wlr_box *box);
 void sheet_tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,

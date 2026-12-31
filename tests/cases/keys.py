@@ -574,7 +574,7 @@ def test_a_macs_shortcuts_for_qoo(s):
         me.tap("super+tab")
         assert not window()["minimized"] and focus() == two, chord
     for chord, tile in (("left", "left"), ("up", "top-left"), ("down", "left"), ("down", "bottom-left"),
-                        ("down", "none"), ("up", "maximized"), ("up", "none"), ("shift+f", "maximized"),
+                        ("down", "bottom"), ("down", "none"), ("up", "maximized"), ("up", "none"), ("shift+f", "maximized"),
                         ("shift+f", "none")):
         me.tap("ctrl+super+" + chord)
         assert window()["tile"] == tile, (chord, window()["tile"])

@@ -1016,7 +1016,13 @@ each panel lists only what is on the desktop its screen is showing.*
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
   `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
-  quarters. Double-click a title bar to maximize.
+  quarters, and pressed again **all of the top or bottom**. On a wide screen
+  (twice as wide as high, and at least 1800 pixels) the key that gave a half
+  makes that **a third**, and `Mod+Left/Right` then go from third to third. The
+  menu of a window has all of them as one click. Double-click a title bar to
+  maximize. An app that asks to open maximized, as a browser does that was
+  closed like that, opens so (on an infinite desktop at its own size), and one
+  that asks to start minimized waits in the panel.
 - **Title bars.** qoo draws the same one on every app that leaves it to qoo:
   terminals, Qt apps, GTK 3 apps such as *Mousepad* and *Galculator*, Ghostty,
   Chromium. At its left is a mark for everybody who is in the window, in their
@@ -1029,6 +1035,19 @@ each panel lists only what is on the desktop its screen is showing.*
   configuration (leave it at `auto`), *Use system title bar and borders* in
   Chromium, and `"window.titleBarStyle": "native"` in VS Code, which draws a
   bar of its own until you set that.
+- **Dialogs.** What a window asks opens in the middle of that window, on its
+  screen and desktop, wherever the pointer is by then. Its keys are for the
+  cursor that works in that window; who has gone on to something else keeps
+  typing there. If the app says that it has to be answered first
+  (`xdg-dialog`), a click in the window leads to it.
+- **Apps that hang.** When you go to a window, press something in it or close
+  it, qoo asks its app whether it still answers. If it has not after five seconds, its
+  windows are dimmed and say *Not responding*. You can still move them and put
+  them away. Clicks do not reach the app, so they are not all done at once
+  when it is back. Then the state ends by itself. The close button, `Mod+Q`
+  and *Force quit…* in the menu ask first, and say how many windows go along. That is for
+  whoever may close all of them, and never for an agent.
+  `qooctl windows` has `"responding":false` for these.
 - **Pinning.** *Keep on top* in a window's menu, `Mod+P` and `qooctl pin 5 top`
   toggle whether it stays above other windows. To show window 5 on every desktop
   of its screen use `qooctl pin 5 desktops on`. Untick *On every desktop* or
@@ -1227,6 +1246,15 @@ their views separately in `settings.views` (`settings.homes` for Home),
 even with the offer to reopen apps turned off. If you move before an app comes back, its window returns
 to its place on the desktop and your view stays where you put it.
 
+An app opens as large as you last had it: with the size you gave its window, or
+filling the screen. It opens where you ask for it, as ever. An app that remembers
+its own size, or was started with one (`foot -w 900x600`), has that, and what
+*Welcome back* brings goes to its old place. The sizes are in `settings.sizes`, by
+person and app ID, for the last 200. Windows of agents and guests, dialogs, and
+windows at Home or on a phone have no part in it. Turn off *Apps open at the size
+they last had* in *Settings → Windows* (`qooctl set window_sizes off`) to stop that
+and clear the list.
+
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment
@@ -1339,7 +1367,8 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
-| `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side; back the other way |
+| `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side, then all of the top / bottom; back the other way |
+| `Mod+Left`, `Mod+Right` again, on a wide screen | a third instead of the half, then the next one |
 | `Mod+P` | keep my window on top of the others; again to stop |
 | `Mod+Shift+P` | stop showing my window on every desktop |
 | `Mod+,` | Settings |

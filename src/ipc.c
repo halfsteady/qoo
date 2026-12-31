@@ -142,7 +142,8 @@ static bool barred(struct qoo_cursor *cursor, double x, double y, uint32_t butto
 			!strcmp(why, QOO_MENU_OLD))) {
 		reply_stale(out, !strcmp(why, QOO_BAR_OLD) ? "bar" : "frame", why, false);
 	} else if (why) {
-		reply_refused(out, !strcmp(why, QOO_OTHERS_MENU) ? "busy" : "denied", why);
+		reply_refused(out, !strcmp(why, QOO_OTHERS_MENU) || !strcmp(why, QOO_NOT_THERE) ?
+			"busy" : "denied", why);
 	}
 	return why != NULL;
 }
@@ -288,10 +289,11 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		",\"scale\":%.4g,\"in_view\":%s", content.x, content.y, content.width,
 		content.height, map.zoom, in_view ? "true" : "false");
 	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\",\"fullscreen\":%s,"
-		"\"on_top\":%s,\"every_desktop\":%s",
+		"\"on_top\":%s,\"every_desktop\":%s,\"responding\":%s",
 		toplevel->minimized ? "true" : "false", qoo_tile_name(toplevel->tile),
 		toplevel->fullscreen ? "true" : "false",
-		toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false");
+		toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false",
+		qoo_responds(toplevel) ? "true" : "false");
 	if (toplevel->widget) {
 		fputs(",\"widget\":true", out);
 	}
@@ -1426,7 +1428,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (toplevel->widget) {
 			qoo_widget_chosen(toplevel, server->ipc_cursor, "remove");
 		} else {
-			wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+			qoo_toplevel_close(toplevel, NULL); // (nobody there to answer a question)
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "place")) {
