@@ -1015,6 +1015,9 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		} else if (app->builtin == QOO_APP_SETTINGS) {
 			qoo_settings_open(cursor, NULL); // (which takes this one's place)
 			return false;
+		} else if (app->builtin == QOO_APP_PAGE) {
+			qoo_settings_open(cursor, app->page); // (or on another, if it is not for them now)
+			return false;
 		} else if (app->builtin == QOO_APP_QOOERS) {
 			qoo_qooers_open(cursor, NULL, 0);
 			return false;
@@ -1303,6 +1306,9 @@ void qoo_launcher_load_apps(struct qoo_launcher *launcher) {
 	launcher->apps = qoo_apps_load(cursor->server, !grant,
 		!grant && (!cursor->own || qoo_cursor_admin(cursor)), !grant && qoo_cursor_admin(cursor),
 		!qoo_cursor_roams(cursor), launcher->contained);
+	if (!grant) {
+		qoo_apps_add_pages(launcher->apps, cursor);
+	}
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {

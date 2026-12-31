@@ -10,6 +10,7 @@
 - **The speaker shows the volume.** Scroll over it to adjust the level. Click for the slider, sound output, microphone and playback controls.
 - **Battery level** appears in the bar on the machine’s monitors if it has a battery.
 - **Apps has categories.** Click *Internet*, *Utilities* or *Office*, or press Left or Right. Typing still searches everything. Turn off *Often used apps first* in *Settings → General* if you prefer.
+- **Settings by what you look for.** Type *resolution*, *trackpad*, *wallpaper* or the name of a page in Apps. Enter goes straight to that page.
 - **One title bar per window.** Terminals, Ghostty and GTK apps such as Galculator, Mousepad and Thunar use qoo’s bar. GNOME apps and VS Code can keep their own without a second bar.
 
 ### Everyday shortcuts
