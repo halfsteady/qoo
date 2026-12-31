@@ -238,6 +238,54 @@ def test_the_menu_an_app_asks_for(s):
     s.alive()
 
 
+def test_title_buttons(s):
+    """A button of the title bar lights up under a pointer, and does what it is for when it
+    is let go of there: not when the pointer went elsewhere first."""
+    two = two_people(s)
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    window = app.new("SSD-any")
+    w = s.windows()[window]
+    close, most = ((w["x"] + w["width"] - 3 - back, w["y"] + 16) for back in (15, 45))
+    s.cmd("move", 1, 1500, 850)
+
+    def colour(label, at):  # (above the glyph, and clear of the pointer)
+        return s.pixel(label, at[0] - 9, at[1] - 7)
+    plain = colour("plain", close)
+    s.cmd("move", 1, *close)
+    over = wait_for(lambda: colour("over", close) != plain and colour("over", close), "it to light up")
+    assert over[0] > over[1] + 60, over
+    assert colour("over-2", most) == plain
+    s.cmd("move", 1, 1500, 850)
+    wait_for(lambda: colour("off", close) == plain, "it to be as it was")
+
+    # Pressed, and let go of elsewhere: nothing. The other's press is their own.
+    s.cmd("move", 1, *close)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", two, *most)
+    s.cmd("button", two, "left")
+    settled(s)
+    assert s.windows()[window]["tile"] == "maximized", s.windows()[window]
+    s.cmd("tile", window, "none")
+    settled(s)
+    s.cmd("move", 1, close[0], close[1] + 100)
+    s.cmd("button", 1, "left", "up")
+    s.cmd("move", two, 1450, 850)
+    time.sleep(0.2)
+    app.listen()
+    assert window in s.windows() and s.windows()[window]["tile"] == "none"
+    assert not app.heard("close")
+
+    # Pressed and let go of there: that is a click.
+    s.cmd("move", 1, *close)
+    s.cmd("button", 1, "left", "down")
+    time.sleep(0.2)
+    assert window in s.windows(), "it went on the press"
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: app.heard("close") or window not in s.windows(), "it to be asked to close")
+    s.alive()
+
+
 def test_a_long_title_keeps_both_ends(s):
     """What tells two windows of an app apart may be at the end of a title."""
     s.cmd("move", 1, 600, 400)

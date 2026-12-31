@@ -81,7 +81,7 @@ from cases.windows import (
 from cases.frames import (
     test_who_draws_the_title_bar, test_the_buttons_an_app_is_told_of,
     test_marks_on_an_app_with_its_own_bar, test_marks_after_a_window_has_moved,
-    test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for,
+    test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for, test_title_buttons,
     test_a_long_title_keeps_both_ends,
     test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
 )
@@ -426,7 +426,7 @@ TESTS = [
     test_title_press, test_window_controls,
     test_who_draws_the_title_bar, test_the_buttons_an_app_is_told_of,
     test_marks_on_an_app_with_its_own_bar, test_marks_after_a_window_has_moved,
-    test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for,
+    test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for, test_title_buttons,
     test_a_long_title_keeps_both_ends,
     test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
     test_full_screen,
