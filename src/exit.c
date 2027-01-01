@@ -12,7 +12,7 @@ struct qoo_exit {
 	enum qoo_exit_action action;
 	struct wl_event_source *timer;
 	uint32_t by, serial, person, began, active, grace, timeout, generation;
-	bool script, shown;
+	bool script, shown, raised;
 	const char *reason;
 	GArray *stopped; // which windows were still open when it was cancelled
 };
@@ -92,10 +92,12 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 	struct qoo_exit *e = c->server->exiting;
 	if (!e || e->phase != CLOSING || !e->shown || !c->who || c->server->locked ||
 			qoo_cursor_program(c) || qoo_lent(c)) return false;
+	struct qoo_cursor *driver = c->visits ? qoo_visit_driver(c) : c;
+	if (!driver || driver->who != c->who) return false;
 	*info = (struct qoo_exit_waiting){
 		.action = e->action == QOO_EXIT_QUIT ? "Quit" :
 			e->action == QOO_EXIT_OFF ? "Shut down" : "Restart",
-		.requester = requester(c->server) == c, .admin = admin(c),
+		.requester = requester(c->server) == driver, .admin = admin(c) && admin(driver),
 		.generation = e->generation * 31 + c->server->openings,
 	};
 	struct qoo_toplevel *w;
@@ -110,7 +112,7 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 			row->id = w->id;
 			row->hung = front->cseat->hung;
 			row->show = !info->requester || !qoo_toplevel_with(front, c) ||
-				!qoo_toplevel_visible(front) || c->focus != front;
+				!qoo_toplevel_visible(front) || c->focus != front || !qoo_plane_in_view(c, front);
 		}
 	}
 	return info->count != 0;
@@ -178,7 +180,10 @@ void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
 		if (!w || !waits(w) || (!info.requester && w->opened_by != c->who->id) ||
 				!known(c, w)) return;
 		struct qoo_toplevel *front = question(w);
-		if (can_show(c, front)) qoo_desktop_visit(c, front);
+		if (can_show(c, front)) {
+			if (info.requester) server->exiting->raised = true;
+			qoo_desktop_visit(c, front);
+		}
 	} else if (info.admin && (!anyway || info.requester)) {
 		if (anyway) commit(server);
 		else cancel(server, "not now");
@@ -206,14 +211,13 @@ static int poll_windows(void *data) {
 		return 0;
 	}
 	uint32_t now = qoo_now_msec();
-	bool first = !e->shown && now - e->began >= e->grace;
-	e->shown |= first;
+	e->shown |= now - e->began >= e->grace;
 	struct qoo_toplevel *w, *ask = NULL;
 	bool any = false;
 	wl_list_for_each(w, &server->toplevels, link) {
 		if (!waits(w)) continue;
 		any = true;
-		if (first && c && !ask && w->opened_by == c->who->id) {
+		if (e->shown && !e->raised && c && !ask && w->opened_by == c->who->id) {
 			struct qoo_toplevel *front = question(w);
 			if (front != w && can_show(c, front)) ask = front;
 		}
@@ -223,7 +227,10 @@ static int poll_windows(void *data) {
 	} else if (now - e->active >= e->timeout) {
 		cancel(server, "timeout");
 	} else {
-		if (ask) qoo_desktop_visit(c, ask);
+		if (ask) {
+			e->raised = true;
+			qoo_desktop_visit(c, ask);
+		}
 		if (e->shown) qoo_exit_notes(server);
 		wl_event_source_timer_update(e->timer, e->shown ? 100 : 25);
 	}
@@ -240,6 +247,11 @@ static uint32_t interval(const char *name, int usual) {
 const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		enum qoo_exit_action action, bool now) {
 	if ((!by && server->ipc_cursor) || (by && !admin(by))) return "not allowed";
+	if (by && by->visits) {
+		struct qoo_cursor *driver = qoo_visit_driver(by);
+		if (!admin(driver) || driver->who != by->who) return "not allowed";
+		by = driver;
+	}
 	if (server->locked && !(action == QOO_EXIT_QUIT && now)) return "the screen is locked";
 	if ((action == QOO_EXIT_OFF && !qoo_power_can(server, QOO_POWER_OFF)) ||
 			(action == QOO_EXIT_REBOOT && !qoo_power_can(server, QOO_REBOOT))) return "power unavailable";
@@ -333,6 +345,5 @@ void qoo_exit_finish(struct qoo_server *server) {
 	wl_event_source_remove(server->exiting->timer);
 	g_clear_pointer(&server->exiting->stopped, g_array_unref);
 	free(server->exiting);
-	server->exiting = NULL;
 	server->exiting = NULL;
 }

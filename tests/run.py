@@ -316,7 +316,7 @@ from cases.gentlectl import (
 from cases.gentle import (
     test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
-    test_gentle_private,
+    test_gentle_private, test_gentle_late_dialog, test_gentle_visit, test_gentle_override, test_gentle_hung,
 )
 from cases.gentlelate import (
     test_gentle_late_close,
@@ -747,7 +747,7 @@ TESTS = [
     test_qooctl_nothing_open,
     test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
-    test_gentle_private,
+    test_gentle_private, test_gentle_late_dialog, test_gentle_visit, test_gentle_override, test_gentle_hung,
     test_gentle_late_close,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,

@@ -4,7 +4,7 @@ import os
 import time
 
 from support import (
-    Own, Reopening, Session, Told, click_row, delayed_scribble, frame_of, level, put,
+    Desk, Own, Reopening, Session, Told, click_row, delayed_scribble, frame_of, level, put,
     read, settled, titled, wait_for,
 )
 
@@ -192,3 +192,78 @@ def test_gentle_private(s):
 
 
 test_gentle_private.env = {**FAST, "QOO_LOCK_PASSWORD": "test"}
+
+
+def test_gentle_late_dialog(s):
+    """A late question is raised once. The owner can still move away from it."""
+    app = Told(s, 1)
+    app.new("Letter")
+    s.cmd("desktop", 1, 2)
+    s.cmd("quit", "restart")
+    note(s)
+    dialog = app.new("Save", "Letter")
+    wait_for(lambda: s.cursors()[1]["focus"] == dialog, "the late question")
+    s.cmd("desktop", 1, 2)
+    time.sleep(0.3)
+    assert s.cursors()[1]["desktop"] == 2
+    assert app.said().count("close Letter") == 1 and "close Save" not in app.said()
+
+
+test_gentle_late_dialog.env = FAST
+
+
+def test_gentle_visit(s):
+    """The admin using Show can still stop the restart on the monitor in a Home."""
+    alex = Own(s, "Alex", home=True)
+    app = Told(s, alex.cursor, "org.example.Ink")
+    app.new("Letter")
+    s.cmd("quit", "restart")
+    assert "Alex: Ink" in note(s)["title"], note(s)
+    press(s, "Show")
+    desk = Desk(s)
+    inside = wait_for(desk.visit, "the visit")
+    buttons = note(s, inside["id"])["buttons"]
+    button = next(b for b in buttons if b["label"] == "Not now")
+    s.cmd("click", 1, button["x"] + 20, button["y"] + 12)
+    assert status(s)["reason"] == "not now"
+
+
+test_gentle_visit.env = FAST
+
+
+def test_gentle_override(s):
+    """A fifth window invalidates confirmation even though it doesn't fit on the note."""
+    app = Told(s, 1)
+    for i in range(4):
+        app.new(f"Letter{i}")
+    s.cmd("quit", "restart")
+    press(s, "Restart anyway…")
+    app.new("More")
+    wait_for(lambda: "5 windows" in note(s)["title"], "the extra window")
+    assert "close More" not in app.said()
+    press(s, "Restart anyway…")
+    level(s, s.new_cursor("Kim"), "admin", "on")
+    level(s, 1, "admin", "off")
+    wait_for(lambda: not s.cursors()[1].get("exit_note") or
+             "Restart anyway" not in str(s.cursors()[1]["exit_note"]), "permission change")
+    assert status(s)["state"] == "waiting"
+    s.alive()
+
+
+test_gentle_override.env = FAST
+
+
+def test_gentle_hung(s):
+    """A hung program is not killed. After cancellation it can recover."""
+    app = Told(s, 1)
+    win = app.new("Letter")
+    app.do("pings", "off")
+    s.cmd("quit", "restart")
+    wait_for(lambda: not s.windows()[win]["responding"], "the unanswered ping")
+    press(s, "Not now")
+    app.do("pings", "on")
+    wait_for(lambda: s.windows()[win]["responding"], "the late pong")
+    assert app.said().count("close Letter") == 1
+
+
+test_gentle_hung.env = FAST

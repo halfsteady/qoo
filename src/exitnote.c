@@ -220,8 +220,12 @@ static bool place(struct qoo_cursor *cursor, struct qoo_audience *own,
 	}
 	/* A question fitted to a phone may take up every corner. Leave a way
 	 * to cancel in the bar, until there is room for the whole note again. */
-	if (!own || !touch || !info->admin || area.y < high) return false;
-	card->box = (struct wlr_box){0, 0, width, high};
+	if (!info->admin) return false;
+	struct qoo_output *out = own ? NULL : qoo_cursor_output(cursor);
+	int top = out ? out->box.y : 0;
+	if (area.y - top < high) return false;
+	card->box = (struct wlr_box){area.x + area.width - width, top, width, high};
+	if (!clear_of_questions(cursor->server, own, &card->box)) return false;
 	card->confirm = false;
 	card->nbuttons = card->nlines = 0;
 	line(card, (high - 16) / 2, width - 112, "Waiting for windows to close");
@@ -279,7 +283,7 @@ void qoo_exit_note_follow(struct qoo_cursor *cursor) {
 	struct qoo_audience *own = qoo_audience_by_id(cursor->server, cursor->guest);
 	struct qoo_exit_waiting info;
 	if (!own || !cursor->glass || !own->over->node.enabled || !qoo_exit_waiting(cursor, &info) ||
-			!qoo_guest_heard(cursor)) {
+			(!cursor->visits && !qoo_guest_heard(cursor))) {
 		qoo_exit_note_drop(cursor);
 		return;
 	}
