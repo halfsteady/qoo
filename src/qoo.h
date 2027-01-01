@@ -1381,6 +1381,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 void qoo_settings_describe(struct qoo_server *server, FILE *out);
 
 void qoo_settings_path(char *path, size_t size);
+int qoo_save_private(const char *path, const char *text, size_t size); // zero or errno
+bool qoo_save_state(const char *path, const char *tmp, const char *text);
 
 /* hang.c */
 void qoo_hang_init(struct qoo_server *server);
@@ -1409,7 +1411,6 @@ bool qoo_reopen_known(struct qoo_server *server, char *key, uint32_t *id);
 bool qoo_reopen_word(const char *s, size_t size);
 bool qoo_reopen_ordinary(struct qoo_toplevel *w);
 bool qoo_reopen_read(const char *path, char *text, size_t size);
-bool qoo_reopen_write(const char *path, const char *tmp, const char *text);
 void qoo_reopen_changed(struct qoo_server *server);
 void qoo_reopen_renumber(struct qoo_output *out, int index, int by);
 void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on);

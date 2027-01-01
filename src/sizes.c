@@ -185,7 +185,7 @@ void qoo_sizes_save(struct qoo_server *server) {
 	}
 	fclose(out);
 	s->news = false; // (if it cannot be written, so be it until there is more)
-	if (!qoo_reopen_write(s->path, s->tmp, text)) {
+	if (!qoo_save_state(s->path, s->tmp, text)) {
 		wlr_log(WLR_ERROR, "Could not save the sizes of windows");
 	}
 	free(text);

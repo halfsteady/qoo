@@ -300,23 +300,6 @@ static bool load(struct qoo_reopen *r, bool home) {
 	return true;
 }
 
-/* Replace the whole file at once, without a sync to disk. After a power
- * cut the file may be the one before, or none that is any good. */
-static bool save_file(const char *path, const char *tmp, const char *text) {
-	if (!text[0]) {
-		return !unlink(path) || errno == ENOENT;
-	}
-	int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
-	if (fd < 0) return false;
-	size_t size = strlen(text);
-	bool ok = write(fd, text, size) == (ssize_t)size;
-	if (close(fd) || !ok || rename(tmp, path)) {
-		unlink(tmp);
-		return false;
-	}
-	return true;
-}
-
 /* A previous version, or a crash between writes, can leave different
  * generations of the two files. Ignore absent and ambiguous primaries. */
 static int primary(struct qoo_reopen *r, const char *person, const char *screen, const char *id) {
@@ -534,7 +517,7 @@ static bool load_views(struct qoo_reopen *r) {
  * has no pointers to screens, windows or people. */
 static void *write_views(void *data) {
 	struct views *v = data;
-	v->ok = save_file(v->path, v->tmp, v->writing);
+	v->ok = qoo_save_state(v->path, v->tmp, v->writing);
 	return NULL;
 }
 
@@ -619,7 +602,7 @@ static void remember_views(struct qoo_reopen *r, bool ending) {
 		return;
 	}
 	if (ending) {
-		if (!save_file(v->path, v->tmp, text)) wlr_log(WLR_ERROR, "Could not save desktop views");
+		if (!qoo_save_state(v->path, v->tmp, text)) wlr_log(WLR_ERROR, "Could not save desktop views");
 	} else {
 		v->writing = text;
 		if (!pthread_create(&v->thread, NULL, write_views, v)) return;
@@ -787,7 +770,7 @@ static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool
 	if (home) {
 		qoo_homes_update(r->server, false, text, later);
 	} else if (strcmp(text, r->last)) {
-		if (save_file(r->path, r->tmp, text)) strcpy(r->last, text);
+		if (qoo_save_state(r->path, r->tmp, text)) strcpy(r->last, text);
 		else {
 			wlr_log(WLR_ERROR, "Could not save the apps to reopen");
 			return false;
@@ -852,11 +835,11 @@ static void write_tags(struct qoo_reopen *r, struct place *places, int n) {
 	}
 	if (used == 3) text[0] = '\0';
 	if (!strcmp(text, r->last_tags)) return;
-	if (save_file(r->tags, r->tags_tmp, text)) {
+	if (qoo_save_state(r->tags, r->tags_tmp, text)) {
 		strcpy(r->last_tags, text);
 	} else {
 		wlr_log(WLR_ERROR, "Could not save window places");
-		if (save_file(r->tags, r->tags_tmp, "")) r->last_tags[0] = '\0';
+		if (qoo_save_state(r->tags, r->tags_tmp, "")) r->last_tags[0] = '\0';
 	}
 }
 
@@ -903,8 +886,8 @@ static bool remember(struct qoo_reopen *r, bool access_changed) {
 void qoo_reopen_access_changed(struct qoo_toplevel *w) {
 	struct qoo_reopen *r = w->server->reopen;
 	if (!r || !w->reopen_id[0] || remember(r, true)) return;
-	if (save_file(r->tags, r->tags_tmp, "")) r->last_tags[0] = '\0';
-	if (save_file(r->path, r->tmp, "")) r->last[0] = '\0';
+	if (qoo_save_state(r->tags, r->tags_tmp, "")) r->last_tags[0] = '\0';
+	if (qoo_save_state(r->path, r->tmp, "")) r->last[0] = '\0';
 	else wlr_log(WLR_ERROR, "Could not remove the old offers to reopen");
 }
 
@@ -1724,7 +1707,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 		r->count = 0;
 		r->ngone = r->nextra = 0;
 		r->last_tags[0] = '\0';
-		if (!save_file(r->tags, r->tags_tmp, "")) wlr_log(WLR_ERROR, "Could not forget window places");
+		if (!qoo_save_state(r->tags, r->tags_tmp, "")) wlr_log(WLR_ERROR, "Could not forget window places");
 		r->last[0] = '\0';
 		struct qoo_toplevel *w;
 		wl_list_for_each(w, &server->toplevels, link) {
@@ -1734,7 +1717,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 			server->spawns[i].reopen_id[0] = '\0';
 		}
 		qoo_homes_update(server, false, "", false);
-		if (!save_file(r->path, r->tmp, "")) wlr_log(WLR_ERROR, "Could not forget the apps to reopen");
+		if (!qoo_save_state(r->path, r->tmp, "")) wlr_log(WLR_ERROR, "Could not forget the apps to reopen");
 		qoo_panel_update(server);
 	}
 }
@@ -1841,10 +1824,6 @@ bool qoo_reopen_ordinary(struct qoo_toplevel *w) {
 
 bool qoo_reopen_read(const char *path, char *text, size_t size) {
 	return read_file(path, text, size);
-}
-
-bool qoo_reopen_write(const char *path, const char *tmp, const char *text) {
-	return save_file(path, tmp, text);
 }
 
 void qoo_reopen_finish(struct qoo_server *server) {

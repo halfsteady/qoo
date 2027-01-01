@@ -37,6 +37,8 @@
  * environment wins, so a one-off `QOO_MOD=alt qoo` behaves as expected.
  */
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <glib.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -245,6 +247,44 @@ static int kv_compare(const void *a, const void *b) {
 	return strcmp(((const struct qoo_kv *)a)->key, ((const struct qoo_kv *)b)->key);
 }
 
+/* Only remove a temporary file we created. Keep the first error for the
+ * person who needs to know why the file could not be saved. */
+static int replace_file(const char *path, const char *tmp, int fd, const char *text,
+		size_t size, bool durable) {
+	if (fd < 0) return errno;
+	int error = durable && fchmod(fd, 0600) ? errno : 0;
+	while (!error && size) {
+		ssize_t n = write(fd, text, size);
+		if (n < 0 && errno == EINTR && durable) continue;
+		if (n <= 0 || (!durable && (size_t)n < size)) {
+			error = n < 0 ? errno : EIO;
+			break;
+		}
+		text += n;
+		size -= n;
+	}
+	if (!error && durable && fsync(fd)) error = errno;
+	if (close(fd) && !error) error = errno;
+	if (!error && rename(tmp, path)) error = errno;
+	if (error) unlink(tmp);
+	return error;
+}
+
+/* Settings and Homes include permissions. Wait for the disk before replacing them. */
+int qoo_save_private(const char *path, const char *text, size_t size) {
+	g_autofree char *tmp = g_strdup_printf("%s.XXXXXX", path);
+	int fd = mkostemp(tmp, O_CLOEXEC);
+	return replace_file(path, tmp, fd, text, size, true);
+}
+
+/* The other lists can be lost after a power cut. Each has its own .new
+ * beside it. An empty list takes the previous file away. */
+bool qoo_save_state(const char *path, const char *tmp, const char *text) {
+	if (!text[0]) return !unlink(path) || errno == ENOENT;
+	int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+	return !replace_file(path, tmp, fd, text, strlen(text), false);
+}
+
 /* It holds until qoo closes, and no longer: say so, once. */
 static void settings_unsaved(struct qoo_server *server, const char *path) {
 	static bool said;
@@ -271,25 +311,12 @@ void qoo_settings_save(struct qoo_server *server) {
 	}
 	/* A private copy, even if the previous settings were readable by others. */
 	g_autofree char *dir = g_path_get_dirname(path);
-	g_autofree char *tmp = g_strdup_printf("%s.XXXXXX", path);
-	int fd = g_mkdir_with_parents(dir, 0700) ? -1 : mkstemp(tmp);
-	FILE *file = fd >= 0 && !fchmod(fd, 0600) ? fdopen(fd, "w") : NULL;
-	if (!file) {
-		if (fd >= 0) {
-			close(fd);
-			unlink(tmp);
-		}
-		settings_unsaved(server, path);
-		return;
-	}
-	fputs("# Written by qoo (Settings). Your own settings go in ./config.\n", file);
+	g_autoptr(GString) text = g_string_new("# Written by qoo (Settings). Your own settings go in ./config.\n");
 	if (server->nkv > 1) qsort(server->kv, server->nkv, sizeof(*server->kv), kv_compare);
 	for (int i = 0; i < server->nkv; i++) {
-		fprintf(file, "%s = %s\n", server->kv[i].key, server->kv[i].value);
+		g_string_append_printf(text, "%s = %s\n", server->kv[i].key, server->kv[i].value);
 	}
-	bool written = !ferror(file) && !fflush(file) && !fsync(fd);
-	if (fclose(file) != 0 || !written || rename(tmp, path) != 0) {
-		unlink(tmp);
+	if (g_mkdir_with_parents(dir, 0700) || qoo_save_private(path, text->str, text->len)) {
 		settings_unsaved(server, path);
 	} else {
 		server->settings_unsaved = false;
