@@ -88,6 +88,33 @@ static bool can_show(struct qoo_cursor *c, struct qoo_toplevel *w) {
 	return known(c, w) && qoo_may_use(c, w);
 }
 
+bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
+	struct qoo_exit *e = c->server->exiting;
+	if (!e || e->phase != CLOSING || !e->shown || !c->who || c->server->locked ||
+			qoo_cursor_program(c) || qoo_lent(c)) return false;
+	*info = (struct qoo_exit_waiting){
+		.action = e->action == QOO_EXIT_QUIT ? "Quit" : "Restart",
+		.requester = requester(c->server) == c, .admin = admin(c),
+		.generation = e->generation * 31 + c->server->openings,
+	};
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &c->server->toplevels, link) {
+		if (!waits(w) || (!info->requester && w->opened_by != c->who->id)) continue;
+		info->generation = info->generation * 31 + w->opening;
+		if (info->count++ >= 4) continue;
+		struct qoo_blocker *row = &info->rows[info->count - 1];
+		label(c, w, row->label);
+		struct qoo_toplevel *front = question(w);
+		if (w->id && known(c, w) && can_show(c, front)) {
+			row->id = w->id;
+			row->hung = front->cseat->hung;
+			row->show = !info->requester || !qoo_toplevel_with(front, c) ||
+				!qoo_toplevel_visible(front) || c->focus != front;
+		}
+	}
+	return info->count != 0;
+}
+
 static void cancel(struct qoo_server *server, const char *reason) {
 	struct qoo_exit *e = server->exiting;
 	e->stopped = g_array_new(false, false, sizeof(uint32_t));
@@ -98,6 +125,7 @@ static void cancel(struct qoo_server *server, const char *reason) {
 	e->phase = CANCELLED;
 	e->reason = reason;
 	wl_event_source_timer_update(e->timer, 0);
+	qoo_exit_notes(server);
 	qoo_reopen_thaw(server);
 }
 
@@ -110,8 +138,25 @@ static void commit(struct qoo_server *server) {
 	wl_event_source_timer_update(e->timer, 0);
 	e->phase = LEAVING;
 	e->reason = NULL;
+	if (e->shown) qoo_exit_notes(server);
 	server->restart = e->action == QOO_EXIT_RESTART;
 	wl_display_terminate(server->display);
+}
+
+void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
+	struct qoo_server *server = c->server;
+	struct qoo_exit_waiting info;
+	if (!qoo_exit_waiting(c, &info)) return;
+	if (id) {
+		struct qoo_toplevel *w = qoo_toplevel_by_id(server, id);
+		if (!w || !waits(w) || (!info.requester && w->opened_by != c->who->id) ||
+				!known(c, w)) return;
+		struct qoo_toplevel *front = question(w);
+		if (can_show(c, front)) qoo_desktop_visit(c, front);
+	} else if (info.admin && (!anyway || info.requester)) {
+		if (anyway) commit(server);
+		else cancel(server, "not now");
+	}
 }
 
 void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *c) {
@@ -149,6 +194,7 @@ static int poll_windows(void *data) {
 		cancel(server, "timeout");
 	} else {
 		if (ask) qoo_desktop_visit(c, ask);
+		if (e->shown) qoo_exit_notes(server);
 		wl_event_source_timer_update(e->timer, e->shown ? 100 : 25);
 	}
 	return 0;

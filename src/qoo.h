@@ -151,6 +151,7 @@ enum qoo_hit_part {
 	QOO_HIT_BORDER,
 	QOO_HIT_LAUNCHER, // a cursor's launcher (hit.launcher_owner)
 	QOO_HIT_PANEL,
+	QOO_HIT_EXIT,
 	QOO_HIT_TOAST,    // a notification (hit.toast_id)
 	QOO_HIT_OVERVIEW, // the view of all desktops
 	QOO_HIT_MAP,      // the map of an infinite desktop
@@ -824,6 +825,7 @@ struct qoo_gesture {
 
 /* One independent pointer + keyboard focus. */
 struct qoo_cursor {
+	struct qoo_exit_note *exit_note;
 	struct wl_list link;
 	struct qoo_server *server;
 	uint32_t id;
@@ -1408,6 +1410,26 @@ void qoo_sizes_note(struct qoo_toplevel *w);
 
 /* exit.c and exitnote.c */
 enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART };
+struct qoo_exit_waiting {
+	const char *action;
+	bool admin, requester;
+	uint32_t generation;
+	int count;
+	struct qoo_blocker {
+		uint32_t id;
+		char label[160];
+		bool show, hung;
+	} rows[4];
+};
+bool qoo_exit_waiting(struct qoo_cursor *cursor, struct qoo_exit_waiting *info);
+void qoo_exit_answer(struct qoo_cursor *cursor, uint32_t id, bool anyway);
+void qoo_exit_notes(struct qoo_server *server);
+void qoo_exit_note_describe(struct qoo_cursor *cursor, FILE *out);
+void qoo_exit_note_follow(struct qoo_cursor *cursor);
+void qoo_exit_note_drop(struct qoo_cursor *cursor);
+bool qoo_exit_note_at(struct qoo_cursor *cursor, double x, double y);
+void qoo_exit_note_press(struct qoo_cursor *cursor, double x, double y);
+void qoo_exit_note_private(struct qoo_cursor *cursor, pixman_region32_t *hidden);
 const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 	enum qoo_exit_action action, bool now);
 void qoo_exit_status(struct qoo_server *server, FILE *out);

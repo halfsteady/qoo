@@ -16,6 +16,17 @@ def status(q):
     return q.cmd("quit", "status")["quit"]
 
 
+def note(q, cursor=1):
+    return wait_for(lambda: q.cursors()[cursor].get("exit_note"), "the note about closing")
+
+
+def press(q, label, cursor=1):
+    buttons = note(q, cursor)["buttons"]
+    b = next((b for b in buttons if b["label"] == label), None)
+    assert b, buttons
+    q.cmd("click", cursor, b["x"] + b["width"] // 2, b["y"] + b["height"] // 2)
+
+
 def test_gentle_two_restarts(s):
     """A process that keeps running after its last window closes never holds up a restart."""
     home = Reopening(s)
@@ -105,3 +116,79 @@ def test_gentle_failed_snapshot(s):
         assert q.cmd("quit", "restart")["quit"]["state"] == "waiting"
         wait_for(lambda: app.heard("close"), "the retry")
         assert app.heard("close") == ["close Letter"]
+
+
+def test_gentle_not_now(s):
+    """Offer what actually closed, once, and only if reopening is enabled."""
+    home = Reopening(s)
+    for mode in ("off", "ask"):
+        with home.session(mode, **FAST) as q:
+            q.cmd("set", "reopen", mode)
+            book = home.launch(q, "notebook")
+            q.cmd("send", book, "desktop", 2)
+            app = delayed_scribble(home, q, 1, count=0)
+            letter = app.new("Draft")
+            q.cmd("key", 1, "alt+shift+e")
+            click_row(q, "restart")
+            wait_for(lambda: book not in q.windows(), "the notebook to go")
+            press(q, "Not now")
+            assert status(q)["reason"] == "not now"
+            assert set(q.windows()) == {letter}
+            if mode == "off":
+                home.offer(q, 0)
+            else:
+                home.offer(q, 1)
+                home.back(q)
+                assert titled(q, "NOTEBOOK_MARKER")["desktop"] == 2
+                home.offer(q, 0)
+                assert len(q.windows()) == 2
+
+
+def test_gentle_question(s):
+    """Leave an existing question open and show it to the person who asked."""
+    app = Told(s, 1, "org.example.Ink")
+    w = app.new("Letter")
+    dialog = app.new("Save", "Letter")
+    s.cmd("desktop", 1, 2)
+    s.cmd("quit", "restart")
+    wait_for(lambda: s.cursors()[1]["focus"] == dialog, "the question to come forward")
+    assert not app.heard("close")
+    assert note(s)["title"] == "Waiting for Ink to close"
+    s.cmd("desktop", 1, 2)
+    wait_for(lambda: any(b["label"] == "Show" for b in note(s)["buttons"]), "Show")
+    press(s, "Show")
+    wait_for(lambda: s.cursors()[1]["focus"] == dialog, "the question again")
+    app.do("drop", "Save")
+    assert w in s.windows()
+    press(s, "Restart anyway…")
+    press(s, "Restart anyway")
+    assert status(s)["state"] == "waiting"
+    time.sleep(0.6)
+    press(s, "Restart anyway")
+    assert s.proc.wait(timeout=5) == 85
+
+
+test_gentle_question.env = FAST
+
+
+def test_gentle_private(s):
+    """Another person gets only Show. Locking cancels even a pending confirmation."""
+    alex = Own(s, "Alex", "390x844", home=True, touch=True)
+    level(s, alex.cursor, "admin", "off")
+    level(s, s.new_cursor("Kim"), "admin", "off")
+    app = Told(s, alex.cursor, "org.example.Private")
+    app.new("Letter")
+    s.cmd("quit", "restart")
+    alex.see()
+    card = note(s, alex.cursor)
+    assert card["width"] == 390 and card["title"] == "Qoo is about to restart.", card
+    assert [(b["label"], b["height"]) for b in card["buttons"]] == [("Show", 44)], card
+    assert "another person" in note(s)["title"] and status(s)["windows"] == ["another person"]
+    press(s, "Restart anyway…")
+    s.cmd("lock")
+    assert status(s)["reason"] == "locked"
+    assert not s.cursors()[1].get("exit_note")
+    s.alive()
+
+
+test_gentle_private.env = {**FAST, "QOO_LOCK_PASSWORD": "test"}

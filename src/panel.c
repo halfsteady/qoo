@@ -1419,6 +1419,7 @@ static void panel_idle_render(void *data) {
 		qoo_access_sweep(server); // (a window has moved, perhaps, to where it is not theirs)
 	}
 	if (named) {
+		if (server->exiting) qoo_exit_notes(server);
 		qoo_foreign_sync(server); // third-party taskbars show the same things
 		qoo_overview_update(server);
 	}
@@ -2011,6 +2012,7 @@ void qoo_panel_output_destroy(struct qoo_output *output) {
  * are called that `cursor` is not to know of. */
 void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 		struct qoo_shadow *view, pixman_region32_t *hidden) {
+	if (!view && cursor->server->exiting) qoo_exit_note_private(cursor, hidden);
 	struct qoo_panel *panel = view ? view->panel : output->panel;
 	for (int i = 0; panel && i < panel->nitems; i++) {
 		struct panel_item *item = &panel->items[i];

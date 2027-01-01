@@ -215,6 +215,10 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	fprintf(out, ",\"here\":%s,\"live\":%s", qoo_cursor_here(cursor) ? "true" : "false",
 		qoo_cursor_live(cursor) ? "true" : "false");
 	fprintf(out, ",\"launcher\":%s", cursor->launcher ? "true" : "false");
+	if (!cursor->server->ipc_cursor && cursor->exit_note) {
+		fputs(",\"exit_note\":", out);
+		qoo_exit_note_describe(cursor, out);
+	}
 	fputs(",\"devices\":[", out);
 	struct qoo_device *device;
 	bool first = true;
