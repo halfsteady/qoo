@@ -21,6 +21,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <linux/input.h>
@@ -51,6 +52,7 @@ struct qoo_plug {
 	uint32_t serial; // of the cursor it had when it went
 	char words[160]; // how it was set by somebody (mice.c), or ""
 	struct qoo_device *device; // while it is here
+	ino_t node;      // what stands for it in /sys until it goes, and for no other
 };
 
 #define HAND_PART 1 // whoever has what is part of the machine
@@ -156,6 +158,14 @@ static bool pretended(struct qoo_device *device, struct qoo_plug *plug) {
 			!strncmp(port, "made", 4)), true);
 }
 
+static ino_t node_of(const struct qoo_device *device) {
+	struct stat is;
+	char path[80];
+	snprintf(path, sizeof(path), "/sys/class/input/%s/", libinput_device_get_sysname(
+		wlr_libinput_get_device_handle(device->wlr_device)));
+	return stat(path, &is) ? 0 : is.st_ino;
+}
+
 static bool found_out(struct qoo_device *device, struct qoo_plug *plug) {
 	plug->kind = device->kind;
 	if (!wlr_input_device_is_libinput(device->wlr_device)) {
@@ -172,6 +182,7 @@ static bool found_out(struct qoo_device *device, struct qoo_plug *plug) {
 	identify(plug, on, libinput_device_get_id_vendor(its), libinput_device_get_id_product(its), at,
 		name ? name : "", made_here(dir));
 	plug->part = plug->part || built_in(dir);
+	plug->node = node_of(device);
 	return true;
 }
 
@@ -283,6 +294,21 @@ static struct qoo_cursor *window_cursor(struct qoo_server *server) {
 bool qoo_device_of_window(const struct qoo_device *device) {
 	return device && device->plug && device->plug->window && device->plug->device == device &&
 		!device->guest && !device->shut && !device->synthetic;
+}
+
+/* Is it still plugged in? One that is pulled out lets go of all there is on it, as if somebody
+ * had, and qoo hears that before it hears that it has gone. But by then the kernel has it no
+ * more: it takes that away before it ends what qoo reads. */
+bool qoo_device_there(const struct qoo_device *device) {
+	if (!device->plug) {
+		return false;
+	} else if (!wlr_input_device_is_libinput(device->wlr_device)) {
+		const char *dir = getenv("XDG_RUNTIME_DIR"); // (one that a test pretends to have)
+		char path[PATH_MAX];
+		snprintf(path, sizeof(path), "%s/qoo-pulled-out", dir ? dir : "");
+		return access(path, F_OK);
+	}
+	return device->plug->node && node_of(device) == device->plug->node;
 }
 
 /* Is there one of those, this moment? (That there was one says enough for what is to come back

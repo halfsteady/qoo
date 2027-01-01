@@ -4312,6 +4312,16 @@ def test_mac_use_a_window_there(s):
     wait_for(lambda: mac.said("button", 11, down=0), "a click")
     again = use_it(s, mac, w, tablet)
     assert again["sequence"] > m["sequence"] and len(mac.said("handoff")) == 2, mac.said("handoff")
+    # Where that was is as exact as the mouse is, half a point, too.
+    s.cmd("focus", 1, other.here)
+    offered(s, mac, other)
+    x, y, width, _ = content(s, other)
+    tablet.move(2 * (x + width // 2) + 1, 2 * (y + 11) + 1, 3200, 1800)
+    tablet.button(1)
+    tablet.button(0)
+    assert tablet.sync()
+    half = wait_for(lambda: mac.said("handoff", 12), "the Mac to be asked")[0]
+    assert (half["x"], half["y"]) == (width // 2 + 0.5, 11.5), half
     assert not mac.wrong, mac.wrong
 
 
@@ -4504,8 +4514,9 @@ def test_mac_what_it_says_is_about_one_request(s):
     says(mac, w, AWAY, second["sequence"])  # (it does not go there by itself)
     assert how_is(s, mac, w) == "here"
 
-    # And the other way round.
+    # And the other way round. (What it said before it knew of that does not count for how it is then, either.)
     third = use_it(s, mac, w, tablet)
+    says(mac, w, OFFERED)
     mac.result(w, third["sequence"], fakemac.PASSED_ON)
     assert how_is(s, mac, w) == "waits"
     mac.handoff(w, AWAY, third["sequence"])
@@ -4544,8 +4555,11 @@ def test_mac_locked_while_it_was_asked(s):
         before = w.revision
         mac.status(session)
         wait_for(lambda: w.revision == before + 1 and not w.place, "it to be taken back")
-        mac.handoff(w, fakemac.UNAVAILABLE)
-        says(mac, w, fakemac.AVAILABLE)  # (from before, or for nobody)
+        if session == 1:
+            mac.handoff(w, fakemac.UNAVAILABLE)
+            says(mac, w, fakemac.AVAILABLE)  # (from before, or for nobody)
+        else:
+            w.state, w.asked = fakemac.UNAVAILABLE, 0  # (it goes without saying)
         mac.status(0)
         time.sleep(0.4)
         assert w.revision == before + 1, mac.said("place", 11)[-2:]  # (what it shows is grey)
@@ -4701,7 +4715,7 @@ def test_mac_before_that_is_switched_on(s):
     wait_for(lambda: w.text == "a", "a letter")
     time.sleep(0.5)
     assert mac.agreed and not mac.said("place") and "number" not in s.cmd("outputs")["outputs"][0]
-    handoff.switch_on(s)
+    handoff.switch_on(s, keys)
     placed(s, mac, w)
     says(mac, w, fakemac.AVAILABLE)  # (somebody at the Mac still looks for that number)
     assert not_offered(s, mac, w, tablet)

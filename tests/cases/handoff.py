@@ -1,11 +1,12 @@
 """A window of a Mac that is used on that Mac itself: src/handoff.c, and src/match.c."""
 import os
 import shutil
+import subprocess
 import time
 
 from support import (
-    Guest, Own, Told, Wire, click_row, lend, near, no_admin, person, plugged, refused, settled, sheet, sheet_row, shot_image,
-    titled, wait_for,
+    Guest, Own, Session, Told, Wire, click_row, lend, near, no_admin, person, plugged, refused, settled, sheet, sheet_row,
+    shot_image, titled, wait_for,
 )
 from cases.cliplink import SPICE, VM, hands, press
 
@@ -15,20 +16,22 @@ BLUE = (40, 70, 200)
 KEY_A, SHIFT, HELD_SHIFT = 30, 42, 1
 KEY_U, RETURN, ESCAPE, ALT, HELD_ALT = 22, 28, 1, 56, 8
 CTRL, SUPER, HELD_CTRL, HELD_SUPER = 29, 125, 4, 64
+COMMA, DOWN = 51, 108
 LINGER = 0.35  # longer than it takes qoo to say that something has come to rest
 
 
 class Shower(Told):
     """It shows windows of a Mac, as qoo-mac does: qoo knows that one by the name of its file."""
 
-    def __init__(self, s, name="qoo-mac", by=None, door=None):
+    def __init__(self, s, name="qoo-mac", by=None, door=None, box=""):
         def start(command):
             program, rest = command.split(" ", 1)
             its = os.path.join(s.dir, name)
             if not os.path.exists(its):
+                os.makedirs(os.path.dirname(its), exist_ok=True)
                 shutil.copy(program, its)
             past = f"env WAYLAND_DISPLAY={door} " if door else ""
-            (by or s).cmd("spawn", by.its if by else 1, text=f"{past}{its} {rest}")
+            (by or s).cmd("spawn", by.its if by else 1, text=f"{past}{box} {its} {rest}".strip())
         super().__init__(s, 1, start=start)
         self.do("handoffs", "-")
 
@@ -122,13 +125,35 @@ def screen(s, *words):
     return s.cmd("output", "HEADLESS-1", *words)
 
 
-def switch_on(s):
-    """As an admin at this machine does."""
-    s.cmd("sheet", 1, "settings", "general")
+def open_settings(s, keys):
+    """Alt+, (Super+, for most people)."""
+    keys.key(ALT, 1)
+    hold(keys, HELD_ALT)
+    press(keys, COMMA)
+    keys.key(ALT, 0)
+    hold(keys, 0)
+    wait_for(lambda: sheet(s) and sheet(s).get("page") == "general", "Settings")
+
+
+def go_to_switch(s, keys):
+    """With the arrow keys, down to that row."""
+    for _ in range(40):
+        told = sheet(s)
+        if told["selected"] >= 0 and told["rows"][told["selected"]]["id"] == "mac_handoff":
+            return
+        press(keys, DOWN)
+    raise AssertionError(f"no such row: {told}")
+
+
+def switch_on(s, keys):
+    """As an admin at this machine does, with the keyboard of that window."""
+    open_settings(s, keys)
     assert sheet_row(s, "mac_handoff")["on"] is False
-    click_row(s, "mac_handoff")
+    go_to_switch(s, keys)
+    press(keys, RETURN)
     wait_for(lambda: sheet_row(s, "mac_handoff")["on"], "it to be on")
-    s.cmd("sheet", 1, "close")
+    press(keys, ESCAPE)
+    wait_for(lambda: not sheet(s), "Settings to close")
 
 
 def test_where_a_macs_window_is(s):
@@ -438,7 +463,11 @@ def test_a_click_for_the_mac_comes_to_nothing(s):
                      time.sleep(LINGER)))
     nothing(lambda: s.cmd("desktop", 1, 2), lambda: s.cmd("desktop", 1, 1))
     nothing(lambda: s.cmd("focus", 1, other))
-    nothing(lambda: s.cmd("set", "mac_handoff", "off"), lambda: switch_on(s))
+    nothing(lambda: press(keys, KEY_A))
+    nothing(lambda: (tablet.wheels(0), tablet.sync()))
+    nothing(lambda: screen(s, "scale", "1.25"), lambda: (screen(s, "scale", "1"), s.cmd("place", film, 302, 200),
+                                                         time.sleep(LINGER)))
+    nothing(lambda: s.cmd("set", "mac_handoff", "off"), lambda: switch_on(s, keys))
     nothing(lambda: lend(s, "windows=all", "claude"))
     nothing(lambda: s.cmd("output-add", "1024x768", "more"), lambda: s.cmd("output-remove", "more"))
     nothing(lambda: s.cmd("unshare", s.cmd("share", 1, "helper")["share"]["id"]))
@@ -447,6 +476,9 @@ def test_a_click_for_the_mac_comes_to_nothing(s):
     nothing(lambda: (s.cmd("lock"), s.type(1, "test\n"), time.sleep(LINGER)))
 
     # It is pulled out: what it lets go of by that is no click. And one that is plugged in there is another one.
+    # (Even before qoo hears that it has gone the kernel has it no more: see qoo_device_there.)
+    gone = os.path.join(s.runtime, "qoo-pulled-out")
+    nothing(lambda: open(gone, "w").close(), lambda: os.unlink(gone))
     app.listen()
     tablet.move(*button(s, film))
     tablet.button(1)
@@ -490,7 +522,7 @@ def test_who_switches_that_on(s):
     app.do("number", "-", "042317")
     assert how(s) is None
     app.listen()
-    switch_on(s)
+    switch_on(s, keys)
     wait_for(lambda: app.heard("handoffs") == ["handoffs on"], "it to hear of that")
     works(s, app, tablet, app.film())
     app.listen()
@@ -625,7 +657,7 @@ def test_a_number_to_compare(s):
         assert how(s) is None, "it came back"
 
     goes(lambda: s.cmd("lock"), lambda: s.type(1, "test\n"))
-    goes(lambda: s.cmd("set", "mac_handoff", "off"), lambda: switch_on(s))
+    goes(lambda: s.cmd("set", "mac_handoff", "off"), lambda: switch_on(s, keys))
     goes(lambda: s.cmd("output-add", "1024x768", "more"), lambda: s.cmd("output-remove", "more"))
     up()
     screen(s, "scale", "2")  # (it has its place on that, too)
@@ -715,6 +747,53 @@ def test_a_number_is_in_no_picture(s):
 test_a_number_is_in_no_picture.env = ON
 
 
+def test_a_number_while_pictures_come_and_go(s):
+    """Somebody starts to look at this screen in the middle of it, stops, and does so again: the first picture they get
+    has it no more, and neither has any other. It is there no longer for that, and nothing of it is left then."""
+    wires = hands(s)  # (they are there for as long as this is)
+    app = Shower(s)
+    app.new("under", "size=900x600")
+    ports = iter(range(5950, 5970))
+
+    def part(viewer):
+        pixel, _ = viewer.frame()
+        return bytes(v for y in range(340, 560, 3) for x in range(560, 1040, 3) for v in pixel(x, y))
+
+    def leave(viewer):
+        viewer.close()
+        s.helpers[-1].terminate()  # (it goes on for a while without anybody)
+
+    viewer = s.vnc_server(next(ports))
+    bare = part(viewer)
+    leave(viewer)
+    instead = None
+    for digits in "042317", "888888":
+        app.do("number", "-", digits)
+        began = time.monotonic()
+        for times in range(3):
+            wait_for(lambda: how(s) == "up", f"the number, {times}", 5)
+            viewer = s.vnc_server(next(ports))
+            for frame in range(3):
+                seen = part(viewer)
+                assert how(s) == "hidden", (digits, times, frame)
+                instead = instead or seen
+                assert seen == instead != bare, (digits, times, frame)
+            if times < 2:
+                leave(viewer)
+        # They go on looking until its time is over.
+        while how(s):
+            assert part(viewer) in (instead, bare), digits
+            assert time.monotonic() - began < 15, "it is there for longer"
+        assert time.monotonic() - began > 11.5
+        assert part(viewer) == bare
+        leave(viewer)
+        time.sleep(1.5)
+        assert how(s) is None, "it came back"
+
+
+test_a_number_while_pictures_come_and_go.env = {**ON, "QOO_MATCH_MS": "12000"}
+
+
 def arm(keys):
     """Alt+U (Super+U, for most people): the next Return is for the window on the Mac."""
     keys.key(ALT, 1)
@@ -796,6 +875,19 @@ def test_use_a_window_on_the_mac_by_keyboard(s):
     wait_for(lambda: typed(app, KEY_U), "the app to have it")
     app.do("state", "film", OFFERED)
     returns(s, app, keys, film)
+    # What it says then does not depend on where the pointer is, though that and its name lie over it.
+    x, y = button(s, film)
+    shots = []
+    for at in None, x - 80, x, x + 60:
+        tablet.move(at or 1500, y if at else 800)
+        assert tablet.sync()
+        arm(keys)
+        picture = shot_image(s.cmd("shot", "screen", "HEADLESS-1"))
+        press(keys, ESCAPE)
+        shots.append((at, [[picture.getpixel((x + dx, y + dy)) for dy in range(-10, 11)] for dx in range(-130, 130)]))
+    for at, columns in shots[1:]:
+        other = [dx for dx in range(-130, 130) if columns[dx + 130] != shots[0][1][dx + 130]]
+        assert other and at - x - 20 <= other[0] and other[-1] <= at - x + 50, (at - x, other)
 
 
 test_use_a_window_on_the_mac_by_keyboard.env = ON
@@ -824,6 +916,9 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
         keys.key(RETURN, 0) if up else None
         assert keys.sync()
         quiet(app, "asked")
+        said = [line.split()[3] for line in typed(app)]
+        # (A Return that went down for this is never the app's, and of every other one it hears all.)
+        assert said == ["down", "up"] * (len(said) // 2) and (down or not said), app.heard("struck")
         returns(s, app, keys, film)
 
     def midway(between):
@@ -841,10 +936,35 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
         keys.key(SHIFT, 0)
         hold(keys, 0)
 
+    def still_held(*held, mask=0):
+        """What armed it is down yet, or something else is."""
+        rests(s, app, film)
+        s.cmd("focus", 1, film)
+        for key in {KEY_A} & set(held):
+            keys.key(key, 1)
+        for key in ALT, KEY_U:
+            hold(keys, HELD_ALT)
+            keys.key(key, 1)
+        for key in {ALT, KEY_U} - set(held):
+            keys.key(key, 0)
+        hold(keys, mask)
+        app.listen()
+        press(keys, RETURN)
+        quiet(app, "asked")
+        assert not typed(app), app.heard("struck")
+        for key in held:
+            keys.key(key, 0)
+        hold(keys, 0)
+        returns(s, app, keys, film)
+
+    still_held(KEY_U)
+    still_held(ALT, mask=HELD_ALT)
+    still_held(ALT, KEY_U, mask=HELD_ALT)
+    still_held(KEY_A)
     nothing(lambda: press(keys, ESCAPE))
     nothing(lambda: press(keys, KEY_A))
     nothing(shifted)
-    places = iter(((220, 230), (240, 210)))
+    places = iter(((220, 230), (700, 750), (240, 210), (800, 760)))
     for how in nothing, midway:
         how(lambda: s.cmd("focus", 1, other))
         how(lambda: (s.cmd("focus", 1, other), s.cmd("focus", 1, film)))
@@ -852,6 +972,11 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
         how(lambda: s.cmd("place", film, *next(places)))
         how(lambda: (app.do("state", "film", WAITING), app.do("state", "film", OFFERED)))
         how(lambda: (s.cmd("minimize", film), s.cmd("focus", 1, film)))
+        how(lambda: s.cmd("unshare", s.cmd("share", 1, "helper")["share"]["id"]))
+        how(lambda: (s.cmd("lock"), s.type(1, "test\n"), time.sleep(LINGER)))
+        how(lambda: (tablet.wheels(0), tablet.sync()))
+        how(lambda: (tablet.move(*next(places)), tablet.sync()))
+        how(lambda: (screen(s, "scale", "1.25"), time.sleep(0.1), screen(s, "scale", "1")))
     midway(lambda: press(keys, KEY_A))
     # It repeats, as a keyboard may have it do: that is no second one, and not a fresh one.
     midway(lambda: (keys.key(RETURN, 1), keys.sync()))
@@ -902,9 +1027,21 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
     keys.key(RETURN, 0)
     assert keys.sync()
     quiet(app)
-    switch_on(s)
+    switch_on(s, keys)
     returns(s, app, keys, film)
-    # It is pulled out with the Return down, and there is another one in its place.
+    # It is pulled out with the Return down, and there is another one in its place. (See qoo_device_there, too.)
+    gone = os.path.join(s.runtime, "qoo-pulled-out")
+    rests(s, app, film)
+    arm(keys)
+    keys.key(RETURN, 1)
+    assert keys.sync()
+    open(gone, "w").close()
+    app.listen()
+    keys.key(RETURN, 0)
+    assert keys.sync()
+    os.unlink(gone)
+    quiet(app)
+    returns(s, app, keys, film)
     arm(keys)
     keys.key(RETURN, 1)
     assert keys.sync()
@@ -918,4 +1055,200 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
     returns(s, app, again, film)
 
 
-test_a_key_for_the_mac_comes_to_nothing.env = ON
+test_a_key_for_the_mac_comes_to_nothing.env = {**ON, "QOO_LOCK_PASSWORD": "test"}
+
+
+def test_what_lies_over_use_on_this_mac(s):
+    """What is to be pressed is seen when it is, and until it counts. It does not matter whether what lies over it
+    would take a click. With the keyboard it is all of it that has to be seen."""
+    tablet, keys = hands(s)
+    app = Shower(s)
+    film = app.film()
+    two = s.new_cursor("two")
+    s.cmd("place", film, 500, 400)  # (the number comes in the middle of the screen, over it)
+    front = app.new("front", "size=300x200")
+    x, y = button(s, film)
+
+    def lay(front_x):
+        s.cmd("place", front, front_x, y - 120)
+        s.cmd("focus", 1, film)
+        rests(s, app, film)
+
+    def panel():
+        also(app, "panel", "veil", "overlay")
+        also(app, "cover-bar", "veil")
+        also(app, "through", "veil")
+        also(app, "size", "veil", 1000, 700)
+
+    def drop_panel():
+        app.do("drop", "veil")
+
+    def number():
+        also(app, "number", "-", "042317")
+        assert how(s) == "up"
+
+    def comes(what, away, mouse=True):
+        """It is there before all of that; or it comes in the middle, or just before it would count."""
+        for when in range(3) if mouse else ():
+            app.listen()
+            tablet.move(x, y)
+            for at, button_is in (0, 1), (1, 0), (2, None):
+                what() if when == at else None
+                tablet.button(button_is) if button_is is not None else None
+                assert tablet.sync()
+            time.sleep(LATER)
+            assert not app.heard("asked"), (when, "mouse")
+            away()
+            rests(s, app, film)
+        for when in range(4):
+            s.cmd("focus", 1, film)
+            tablet.move(1500, 800)
+            assert tablet.sync()
+            app.listen()
+            for at, does in enumerate((lambda: arm(keys), lambda: keys.key(RETURN, 1), lambda: keys.key(RETURN, 0),
+                                       lambda: None)):
+                what() if when == at else None
+                does()
+                assert keys.sync()
+            time.sleep(LATER)
+            assert not app.heard("asked"), (when, "keyboard")
+            away()
+            rests(s, app, film)
+
+    def comes_and_goes(what, away):
+        """It is over it for a moment, and not when that is let go of."""
+        for down, up in ((lambda: tablet.button(1), lambda: tablet.button(0)),
+                         (lambda: (arm(keys), keys.key(RETURN, 1)), lambda: keys.key(RETURN, 0)),
+                         (lambda: arm(keys), lambda: press(keys, RETURN))):
+            s.cmd("focus", 1, film)
+            tablet.move(x, y)
+            app.listen()
+            down()
+            assert tablet.sync() and keys.sync()
+            for does in what, away:
+                does()
+                time.sleep(0.15)
+            up()
+            assert tablet.sync() and keys.sync()
+            time.sleep(LATER)
+            assert not app.heard("asked")
+            rests(s, app, film)
+
+    lay(x - 150)
+    comes(lambda: s.cmd("focus", two, front), lambda: s.cmd("focus", 1, film))  # (another window)
+    comes(panel, drop_panel)
+    comes(number, lambda: also(app, "number", "-"))
+    comes_and_goes(panel, lambda: also(app, "drop", "veil"))
+    comes_and_goes(number, lambda: also(app, "number", "-"))
+    # It lies over the left end of it alone: the mouse is elsewhere.
+    lay(x - 20 - s.windows()[front]["width"])
+    partly = lambda: s.cmd("focus", two, front)
+    comes(partly, lambda: s.cmd("focus", 1, film), mouse=False)
+    partly()
+    app.listen()
+    click(tablet, x + 30, y)
+    wait_for(lambda: app.asked(), "the rest of it to do")
+    # (Then that key is the app's, as where there is nothing to press.)
+    s.cmd("focus", 1, film)
+    partly()
+    app.do("keys", "-")
+    app.listen()
+    arm(keys)
+    wait_for(lambda: typed(app, KEY_U), "the app to have that key")
+    # A shadow hides nothing, nor do a pointer and its name.
+    lay(x + 130)
+    partly()
+    s.cmd("move", two, x - 30, y)
+    tablet.move(x, y)
+    assert tablet.sync()
+    app.listen()
+    arm(keys)
+    press(keys, RETURN)
+    wait_for(lambda: app.asked(), "the shadow of a window to be no matter")
+    s.cmd("move", two, 20, 700)
+    works(s, app, tablet, film)
+
+
+LATER = 1.0
+test_what_lies_over_use_on_this_mac.env = {**ON, "QOO_HANDOFF_SURE_MS": "700"}
+
+
+def test_what_the_kernel_says_of_it(s):
+    """What looks like qoo-mac and is in a box of its own is not taken for it: there, that name can be anybody's. And
+    a machine that was asleep has let go of every button and key by itself."""
+    made = os.path.join(s.dir, "kernel")
+    asleep = os.path.join(s.dir, "asleep")
+    with open(made + ".c", "w") as f:
+        f.write(r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+int clock_gettime(clockid_t id, struct timespec *t) {
+    static int (*real)(clockid_t, struct timespec *);
+    if (!real) real = dlsym(RTLD_NEXT, "clock_gettime");
+    int is = real(id, t);
+    if (id == CLOCK_BOOTTIME && !access(getenv("ASLEEP"), F_OK)) t->tv_sec += 60;
+    return is;
+}
+static int in_a_box(const char *path) {
+    int pid;
+    char exe[PATH_MAX] = {0}, link[64], end[8] = "";
+    if (sscanf(path, "/proc/%d/ns/%7s", &pid, end) != 2 || strcmp(end, "mnt")) return 0;
+    snprintf(link, sizeof(link), "/proc/%d/exe", pid);
+    return readlink(link, exe, sizeof(exe) - 1) > 0 && strstr(exe, "/box/");
+}
+#define STAT(name, type) int name(const char *path, struct type *is) { \
+    static int (*real)(const char *, struct type *); \
+    if (!real) real = dlsym(RTLD_NEXT, #name); \
+    int failed = real(path, is); \
+    if (!failed && in_a_box(path)) is->st_ino++; \
+    return failed; }
+STAT(stat, stat)
+STAT(stat64, stat64)
+""")
+    subprocess.run(["cc", "-Wall", "-shared", "-fPIC", "-o", made + ".so", made + ".c", "-ldl"], check=True)
+    asan = os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"
+    q = Session(s.name + "-told", env={**ON, "LD_PRELOAD": made + ".so", "ASLEEP": asleep, "ASAN_OPTIONS": asan})
+    try:
+        tablet, keys = hands(q)
+        os.mkdir(os.path.join(q.dir, "box"))
+        os.mkdir(os.path.join(q.dir, "other"))
+        assert Shower(q, "box/qoo-mac").there() == "none"
+        assert Shower(q, "other/qoo-mac").there() == "on"
+        app = Shower(q)
+        film = app.film()
+        q.cmd("place", film, 300, 200)
+        works(q, app, tablet, film)
+        for sleeps in True, False:
+            for down, up in ((lambda: tablet.button(1), lambda: tablet.button(0)),
+                             (lambda: (arm(keys), keys.key(RETURN, 1)), lambda: keys.key(RETURN, 0))):
+                rests(q, app, film)
+                q.cmd("focus", 1, film)
+                tablet.move(*button(q, film))
+                down()
+                assert tablet.sync() and keys.sync()
+                app.listen()
+                open(asleep, "w").close() if sleeps else None
+                up()
+                assert tablet.sync() and keys.sync()
+                quiet(app) if sleeps else wait_for(lambda: app.asked(), "it to be asked for")
+                os.unlink(asleep) if sleeps else None
+    finally:
+        q.close()
+    # The same with a box that is one, where a program may make one.
+    box = ["unshare", "--user", "--map-current-user", "--mount"]
+    if subprocess.run([*box, "true"], capture_output=True).returncode:
+        print("    (no program may have a mount namespace of its own here: that was the pretended one alone)")
+        return
+    wires = hands(s)  # (they are there for as long as this is)
+    assert Shower(s).there() == "on"
+    assert Shower(s, "boxed/qoo-mac", box=" ".join(box)).there() == "none"
+
+
+test_what_the_kernel_says_of_it.env = ON

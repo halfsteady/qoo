@@ -481,7 +481,7 @@ static bool screen_of(struct qoo_cursor *cursor, struct qoo_output **output,
 static struct qoo_toplevel *window_at(struct qoo_pick *pick, struct wlr_box *box) {
 	struct qoo_cursor *cursor = pick->cursor;
 	struct qoo_hit hit;
-	qoo_cursor_hit(cursor, &hit);
+	qoo_cursor_hit(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
 	struct qoo_toplevel *toplevel = hit.toplevel ? hit.toplevel : hit.barred;
 	if (!toplevel || !qoo_sees(cursor, toplevel)) {
 		return NULL;

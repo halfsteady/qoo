@@ -976,9 +976,9 @@ static void cursor_hit_near(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
-/* What it has under its hand. */
-void qoo_cursor_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
-	cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, hit);
+/* What it has under its hand, were that there. */
+void qoo_cursor_hit(struct qoo_cursor *cursor, double lx, double ly, struct qoo_hit *hit) {
+	cursor_hit_test(cursor, lx, ly, hit);
 }
 
 /* What it takes to do what that button does there, on a window's frame, if they may not. */
@@ -1980,6 +1980,7 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_source source,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
+	qoo_handoff_disturb(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
 	qoo_active(cursor);
 	if (cursor->pick) {
@@ -2168,6 +2169,7 @@ static void cursor_handle_swipe_begin(struct wl_listener *listener, void *data) 
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
+	qoo_handoff_disturb(cursor);
 	qoo_cursor_arrive(cursor);
 	qoo_swipe_begin(cursor, event->fingers);
 }
@@ -2192,6 +2194,7 @@ static void cursor_handle_pinch_begin(struct wl_listener *listener, void *data) 
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
+	qoo_handoff_disturb(cursor);
 	qoo_cursor_arrive(cursor);
 	qoo_plane_pinch(cursor, 'b', 1, 0, 0);
 }

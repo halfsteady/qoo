@@ -29,6 +29,7 @@
  *     shut NAME                    close that menu for good, as most apps do (hide keeps it)
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide-pointer NAME           ask for no pointer over this window
+ *     through NAME                 from now on clicks go to what is under it
  *     hide NAME, show NAME         take a window away, and bring it back
  *     pings off|on                 hold the answer to a ping, or send it
  *     drop NAME                    end it for good: nothing of it is left
@@ -1386,6 +1387,11 @@ static void obey(struct wl_display *display, char *line) {
 		zwlr_layer_surface_v1_set_exclusive_zone(it->layer, -1);
 		zwlr_layer_surface_v1_set_anchor(it->layer,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "through")) {
+		struct wl_region *none = wl_compositor_create_region(compositor);
+		wl_surface_set_input_region(it->wl, none);
+		wl_region_destroy(none);
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "edge") && it->layer) {
 		zwlr_layer_surface_v1_set_anchor(it->layer, !strcmp(word[2], "top") ?
