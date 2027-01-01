@@ -22,6 +22,13 @@ def after(q, do, what="the monitor to show it"):
     return wait_for(lambda: shown(q)[before:], what)
 
 
+def until_the_clock_rests(seconds):
+    """The one in the bar is something new to show, just after each minute: not within that time."""
+    left = 60 - time.time() % 60
+    if left < seconds:
+        time.sleep(left + 0.3)
+
+
 def hand(q, *words):
     with open(q.env["HAND"], "w") as f:
         f.write(" ".join(map(str, words)) + "\n")
@@ -105,6 +112,7 @@ def test_the_monitors_own_pointer(s):
         assert whose() == 0
         go(500, 500)
         wait_for(lambda: whose() == 1, "the monitor to have it")
+        until_the_clock_rests(3)
         go(505, 500)
         time.sleep(0.3)
         # It moves, and nothing is drawn: its name is out of the way.
@@ -204,6 +212,7 @@ def test_the_monitors_own_pointer(s):
     try:
         go(500, 500)
         wait_for(lambda: whose() == 1, "the monitor to have it")
+        until_the_clock_rests(2)
         go(505, 500)
         time.sleep(0.3)
         before = len(shown(q))
