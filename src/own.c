@@ -43,6 +43,28 @@ static struct qoo_audience *own_of(struct qoo_cursor *cursor) {
 	return audience && audience->cursor == cursor ? audience : NULL;
 }
 
+/* Use the ordinary inset when deciding which screens are narrow. Otherwise
+ * changing the bar itself would change the cutoff on a phone turned sideways. */
+static bool touch_view(struct qoo_audience *a) {
+	if (!a || a->visiting) return false;
+	struct wlr_box area = {.width = a->width, .height = a->height - a->server->panel_height};
+	return a->coarse || qoo_phone_area(&area);
+}
+
+static int bar_height(struct qoo_audience *a) {
+	int normal = a->server->panel_height;
+	return normal && touch_view(a) ? 44 : normal;
+}
+
+bool qoo_own_touch(struct qoo_cursor *cursor) {
+	return touch_view(own_of(cursor));
+}
+
+int qoo_own_bar(struct qoo_cursor *cursor) {
+	struct qoo_audience *a = own_of(cursor);
+	return a ? bar_height(a) : cursor->server->panel_height;
+}
+
 /* Where what a cursor has under its hand is: on the screens, or in their
  * picture. (And that is where its menus are.) */
 void qoo_cursor_glass(struct qoo_cursor *cursor, double *x, double *y) {
@@ -55,7 +77,7 @@ void qoo_cursor_glass_area(struct qoo_cursor *cursor, double x, double y,
 		struct wlr_box *area) {
 	struct qoo_audience *audience = own_of(cursor);
 	if (audience) {
-		int bar = audience->server->panel_height;
+		int bar = bar_height(audience);
 		*area = (struct wlr_box){0, bar, audience->width, audience->height - bar};
 	} else if (cursor->fence && cursor->fence->home) {
 		*area = cursor->fence->usable;
@@ -586,7 +608,7 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 	}
 	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server, near->id);
 	if (down) {
-		near->held = !cursor->launcher && cursor->guest_y >= cursor->server->panel_height;
+		near->held = !cursor->launcher && cursor->guest_y >= bar_height(audience);
 	}
 	if (down && near->held && can_be_near(audience, toplevel)) {
 		struct wlr_box frame;
@@ -849,7 +871,7 @@ bool qoo_own_edge(struct qoo_cursor *cursor, bool go) {
 	}
 	double x = cursor->guest_x, y = cursor->guest_y;
 	int dx = x < EDGE ? -1 : x >= audience->width - EDGE ? 1 : 0;
-	int dy = y < audience->server->panel_height + EDGE ? -1 :
+	int dy = y < bar_height(audience) + EDGE ? -1 :
 		y >= audience->height - EDGE ? 1 : 0;
 	if (go && (dx || dy)) {
 		qoo_own_pan(cursor, dx * EDGE_PACE, dy * EDGE_PACE);
@@ -884,7 +906,7 @@ void qoo_own_area(struct qoo_cursor *cursor, bool now, struct wlr_box *area) {
 	}
 	double l, t, r, b;
 	uint32_t near = now ? 0 : stand_back(audience); // (one is no room for another)
-	qoo_audience_spot(cursor->server, cursor->guest, 0, cursor->server->panel_height,
+	qoo_audience_spot(cursor->server, cursor->guest, 0, bar_height(audience),
 		&l, &t);
 	qoo_audience_spot(cursor->server, cursor->guest, audience->width, audience->height,
 		&r, &b);
@@ -965,7 +987,7 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 		hit->launcher_owner = cursor;
 		return;
 	}
-	if (py < server->panel_height) {
+	if (py < bar_height(audience)) {
 		hit->part = QOO_HIT_PANEL;
 		return;
 	}
@@ -1197,7 +1219,7 @@ static void sides(struct qoo_audience *audience, bool on) {
 	struct qoo_output *output = audience->output;
 	on = on && output && !infinite(audience);
 	int l = 0, t = 0, r = audience->width, b = audience->height;
-	int bar = audience->server->panel_height;
+	int bar = bar_height(audience);
 	if (on) {
 		struct wlr_box box = !output->home && qoo_desktop_full(output, audience->desktop) ? output->box :
 			output->usable;
@@ -1291,7 +1313,7 @@ static void notice(struct qoo_audience *audience) {
 	int w = audience->notice->dst_width, h = audience->notice->dst_height;
 	int y = (audience->height - h) / 2;
 	/* New arrivals' pointers and name tags start just below the middle. */
-	if (hint && y >= audience->server->panel_height + 50) y -= 50;
+	if (hint && y >= bar_height(audience) + 50) y -= 50;
 	wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2, y);
 	wlr_scene_node_set_enabled(&audience->notice->node, now != 0);
 }
@@ -1312,17 +1334,16 @@ void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
  * One audience can have several devices, but has only one logical size. */
 void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out) {
 	struct qoo_audience *a = own_of(cursor);
-	if (!a || a->who != qoo_home_owner(out) ||
-			(a->width == out->box.width && a->height == out->box.height) ||
-			!qoo_home_size_valid(a->width, a->height) ||
-			!qoo_view_home_room(out, a->width, a->height) ||
-			!qoo_home_resize(out, a->width, a->height)) return;
+	if (!a || a->who != qoo_home_owner(out) || !qoo_home_size_valid(a->width, a->height)) return;
+	bool resized = a->width != out->box.width || a->height != out->box.height;
+	if ((resized && !qoo_view_home_room(out, a->width, a->height)) ||
+			!qoo_home_resize(out, a->width, a->height, bar_height(a))) return;
 	struct qoo_toplevel *w;
 	wl_list_for_each(w, &out->server->toplevels, link) {
 		if (w->output == out && !qoo_toplevel_on_plane(w)) qoo_toplevel_refit(w);
 	}
 	for (int i = 0; i < out->ndesktops; i++) qoo_own_forget(out, i);
-	qoo_homes_save(out->server);
+	if (resized) qoo_homes_save(out->server);
 }
 
 static int match_home(void *data) {
@@ -1342,7 +1363,7 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 	struct qoo_server *server = audience->server;
 	struct wlr_scene_tree *root = &audience->scene->tree;
 	const float shade[4] = {0, 0, 0, 0.45f};
-	int bar = server->panel_height;
+	int bar = bar_height(audience);
 	audience->mx = audience->width / 2.0;
 	audience->my = bar + (audience->height - bar) / 2.0;
 	audience->notice = wlr_scene_buffer_create(root, NULL);
@@ -1491,12 +1512,12 @@ static void turned(struct qoo_audience *audience, const double all[4],
 }
 
 /* Their window has another size (or is on a denser screen now). */
-void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense) {
+void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense, bool coarse) {
 	struct qoo_cursor *cursor = audience->cursor;
 	if (cursor) {
 		qoo_pick_end(cursor);
 	}
-	int bar = audience->server->panel_height;
+	bool was_touch = touch_view(audience);
 	double all[4] = {0};
 	struct wlr_box frame;
 	struct qoo_toplevel *toplevel, *seen = NULL;
@@ -1516,6 +1537,8 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	}
 	audience->width = width;
 	audience->height = height;
+	audience->coarse = coarse;
+	int bar = bar_height(audience);
 	if (cursor && audience->output && audience->output->home &&
 			audience->who == qoo_home_owner(audience->output)) {
 		if (!audience->home_size) audience->home_size =
@@ -1531,7 +1554,13 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		cursor->guest_x = fmin(cursor->guest_x, width - 1);
 		cursor->guest_y = fmin(cursor->guest_y, height - 1);
 		qoo_panel_own(cursor, audience->over, width);
-		qoo_launcher_refit(cursor);
+		if (!bar && was_touch != touch_view(audience) && cursor->launcher && cursor->launcher->sheet &&
+				cursor->launcher->area.width == width && cursor->launcher->area.height == height) {
+			/* With the bar switched off, the room can stay exactly the same. */
+			qoo_sheet_refit(cursor->launcher);
+		} else {
+			qoo_launcher_refit(cursor);
+		}
 		if (sharper) {
 			qoo_launcher_redraw(cursor);
 		}

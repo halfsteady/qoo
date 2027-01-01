@@ -213,10 +213,9 @@ bool qoo_home_size_valid(int width, int height) {
 }
 
 /* Also used when reading the saved homes, before anybody is there. */
-bool qoo_home_resize(struct qoo_output *out, int width, int height) {
+bool qoo_home_resize(struct qoo_output *out, int width, int height, int bar) {
 	if (!out->home || !qoo_home_size_valid(width, height) ||
-			(out->box.width == width && out->box.height == height)) return false;
-	int bar = out->server->panel_height;
+			(out->box.width == width && out->box.height == height && out->usable.y == bar)) return false;
 	out->box = (struct wlr_box){0, 0, width, height};
 	out->usable = (struct wlr_box){0, bar, width, height - bar};
 	return true;

@@ -937,7 +937,7 @@ async function highRes(browser, base, serve) {
     urls.push(new URL(ws.url()));
     ws.onMessage(data => {
       if (!data.startsWith('here ')) frames.push(data);
-      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one' }));
+      else ws.send(JSON.stringify({ to: 'here', id: data.slice(5), ok: true, screen: 'own', visit: 'one', touchSizes: true }));
     });
     ws.send(Buffer.from('ready'));
   });
@@ -946,6 +946,7 @@ async function highRes(browser, base, serve) {
     await page.fill('#name', 'Alex');
     await page.tap('#join button');
     await page.locator('#state.live').waitFor();
+    assert.equal(urls.at(-1).searchParams.get('touch'), '1');
     return urls.at(-1).searchParams.get('scale');
   };
   const leave = async () => {
@@ -962,14 +963,14 @@ async function highRes(browser, base, serve) {
   assert.equal(await enter(), '2');
   await page.setViewportSize({ width: 420, height: 750 });
   await page.waitForTimeout(450);
-  assert.match(frames.at(-1), /^size 420x\d+@2$/);
+  assert.match(frames.at(-1), /^size 420x\d+@2\+touch$/);
   await leave();
   await page.tap('#detail');
   assert(await toggle.isChecked());
   assert.equal(await enter(), '2.625');
   await page.setViewportSize({ width: 390, height: 750 });
   await page.waitForTimeout(450);
-  assert.match(frames.at(-1), /^size 390x\d+@2\.625$/);
+  assert.match(frames.at(-1), /^size 390x\d+@2\.625\+touch$/);
   await page.reload();
   await toggle.waitFor();
   assert(await toggle.isChecked(), 'This device keeps the choice');

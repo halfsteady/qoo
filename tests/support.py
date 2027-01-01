@@ -575,7 +575,7 @@ def recent_dot(s, who):
     bell = next((i for i in items if i["kind"] == "bell"), None)
     if bell:
         color = [int(s.cursors()[who.cursor]["color"][i:i + 2], 16) for i in (1, 3, 5)]
-        lit = near(who.pixel(bell["x"] + bell["width"] - 6, 5), color, 12)
+        lit = near(who.pixel(bell["x"] + bell["width"] // 2 + 9, bell["height"] // 2 - 12), color, 12)
         return lit and bell["new"] > 0
     mark = next((i for i in items if i["kind"] == "clock"), None)
     mark = mark or next(i for i in items if i["kind"] == "desktops")
@@ -1363,8 +1363,10 @@ def shared_start(s, reply):
 class Own:
     """Somebody with a screen of their own, and what is where on it."""
 
-    def __init__(self, s, name, size="1200x760", by=None, *, home=False):
+    def __init__(self, s, name, size="1200x760", by=None, *, home=False, touch=False):
         self.s = s
+        if touch:
+            size += "+touch"
         reply = (by or s).cmd("audience", "new", f"screen={size}", name)
         self.told = reply["audience"] if home else shared_start(s, reply)
         self.dense = self.told["dense"]

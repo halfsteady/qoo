@@ -79,6 +79,7 @@ struct qoo_audience {
 	struct qoo_output *output; // whose desktop it is; NULL: that has gone
 	int desktop;
 	int width, height;
+	bool coarse; // the primary pointer in the browser is a finger
 	int dense; // so many points of the picture to one of those, each way
 
 	uint32_t revision; // goes up when they are to see less than before
@@ -174,7 +175,7 @@ void qoo_own_aim(struct qoo_audience *audience);
 bool qoo_own_lifts(struct qoo_audience *audience, struct qoo_toplevel *toplevel);
 void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
 	struct own_view *view);
-void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense);
+void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense, bool coarse);
 void qoo_own_drawn(struct qoo_audience *audience, bool dark);
 bool qoo_own_home_hint(struct qoo_audience *audience);
 bool qoo_own_waits(struct qoo_audience *audience);

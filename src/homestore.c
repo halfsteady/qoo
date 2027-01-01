@@ -342,7 +342,7 @@ static bool restore(struct qoo_server *server, char *text) {
 		if (h->backdrop) strcpy(out->home_backdrop, h->backdrop);
 		out->planes[0].on = h->infinite;
 		out->desktop_access[0] = h->access;
-		if (h->width) qoo_home_resize(out, h->width, h->height);
+		if (h->width) qoo_home_resize(out, h->width, h->height, out->server->panel_height);
 	}
 	for (int i = 0; i < n; i++) {
 		struct qoo_person *who = people[i].who;

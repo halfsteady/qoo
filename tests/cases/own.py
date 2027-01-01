@@ -618,7 +618,8 @@ def test_a_screen_is_fitted_one_at_a_time(s):
     one request after another, never two at once, and ends as big as the window of
     the first who is still there."""
     door = script("qoo-door")
-    asked, busy, no = [], [], ["3840x2160@1", "800x600@3"]
+    Size = door.Size
+    asked, busy, no = [], [], ["3840x2160@1", "800x600@3+touch"]
 
     class Slow:
         async def cmd(self, *words):
@@ -635,7 +636,7 @@ def test_a_screen_is_fitted_one_at_a_time(s):
         it = door.Door.__new__(door.Door)
         it.qoo = Slow()
         screen = door.Screen({"id": 1, "socket": "x", "width": 1000, "height": 700, "dense": 1})
-        for n, size in (("a", (900, 640, 1)), ("b", (720, 520, 2)), ("c", (390, 750, 3))):
+        for n, size in (("a", Size(900, 640, 1)), ("b", Size(720, 520, 2)), ("c", Size(390, 750, 3))):
             screen.wishes[n] = size
             it.fit(screen)
         await asyncio.sleep(0.01)
@@ -643,48 +644,49 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             del screen.wishes[n]
             it.fit(screen)
         await screen.fit
-        assert asked == ["900x640@1", "390x750@3"] and screen.size == (390, 750, 3), asked
-        screen.wishes["d"] = (500, 500, 1)  # (not the first: nothing to be done)
+        assert asked == ["900x640@1", "390x750@3"] and screen.size == Size(390, 750, 3), asked
+        screen.wishes["d"] = Size(500, 500, 1)  # (not the first: nothing to be done)
         await it.fit(screen)
         assert len(asked) == 2
-        screen.wishes = {"d": (666, 666, 1)}  # one that goes wrong is not the last
+        screen.wishes = {"d": Size(666, 666, 1)}  # one that goes wrong is not the last
         try:
             await it.fit(screen)
             assert False
         except ConnectionError:
-            screen.wishes = {"d": (640, 480, 1)}
+            screen.wishes = {"d": Size(640, 480, 1)}
         await it.fit(screen)
-        assert screen.size == (640, 480, 1)
+        assert screen.size == Size(640, 480, 1)
         # One that is refused is not asked for again; but another that was wished
         # meanwhile is seen to: as sharp as it can be had.
         asked.clear()
-        screen.wishes = {"e": (3840, 2160, 1), "f": (800, 600, 3)}
+        screen.wishes = {"e": Size(3840, 2160, 1), "f": Size(800, 600, 3, True)}
         await it.fit(screen)
-        assert asked == ["3840x2160@1"] and screen.size == (640, 480, 1), asked
+        assert asked == ["3840x2160@1"] and screen.size == Size(640, 480, 1), asked
         it.fit(screen)
         await asyncio.sleep(0.01)
         del screen.wishes["e"]
         await it.fit(screen)
-        assert asked == ["3840x2160@1"] * 2 + ["800x600@3", "800x600@2"] and screen.size == (800, 600, 2), asked
+        assert asked == ["3840x2160@1"] * 2 + ["800x600@3+touch", "800x600@2+touch"], asked
+        assert screen.size == Size(800, 600, 2, True)
         # Said once more, it is tried once more; and what they have is not made anew.
         asked.clear()
         await it.fit(screen)
-        assert asked == ["800x600@3"] and screen.size == (800, 600, 2), asked
-        no.remove("800x600@3")
+        assert asked == ["800x600@3+touch"] and screen.size == Size(800, 600, 2, True), asked
+        no.remove("800x600@3+touch")
         await it.fit(screen)
-        assert asked == ["800x600@3"] * 2 and screen.size == (800, 600, 3), asked
+        assert asked == ["800x600@3+touch"] * 2 and screen.size == Size(800, 600, 3, True), asked
         await it.fit(screen)
         assert len(asked) == 2, asked
         # Whoever wished it is gone while it is refused: it is not made less sharp
         # for them first.
         no.append("700x500@3")
         asked.clear()
-        screen.wishes = {"g": (700, 500, 3), "h": (640, 480, 1)}
+        screen.wishes = {"g": Size(700, 500, 3), "h": Size(640, 480, 1)}
         it.fit(screen)
         await asyncio.sleep(0.01)
         del screen.wishes["g"]
         await it.fit(screen)
-        assert asked == ["700x500@3", "640x480@1"] and screen.size == (640, 480, 1), asked
+        assert asked == ["700x500@3", "640x480@1"] and screen.size == Size(640, 480, 1), asked
 
     asyncio.run(look())
     s.alive()
@@ -895,8 +897,8 @@ def test_a_window_as_wide_as_a_phone(s):
     alex.cmd("click", *alex.item("near", a))
     assert near() == a
     x, y, w, h = in_picture(alex, "letter")
-    assert abs(x) <= 1 and abs(w - 390) <= 2 and y > 34 and y + h < 750, (x, y, w, h)
-    assert abs((y - 34) - (750 - y - h)) <= 2, (y, h)
+    assert abs(x) <= 1 and abs(w - 390) <= 2 and y > 44 and y + h < 750, (x, y, w, h)
+    assert abs((y - 44) - (750 - y - h)) <= 2, (y, h)
     assert "near" in kinds(alex)
     # What they point at is what is there; and nothing of it is seen by others.
     alex.cmd("move", *alex.spot("letter", 100, 100))
@@ -1305,10 +1307,10 @@ def test_what_is_near_is_moved_from_where_it_is(s):
     time.sleep(0.5)
     # One of which the title is out of sight does not jump to where it would be.
     s.cmd("audience", alex.id, "size", "750x240")
-    alex.cmd("move", 300, 200)
-    alex.cmd("click", 300, 200)
+    alex.cmd("move", 300, 215)
+    alex.cmd("click", 300, 215)
     time.sleep(0.5)
-    assert in_picture(alex, "one")[1] < -20, alex.see()  # (the bar is 34 high)
+    assert in_picture(alex, "one")[1] < -20, alex.see()
     y = frame(a)[1]
     alex.cmd("key", "alt", "down")
     alex.cmd("move", 300, 150)
@@ -1374,7 +1376,7 @@ def test_the_first_line_on_a_phone(s):
 
         def top():
             x, y, w, h = frame()
-            assert abs(y - 34) <= 1 and abs(w - 844) <= 2 and h > 324, (desk, frame())
+            assert abs(y - 44) <= 1 and abs(w - 844) <= 2 and h > 324, (desk, frame())
 
         wait_for(lambda: alex.cmd("view")["near"] == a, "the new terminal to fill the phone")
         top()
@@ -1386,18 +1388,18 @@ def test_the_first_line_on_a_phone(s):
         alex.cmd("click", 350, 302)
         size("844x240")
         y = frame()[1]
-        assert 236 <= y + (302 - 34) < 240, frame()
+        assert 236 <= y + (302 - 44) < 240, frame()
         size("844x324")
         assert frame()[1] == y, frame()
         size("390x778")
         x, y, w, h = frame()
-        assert abs(w - 390) <= 2 and abs(2 * y + h - 778 - 34) <= 2, frame()
+        assert abs(w - 390) <= 2 and abs(2 * y + h - 778 - 44) <= 2, frame()
         size("844x324")
         top()
         other = s.spawn_window(launch, f"foot -T other-{desk} -w 500x600 sleep 1000")["id"]
         s.cmd("focus", alex.cursor, other)
         wait_for(lambda: alex.cmd("view")["near"] == other, "the other window")
-        assert abs(in_picture(alex, f"other-{desk}")[1] - 34) <= 1
+        assert abs(in_picture(alex, f"other-{desk}")[1] - 44) <= 1
         s.cmd("focus", alex.cursor, a)
         wait_for(lambda: alex.cmd("view")["near"] == a, "the first terminal")
         top()
@@ -1424,7 +1426,7 @@ def test_what_does_not_fit_beside_a_keyboard(s):
     alex.cmd("move", 10, 380)
     alex.cmd("view", "near")
     x, y, w, h = in_picture(alex, "tall")
-    assert abs(w - 750) <= 2 and abs(y - 34) <= 1 and h > 750, (x, y, w, h)
+    assert abs(w - 750) <= 2 and abs(y - 44) <= 1 and h > 750, (x, y, w, h)
     # Hovering over the end is not a press. Fit still starts at the top.
     alex.cmd("view", "back")
     alex.cmd("move", *alex.spot("tall", 200, 700))
@@ -1448,26 +1450,26 @@ def test_what_does_not_fit_beside_a_keyboard(s):
     assert in_picture(alex, "tall") == (x, y, w, h)
     time.sleep(0.6)
     was, y = y, in_picture(alex, "tall")[1]
-    assert abs(y - was - (34 + 178 - 60)) <= 2, (was, y)
+    assert abs(y - was - (44 + 173 - 60)) <= 2, (was, y)
     for _ in range(6):
         alex.cmd("click", 300, 60)
         time.sleep(0.5)
-    assert abs(in_picture(alex, "tall")[1] - 34) <= 1, in_picture(alex, "tall")
+    assert abs(in_picture(alex, "tall")[1] - 44) <= 1, in_picture(alex, "tall")
     # Pressed far down in that, and there is half of the room.
     alex.cmd("click", 300, 270)
     time.sleep(0.6)
     y = in_picture(alex, "tall")[1]
     s.cmd("audience", alex.id, "size", "750x240")
     now = in_picture(alex, "tall")
-    assert 34 < now[1] + (270 - y) < 240 and now[1] <= y, (y, now)
+    assert 44 < now[1] + (270 - y) < 240 and now[1] <= y, (y, now)
     s.cmd("audience", alex.id, "size", "750x390")
     # Turned, all of it is there, or as wide.
     s.cmd("audience", alex.id, "size", "390x750")
     x, y, w, h = in_picture(alex, "tall")
-    assert abs(w - 390) <= 2 and y >= 33 and y + h <= 751, (x, y, w, h)
+    assert abs(w - 390) <= 2 and y >= 43 and y + h <= 751, (x, y, w, h)
     alex.cmd("view", "back")
     s.cmd("audience", alex.id, "size", "750x390")
-    assert abs(alex.see()["zoom"] - 356 / 866) < 0.005, alex.see()["zoom"]
+    assert abs(alex.see()["zoom"] - 346 / 866) < 0.005, alex.see()["zoom"]
     # From another one near it, pressed at its top: that is what there is of it.
     c = s.spawn_window(1, "foot -T short -w 500x110 sh -c 'sleep 1000'")["id"]
     put(s, a, 300, 230)
@@ -1479,14 +1481,14 @@ def test_what_does_not_fit_beside_a_keyboard(s):
     assert 200 < y < 380, (x, y, w, h)
     alex.cmd("click", 300, y + 8)
     wait_for(lambda: s.cmd("view", alex.cursor)["near"] == a, "it to be that")
-    assert abs(in_picture(alex, "tall")[1] - 34) <= 1, in_picture(alex, "tall")
+    assert abs(in_picture(alex, "tall")[1] - 44) <= 1, in_picture(alex, "tall")
     s.cmd("close", c)
     alex.cmd("view", "back")
     # One of which there is not much too much is there as a whole.
     b = s.spawn_window(1, "foot -T low -w 600x330 sh -c 'sleep 1000'")["id"]
     alex.cmd("view", "near", b)
     x, y, w, h = in_picture(alex, "low")
-    assert y >= 33 and y + h <= 391 and h > 350 and abs(x - (750 - x - w)) <= 2, (x, y, w, h)
+    assert y >= 43 and y + h <= 391 and h > 340 and abs(x - (750 - x - w)) <= 2, (x, y, w, h)
     s.alive()
 
 

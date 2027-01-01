@@ -34,6 +34,9 @@ screen of somebody's own:
                       three points of their screen are one of those, each way.
                       It is made as sharp as that if it is no larger than
                       --points then; also ...&scale=3, when they come in.)
+    size 390x750@3+touch
+                      the main pointer is coarse (also ...&touch=1 on opening).
+                      The here reply says "touchSizes": true when understood.
     away              nobody looks at this page now (it is in a pocket, or behind
                       another). It says its size again when somebody does.
 
@@ -377,13 +380,24 @@ def unmasked(data, mask):
 
 # ---- the door -----------------------------------------------------------------
 
+class Size(collections.namedtuple("Size", "width height dense touch", defaults=[False])):
+    """All the first viewer's choices stay together, even at a lower density."""
+
+    def __str__(self):
+        return f"{self.width}x{self.height}@{self.dense}" + ("+touch" if self.touch else "")
+
+    def choices(self):
+        for dense in range(self.dense, 0, -1):
+            yield self._replace(dense=dense)
+
+
 class Screen:
     """Somebody's own: there for as long as they are, and a while longer."""
 
     def __init__(self, audience):
         self.id, self.socket = audience["id"], audience["socket"]
         self.visit = os.urandom(6).hex()  # (its number may be another's, later)
-        self.size = audience["width"], audience["height"], audience["dense"]
+        self.size = Size(audience["width"], audience["height"], audience["dense"], audience.get("touch", False))
         self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
         self.seen = False   # by anybody, yet
@@ -1420,7 +1434,8 @@ class Door:
         await web.close(*(("The main screen is not shown any more.",) if gone else (STOPPED, 1012)))
 
     async def own(self, web, said, asked, who):
-        size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
+        size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""),
+                         asked.get("touch") == "1")
         if "as" in asked or "new" in asked:
             who = await self.soon(web, self.somebody_else(who, asked))
             web.personal = {"as": who["account"][len(NAMED):], "color": who["color"]}
@@ -1509,7 +1524,7 @@ class Door:
                 if screen.ours:
                     await self.qoo.cmd("audience", screen.id, "end")
 
-    def size(self, width, height, scale=""):
+    def size(self, width, height, scale="", touch=False):
         """As big as they say, and as sharp as their screen, if that is not too much
         to draw and send. (A phone's picture was made small, and then blown up.)"""
         if not re.fullmatch(r"[0-9]{1,5}", width) or not re.fullmatch(r"[0-9]{1,5}", height) or \
@@ -1519,13 +1534,13 @@ class Door:
         dense = max(1, min(3, round(float(scale or 1))))
         while dense > 1 and width * height * dense ** 2 > self.options.points * 1e6:
             dense -= 1
-        return width, height, dense
+        return Size(width, height, dense, touch)
 
     async def made(self, size, words):
         """Of that size, and as sharp as there is memory for. (`words`: what is
         asked of qoo, for a size.)"""
-        for dense in range(size[2], 0, -1):
-            told = await self.qoo.cmd(*words("%dx%d@%d" % (*size[:2], dense)))
+        for one in size.choices():
+            told = await self.qoo.cmd(*words(str(one)))
             if told.get("ok"):
                 break
         return told
@@ -1546,9 +1561,8 @@ class Door:
         wish, tried = lambda: next(iter(screen.wishes.values()), screen.size), None
         while (size := wish()) not in (screen.size, tried):  # (which may be another by then)
             tried = size
-            for dense in range(size[2], 0, -1):
-                one = (*size[:2], dense)
-                if one == screen.size or (await self.qoo.cmd("audience", screen.id, "size", "%dx%d@%d" % one)).get("ok"):
+            for one in size.choices():
+                if one == screen.size or (await self.qoo.cmd("audience", screen.id, "size", str(one))).get("ok"):
                     screen.size = one
                     break
                 if size != wish():
@@ -1591,7 +1605,7 @@ class Door:
                     await asyncio.sleep(0.02)
             web.at = {"screen": "main"}
             if screen:
-                web.at = {"screen": "own", "visit": screen.visit, "key": web.key, **web.personal}
+                web.at = {"screen": "own", "visit": screen.visit, "key": web.key, "touchSizes": True, **web.personal}
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             tasks += [asyncio.ensure_future(one) for one in (
@@ -1685,8 +1699,8 @@ class Door:
                 if what in ("size", "away") and not screen:
                     continue  # (the main one is as big as it is)
                 elif what == "size" and len(size) == 2:  # their window is another one now
-                    height, _, scale = size[1].partition("@")
-                    screen.wishes[web] = self.size(size[0], height, scale)
+                    height, _, scale = size[1].removesuffix("+touch").partition("@")
+                    screen.wishes[web] = self.size(size[0], height, scale, size[1].endswith("+touch"))
                     await asyncio.shield(self.fit(screen))
                 elif what == "away" and not words:
                     screen.wishes.pop(web, None)

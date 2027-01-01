@@ -303,7 +303,7 @@ void qoo_visits_layout(struct qoo_server *server) {
 		wlr_scene_node_set_position(&visit->pane->node, output->box.x, output->box.y);
 		int width = output->box.width, height = output->box.height, dense = dense_for(output);
 		if ((audience->width != width || audience->height != height || audience->dense != dense) &&
-				qoo_audience_resize(audience, width, height, dense)) {
+				qoo_audience_resize(audience, width, height, dense, false)) {
 			qoo_desktop_uncover(output, visit->back, NULL); // (there is no room for that)
 		}
 	}

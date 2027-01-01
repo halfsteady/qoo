@@ -1553,8 +1553,10 @@ struct qoo_output *qoo_home_create(struct qoo_server *server, uint64_t id);
 void qoo_home_letting(struct qoo_output *home);
 void qoo_home_let(struct qoo_output *home);
 bool qoo_home_size_valid(int width, int height);
-bool qoo_home_resize(struct qoo_output *out, int width, int height);
+bool qoo_home_resize(struct qoo_output *out, int width, int height, int bar);
 bool qoo_view_home_room(struct qoo_output *out, int width, int height);
+bool qoo_own_touch(struct qoo_cursor *cursor);
+int qoo_own_bar(struct qoo_cursor *cursor);
 void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out);
 const char *qoo_homes_records(struct qoo_server *server, bool views);
 void qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later);
@@ -2203,7 +2205,7 @@ void qoo_visit_renumber(struct qoo_output *output, int index, int by);
 /* audience.c: a desktop as somebody else sees it, who may not see it all */
 struct qoo_audience *qoo_audience_visit(struct qoo_visit *visit, struct qoo_output *home,
 	int desktop, struct qoo_person *who, int width, int height, int dense);
-const char *qoo_audience_resize(struct qoo_audience *audience, int width, int height, int dense);
+const char *qoo_audience_resize(struct qoo_audience *audience, int width, int height, int dense, bool coarse);
 bool qoo_audience_any(struct qoo_person *who);
 void qoo_audience_init(struct qoo_server *server);
 void qoo_audience_finish(struct qoo_server *server);

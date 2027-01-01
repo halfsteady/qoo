@@ -140,7 +140,7 @@ bool sheet_rebuild(struct qoo_launcher *launcher) {
 uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
 	static struct sheet_row row;
 	const int at[] = {sheet->kind, sheet->menu, sheet->page, sheet->cx, sheet->cy,
-		sheet->cw, sheet->ch};
+		sheet->cw, sheet->ch, sheet->touch};
 	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_WINDOWS ||
 		sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES || sheet->menu == MENU_RUNNING);
 	uint64_t does = mixed(0xcbf29ce484222325u, at, sizeof(at));
@@ -446,8 +446,10 @@ static int sheet_page_at(struct qoo_sheet *sheet, double x, double y) {
 static bool tail_at(struct qoo_sheet *sheet, struct sheet_row *row, double x, double y) {
 	struct wlr_box box;
 	sheet_tail_box(sheet, row, &box);
-	box.y -= 6;
-	box.height += 12;
+	if (!sheet->own_touch || !row->cross) {
+		box.y -= 6;
+		box.height += 12;
+	}
 	return row->tail_action && wlr_box_contains_point(&box, x - sheet->cx,
 		y - sheet->cy + sheet->scroll - row->y);
 }
@@ -484,7 +486,7 @@ static int choice_at(struct qoo_sheet *sheet, struct sheet_row *row, double x,
 static bool slider_at(struct qoo_sheet *sheet, struct sheet_row *row, double x) {
 	struct wlr_box box = sheet_slider_box(sheet, row);
 	x -= sheet->cx;
-	return row->kind == ROW_SLIDER && x >= box.x - 9 && x < box.x + box.width + 9;
+	return row->kind == ROW_SLIDER && x >= box.x - SLIDER_END && x < box.x + box.width + SLIDER_END;
 }
 
 static bool slider_set(struct qoo_launcher *launcher, struct sheet_row *row, double x) {

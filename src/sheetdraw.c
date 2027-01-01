@@ -13,7 +13,7 @@
 #define SIDEBAR_TWO 248 // where they are in two columns
 #define PAD 8
 #define TITLE_H 34
-#define ITEM_TALL 40 // on a narrow screen, which is likely to be touched
+#define ITEM_TALL 40 // room for a finger
 #define FIELD_H 38   // and whatever else is on one line of a page of Settings
 #define LABEL_H 18 // the name of a field, or what is said of somebody, above it
 #define SNAP_H 44
@@ -191,7 +191,7 @@ const char *sheet_choice_note(const struct qoo_sheet *sheet, const struct sheet_
 /* Below the name there is room for its explanation, even when pointing
  * at a choice changes it. The buttons must not move under the pointer. */
 static int touch_choice_height(struct qoo_sheet *sheet, struct sheet_row *row) {
-	if (!row->tail[0] && row->levels == LEVELS_OWN) return 48;
+	if (beside(sheet) || (row->levels == LEVELS_OWN && !row->nchoices && !row->tail[0])) return 48;
 	int room = sheet->cw - 28 - (row->swatch ? 20 : 0) - (row->tail[0] ? TAIL_W - 4 : 0);
 	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, room - (row->agent ? 48 : 0), 2, NULL);
 	const char *says = sheet_choice_note(sheet, row);
@@ -201,7 +201,7 @@ static int touch_choice_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 		if (why > note) note = why;
 	}
 	int head = 10 + row->label_h + note;
-	if (head < 48 && (!row->nchoices || row->tail[0])) head = 48;
+	if (head < 48 && (!row->nchoices || row->tail[0] || row->levels == LEVELS_OWN)) head = 48;
 	return head + (row->nchoices || row->levels == LEVELS_OWN ? 48 : 0);
 }
 
@@ -232,8 +232,9 @@ static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 	/* (What an agent is doing is all there, if on a line of its own.) */
 	bool folds = sheet->touch || sheet->menu == MENU_HOMES ||
 		(sheet->menu == MENU_RUNNING && row->swatch);
-	if (!folds || item_width(row) <= sheet->cw) return one;
-	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, sheet->cw - item_sides(row), 2, NULL);
+	int room = sheet->cw - (sheet->own_touch && row->cross ? ITEM_TALL - CROSS_W : 0);
+	if (!folds || item_width(row) <= room) return one;
+	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, room - item_sides(row), 2, NULL);
 	int h = 12 + row->label_h + (row->value[0] ? 18 : 0);
 	return h < one ? one : h;
 }
@@ -252,7 +253,9 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		area.height = 720;
 	}
 	int w, h = 0;
-	sheet->touch = qoo_phone_area(&area);
+	bool phone = qoo_phone_area(&area);
+	sheet->own_touch = qoo_own_touch(cursor);
+	sheet->touch = phone || sheet->own_touch;
 	if (sheet->kind == SHEET_SETTINGS) {
 		w = area.width - 16 < SETTINGS_W ? area.width - 16 : SETTINGS_W;
 		h = area.height - 16 < SETTINGS_H ? area.height - 16 : SETTINGS_H;
@@ -267,20 +270,26 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		if (sheet->touch && !sheet->narrow && pages * ITEM_TALL > h - 54) {
 			/* A phone held sideways: their names need the room of the title too. If a
 			 * finger would still not fit on each, they are in two columns. */
-			sheet->page_across = pages * 36 > h - 12 ? 2 : 1;
+			int minimum = sheet->own_touch ? ITEM_TALL : 36;
+			sheet->page_across = pages * minimum > h - 12 ? 2 : 1;
 			int down = (pages + sheet->page_across - 1) / sheet->page_across;
-			sheet->page_y = down * 36 > h - 54 ? 8 : 50;
+			sheet->page_y = down * minimum > h - 54 ? 8 : 50;
 			sheet->page_h = (h - sheet->page_y - 4) / down;
 			if (sheet->page_h > ITEM_TALL) sheet->page_h = ITEM_TALL;
 		} else if (sheet->touch && sheet->narrow &&
 				h - 66 - (pages + 2) / 3 * ITEM_TALL < CHOICE_TOUCH) {
-			sheet->page_h = 36; // (or, while its keyboard is up, not one choice would fit below them)
+			/* Leave a choice in sight while the keyboard is up. */
+			if (sheet->own_touch) sheet->page_across = 4;
+			else sheet->page_h = 36;
 		}
 		sheet->cx = sheet->narrow ? 6 : side_width(sheet) + 14;
-		sheet->cy = sheet->narrow ? 54 + (pages + 2) / 3 * sheet->page_h : 50;
+		int lines = (pages + sheet->page_across - 1) / sheet->page_across;
+		sheet->cy = sheet->narrow ? 54 + lines * sheet->page_h : 50;
 		sheet->cw = w - sheet->cx - 14;
-		sheet->stacked = sheet->touch || sheet->cw < CHOICE_ROOM + LABEL_ROOM;
+		sheet->stacked = phone || sheet->cw < CHOICE_ROOM + LABEL_ROOM;
 		sheet->ch = h - sheet->cy - 12;
+		/* At 240 high, borrow from the bottom margin for the last few points. */
+		if (sheet->own_touch && sheet->ch < ITEM_TALL) sheet->ch = ITEM_TALL;
 	} else {
 		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : sheet->menu == MENU_NOTICES ||
 			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND ? MENU_WIDE : MENU_WIDTH;
@@ -332,7 +341,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			/* (A desktop is as high as its picture, however little was on it.) */
 			int left = sheet->rows[from].y + row->h + 6 - y;
 			row->h = row->foot ? CARD_FOOT : row->kind == ROW_HEADER ? 26 :
-				row->kind == ROW_ITEM ? area.width < NARROW ? ITEM_TALL : CARD_ROW :
+				row->kind == ROW_ITEM ? sheet->own_touch || area.width < NARROW ? ITEM_TALL : CARD_ROW :
 				(left > 4 ? left : 4) + (last ? 5 : 17);
 			if (row->foot) {
 				lay_buttons(sheet, row);
@@ -368,11 +377,10 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			if (row->levels == LEVELS_OWN) {
 				/* Use the available width even in More, which is always a menu.
 				 * Leave the choice words in place for the next resize. */
-				bool small = sheet->touch;
-				if ((small && row->cell > 0) || (!small && !row->nchoices)) {
+				if ((phone && row->cell > 0) || (!phone && !row->nchoices)) {
 					row->cell = -1;
 				}
-				row->nchoices = small ? 0 : row->ncans;
+				row->nchoices = phone ? 0 : row->ncans;
 			}
 			row->h = sheet->touch ? touch_choice_height(sheet, row) :
 				beside(sheet) && !row->value[0] && !row->tail[0] ? FIELD_H :
@@ -424,7 +432,8 @@ static void field_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 
 /* The bar of a slider within its row: between its picture and what it says. */
 struct wlr_box sheet_slider_box(const struct qoo_sheet *sheet, const struct sheet_row *row) {
-	return (struct wlr_box){46, row->h / 2 - 3, sheet->cw - 46 - 68, 6};
+	int left = sheet->own_touch ? ITEM_TALL + SLIDER_END : 46;
+	return (struct wlr_box){left, row->h / 2 - 3, sheet->cw - left - 68, 6};
 }
 
 struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet,
@@ -445,8 +454,9 @@ struct wlr_box sheet_snap_cell_box(const struct qoo_sheet *sheet,
 void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		int cell, struct wlr_box *box) {
 	if (row->foot) {
-		*box = (struct wlr_box){8 + row->edge[cell], 6,
-			row->edge[cell + 1] - row->edge[cell] - BUTTON_GAP, CARD_FOOT - 12};
+		int inset = sheet->own_touch ? 5 : 6;
+		*box = (struct wlr_box){8 + row->edge[cell], inset,
+			row->edge[cell + 1] - row->edge[cell] - BUTTON_GAP, CARD_FOOT - 2 * inset};
 		return;
 	}
 	bool wide = beside(sheet);
@@ -461,8 +471,9 @@ void sheet_tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		struct wlr_box *box) {
 	if (row->cross) { // (a finger needs more of it than there is to see)
 		int size = sheet->touch ? ITEM_TALL : CROSS_W;
-		*box = (struct wlr_box){sheet->cw - 4 - size, row->notice ? 8 : (row->h - CROSS_W) / 2,
-			size, CROSS_W};
+		int h = sheet->own_touch ? ITEM_TALL : CROSS_W;
+		*box = (struct wlr_box){sheet->cw - 4 - size, row->notice ? 22 - h / 2 : (row->h - h) / 2,
+			size, h};
 		return;
 	}
 	int h = row->kind == ROW_CHOICE ? 26 : FIELD_H - 12;
@@ -660,7 +671,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	if (row->agent) {
 		draw_tag(cr, end + 8, top + th / 2.0 + 1, row->color);
 	}
-	if (says[0] && sheet->touch) {
+	if (says[0] && sheet->touch && !beside(sheet)) {
 		qoo_text_block(cr, "Sans 9", says, lx, top + row->label_h + 1, room, 2, dim_color);
 	} else if (says[0] && wide) {
 		qoo_text_draw(cr, "Sans 9", says, lx, top + th + 1, room, dim_color);
