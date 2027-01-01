@@ -31,6 +31,14 @@ if [[ $suite == page ]]; then
     exit "$status"
 fi
 
+# The runner's numeric user owns the checkout. On hosted runners that user
+# can be absent from Ubuntu's account list, which stops D-Bus from starting.
+"${runner[@]}" qoo-dev cat /etc/passwd > "$out/passwd"
+if ! grep -q "^[^:]*:[^:]*:$(id -u):" "$out/passwd"; then
+    printf 'qoo-test:x:%s:%s::/tmp/home:/bin/sh\n' "$(id -u)" "$(id -g)" >> "$out/passwd"
+    runner+=(-v "$PWD/$out/passwd:/etc/passwd:ro")
+fi
+
 check build qoo-dev sh -ec 'meson setup --werror build && ninja -C build -j4'
 status=0
 image=qoo-dev
