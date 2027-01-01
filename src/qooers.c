@@ -1337,21 +1337,39 @@ int qoo_page_line(cairo_t *cr, const char *font, const char *text, double x, con
 	return qoo_text_draw(cr, font, text, x, b->y + (b->height - qoo_page_high(font)) / 2.0, room, color);
 }
 
+/* Black or white, whichever has more contrast with the circle as drawn. */
+static const float *face_ink(const float fill[3]) {
+	static const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1};
+	static const double weight[3] = {0.2126, 0.7152, 0.0722};
+	double light = 0;
+	for (int i = 0; i < 3; i++) {
+		double c = fill[i];
+		light += weight[i] * (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+	}
+	return (light + 0.05) / 0.05 > 1.05 / (light + 0.05) ? black : white;
+}
+
 /* (Of nobody in particular, with no name: a question mark.) */
 void qoo_page_face(cairo_t *cr, struct qoo_person *who, const char *name, double x, double y, double size,
 		bool away) {
 	static const float nobody[3] = {0.93f, 0.82f, 0.34f};
 	const float *c = who ? who->color : name ? agent_color : nobody;
-	cairo_push_group(cr);
+	/* Mute the circle against the popup background, leaving the initial opaque. */
+	static const float background[3] = {0.12f, 0.13f, 0.16f};
+	float fill[3];
+	for (int i = 0; i < 3; i++) {
+		fill[i] = away ? 0.42f * c[i] + 0.58f * background[i] : c[i];
+	}
+	const float *ink = face_ink(fill);
 	cairo_new_path(cr);
 	cairo_arc(cr, x + size / 2, y + size / 2, size / 2, 0, 2 * M_PI);
-	cairo_set_source_rgb(cr, c[0], c[1], c[2]);
+	cairo_set_source_rgb(cr, fill[0], fill[1], fill[2]);
 	cairo_fill(cr);
 	if (who && is_main(who)) {
 		cairo_save(cr);
 		cairo_translate(cr, x + size / 2, y + size / 2);
 		cairo_scale(cr, size / 24, size / 24);
-		cairo_set_source_rgb(cr, dark_color[0], dark_color[1], dark_color[2]);
+		cairo_set_source_rgb(cr, ink[0], ink[1], ink[2]);
 		qoo_draw_shield(cr, -5.5, -6);
 		cairo_restore(cr);
 	} else {
@@ -1369,10 +1387,8 @@ void qoo_page_face(cairo_t *cr, struct qoo_person *who, const char *name, double
 		snprintf(font, sizeof(font), "Sans Bold %d", (int)(size * 0.36));
 		int w, h;
 		qoo_text_size(font, letter, 0, &w, &h);
-		qoo_text_draw(cr, font, letter, x + (size - w) / 2, y + (size - h) / 2, 0, dark_color);
+		qoo_text_draw(cr, font, letter, x + (size - w) / 2, y + (size - h) / 2, 0, ink);
 	}
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, away ? 0.42 : 1);
 }
 
 static int draw_tag(cairo_t *cr, struct qoo_person *who, double x, double middle) {

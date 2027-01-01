@@ -982,6 +982,36 @@ def test_qooers_on_touch_tablets(s):
                 assert row["visible"] and row["height"] == (42 if touch else 32), (size, row)
 
 
+def test_qooers_initials(s):
+    """The letter stands out on dark and light circles, even after somebody has left."""
+    alex = Own(s, "Alex", "390x750@2")
+    s.cmd("person", alex.who, "admin", "on")
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    alex.cmd("move", 370, 720)
+    rows = qooers(s, cursor=alex.cursor)
+
+    def luminance(rgb):
+        def linear(v):
+            c = v / 255
+            return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+        return sum(linear(v) * w for v, w in zip(rgb, (.2126, .7152, .0722)))
+
+    def check(who):
+        r = rows[f"person-{who}"]
+        x, y = 2 * (r["x"] + 25), 2 * r["y"] + r["height"]
+        im = alex.picture()
+        # The most common colour inside the circle is the fill. Sample the solid strokes too.
+        pixels = im.crop((x - 20, y - 20, x + 20, y + 20)).getcolors(1600)
+        fill = luminance(max(pixels)[1])
+        ink = [luminance(rgb) for count, rgb in pixels if count >= 5]
+        assert max((max(ink) + .05) / (fill + .05), (fill + .05) / (min(ink) + .05)) >= 4.5, who
+
+    check(robin)
+    for colour in ("#123456", "#fee883"):
+        s.cmd("cursor-color", alex.cursor, colour)
+        check(alex.who)
+
+
 def test_qooers_table_explains_the_order(s):
     """The order of the settings stays in view, even on the last row."""
     alex = Own(s, "Alex", "390x750")
