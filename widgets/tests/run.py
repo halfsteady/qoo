@@ -521,6 +521,26 @@ def test_removed():
         os.kill(pid, 18)
 
 
+def test_removed_for_a_week():
+    """Even without restarting, only widgets removed over a week ago expire."""
+    with Session("removed-week") as q:
+        def remove():
+            id = q.call(op="add", id="note", by=1)["id"]
+            q.window(id)
+            assert q.call(op="do", id=id, what="remove", by=1)["ok"]
+            return id
+
+        old, recent = remove(), remove()
+        for id, days in ((old, 8), (recent, 6)):
+            when = time.time() - days * 86400
+            os.utime(f"{q.dir}/data/gone/{id}", (when, when))
+        new = remove()
+        gone = set(os.listdir(f"{q.dir}/data/gone"))
+        assert gone == {recent, new}, gone
+        assert q.run("back", recent)["ok"]
+        q.window(recent)
+
+
 def test_removed_early():
     """One that is taken away while it is still being started: its process does not stay."""
     import asyncio

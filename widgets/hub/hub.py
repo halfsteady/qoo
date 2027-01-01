@@ -2094,6 +2094,8 @@ class Hub:
         self.widgets.pop(w.id, None)
         await w.end()
         w.kept.remove()
+        for id in library.expire_removed():
+            self.took.pop(id, None)
 
     async def gallery(self, by, place, view=None):
         person = await self.person(by)

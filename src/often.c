@@ -21,6 +21,7 @@
 #define MOST (EACH * 16) // and of all of them
 #define HALF_LIFE 14   // days until a start counts for half
 #define ONE 1000       // what a start counts for
+#define MAX_SCORE 999999
 
 struct used {
 	char who[48], app[128];
@@ -88,8 +89,10 @@ static void load(struct qoo_server *server) {
 	}
 	while (count < MOST && fgets(line, sizeof(line), file)) {
 		struct used u = {0};
-		if (sscanf(line, "%47[^|\n]|%127[^|\n]|%d|%d", u.who, u.app, &u.score, &u.day) == 4 &&
-				u.score > 0 && u.score < 1000000 && u.day > 0 && u.day <= today() + 1) {
+		long long score;
+		if (sscanf(line, "%47[^|\n]|%127[^|\n]|%lld|%d", u.who, u.app, &score, &u.day) == 4 &&
+				score > 0 && u.day > 0 && u.day <= today() + 1) {
+			u.score = MIN(score, MAX_SCORE);
 			all = realloc(all, (count + 1) * sizeof(*all));
 			all[count++] = u;
 		}
@@ -157,7 +160,8 @@ void qoo_often_count(struct qoo_cursor *cursor, const char *app) {
 		snprintf(all[i].who, sizeof(all[i].who), "%s", who);
 		snprintf(all[i].app, sizeof(all[i].app), "%s", app);
 	}
-	all[i].score = worth(&all[i], day) + ONE;
+	int score = worth(&all[i], day) + ONE;
+	all[i].score = MIN(score, MAX_SCORE);
 	all[i].day = day;
 	save(server);
 }

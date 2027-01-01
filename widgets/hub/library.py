@@ -227,15 +227,31 @@ class Removed:
         return found, complete
 
 
+def expire_removed():
+    gone = os.path.join(home(), "gone")
+    before = time.time() - 7 * 86400
+    expired = []
+    try:
+        ids = os.listdir(gone)
+    except OSError:
+        return []
+    for id in ids:
+        path = os.path.join(gone, id)
+        try:
+            if os.stat(path).st_mtime < before:
+                shutil.rmtree(path)
+                expired.append(id)
+        except OSError:
+            pass # (another time)
+    return expired
+
+
 def all_kept():
     try:
         ids = sorted(os.listdir(os.path.join(home(), "on")))
     except OSError:
         ids = []
-    gone = os.path.join(home(), "gone")
-    for id in os.listdir(gone) if os.path.isdir(gone) else []:
-        if time.time() - os.stat(os.path.join(gone, id)).st_mtime > 7 * 86400:
-            shutil.rmtree(os.path.join(gone, id), ignore_errors=True)
+    expire_removed()
     return [Kept(id) for id in ids if os.path.exists(about_file(os.path.join(home(), "on", id)))]
 
 
