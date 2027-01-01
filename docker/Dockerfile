@@ -12,10 +12,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       nettle-dev libgmp-dev libgbm-dev libdrm-dev \
       libavcodec-dev libavfilter-dev libavutil-dev \
     && rm -rf /var/lib/apt/lists/*
+# (How much is on its way to a viewer was counted wrongly: 1.0.4 still does it.)
+COPY neatvnc-size.patch /
 RUN git init -q /neatvnc && cd /neatvnc \
     && git fetch -q --depth 1 https://github.com/any1/neatvnc \
          3295c11b934a83dbcb44beabf3f21a8b885a2d11 \
     && git checkout -q FETCH_HEAD \
+    && git apply /neatvnc-size.patch \
     # (Else it is called after the commit as well, which is longer than wayvnc expects.)
     && rm -rf .git \
     && meson setup build --prefix /usr/local --libdir lib --buildtype release \
