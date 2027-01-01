@@ -35,7 +35,7 @@ static bool agent(struct qoo_toplevel *w) {
 
 /* A client's connection, not its title, tells us it is a viewer.
  * Never forward a close to the Mac. Managed widgets come back by
- * themselves. A hand-placed window still needs a decision. */
+ * themselves. A window laid there by hand is still a local window. */
 static bool local(struct qoo_toplevel *w) {
 	return w->mapped && !(w->widget && (w->hands || w->comes_back)) &&
 		!qoo_hands_client(w->cseat->client);
@@ -57,7 +57,7 @@ static int terminals(struct qoo_server *server, bool mark) {
 		if (!root(w)) continue;
 		bool terminal = qoo_terminal_app(w->xdg_toplevel->app_id, &entries);
 		if (terminal) n++;
-		if (mark) w->terminal_opening = terminal && !w->widget ? w->opening : 0;
+		if (mark) w->terminal_opening = terminal ? w->opening : 0;
 	}
 	qoo_apps_free(entries);
 	return n;
@@ -75,8 +75,14 @@ static bool waits(struct qoo_toplevel *w) {
 	return root(w) && !deferred(w) && !(w->server->exiting->shown && agent(w));
 }
 
-/* Prefer the topmost question, even if the app has put up another
- * dialog since the last time somebody looked. */
+/* A hand-placed widget gets an ordinary close, never a request to remove it. */
+static void ask_close(struct qoo_toplevel *w) {
+	if (w->widget) wlr_xdg_toplevel_send_close(w->xdg_toplevel);
+	else qoo_toplevel_close(w, NULL);
+}
+
+/* Show even a dialog the app hasn't marked modal. Only a modal one
+ * prevents asking the main window to close in the first place. */
 static struct qoo_toplevel *question(struct qoo_toplevel *w) {
 	struct qoo_toplevel *other;
 	wl_list_for_each(other, &w->server->toplevels, link) {
@@ -185,8 +191,8 @@ static void finish(struct qoo_server *server, bool now) {
 		bool any = false;
 		struct qoo_toplevel *w;
 		wl_list_for_each(w, &server->toplevels, link) {
-			if (!deferred(w) || !root(w) || w->widget) continue;
-			if (first) qoo_toplevel_close(w, NULL);
+			if (!deferred(w) || !root(w)) continue;
+			if (first) ask_close(w);
 			any = true;
 		}
 		if (any && elapsed < e->grace) {
@@ -367,10 +373,8 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 			return e->reason;
 		}
 		saved = true;
-		/* Closing a widget through its cross removes it from the desktop.
-		 * Leave an existing question in front for its owner to answer. */
-		if (!deferred(w) && !w->widget && question(w) == w) {
-			qoo_toplevel_close(w, NULL);
+		if (!deferred(w) && !qoo_toplevel_asks(w, NULL)) {
+			ask_close(w);
 			qoo_reopen_closing(w);
 		}
 	}

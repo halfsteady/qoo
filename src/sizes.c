@@ -234,7 +234,7 @@ void qoo_sizes_init(struct qoo_server *server, const char *base) {
 }
 
 bool qoo_sizes_snapshot(struct qoo_server *server) {
-	if (!server->sizes) return false;
+	if (!server->sizes) return true;
 	/* Those in front last: of two of the same app, that is the one that was used. */
 	struct qoo_toplevel *w;
 	wl_list_for_each_reverse(w, &server->toplevels, link) {

@@ -606,7 +606,8 @@ static bool together(struct qoo_toplevel *one, struct qoo_toplevel *two) {
 
 /* What has to be answered before anything else is done in that window, if it is there
  * with it for this cursor to answer: a dialog that says so of itself, or what that asks
- * in turn. NULL: nothing. */
+ * in turn. A NULL cursor checks for a question regardless of who can answer it.
+ * Returns NULL when there is none. */
 struct qoo_toplevel *qoo_toplevel_asks(struct qoo_toplevel *toplevel,
 		struct qoo_cursor *cursor) {
 	struct qoo_toplevel *asks = NULL, *each;
@@ -616,7 +617,7 @@ struct qoo_toplevel *qoo_toplevel_asks(struct qoo_toplevel *toplevel,
 			struct wlr_xdg_dialog_v1 *dialog = each->xdg_toplevel->parent == of->xdg_toplevel ?
 				wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(each->xdg_toplevel) : NULL;
 			if (dialog && dialog->modal && together(each, of) &&
-					!qoo_cursor_kept_from(cursor, each)) {
+					(!cursor || !qoo_cursor_kept_from(cursor, each))) {
 				break;
 			}
 		}

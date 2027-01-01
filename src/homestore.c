@@ -46,10 +46,11 @@ const char *qoo_homes_records(struct qoo_server *server, bool views) {
 
 static void save(struct qoo_server *server, bool later);
 
-/* What is where. It is in the file when this returns, unless it may be `later`. */
+/* Temporary Homes have nothing to write. For the others it is in the file
+ * when this returns, unless it may be `later`. */
 bool qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later) {
 	struct qoo_home_store *s = server->home_store;
-	if (!s || !s->ready) return !records[0];
+	if (!s || !s->ready) return true;
 	bool same = !strcmp(records, qoo_homes_records(server, views));
 	if (same && (later || (!s->late && !s->writing.text))) return true;
 	if (!same) {
@@ -228,8 +229,9 @@ static void save(struct qoo_server *server, bool later) {
 
 bool qoo_homes_save(struct qoo_server *server) {
 	struct qoo_home_store *s = server->home_store;
+	if (!s || !s->ready) return true;
 	save(server, false);
-	return s && s->ready && !s->late;
+	return !s->late;
 }
 
 /* Leave the saved roster and sizes as they were before closing apps.

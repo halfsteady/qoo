@@ -149,6 +149,7 @@ def test_gentle_question(s):
     app = Told(s, 1, "org.example.Ink")
     w = app.new("Letter")
     dialog = app.new("Save", "Letter")
+    app.do("modal", "Save")
     s.cmd("desktop", 1, 2)
     s.cmd("quit", "restart")
     wait_for(lambda: s.cursors()[1]["focus"] == dialog, "the question to come forward")

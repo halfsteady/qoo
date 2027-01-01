@@ -1945,9 +1945,10 @@ bool qoo_reopen_frozen(struct qoo_server *server) {
 bool qoo_reopen_freeze(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (!r) {
-		char path[512];
-		qoo_settings_path(path, sizeof(path));
-		return !path[0]; // no settings, as distinct from failing to lock them
+		/* Homes have their own lock, independent of reopen, views and sizes. */
+		if (!qoo_homes_save(server)) return false;
+		qoo_homes_freeze(server, true);
+		return true;
 	}
 	if (r->frozen) return true;
 	qoo_plane_flush(server);
@@ -2060,8 +2061,8 @@ static bool recover(struct qoo_reopen *r, struct gone *g) {
 
 void qoo_reopen_thaw(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
-	if (!r || !r->frozen) return;
 	qoo_homes_freeze(server, false);
+	if (!r || !r->frozen) return;
 	r->frozen = false;
 	r->cancelled = qoo_now_msec();
 	r->nlate = r->ngone;
