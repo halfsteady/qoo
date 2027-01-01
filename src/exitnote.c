@@ -199,7 +199,9 @@ static bool place(struct qoo_cursor *cursor, struct qoo_audience *own,
 	if (area.width < 240 || area.height <= 0 || info->count < 1) return false;
 	bool touch = qoo_touch_area(cursor, &area) || area.width < 378;
 	int high = touch ? 44 : 32, margin = touch ? 0 : PAD;
-	int width = touch ? area.width : 354;
+	/* Keep a person's name and a long app name together when there is room. */
+	bool long_name = info->count == 1 && g_utf8_strlen(info->rows[0].label, -1) > 20;
+	int width = touch ? area.width : MIN(area.width - 2 * margin, long_name ? 420 : 354);
 	for (int rows = MIN(info->count, 4); rows > 0; rows--) {
 		memset(card, 0, sizeof(*card));
 		card->generation = info->generation;

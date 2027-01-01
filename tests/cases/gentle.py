@@ -204,7 +204,7 @@ def test_gentle_late_dialog(s):
     dialog = app.new("Save", "Letter")
     wait_for(lambda: s.cursors()[1]["focus"] == dialog, "the late question")
     s.cmd("desktop", 1, 2)
-    time.sleep(0.3)
+    wait_for(lambda: any(b["label"] == "Show" for b in note(s)["buttons"]), "the question out of view")
     assert s.cursors()[1]["desktop"] == 2
     assert app.said().count("close Letter") == 1 and "close Save" not in app.said()
 

@@ -192,7 +192,8 @@ void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
 
 void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *c) {
 	struct qoo_exit *e = c->server->exiting;
-	if (!e || e->phase != CLOSING || !w || qoo_cursor_program(c) || qoo_lent(c)) return;
+	if (!e || e->phase != CLOSING || !w || !c->who || c->who->agent ||
+			qoo_cursor_program(c) || qoo_lent(c)) return;
 	struct qoo_toplevel *whole = qoo_window_whole(w);
 	if (waits(whole) && !agent(whole)) e->active = qoo_now_msec();
 }
