@@ -214,7 +214,8 @@ class Cursor:
         after = told.get("after") or {}
         self.focus = after.get("focus_ref", self.focus)
         told = {key: value for key, value in {**told, **after}.items()
-                if key in ("state", "window", "typed", "pressed", "appeared", "hidden", "gone", "titles", "keys_to", "focus")}
+                if key in ("state", "window", "typed", "pressed", "appeared", "hidden", "gone", "titles", "keys_to", "focus",
+                           "desktop")}
         return [{"type": "text", "text": json.dumps(told, ensure_ascii=False)}, *(self.look() if picture else [])]
 
     def does(self, do, want):
@@ -230,7 +231,7 @@ class Cursor:
                 return self.say(*seen, "scroll-at", self.id, *at, int(want("down") or 0), int(want("right") or 0))
             if do == "drag":
                 return self.say(*seen, "drag", self.id, *at, *self.place(want("to_x"), want("to_y")))
-            return self.say(*seen, "move", self.id, *at)
+            return self.say("guard", f"frame={self.frame}", "move", self.id, *at)  # (of that qoo says nothing after)
         if do == "type":
             text, typed, told = want("text") or "", 0, {}
             while text:  # (a line to qoo is only so long)
@@ -244,7 +245,10 @@ class Cursor:
             told = self.say("spawn", self.id, text=want("text") or "")
             return self.say("launched", self.id, told["launch"]) if told.get("launch") else told
         if do == "desktop":
-            return self.say("after", 800, "desktop", self.id, want("where") or "")
+            self.say("desktop", self.id, want("where") or "")
+            me = self.say("me")
+            self.focus = me["focus_ref"]  # (other windows are here, and its keys go to one of them, or to none)
+            return {"desktop": me["cursor"].get("desktop"), "keys_to": me["keys_to"]}
         if want("window") is None:
             raise Trouble("That needs window: its id, from look.")
         window = int(want("window"))

@@ -1581,6 +1581,55 @@ def lent_to(s, program):
     return json.loads(words[0])
 
 
+def test_all_that_an_agents_tools_do(s):
+    """Each thing that `act` of tools/qoo-mcp offers comes to what it says."""
+    one = Mcp(s, "claude-code", "--most", "800")
+    lent_to(s, one)
+    its = s.cmd("shares")["shares"][0]["cursor"]
+    at = lambda: (round(s.cursors()[its]["x"]), round(s.cursors()[its]["y"]))
+    offered = next(t for t in one.ask("tools/list")["tools"] if t["name"] == "act")
+    left = set(offered["inputSchema"]["properties"]["do"]["enum"])
+
+    def act(do, **given):
+        words, picture, bad = one.use("act", do=do, **given)
+        assert not bad and (picture is None) == (given.get("picture") is False), (do, given, words)
+        left.discard(do)
+        return json.loads(words[0]), json.loads(words[1]) if picture else None
+
+    typed = os.path.join(s.dir, "typed")
+    window = act("open", text=f"foot sh -c 'cat > {typed}'")[0]["window"]
+    act("place", window=window, where="left")
+    wait_for(lambda: s.windows()[window]["tile"] == "left", "it to be on the left")
+    act("move", x=200, y=225)
+    assert at() == (400, 450)
+    act("click", x=210, y=225)
+    assert at() == (420, 450) and s.cursors()[its]["focus"] == window
+    act("type", text="one\n")
+    act("key", keys="Return")
+    expect_file(typed, "one\n\n")
+    act("scroll", x=100, y=100, down=2)
+    assert at() == (200, 200)
+    act("drag", x=100, y=100, to_x=150, to_y=120)
+    assert at() == (300, 240)
+    # On another desktop its keys go somewhere else. That was its own doing, and is known to it.
+    for picture in (True, False):
+        told, seen = act("desktop", where="next", picture=picture)
+        assert told["desktop"] == 2 and told["keys_to"] != "window" and s.cursors()[1]["desktop"] == 1, told
+        assert not seen or seen["desktop"] == 2
+        told, seen = act("desktop", where="1", picture=picture)
+        assert told == {"desktop": 1, "keys_to": "window"}, told
+        act("type", text="two\n", picture=picture)
+    expect_file(typed, "one\n\ntwo\ntwo\n")
+    act("place", window=window, where="none")
+    act("focus", window=window)
+    act("close", window=window)
+    wait_for(lambda: window not in s.windows(), "it to close")
+    assert not left, left
+    for where in ("9", "nowhere", None):
+        assert one.use("act", do="desktop", where=where)[2], where
+    s.alive()
+
+
 def test_an_agents_tools_answer_anything(s):
     """Whatever tools/qoo-mcp is given, it says so, and answers what comes after it."""
     one = Mcp(s, "claude-code")
