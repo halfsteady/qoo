@@ -23,7 +23,8 @@
  *
  * for a pointer can lie over the picture (one of 64x64 at most), and there are two mice of the
  * machine's own. $HAND is a pipe that takes "move N X Y" for them (N: 0 or 1; the place: from
- * 0 to 1), "pinch N SCALE DX DY" (SCALE 0 begins one), and "save FILE" for what the monitor shows, without a pointer that lies over it.
+ * 0 to 1), "button N DOWN" (the left one; 0: it is let go), "pinch N SCALE DX DY" (SCALE 0
+ * begins one), and "save FILE" for what the monitor shows, without a pointer that lies over it.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -335,12 +336,18 @@ static int hand(int fd, uint32_t mask, void *data) {
 	for (char *next, *line = strtok_r(said, "\n", &next); line; line = strtok_r(NULL, "\n", &next)) {
 		struct wlr_pointer_motion_absolute_event event = {0};
 		struct wlr_pointer_pinch_update_event pinch = {.fingers = 2};
-		int n;
+		int n, down;
 		if (!strncmp(line, "save ", 5)) {
 			save(monitor->shown, line + 5);
 		} else if (sscanf(line, "move %d %lf %lf", &n, &event.x, &event.y) == 3) {
 			struct wlr_pointer *mouse = event.pointer = mouse_of(monitor, n);
 			wl_signal_emit_mutable(&mouse->events.motion_absolute, &event);
+			wl_signal_emit_mutable(&mouse->events.frame, mouse);
+		} else if (sscanf(line, "button %d %d", &n, &down) == 2) {
+			struct wlr_pointer *mouse = mouse_of(monitor, n);
+			struct wlr_pointer_button_event press = {mouse, 0, 0x110, // (BTN_LEFT)
+				down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED};
+			wl_signal_emit_mutable(&mouse->events.button, &press);
 			wl_signal_emit_mutable(&mouse->events.frame, mouse);
 		} else if (sscanf(line, "pinch %d %lf %lf %lf", &n, &pinch.scale, &pinch.dx,
 				&pinch.dy) == 4) {

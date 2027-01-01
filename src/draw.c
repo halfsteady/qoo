@@ -141,6 +141,12 @@ void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 	wlr_scene_buffer_set_dest_size(node, width, height);
 }
 
+/* The same where only so much of it is another picture than the one that is shown. */
+void qoo_scene_set_part(struct wlr_scene_buffer *node, struct wlr_buffer *buffer,
+		const pixman_region32_t *fresh) {
+	wlr_scene_buffer_set_buffer_with_damage(node, buffer, fresh);
+}
+
 void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 		double r) {
 	cairo_new_sub_path(cr);
@@ -386,6 +392,58 @@ cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
 	cairo_t *cr = qoo_canvas_begin(width, height, buffer);
 	draw_scale = was;
 	return cr;
+}
+
+/* One that begins as a copy of another of ours, for what is new in only a part of it. */
+cairo_t *qoo_canvas_over(struct wlr_buffer *wlr_buffer, struct wlr_buffer **buffer) {
+	*buffer = NULL;
+	if (!wlr_buffer || wlr_buffer->impl != &buffer_impl) {
+		return NULL;
+	}
+	struct qoo_buffer *of = wl_container_of(wlr_buffer, of, base);
+	double was = draw_scale, other;
+	cairo_surface_get_device_scale(of->surface, &draw_scale, &other);
+	cairo_t *cr = qoo_canvas_begin(of->width, of->height, buffer);
+	draw_scale = was;
+	struct qoo_buffer *to = cr ? wl_container_of(*buffer, to, base) : NULL;
+	if (to) {
+		cairo_surface_flush(to->surface);
+		memcpy(cairo_image_surface_get_data(to->surface),
+			cairo_image_surface_get_data(of->surface), held(of));
+		cairo_surface_mark_dirty(to->surface);
+	}
+	return cr;
+}
+
+/* Only what is from `x` on, and so wide, is to be drawn now, and as if nothing were there yet:
+ * that much is added to `fresh`, in points of the picture. */
+void qoo_canvas_part(cairo_t *cr, int x, int width, pixman_region32_t *fresh) {
+	double scale, other;
+	cairo_surface_t *surface = cairo_get_target(cr);
+	cairo_surface_get_device_scale(surface, &scale, &other);
+	int from = (int)floor(x * scale), to = (int)ceil((x + width) * scale);
+	int w = cairo_image_surface_get_width(surface), h = cairo_image_surface_get_height(surface);
+	from = from > 0 ? from : 0;
+	to = to < w ? to : w;
+	if (to > from) {
+		pixman_region32_union_rect(fresh, fresh, from, 0, (unsigned)(to - from), (unsigned)h);
+	}
+	cairo_rectangle(cr, from / scale, 0, (to - from) / scale, h / scale);
+	cairo_clip(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+}
+
+/* Are the two the same, point for point? */
+bool qoo_same_picture(struct wlr_buffer *one, struct wlr_buffer *two) {
+	if (!one || !two || one->impl != &buffer_impl || two->impl != &buffer_impl) {
+		return one == two;
+	}
+	struct qoo_buffer *a = wl_container_of(one, a, base), *b = wl_container_of(two, b, base);
+	return one->width == two->width && one->height == two->height && held(a) == held(b) &&
+		!memcmp(cairo_image_surface_get_data(a->surface), cairo_image_surface_get_data(b->surface),
+			held(a));
 }
 
 void qoo_canvas_end(cairo_t *cr) {

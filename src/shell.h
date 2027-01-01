@@ -36,6 +36,8 @@ struct wlr_buffer *qoo_drawn(int width, int height,
 struct wlr_buffer *qoo_buffer_fine(struct wlr_buffer *buffer, double scale);
 cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
 	struct wlr_buffer **buffer);
+cairo_t *qoo_canvas_over(struct wlr_buffer *of, struct wlr_buffer **buffer);
+void qoo_canvas_part(cairo_t *cr, int x, int width, pixman_region32_t *fresh);
 void qoo_canvas_end(cairo_t *cr);
 void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	double r);

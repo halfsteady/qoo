@@ -594,6 +594,7 @@ struct qoo_server {
 	struct wl_event_source *panel_idle;
 	bool panel_all;   // (then: every bar, and what else says the same things)
 	bool panel_named; // (then: what a window is called, wherever that is said)
+	bool panel_who;   // (then: who is in which window)
 	struct wl_event_source *order_idle; // the windows are to be put in order
 	struct wl_event_source *clock_timer;
 
@@ -959,6 +960,8 @@ struct qoo_cursor {
 	double grab_x, grab_y;
 	struct wlr_box grab_box;
 	bool grab_above; // its title was out of sight then, above what was to be seen
+	bool by_mouse;   // its mouse is moved just now
+	bool trails;     // ... and what it carries is to follow (qoo_cursors_catch_up)
 	uint32_t resize_edges;
 	/* While dragging a window against a screen edge: where it would land. */
 	enum qoo_tile snap;
@@ -1177,6 +1180,8 @@ struct qoo_toplevel {
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
+	struct wlr_scene_tree *behind; // the frame, but for its corners and the marks
+	bool behind_waits; // (it is off while more is said of what is in it)
 	/* The frame, from outside: its shadow; a line in the colour of whoever is in it
 	 * (top and bottom in as many parts as there are people, then the sides); the
 	 * lining; and the corners, which are pictures. */
@@ -1841,6 +1846,7 @@ void qoo_panel_init(struct qoo_server *server);
 void qoo_panel_layout(struct qoo_server *server);
 void qoo_panel_update(struct qoo_server *server);
 void qoo_panel_named(struct qoo_toplevel *toplevel);
+void qoo_panel_who(struct qoo_server *server);
 void qoo_panel_output_destroy(struct qoo_output *output);
 void qoo_panel_covered(struct qoo_output *output);
 bool qoo_panel_button_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
@@ -2497,6 +2503,9 @@ void qoo_buffer_size(struct wlr_buffer *buffer, int *width, int *height);
 uint32_t qoo_buffer_number(struct wlr_buffer *buffer);
 void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 	struct wlr_buffer *buffer);
+void qoo_scene_set_part(struct wlr_scene_buffer *node, struct wlr_buffer *buffer,
+	const pixman_region32_t *fresh);
+bool qoo_same_picture(struct wlr_buffer *one, struct wlr_buffer *two);
 
 /* widget.c: windows that lie on the desktop */
 void qoo_widgets_init(struct qoo_server *server, struct wlr_compositor *compositor);
@@ -2644,6 +2653,7 @@ void qoo_cursor_frame(struct qoo_cursor *cursor);
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode, uint32_t edges);
 void qoo_cursor_end_interactive(struct qoo_cursor *cursor);
+void qoo_cursors_catch_up(struct qoo_server *server);
 void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel);
 bool qoo_cursor_has_devices(struct qoo_cursor *cursor);
@@ -2799,6 +2809,7 @@ bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 bool qoo_hit_beside(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly, struct qoo_hit *hit);
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
+void qoo_toplevel_entered(struct qoo_toplevel *toplevel);
 void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to);
@@ -2894,7 +2905,7 @@ void qoo_ring_place(struct qoo_ring *ring, const struct wlr_box *box, int round,
 void qoo_ring_hide(struct qoo_ring *ring);
 
 /* frame.c */
-void qoo_frame_edges(struct qoo_toplevel *toplevel);
+void qoo_frame_layout(struct qoo_toplevel *toplevel, int w, int t, int b, bool anew);
 void qoo_frame_shade(struct qoo_toplevel *toplevel);
 void qoo_frame_whose(struct qoo_toplevel *toplevel);
 void qoo_frame_hide(struct qoo_toplevel *toplevel);

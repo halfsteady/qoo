@@ -121,6 +121,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 		return; // switched off
 	}
 	uint64_t began = qoo_now_usec(), pictures = output->cost.pictures;
+	qoo_cursors_catch_up(output->server);
 	qoo_picks_draw(output->server, output, NULL);
 	if (output_only_pointer(output, began)) {
 		return;

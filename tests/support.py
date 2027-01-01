@@ -623,19 +623,39 @@ def shot_image(reply):
     return Image.open(io.BytesIO(base64.b64decode(reply["png"]))).convert("RGB")
 
 
+def preloaded(name, *needs):
+    """tests/NAME.c as a library that a session has before all others (LD_PRELOAD), and what goes
+    with that for the build with the sanitizers."""
+    library = os.path.join(tempfile.mkdtemp(prefix=f"qoo-{name}-"), name + ".so")
+    flags = subprocess.run(["pkg-config", "--cflags", *needs], capture_output=True, text=True,
+                           check=True).stdout.split()
+    subprocess.run(["cc", "-g", "-Wall", "-shared", "-fPIC", "-DWLR_USE_UNSTABLE", *flags, "-o", library,
+                    os.path.join(ROOT, "tests", name + ".c"), "-ldl"], check=True)
+    return {"LD_PRELOAD": library,
+            "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
+
+
+def looks(**env):
+    """What a session is started with to have it counted how often the scene works out what can be
+    seen of everything (tests/looks.c), and what says how often that was."""
+    told = preloaded("looks", "pixman-1")
+    path = os.path.join(os.path.dirname(told["LD_PRELOAD"]), "looks")
+    with open(path, "wb") as f:
+        f.write(bytes(8))
+
+    def count():
+        with open(path, "rb") as f:
+            return int.from_bytes(f.read(8), sys.byteorder)
+    return {**told, "LOOKS": path, **env}, count
+
+
 def card(**env):
     """What a session is started with to have a monitor on a graphics card: tests/card.c,
     which says more."""
     made = tempfile.mkdtemp(prefix="qoo-card-")
     paths = {name: os.path.join(made, name.lower()) for name in ("TOLD", "FULL", "HAND", "SLOW")}
-    library = os.path.join(made, "card.so")
-    flags = subprocess.run(["pkg-config", "--cflags", "wlroots-0.19", "libdrm"],
-                           capture_output=True, text=True, check=True).stdout.split()
-    subprocess.run(["cc", "-g", "-Wall", "-shared", "-fPIC", "-DWLR_USE_UNSTABLE", *flags, "-o", library,
-                    os.path.join(ROOT, "tests", "card.c"), "-ldl"], check=True)
     os.mkfifo(paths["HAND"])
-    return {"LD_PRELOAD": library, **paths, **env,
-            "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
+    return {**preloaded("card", "wlroots-0.19", "libdrm"), **paths, **env}
 
 
 class Reopening:
