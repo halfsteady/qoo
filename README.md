@@ -1175,13 +1175,14 @@ each panel lists only what is on the desktop its screen is showing.*
   until the password is typed, on any keyboard. The password is your login
   password, checked through PAM. The demo password is `qoo`.
 - **Monitor sleep** is off by default. In *Settings → General*, choose
-  5, 10 or 30 minutes after the last input at the machine. The monitor
-  stays on while someone watches the main screen remotely or a visible
-  app asks to keep it awake. People on screens of their own can keep
-  working while the monitor sleeps. Move the mouse, click or press a key
-  to wake it. The waking click or key never reaches an app. On the lock
-  screen the first key can start your password. Automatic locking follows
-  its own schedule.
+  5, 10 or 30 minutes after the last input at the machine. From a script,
+  use `qooctl set sleep_after 10` for ten minutes or `qooctl set sleep_after 0`
+  to turn it off. The monitor stays on while someone watches the main
+  screen remotely or a visible app asks to keep it awake. People on
+  screens of their own can keep working while the monitor sleeps.
+  Move the mouse, click or press a key to wake it. The waking click or
+  key never reaches an app. On the lock screen the first key can start
+  your password. Automatic locking follows its own schedule.
 - **Displays**. Open *Settings → Screens* and find your monitor. Choose
   *Resolution…*, *Scale* (including fractional scaling for HiDPI) or *Rotation*.
   Hover over a scale to see how much will fit. *Refresh rate* appears when
@@ -1418,6 +1419,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
                                  # (or window: it covers the one it is on)
     virtual_screens = 1920x1080  # screens with no monitor (a list of sizes)
     lock_after = 10              # minutes without input; 0 = never
+    keyboard_model = pc105       # XKB model of the keyboard
     keyboard_layout = us,de
     keyboard_options = grp:alt_shift_toggle
     keyboard_repeat = 30         # a second, of a key that is held; or off
@@ -1512,8 +1514,9 @@ the first of your layouts with Latin letters, or on an American keyboard.
 `keyboard_layout` (`us,gr` or `us,gr(polytonic)`), `keyboard_variant`, `keyboard_options`,
 `keyboard_repeat` and `keyboard_delay` are the same settings in the config file and for
 `qooctl set`. The page changes only the options it has a row for and leaves others alone.
-As for every setting, `XKB_DEFAULT_LAYOUT` and the like in the environment come first,
-then what was chosen in Settings, then the config file.
+You can also give the XKB model in the config file or with `qooctl set keyboard_model pc105`.
+At startup, `XKB_DEFAULT_MODEL`, `XKB_DEFAULT_LAYOUT` and the like in the environment
+come first, then what was chosen in Settings, then the config file.
 
 **On another computer** the keys are those of that one. VNC viewers send which key it was,
 and it is read as on an American keyboard. If the wrong letters come, choose *Your
@@ -1891,79 +1894,130 @@ was. `after_flip` says how soon after the monitor had the picture before the car
 asked, for the pictures that it took and those that it refused. If only the soonest were
 refused, it was not done yet with the one before.
 
+### The compositor
+
+    src/main.c       starting the compositor, running the event loop and shutting down
+    src/qoo.h        the server, its screens, cursors and windows, and how they fit together
+    src/config.c     the config file and settings kept between sessions
+    src/ipc.c        control socket
+    src/log.c        keeping the logs of qoo and its adapters within size limits
+    src/text.c       JSON strings, and numbers and names from outside
+    src/stats.c      what there is of everything, and what drawing costs (qooctl stats)
+
+### Cursors and input
+
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
     src/devices.c    which mouse is whose, and what comes back after it was unplugged
-    src/showout.c    showing somebody out, or removing them, whoever they are
+    src/hands.c      telling an app whose cursor sent it input
     src/keys.c       what a key means
     src/layouts.c    what the keyboards write, the layout each is at, and how fast they repeat
     src/mice.c       how each mouse and touchpad moves, scrolls and clicks
     src/mackeys.c    a Mac's shortcuts, for whoever has chosen them
-    src/switcher.c   from window to window with Tab
+    src/vkbd.c       keyboards that a program is, such as a VNC server's
+    src/pointer.c    the pointer images, and the theme written from them
+    src/hwcursor.c   the pointer a monitor draws itself
+    src/clipboard.c  per-cursor clipboards
+    src/cliplink.c   one clipboard with the computer that shows this one in a window, and
+                     how big the screen is that it shows
+    src/drag.c       dragging from one app to another across their private seats
+
+### Windows and desktops
+
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
+    src/sizes.c      how large each person last made the windows of an app
+    src/hang.c       detecting apps that stop answering and offering to force them to quit
     src/frame.c      title bars, edges and corners of windows, and who is in
                      one whose app draws its own title bar
     src/shade.c      the shadows of windows, menus and notifications
     src/ring.c       a line around something that is chosen, and where a window would go
-    src/clipboard.c  per-cursor clipboards
-    src/cliplink.c   one clipboard with the computer that shows this one in a window, and
-                     how big the screen is that it shows
-    src/pointer.c    the pointer images, and the theme written from them
-    src/grant.c      cursors lent to programs: what such a connection may do
-    src/shot.c       pictures of a screen: drawing them, and what must not be in them
-    src/pick.c       pictures people take: choosing an area, a window or a screen
-    src/portal.c     apps that ask for a picture, a colour or a screen to share
-    src/panel.c      the panel
-    src/launcher.c   per-cursor launchers
-    src/sheet.c      opening sheets, building rows, handling input and reporting to the control socket
-    src/sheet.h      rows and other definitions shared by the sheet files
-    src/menus.c      right-click menus, lists from the bar and the Reopen apps card
-    src/settings.c   Settings pages and what their controls change
-    src/inputs.c     the Mouse and keyboard page of Settings
-    src/lend.c       Lend to an agent, Controlplaine installs and adapters
-    src/sheetdraw.c  measuring and drawing sheets, including where a click lands
-    src/sheetact.c   checks and actions when someone chooses a row
-    src/qooers.c     the Qooers app: who is here, and what each of them may do
-    src/mine.c       Mine: what somebody has open, and who else may use it
-    src/notify.c     notifications (the org.freedesktop.Notifications service)
-    src/running.c    what is running: windows, agents, people, programs, the machine
-    src/sound.c      volume, mute and media keys, the Sound sheet, qooctl volume
-    src/pulse.c      talking to the sound server, without waiting for it
-    src/media.c      what is playing, and telling it to pause or go on (MPRIS)
-    src/level.c      how loud or bright it is, over the screen for a moment
-    src/lock.c       the lock screen
-    src/output.c     screens: modes, scale, position; virtual screens
-    src/screens.c    what is chosen for each screen, and following the window of a machine
+    src/switcher.c   from window to window with Tab
+    src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
+    src/foreign.c    window list for taskbars, focus requests, dialogs of other programs, idling
     src/desktop.c    desktops, and which screen a window belongs to
     src/view.c       desktops kept going out of sight, for programs working there
-    src/vkbd.c       keyboards that a program is, such as a VNC server's
     src/plane.c      infinite desktops: the view, zoom, and the map
     src/overview.c   all desktops at once, previews of one, touchpad swipes
     src/anim.c       animations, and the live copies of windows they move
-    src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
-    src/foreign.c    window list for taskbars, focus requests, dialogs of other programs, idling
-    src/config.c     the config file
+    src/wallpaper.c  desktop background
+    src/widget.c     widgets: windows that lie on the desktop, and the door they come by
+
+### Screens, drawing and pictures
+
+    src/output.c     screens: modes, scale, position; virtual screens
+    src/screens.c    what is chosen for each screen, and following the window of a machine
+    src/sleep.c      putting monitors to sleep and waking them while the desktop keeps running
+    src/draw.c       text, canvases
+    src/buffers.c    memory for the pictures of screens
+    src/paint.c      drawing them with the processor, on several of its cores
+    src/shot.c       pictures of a screen: drawing them, and what must not be in them
+    src/pick.c       pictures people take: choosing an area, a window or a screen
+    src/portal.c     apps that ask for a picture, a colour or a screen to share
+
+### Apps and the desktop shell
+
+    src/shell.h      what the panel and launcher share
+    src/panel.c      the panel
+    src/launcher.c   per-cursor launchers
     src/apps.c       installed apps (.desktop files), categories, search, icons
     src/svg.c        icons that are drawings, made into pictures by another program
     src/often.c      which apps somebody starts most
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
-    src/power.c      switching the computer off, and how bright its screen is, by logind
     src/autostart.c  what starts with qoo
+    src/reopen.c     remembering which apps and terminals to offer to reopen after a restart
+    src/back.c       pictures of the desktops as they were before a restart
+    src/notify.c     notifications (the org.freedesktop.Notifications service)
+    src/running.c    what is running: windows, agents, people, programs, the machine
+
+### Menus and settings
+
+    src/sheet.c      opening sheets, building rows, handling input and reporting to the control socket
+    src/sheet.h      rows and other definitions shared by the sheet files
+    src/sheetdraw.c  measuring and drawing sheets, including where a click lands
+    src/sheetact.c   checks and actions when someone chooses a row
+    src/menus.c      right-click menus, lists from the bar and the Reopen apps card
+    src/settings.c   Settings pages and what their controls change
+    src/inputs.c     the Mouse and keyboard page of Settings
+    src/lend.c       Lend to an agent, Controlplaine installs and adapters
+    src/qooers.c     the Qooers app: who is here, and what each of them may do
+    src/qooers.h     controls and drawing shared by Qooers and Mine
+    src/mine.c       Mine: what somebody has open, and who else may use it
+
+### Sound, power and locking
+
+    src/sound.c      volume, mute and media keys, the Sound sheet, qooctl volume
+    src/sound.h      what the sound controls, sound server and media players share
+    src/pulse.c      talking to the sound server, without waiting for it
+    src/media.c      what is playing, and telling it to pause or go on (MPRIS)
+    src/level.c      how loud or bright it is, over the screen for a moment
+    src/power.c      switching the computer off, and how bright its screen is, by logind
+    src/lock.c       the lock screen
+
+### People and shared screens
+
+    src/people.c     qooers: who is here, who has been, what they are called
+    src/signin.c     matching a signed-in account to a person
+    src/access.c     who may do what with which window
+    src/showout.c    showing somebody out, or removing them, whoever they are
+    src/home.c       a person's own desktop, independent of the monitors
+    src/homestore.c  keeping track of who has a home between sessions
+    src/visit.c      visiting somebody's home from a monitor
     src/audience.c   a desktop as somebody else sees it
+    src/audience.h   what a viewer sees, shared by audience.c and own.c
     src/guest.c      the pointer and keys of somebody who may use windows there
     src/own.c        a screen of somebody's own: where they look from, its bar
-    src/people.c     qooers: who is here, who has been, what they are called
-    src/access.c     who may do what with which window
+    src/capture.c    copying just what changed on a viewer's screen for VNC
+
+### Agents
+
+    src/grant.c      cursors lent to programs: what such a connection may do
     src/door.c       the socket (or container) that an agent's programs run behind
-    src/wallpaper.c  desktop background
-    src/ipc.c        control socket
-    src/widget.c     widgets: windows that lie on the desktop, and the door they come by
-    src/draw.c       text, canvases
-    src/buffers.c    memory for the pictures of screens
-    src/paint.c      drawing them with the processor, on several of its cores
-    src/stats.c      what there is of everything, and what drawing costs (qooctl stats)
-    src/text.c       JSON strings, and numbers and names from outside
+    src/launched.c   which window came of a program an agent started
+    src/after.c      what changed after an agent's action
+
+### Tools, tests and scripts
+
     tools/qooctl     control-socket client (also a Python module)
     tools/qoo-spice  in a virtual machine: the size, the pointer and the clipboard of its window
     tests/run.py     test list and runner, with screenshots in tests/out/
@@ -1971,6 +2025,7 @@ refused, it was not done yet with the one before.
     tests/cases/     end-to-end tests by subject
     share/           settings for the machine's own services, part of the bundle
     scripts/         demo, agent, bundle and real-hardware launchers
+    scripts/qoo_origin.py  checks that a connection to qoo-share or the demo came from its own page
     scripts/qoo-door the one address: a web server that gives everybody a screen
     scripts/qoo-gate the way in to it from other machines, which knows who comes
     collaboration/   the page it serves

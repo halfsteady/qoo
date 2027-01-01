@@ -2915,6 +2915,8 @@ def test_homes_slow_disk(s):
     with open(shim + ".c", "w") as f:
         f.write(r"""
 #define _GNU_SOURCE
+#include <errno.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -2922,7 +2924,13 @@ def test_homes_slow_disk(s):
 int fsync(int fd) {
     char name[48], path[1024] = {0};
     snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
-    if (readlink(name, path, sizeof(path) - 1) > 0 && strstr(path, "settings.homes.")) {
+    if (readlink(name, path, sizeof(path) - 1) < 0) return 0;
+    const char *fail = getenv("FAIL_SYNC");
+    if (fail && !access(fail, F_OK) && strstr(path, "/settings.")) {
+        errno = ENOSPC;
+        return -1;
+    }
+    if (!fail && strstr(path, "settings.homes.")) {
         fprintf(stderr, "Homes written by %s\n", getpid() == gettid() ? "main" : "worker");
         struct timespec t = {0, 900000000};
         nanosleep(&t, 0);
@@ -2960,6 +2968,23 @@ int fsync(int fd) {
         assert "|nothing|" in re.search("^home.*$", read(path), re.M)[0], read(path)
         q.cmd("place", w, 333, 90)
     assert re.search(r"HOME-\w+\|1\|333 ", read(path)), read(path)
+
+    # Neither settings nor Homes should replace the last good file after a failed sync.
+    settings = home.env["QOO_SETTINGS"]
+    fail = os.path.join(s.dir, "fail")
+    with home.session("full", LD_PRELOAD=shim + ".so", ASAN_OPTIONS=asan, FAIL_SYNC=fail) as q:
+        who = person(q, "Alex")
+        q.cmd("set", "clock", "12")
+        before = read(settings), read(path)
+        with open(fail, "w"):
+            q.cmd("set", "clock", "24")
+            q.cmd("desktop-name", f"home:{who}", 1, text="Later")
+            assert (read(settings), read(path)) == before
+            assert any(n["summary"] == "That setting was not kept" for n in q.notifications())
+        os.unlink(fail)
+        q.cmd("set", "clock_date", "on")
+        q.cmd("desktop-name", f"home:{who}", 1, text="Back")
+        assert "Back" in read(path) and "clock = 24" in read(settings)
 
 
 def test_homes_unreadable(s):

@@ -35,6 +35,7 @@
 #define CLICK 6    // a press that goes no farther than this is a click
 #define NOTE_PAD 12
 #define NOTE_GAP 24
+#define NOTE_BUTTON 44
 #define DARK 0.42f
 #define APP_MS 60000
 
@@ -57,6 +58,8 @@ struct qoo_pick {
 	struct wlr_scene_buffer *note;
 	char *noted;
 	int note_w, note_h;
+	struct wlr_box buttons[2]; // relative to the hint, while choosing by touch
+	int action; // the button held, from 1
 };
 
 static struct wlr_box all_of(struct qoo_pick *pick) {
@@ -70,7 +73,7 @@ static bool beside(struct qoo_pick *a, struct qoo_pick *b) {
 
 /* ---- what it looks like --------------------------------------------------- */
 
-static void note_draw(struct qoo_pick *pick, const char *text) {
+static void note_draw(struct qoo_pick *pick, const char *text, bool buttons) {
 	struct wlr_box all = all_of(pick);
 	int most = all.width - 2 * NOTE_GAP - 2 * NOTE_PAD, w, h;
 	if (pick->noted && !strcmp(pick->noted, text)) {
@@ -85,6 +88,8 @@ static void note_draw(struct qoo_pick *pick, const char *text) {
 	h = qoo_text_block(NULL, "Sans 10", text, 0, 0, w + 1, 4, NULL);
 	pick->note_w = w + 2 * NOTE_PAD + 1;
 	pick->note_h = h + 2 * (NOTE_PAD - 4);
+	if (buttons) pick->note_h += NOTE_BUTTON + 8;
+	memset(pick->buttons, 0, sizeof(pick->buttons));
 	struct wlr_buffer *buffer;
 	cairo_t *cr = pick->audience ? qoo_canvas_begin_at(pick->audience->dense,
 		pick->note_w, pick->note_h, &buffer) :
@@ -101,6 +106,21 @@ static void note_draw(struct qoo_pick *pick, const char *text) {
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	qoo_text_block(cr, "Sans 10", text, NOTE_PAD, NOTE_PAD - 4, w + 1, 4, white);
+	if (buttons) {
+		const char *words[] = {"Whole screen", "Cancel"};
+		int wide = (pick->note_w - 24) / 2;
+		for (int i = 0; i < 2; i++) {
+			struct wlr_box b = {8 + i * (wide + 8), h + 16, wide, NOTE_BUTTON};
+			pick->buttons[i] = b;
+			qoo_rounded_rect(cr, b.x, b.y, b.width, b.height, 7);
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.12);
+			cairo_fill(cr);
+			int tw, th;
+			qoo_text_size("Sans Bold 10", words[i], 0, &tw, &th);
+			qoo_text_draw(cr, "Sans Bold 10", words[i], b.x + (wide - tw) / 2,
+				b.y + (NOTE_BUTTON - th) / 2, 0, white);
+		}
+	}
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(pick->note, buffer);
 	wlr_buffer_drop(buffer);
@@ -116,7 +136,7 @@ static void note_place(struct qoo_pick *pick, int before) {
 		double fine = pick->output ? pick->output->wlr_output->scale : pick->audience->dense;
 		snprintf(size, sizeof(size), "%d × %d", (int)(pick->lit.width * fine),
 			(int)(pick->lit.height * fine));
-		note_draw(pick, size);
+		note_draw(pick, size, false);
 		x = pick->lit.x + pick->lit.width - pick->note_w;
 		y = pick->lit.y + pick->lit.height + 8;
 		if (y + pick->note_h > all.y + all.height) {
@@ -126,10 +146,11 @@ static void note_place(struct qoo_pick *pick, int before) {
 			x = all.x;
 		}
 	} else {
-		note_draw(pick, pick->what == QOO_PICK_SCREEN ?
+		bool touch = pick->what == QOO_PICK_PICTURE && qoo_own_touch(pick->cursor);
+		note_draw(pick, touch ? "Drag over an area, or tap a window." : pick->what == QOO_PICK_SCREEN ?
 			"Click the screen to share.  Esc: cancel" : pick->what == QOO_PICK_COLOR ?
 			"An app asks for a colour: click it.  Esc: cancel" :
-			"Drag over an area, or click a window.  Enter: whole screen.  Esc: cancel");
+			"Drag over an area, or click a window.  Enter: whole screen.  Esc: cancel", touch);
 		x = all.x + (all.width - pick->note_w) / 2;
 		y = all.y + all.height - NOTE_GAP - (before + 1) * (pick->note_h + 8);
 	}
@@ -462,6 +483,7 @@ static double between(double v, double low, double high) {
 
 /* What is lit goes by where they are. */
 static void follow(struct qoo_pick *pick) {
+	if (pick->action) return;
 	struct qoo_cursor *cursor = pick->cursor;
 	struct wlr_box all = all_of(pick), lit = all;
 	double x, y;
@@ -660,6 +682,14 @@ void qoo_pick_move(struct qoo_cursor *cursor) {
 	follow(pick);
 }
 
+static int action_at(struct qoo_pick *pick, double x, double y) {
+	for (int i = 0; i < 2; i++) {
+		if (wlr_box_contains_point(&pick->buttons[i],
+				x - pick->note->node.x, y - pick->note->node.y)) return i + 1;
+	}
+	return 0;
+}
+
 static bool pressed(struct qoo_cursor *cursor, uint32_t button, bool down) {
 	struct qoo_pick *pick = cursor->pick;
 	if (down) {
@@ -670,12 +700,27 @@ static bool pressed(struct qoo_cursor *cursor, uint32_t button, bool down) {
 			if (cursor->pick) {
 				pick->pressed = true;
 				qoo_cursor_glass(cursor, &pick->from_x, &pick->from_y);
+				pick->action = action_at(pick, pick->from_x, pick->from_y);
 			}
 		}
 		return true;
 	}
 	if (button != BTN_LEFT || !pick->pressed) {
 		return false; // (it went down before this began)
+	}
+	if (pick->action) {
+		double x, y;
+		qoo_cursor_glass(cursor, &x, &y);
+		if (pick->action != action_at(pick, x, y)) {
+			pick->pressed = false;
+			pick->action = 0;
+			follow(pick);
+		} else if (pick->action == 1) {
+			finish(cursor, true);
+		} else {
+			qoo_pick_end(cursor);
+		}
+		return true;
 	}
 	follow(pick);
 	if (pick->dragged && (pick->lit.width < CLICK / 2 || pick->lit.height < CLICK / 2)) {

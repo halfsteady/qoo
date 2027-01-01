@@ -7,11 +7,13 @@ const PLATE = "#14161c";
 function Bar({ now, height, children, tall }) {
   return (
     <Box left={0} right={0} top={height - now.below + 8} h={now.below - 8}>
-      <Col self="stretch" bg={PLATE} border="white/14" radius={14} px={7} py={tall ? 10 : 6} gap={8} justify={tall ? "start" : "center"}>{children}</Col>
+      <Col self="stretch" bg={PLATE} border="white/14" radius={14} px={7} py={tall && !now.tap ? 10 : 6} gap={8} justify={tall ? "start" : "center"}>{children}</Col>
     </Box>
   );
 }
 const Line = ({ children, ...p }) => <Row align="center" gap={6} {...p}>{children}</Row>;
+
+const Action = ({ now, ...p }) => <Button size="sm" h={now.tap ?? 26} minW={now.tap} {...p} />;
 
 function Dots() {
   const [n, setN] = useState(0);
@@ -66,9 +68,9 @@ function Ask({ now, height }) {
   const go = (t) => { if (t.trim()) hub({ op: "ask", text: t }); };
   return (
     <Bar now={now} height={height} tall>
-      <Field focus value={text} onChange={setText} onSubmit={go} placeholder="What should be different?" h={36} minH={36} />
-      <Line><Button size="sm" kind="quiet" onClick={() => hub({ op: "back" })}>Back</Button><Spacer />
-        <Button size="sm" kind="primary" icon="arrow-up" disabled={!text.trim()} onClick={() => go(text)}>Change it</Button></Line>
+      <Field focus value={text} onChange={setText} onSubmit={go} placeholder="What should be different?" h={now.tap ?? 36} minH={now.tap ?? 36} />
+      <Line><Action now={now} kind="quiet" onClick={() => hub({ op: "back" })}>Back</Action><Spacer />
+        <Action now={now} kind="primary" icon="arrow-up" disabled={!text.trim()} onClick={() => go(text)}>Change it</Action></Line>
     </Bar>
   );
 }
@@ -114,20 +116,20 @@ export default function Chrome({ settings, width, height }) {
       return <Making now={now} width={width} height={height} />;
     case "changing":
       return <Bar now={now} height={height}><Line pl={6}><Dots /><Text flex={1} lines={1} color="dim">{now.step === "Writing" ? "Changing it" : now.step}: {now.text}</Text>
-        <Button size="sm" kind="quiet" onClick={() => hub({ op: "stop" })}>Stop</Button></Line></Bar>;
+        <Action now={now} kind="quiet" onClick={() => hub({ op: "stop" })}>Stop</Action></Line></Bar>;
     case "trial":
       return <Bar now={now} height={height}><Line>
-        <Button size="sm" kind="primary" icon="check" onClick={() => hub({ op: "keep" })}>Keep it</Button>
-        <Button size="sm" icon="sparkles" onClick={() => hub({ op: "change" })}>Change…</Button>
+        <Action now={now} kind="primary" icon="check" onClick={() => hub({ op: "keep" })}>Keep it</Action>
+        <Action now={now} icon="sparkles" onClick={() => hub({ op: "change" })}>Change…</Action>
         <Spacer />
         {now.hosts.length > 0 && <Box tip={"Reads from " + now.hosts.join(", ")} w={24} h={24} align="center" justify="center" radius={8} onHover={() => {}}><Icon name="globe" size={15} color="faint" /></Box>}
-        {now.undo && <Button size="sm" kind="quiet" icon="undo-2" tip="As it was before the last change" onClick={() => hub({ op: "undo" })} />}
-        <Button size="sm" kind="quiet" onClick={() => hub({ op: "dismiss" })}>{now.change ? "Put it back" : "Dismiss"}</Button>
+        {now.undo && <Action now={now} kind="quiet" icon="undo-2" tip="As it was before the last change" onClick={() => hub({ op: "undo" })} />}
+        <Action now={now} kind="quiet" onClick={() => hub({ op: "dismiss" })}>{now.change ? "Put it back" : "Dismiss"}</Action>
       </Line></Bar>;
     case "ask":
       return now.needs ? <Needs now={now} height={height} /> : <Ask now={now} height={height} />;
     case "kept":
-      return <Said now={now} height={height} text="Kept"><Button size="sm" icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Button><Button size="sm" icon="share-2" onClick={() => hub({ op: "share" })}>Give a copy…</Button></Said>;
+      return <Said now={now} height={height} text="Kept"><Action now={now} icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Action><Action now={now} icon="share-2" onClick={() => hub({ op: "share" })}>Give a copy…</Action></Said>;
     case "saved":
       return <Said now={now} height={height} text="Saved to your widgets"><Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Said>;
     case "said":

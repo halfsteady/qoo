@@ -3,12 +3,18 @@
 #define QOO_SHELL_H
 
 #include <cairo.h>
+#include <glib.h>
 
 #include "qoo.h"
 
 /* The area below the bar. Leave room to tap on a phone held either way. */
 static inline bool qoo_phone_area(const struct wlr_box *area) {
 	return area->width < 636 || area->height <= 400;
+}
+
+/* A viewer tells us about touch even when its screen is as wide as a monitor. */
+static inline bool qoo_touch_area(struct qoo_cursor *cursor, const struct wlr_box *area) {
+	return cursor->own ? qoo_own_touch(cursor) : qoo_phone_area(area);
 }
 
 /* Offer Fit and open in Fit on the same screens, also on a phone turned sideways. */
@@ -143,8 +149,6 @@ struct qoo_app {
 struct qoo_app_list {
 	struct qoo_app *apps;
 	int count;
-	char **seen; // the desktop files that have been read, by name
-	int nseen;
 	bool contained; // only what runs from the container
 };
 
@@ -158,6 +162,8 @@ int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only
 int qoo_apps_browse(const struct qoo_app_list *list, int category, int *out, int max);
 const char *qoo_app_key(const struct qoo_app *app);
 bool qoo_program_exists(const char *name);
+const char *qoo_desktop_id(GHashTable *seen, const char *file);
+char *qoo_desktop_exec(const char *exec, const char *name);
 
 /* autostart.c: what is to start with the desktop, from ~/.config/autostart and
  * /etc/xdg/autostart */

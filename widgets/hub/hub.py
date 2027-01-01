@@ -592,6 +592,10 @@ class Widget(Runner):
             chrome = {"state": "broken", "why": why, "needs": needs, "below": self.over(wide, (why, 2 if needs else 4), (needs["text"] if needs else "", 6)), "wide": wide}
             if (self.chrome or {}).get("state") != "broken":
                 self.hub.soon(self.hub.maker.look()) # (can that be done? see look_again)
+        # One strip is seen by everyone. Size it for the person who asked for the trial.
+        if self.touch and chrome and not chrome.get("needs") and chrome["state"] in ("trial", "ask", "changing", "kept"):
+            rows = 2 if chrome["state"] == "ask" else 1
+            chrome = {**chrome, "tap": 44, "below": 8 + 2 * 6 + rows * 44 + (rows - 1) * 8}
         self.chrome = chrome
         if not self.to: # (it is shown when it has started)
             return
@@ -874,6 +878,13 @@ class Widget(Runner):
 
     for_admin = None # is whoever asked last one? (None: nobody in particular has asked)
 
+    touch = False
+
+    async def requested_by(self, by):
+        who = await self.hub.requester(by)
+        self.for_admin = who.get("admin", False)
+        self.touch = who.get("touch", False)
+
     def asking(self, first="", again=False):
         """The place to say what should be different; or what it takes before anybody can."""
         needs = self.hub.maker.told("Changing a widget", self.for_admin, again)
@@ -934,7 +945,7 @@ class Widget(Runner):
             if not await self.hub.may_have_made(by):
                 self.show({"state": "said", "text": "Only an admin can have that made here", "bad": True, "below": 52, "wide": 300})
                 return self.chrome["text"]
-            self.for_admin = await self.hub.is_admin(by)
+            await self.requested_by(by)
             if await self.hub.maker.look() and op != "change" and not self.busy: # (nobody is to wait for what cannot be)
                 if op == "ask":
                     self.asking(str(m.get("text", "")).strip()[:2000])
@@ -984,7 +995,7 @@ class Widget(Runner):
             self.hub.soon(self.hub.maker.warm())
             self.asking()
         elif op == "check": # (they say that it is set up now)
-            self.for_admin = await self.hub.is_admin(by)
+            await self.requested_by(by)
             await self.hub.maker.look(fresh=True, patience=9)
             self.look_again(again=True)
         elif op == "set-up" and await self.hub.is_admin(by):
@@ -1857,9 +1868,14 @@ class Hub:
         """Whose cursor that is. (The number of a cursor is the next one's when somebody has left.)"""
         return next((p["id"] for p in await self.people() if by and p.get("cursor") == by), None)
 
-    async def is_admin(self, by):
+    async def requester(self, by):
         """(By nobody: that is from the control socket.)"""
-        return not by or any(p.get("cursor") == by and p.get("admin") for p in await self.people())
+        if not by:
+            return {"admin": True}
+        return next((p for p in await self.people() if p.get("cursor") == by), {})
+
+    async def is_admin(self, by):
+        return (await self.requester(by)).get("admin", False)
 
     async def is_lent(self, by):
         """Is that the cursor of an agent, or a person's that was lent to one? (Somebody with a screen
@@ -1949,7 +1965,7 @@ class Hub:
         self.room()
         kept = library.Kept.new({"name": "New widget", "kept": await self.at(place, by), "trial": {"base": None}})
         w = self.run(kept)
-        w.for_admin = await self.is_admin(by)
+        await w.requested_by(by)
         self.soon(w.make(text, await self.name_of(by) if by else None))
         return w
 
@@ -2010,6 +2026,7 @@ class Hub:
         w = self.run(kept)
         self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "by an agent" if kept.about.get("agent") else "to try" if trial else None)
         if trial:
+            await w.requested_by(by)
             w.trial()
         return w
 
@@ -2113,6 +2130,7 @@ class Hub:
             if w:
                 w.about["trial"], w.about["changed"] = w.about.get("trial") or {"base": w.about["version"]}, True
                 w.kept.add_version(m["source"], m.get("text"), m.get("name"))
+                await w.requested_by(m.get("by"))
                 w.load(m["source"])
                 w.trial()
             else:

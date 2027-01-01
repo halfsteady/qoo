@@ -6,10 +6,10 @@
 # browser. Those are no children of qoo, so they have to be told where the screen is,
 # which desktop this is and where the programs are. (hw.sh runs this.)
 #
-#   session.sh other         is another desktop of this person's running here? (Then
-#                            the bus and systemd are that one's, and are left alone.)
-#   session.sh begin STATE   from inside qoo; what it changes is noted in the file STATE
-#   session.sh end STATE     once qoo has ended
+#   session.sh other               is another desktop of this person's running here?
+#                                  (Then leave its bus and systemd alone.)
+#   session.sh begin STATE         from inside qoo, save what changes in STATE
+#   session.sh end STATE DISPLAY   once qoo has ended, with its WAYLAND_DISPLAY
 set -u
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 UNITS=$RUNTIME/systemd/user

@@ -1332,6 +1332,68 @@ def test_sliding_a_list(s):
     s.alive()
 
 
+def test_menu_label_width(s):
+    """The whole full-screen command, and the longest desktop name where there is room."""
+    sam = Own(s, "Sam", "1512x860@2", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    win = s.spawn_window(sam.cursor, "foot -T Studio -w 400x250")["id"]
+    sam.cmd("sheet", "window", win)
+    full = sheet_row(s, "fullscreen", sam.cursor)
+    assert full["label"] == "Full screen, on a separate desktop"
+    assert full["width"] - 24 > 232, full  # at 232 points the end is lost
+    sam.cmd("sheet", "close")
+    name = "W" * 31
+    s.cmd("desktop-name", screen_name(s), 2, name)
+    s.cmd("audience", sam.id, "size", "750x390@2+touch")
+    tap(sam, "desktops", 1)
+    row = sheet_row(s, "desktop-2", sam.cursor)
+    menu = sheet(s, sam.cursor)
+    assert name in row["label"] and menu["width"] <= 750 - 16, menu
+    assert row["width"] >= 31 * 13 + 24 or row["height"] > 40, row
+
+
+def test_permission_label_width(s):
+    """All six labels fit the buttons, even on a 320-point screen."""
+    sam = Own(s, "Sam", "390x750", touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    for width in (390, 320):
+        s.cmd("audience", sam.id, "size", f"{width}x750+touch")
+        for menu, row_id in ((("person", robin), "desk-1"),
+                             (("desktop", screen_name(s), 1), "who-everyone")):
+            sam.cmd("sheet", *menu)
+            row = sheet_row(s, row_id, sam.cursor)
+            cells = row["cells"]
+            assert tuple(c["name"] for c in cells) == CAN
+            assert all(min(c["width"], c["height"]) >= 40 for c in cells)
+            assert cells[-1]["width"] >= 60, cells  # Grey box with room on both sides
+            assert cells[-1]["x"] + cells[-1]["width"] <= row["x"] + row["width"]
+
+
+def test_menu_whole_rows(s):
+    """No partial command at the bottom when opening. Follow the keys to the end."""
+    sam = Own(s, "Sam", "750x390@3", home=True, touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    for panel in (False, True):
+        if panel:
+            sam.cmd("sheet", "panel", screen_name(s))
+        else:
+            tap(sam, "desktops", 1)
+        menu = sheet(s, sam.cursor)
+        bottom = menu["y"] + menu["height"] - 8
+        assert any(not r["visible"] for r in menu["rows"]), menu
+        assert all(r["visible"] or r["y"] >= bottom for r in menu["rows"]), menu
+        for key in ("Down", "Up"):
+            for _ in menu["rows"]:
+                sam.cmd("key", key)
+                now = sheet(s, sam.cursor)
+                assert now["selected"] >= 0 and now["rows"][now["selected"]]["visible"], now
+        sam.cmd("sheet", "close")
+
+
+test_menu_whole_rows.env = {"QOO_LOCK_PASSWORD": "test"}
+
+
 def test_sheets_on_a_phone(s):
     """A fingertip fits the choices on either side of a turn. Even the last one is reachable."""
     out = screen_name(s)
@@ -2508,3 +2570,38 @@ def test_open_an_app_on_a_phone(s):
     ben.cmd("view", "back")
     assert not ben.cmd("view")["near"]
     s.alive()
+
+
+def test_tablet_bar_makes_room_for_titles(s):
+    """The window count budgets the bar. Long titles do not change those budgets."""
+    alex = Own(s, "Morgan", "820x1180", home=True, touch=True)
+    app = Told(s, alex.cursor)
+
+    def widths():
+        items = alex.cmd("panel")["items"]
+        return {k: [i["width"] for i in items if i["kind"] == k] for k in ("window", "clock", "desktops")}
+
+    for _ in range(5):
+        s.cmd("desktop-add", screen_name(s))
+    roomy = widths()
+    app.new("Calendar")
+    app.new("Drafts")
+    app.new("Notebook")
+    compact = widths()
+    assert len(compact["window"]) == 3 and min(compact["window"]) >= 104, compact
+    assert compact["clock"] and compact["clock"] < roomy["clock"], (roomy, compact)
+    assert compact["desktops"] == [40], compact
+    app.do("hide", "Drafts")
+    wait_for(lambda: len(widths()["window"]) == 2, "two buttons")
+    app.new("A-very-long-document-title")
+    assert widths() == compact
+    # Allow for different weekday and month lengths. The date returns before
+    # the word Desktops, and the weekday only when both of those fit.
+    stages = []
+    for width in range(820, 1101, 10):
+        s.cmd("audience", alex.id, "size", f"{width}x760+touch")
+        bar = widths()
+        stage = (bar["clock"] > compact["clock"], bar["desktops"] > [40], bar["clock"] == roomy["clock"])
+        if not stages or stages[-1] != stage:
+            stages.append(stage)
+    assert stages == [(False, False, False), (True, False, False), (True, True, False), (True, True, True)]

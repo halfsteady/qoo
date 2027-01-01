@@ -73,6 +73,23 @@ test_settings_remove_keys.settings = (
     "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
 
 
+def test_compose_label_width(s):
+    """The right modifier names need their ends, especially Cmd beside Ctrl."""
+    sam = Own(s, "Sam", "820x1180", touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    for keys, width in (("mac", 820), ("qoo", 884)):
+        s.cmd("person", sam.who, "shortcuts", keys)
+        s.cmd("audience", sam.id, "size", f"{width}x1104+touch")
+        sam.cmd("sheet", "settings", "input")
+        row = sheet_row(s, "compose", sam.cursor)
+        cells = {c["name"]: c for c in row["cells"]}
+        assert all(min(c["height"], c["width"]) >= 40 for c in cells.values())
+        for label, need in (("Right Option", 82), ("Right Cmd", 70)) if keys == "mac" else (("Right Super", 78),):
+            assert cells[label]["width"] >= need, cells
+        assert cells["Off"]["x"] >= row["x"] + 150  # leave room for the label and example
+        sam.cmd("sheet", "close")
+
+
 def test_touch_sheet_sizes(s):
     """A tablet keeps the wide Settings page and leaves room to tap, even after a resize."""
     sam = Own(s, "Sam", "820x1114@2", home=True, touch=True)
@@ -126,6 +143,38 @@ def test_touch_sheet_sizes(s):
         sam.cmd("sheet", "running")
         check()
         assert "tail" in sheet_row(s, f"window-{window}", c)
+
+
+def test_setting_label_stays_with_control(s):
+    """The keyboard leaves room for the name of the field or choice being used."""
+    sam = Own(s, "Sam", "390x750", home=True, touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    c = sam.cursor
+    sam.cmd("sheet", "settings", "desktops")
+    desk = "desk-HEADLESS-1-1"
+    click_row(s, desk, c)
+    s.type(c, "Studio")
+    for width in (390, 320, 750):
+        for height in (240, 260, 299, 300, 330):
+            s.cmd("audience", sam.id, "size", f"{width}x{height}+touch")
+            row = sheet_row(s, desk, c)
+            assert row["visible"] and row["value"] == "Studio", (width, height, row)
+
+    s.cmd("audience", sam.id, "size", "390x240+touch")
+    sam.cmd("sheet", "settings", "general")
+    tabs = sheet(s, c)["pages"]
+    assert len(tabs) == 8 and all(p["height"] >= 40 for p in tabs)
+    first = sheet_row(s, "shortcuts", c)
+    sam.cmd("click", first["x"] + 25, first["y"] + 12)  # only the label is in view
+    assert sheet_row(s, "shortcuts", c)["visible"]
+    for key in ("Tab", "Up"):
+        sam.cmd("key", key)
+        now = sheet(s, c)
+        assert now["selected"] >= 0 and now["rows"][now["selected"]]["visible"], now["selected"]
+    assert sheet_row(s, "shortcuts", c)["visible"]
+    sam.cmd("scroll-at", first["x"] + 25, first["y"] + 12, -12)
+    sam.cmd("click", *middle(next(p for p in tabs if p["id"] == "desktops")))
+    assert sheet(s, c)["page"] == "desktops"
 
 
 def test_settings_paging(s):
@@ -578,7 +627,7 @@ def test_all_changes_in_about(s):
     expected = [line.replace("  - ", "    ◦  ", 1) if line.startswith("  - ") else
                 line.replace("- ", "•  ", 1) if line.startswith("- ") else line
                 for line in source if line and not line.startswith("#")]
-    assert " ".join(entries).split() == " ".join(expected).split()
+    assert entries == expected, "each bullet must wrap as a single paragraph"
     s.alive()
 
 
@@ -1356,3 +1405,25 @@ def test_defaults_give_way_to_settings(s):
 
 test_defaults_give_way_to_settings.env = {"QOO_DEFAULT_MOD": "alt", "QOO_MOD": None}
 test_defaults_give_way_to_settings.settings = ""
+
+
+def test_input_hints_follow_the_viewer(s):
+    """A finger still pinches on a tablet. The shortcut list can be found without its button."""
+    sam = Own(s, "Sam", "820x1180", home=True)
+    s.cmd("person", sam.who, "shortcuts", "mac")
+    for size, pinch in (("820x1180", False), ("820x1180+touch", True), ("390x750+touch", True)):
+        s.cmd("audience", sam.id, "size", size)
+        sam.cmd("sheet", "settings", "screens")
+        assert any("Pinch" in r["label"] for r in sheet(s, sam.cursor)["rows"]) == pinch
+    sam.cmd("sheet", "settings", "general")
+    assert any("search" in r["label"] and "keys" in r["label"] for r in sheet(s, sam.cursor)["rows"])
+    sam.cmd("launcher", "close")
+    sam.cmd("launcher", "open")
+    s.type(sam.cursor, "keys\n")
+    assert sheet(s, sam.cursor)["kind"] == "shortcuts"
+    sam.cmd("launcher", "close")
+    s.cmd("audience", sam.id, "size", "820x1180+touch")
+    sam.cmd("launcher", "open")
+    m = sheet(s, sam.cursor)
+    sam.cmd("click", m["x"] + m["width"] - 55, m["y"] + 11)
+    assert sheet(s, sam.cursor)["kind"] == "shortcuts"

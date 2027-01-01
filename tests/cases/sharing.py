@@ -148,15 +148,15 @@ def test_picking_a_running_app_opens_another_window(s):
     apps = os.path.join(s.dir, ".local", "share", "applications")
     os.makedirs(apps)
     with open(os.path.join(apps, "scribble.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=Scribble\n"
-                "Exec=foot -a scribble -T first sleep 60 %U\nActions=about;new-window;\n\n"
+        f.write("[Desktop Entry]\nType=Application\nExec=foot -a scribble -T %c sleep 60 %U\n"
+                "Name=Scribble's Notes\nActions=about;new-window;\n\n"
                 "[Desktop Action about]\nName=About\nExec=foot -a scribble -T about sleep 60\n\n"
                 "[Desktop Action new-window]\nName=New Window\n"
-                "Exec=foot -a scribble -T another sleep 60\n")
+                "Exec=foot -a scribble -T another-%c sleep 60\n")
     s.cmd("move", 1, 400, 300)
     one = pick(1, "scribble")
     two = pick(1, "scribble")
-    assert [s.windows()[w]["title"] for w in (one, two)] == ["first", "another"], s.windows()
+    assert [s.windows()[w]["title"] for w in (one, two)] == ["Scribble's Notes", "another-Scribble's Notes"], s.windows()
 
     # Mousepad says nothing, and by itself would add a tab; qoo knows how to ask.
     mine = pick(1, "mousepad")

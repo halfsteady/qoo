@@ -6,6 +6,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <glib.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,19 +109,11 @@ static void save(struct qoo_server *server) {
 	}
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
 	unlink(tmp);
-	int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
-	FILE *file = fd >= 0 ? fdopen(fd, "w") : NULL;
-	if (!file) {
-		if (fd >= 0) close(fd);
-		return; // (there is no such folder yet: next time)
-	}
+	g_autoptr(GString) text = g_string_new(NULL);
 	for (int i = 0; i < count; i++) {
-		fprintf(file, "%s|%s|%d|%d\n", all[i].who, all[i].app, all[i].score, all[i].day);
+		g_string_append_printf(text, "%s|%s|%d|%d\n", all[i].who, all[i].app, all[i].score, all[i].day);
 	}
-	bool good = !ferror(file);
-	if (fclose(file) || !good || rename(tmp, path)) {
-		unlink(tmp);
-	}
+	qoo_save_state(path, tmp, text->str); // (there may be no such folder yet)
 }
 
 static void drop(int i) {

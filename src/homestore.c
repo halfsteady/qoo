@@ -32,7 +32,7 @@ struct qoo_home_store {
 		pthread_t thread;
 		char *path, *text, *sum; // (`text` is NULL: nothing is being written)
 		size_t length;
-		GError *error;
+		int error;
 	} writing;
 	uint64_t failed_at;
 	bool warned;
@@ -142,8 +142,7 @@ bool qoo_home_has_windows(struct qoo_output *out) {
 
 static void *put(void *data) {
 	struct writing *w = data;
-	g_file_set_contents_full(w->path, w->text, w->length, G_FILE_SET_CONTENTS_CONSISTENT,
-		0600, &w->error);
+	w->error = qoo_save_private(w->path, w->text, w->length);
 	return NULL;
 }
 
@@ -156,19 +155,16 @@ static void completed(struct qoo_server *server) {
 	s->last = w->error ? NULL : g_steal_pointer(&w->sum);
 	if (w->error) {
 		s->late = true;
+		const char *reason = w->length > MAX_BYTES ? "The list of Homes is too large." : g_strerror(w->error);
 		uint64_t now = qoo_now_usec();
 		if (!s->failed_at) {
 			s->failed_at = now;
-			wlr_log(WLR_ERROR, "Could not save homes: %s", w->error->message);
+			wlr_log(WLR_ERROR, "Could not save homes: %s: %s", w->path, reason);
 		}
 		const char *test = server->session ? NULL : getenv("QOO_TEST_HOMES_MS");
 		int delay = test && atoi(test) > 0 ? atoi(test) : 60000;
 		if (!s->warned && now - s->failed_at >= (uint64_t)delay * 1000) {
-			/* GLib may put two long paths before the reason. Keep those in the log
-			 * so the reason still fits on the card. */
-			const char *reason = g_strrstr(w->error->message, ": ");
-			qoo_notify_show(server, NULL, "Changes to Homes are not being saved",
-				reason && reason[2] ? reason + 2 : w->error->message);
+			qoo_notify_show(server, NULL, "Changes to Homes are not being saved", reason);
 			s->warned = true;
 		}
 	} else if (s->failed_at) {
@@ -176,7 +172,6 @@ static void completed(struct qoo_server *server) {
 		s->failed_at = 0;
 		s->warned = false;
 	}
-	g_clear_error(&w->error);
 	g_clear_pointer(&w->sum, g_free);
 	g_clear_pointer(&w->text, g_free);
 }
@@ -218,8 +213,7 @@ static void save(struct qoo_server *server, bool later) {
 		*w = (struct writing){.path = s->path, .length = text->len, .sum = g_steal_pointer(&sum)};
 		w->text = g_string_free(text, false);
 		if (w->length > MAX_BYTES) {
-			w->error = g_error_new_literal(G_FILE_ERROR, G_FILE_ERROR_NOSPC,
-				"The list of Homes is too large.");
+			w->error = EFBIG;
 		} else if (later && !pthread_create(&w->thread, NULL, put, w)) {
 			return;
 		} else {

@@ -52,6 +52,7 @@ from support import (
     at_desk_pick, at_desk_visit, app_banner, view_of, Asked, tailscale, the_door, started_by,
     certificate, Serving, items, find_rows, in_picture, watched,
 )
+from cases.readme import test_readme_layout
 from cases.input import (
     test_starts, test_two_cursors_two_focuses, test_click_does_not_steal_focus,
     test_two_cursors_one_window, test_close_returns_focus, test_vnc_viewers_get_their_own_cursor,
@@ -194,6 +195,8 @@ from cases.menus import (
     test_shortcuts_on_my_screen, test_launcher_runs_commands, test_a_launcher_comes_into_sight,
     test_a_list_changes_where_nobody_sees_it, test_a_bar_under_a_pointer_that_rests,
     test_a_bar_where_another_screen_was, test_touch_bar, test_a_bar_that_is_drawn_again,
+    test_tablet_bar_makes_room_for_titles,
+    test_menu_label_width, test_permission_label_width, test_menu_whole_rows,
     test_minimized_window_in_the_bar, test_panel_app_letters, test_panel_after_an_app_arrives,
     test_large_icons, test_back_where_there_is_no_room, test_sliding_a_list, test_sheets_on_a_phone,
     test_question_buttons_on_a_phone, test_the_bar_says_if_there_are_apps, test_a_full_window_list,
@@ -294,6 +297,7 @@ from cases.inputs import (
     test_settings_have_room_for_all_pages,
 )
 from cases.settings import (
+    test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
     test_touch_sheet_sizes, test_settings_remove_keys, test_settings_paging, test_settings_page, test_all_changes_in_about,
     test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
@@ -338,6 +342,8 @@ from cases.people import (
     test_two_admins_check_the_same_box, test_two_admins_change_permissions,
     test_two_admins_choose_the_same_permission, test_two_admins_with_the_qooers_app,
     test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape,
+    test_qooers_on_touch_tablets, test_qooers_initials,
+    test_qooers_table_with_the_keyboard_up, test_qooers_people_with_the_keyboard_up,
     test_inviting_somebody, test_permissions_on_a_small_screen,
     test_whoever_is_known_is_not_forgotten_for_another, test_what_somebody_is_called,
     test_a_name_that_can_be_kept,
@@ -431,6 +437,7 @@ from cases.pick import (
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_a_picture_is_for_who_took_it,
     test_a_picture_while_the_desktops_are_held, test_an_answer_to_a_bus_that_hangs, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
+    test_touch_screenshot_actions,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
 )
 from cases.cost import (
@@ -498,6 +505,7 @@ OUT = os.path.join(ROOT, "tests", "out")
 
 
 TESTS = [
+    test_readme_layout,
     test_starts,
     test_two_cursors_two_focuses,
     test_click_does_not_steal_focus,
@@ -578,6 +586,7 @@ TESTS = [
     test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
     test_settings_paging, test_desktop_directions, test_settings_page, test_all_changes_in_about,
+    test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
     test_touch_sheet_sizes, test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
@@ -723,6 +732,8 @@ TESTS = [
     test_large_icons, test_back_where_there_is_no_room,
     test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_launcher_comes_into_sight, test_in_front_over_the_edge, test_a_list_changes_where_nobody_sees_it,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_touch_bar, test_a_bar_that_is_drawn_again,
+    test_tablet_bar_makes_room_for_titles,
+    test_menu_label_width, test_permission_label_width, test_menu_whole_rows,
     test_a_bar_under_a_pointer_that_rests, test_a_bar_where_another_screen_was,
     test_who_is_shown_a_pointer,
     test_overview,
@@ -885,7 +896,10 @@ TESTS = [
     test_sliding_a_list, test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
-    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape, test_inviting_somebody,
+    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape,
+    test_qooers_on_touch_tablets, test_qooers_initials,
+    test_qooers_table_with_the_keyboard_up, test_qooers_people_with_the_keyboard_up,
+    test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
@@ -941,6 +955,7 @@ TESTS = [
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_a_picture_is_for_who_took_it,
     test_a_picture_while_the_desktops_are_held, test_an_answer_to_a_bus_that_hangs, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
+    test_touch_screenshot_actions,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,

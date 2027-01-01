@@ -67,33 +67,14 @@ static bool condition_holds(const char *condition) {
 /* Its command line, as the shell is to have it: without the places for files
  * to open (%U and so on), and in the directory it asks for. */
 static char *command_of(GKeyFile *file, const char *name) {
-	char *exec = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP, "Exec", NULL);
-	GString *cmd = g_string_new(NULL);
-	for (const char *p = exec ? exec : ""; *p; p++) {
-		if (*p != '%') {
-			g_string_append_c(cmd, *p);
-		} else if (*++p == '%') {
-			g_string_append_c(cmd, '%');
-		} else if (*p == 'c') {
-			char *quoted = g_shell_quote(name);
-			g_string_append(cmd, quoted);
-			g_free(quoted);
-		} else if (!*p) {
-			break;
-		}
-	}
-	g_strstrip(cmd->str);
-	g_free(exec);
-	char *dir = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP, "Path", NULL);
-	if (dir && dir[0] && cmd->str[0]) {
-		char *quoted = g_shell_quote(dir), *both;
-		both = g_strdup_printf("cd %s && %s", quoted, cmd->str);
-		g_string_assign(cmd, both);
-		g_free(both);
-		g_free(quoted);
-	}
-	g_free(dir);
-	return g_string_free(cmd, !cmd->str[0]);
+	g_autofree char *exec = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP, "Exec", NULL);
+	if (!exec) return NULL;
+	g_autofree char *cmd = qoo_desktop_exec(exec, name);
+	if (!cmd[0]) return NULL;
+	g_autofree char *dir = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP, "Path", NULL);
+	if (!dir || !dir[0]) return g_steal_pointer(&cmd);
+	g_autofree char *quoted = g_shell_quote(dir);
+	return g_strdup_printf("cd %s && %s", quoted, cmd);
 }
 
 /* Read one. False if it is not to be started here. */
@@ -167,18 +148,13 @@ int qoo_starters(struct qoo_server *server, struct qoo_starter **starters) {
 		DIR *d = opendir(dir);
 		struct dirent *entry;
 		while (d && (entry = readdir(d))) {
-			size_t len = strlen(entry->d_name);
-			if (len < 9 || strcmp(entry->d_name + len - 8, ".desktop") ||
-					!g_hash_table_add(seen, g_strdup(entry->d_name))) {
-				continue; // (or a file of that name has had its say)
-			}
+			const char *id = qoo_desktop_id(seen, entry->d_name);
+			if (!id) continue;
 			char *path = g_build_filename(dir, entry->d_name, NULL);
-			char *id = g_strndup(entry->d_name, len - 8);
 			struct qoo_starter starter;
 			if (starter_read(server, path, id, i < 0, &starter)) {
 				g_array_append_val(list, starter);
 			}
-			g_free(id);
 			g_free(path);
 		}
 		if (d) {

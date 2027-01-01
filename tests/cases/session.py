@@ -56,19 +56,21 @@ def test_what_starts_with_qoo(s):
     mine, system = f"{s.dir}/mine", f"{s.dir}/system"
     entries(system,
             plain={}, both={}, switched_off={}, hidden_here={}, not_there={"TryExec": "no-such-program"},
+            wrong_case={"OnlyShowIn": "QOO;"},
             other_desktop={"OnlyShowIn": "GNOME;KDE;"}, this_desktop={"OnlyShowIn": "GNOME;qoo;"},
             kind_of_desktop={"OnlyShowIn": "wlroots;"}, not_here={"NotShowIn": "qoo;"},
             not_elsewhere={"NotShowIn": "GNOME;"}, hidden={"Hidden": "true"},
             disabled={"X-GNOME-Autostart-enabled": "false"}, a_link={"Type": "Link"},
             a_step={"X-GNOME-Autostart-Phase": "Initialization"}, spice_vdagent={}, picom={},
             in_a_place={"Path": system, "Exec": f"sh -c 'pwd > {system}/place; echo ran >> {system}/in-a-place' %U"},
+            named={"Name": "My app's name", "Exec": f"echo ran %c %% %U > {system}/named"},
             by_a_file={"AutostartCondition": "if-exists there"}, by_none={"AutostartCondition": "if-exists nowhere"},
             by_no_file={"AutostartCondition": "unless-exists nowhere"},
             by_a_setting={"AutostartCondition": "GSettings org.example on"})
     entries(mine, both={}, hidden_here={"Hidden": "true"}, picom={}, spice_vdagent={})
     with open(f"{mine}/there", "w"):
         pass
-    want = {"mine/both", "mine/picom", "mine/there", "system/place",
+    want = {"mine/both", "mine/picom", "mine/there", "system/place", "system/named",
             *(f"system/{n}" for n in ("plain", "this-desktop", "kind-of-desktop", "not-elsewhere", "in-a-place",
                                       "by-a-file", "by-no-file"))}
     q = Session("what_starts_with_qoo-2", env={"XDG_CONFIG_HOME": mine, "XDG_CONFIG_DIRS": system},
@@ -79,9 +81,10 @@ def test_what_starts_with_qoo(s):
         seen = ran(mine, system)
         assert set(seen) == want and all(n == 1 for k, n in seen.items() if k not in ("mine/there", "system/place")), seen
         assert read(f"{system}/place") == system + "\n"
+        assert read(f"{system}/named") == "ran My app's name %\n"
         # Settings has them, with a switch each. That is for the next time.
         listed = {a["id"]: a for a in q.cmd("autostart")["apps"]}
-        assert len(listed) == 10 and listed["switched-off"]["on"] is False, listed
+        assert len(listed) == 11 and listed["switched-off"]["on"] is False, listed
         assert {k for k, a in listed.items() if not a["on"]} == {"switched-off"}, listed
         q.cmd("sheet", 1, "settings", "general")
         rows = {r["label"]: r for r in sheet(q)["rows"]}

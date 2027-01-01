@@ -677,3 +677,35 @@ def test_an_app_wants_to_share_a_screen(s):
     assert not agent.cmd("ask-share")["ok"]
     assert not s.notifications()
     s.alive()
+
+
+def test_touch_screenshot_actions(s):
+    """Tap to cancel or take the entire viewer, without including the controls."""
+    from PIL import ImageChops
+    for w, h in ((390, 750), (750, 390), (820, 1180)):
+        alex = Own(s, f"Reader {w}", f"{w}x{h}", home=True, touch=True)
+        s.cmd("person", alex.who, "admin", "on")
+        alex.cmd("move", 10, 100)
+        y = h - 54
+        before = alex.picture()
+        alex.cmd("key", "Print")
+        alex.cmd("click", w // 2 + 64, y)
+        assert s.cursors()[alex.cursor]["shape"] != "crosshair"
+        alex.cmd("key", "Print")
+        alex.cmd("move", w // 2 - 64, y)
+        alex.cmd("button", "left", "down")
+        alex.cmd("move", w // 2 + 64, y)
+        alex.cmd("button", "left", "up")
+        assert s.cursors()[alex.cursor]["shape"] == "crosshair", "sliding off must not take a picture"
+        assert not files(s)
+        alex.cmd("click", w // 2 - 64, y)
+        path, = wait_for(lambda: files(s), "whole screenshot")
+        wait_for(lambda: os.path.getsize(path) > 100, "picture written")
+        image = Image_open(path).convert("RGB")
+        assert image.size == (w, h)
+        box = (0, h - 140, w, h)
+        assert ImageChops.difference(before.crop(box), image.crop(box)).getbbox() is None
+        os.unlink(path)
+
+
+test_touch_screenshot_actions.env = {"QOO_SCREENSHOT": None}

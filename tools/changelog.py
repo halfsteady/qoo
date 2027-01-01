@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 import sys
-import textwrap
 
 source, target = sys.argv[1:]
 sections = []
@@ -22,15 +21,12 @@ for line in Path(source).read_text(encoding="utf-8").splitlines():
             line = "•  " + line[2:]
         elif line.startswith("  - "):
             line = "    ◦  " + line[4:]
-        # A text row fits 640 bytes and at most twelve lines on a narrow screen.
-        parts = textwrap.wrap(line, 200, break_on_hyphens=False)
-        if any(len(text.encode()) >= 640 for text in parts):
-            raise ValueError(f"About row too long in {title}")
-        if rows and len(rows) + len(parts) > 20:
+        # Each entry is a paragraph. The sheet wraps it to the actual screen.
+        if len(rows) >= 20:
             rows = []
             part += 1
             sections.append((title, part, rows))
-        rows.extend(parts)
+        rows.append(line)
 
 
 def quoted(text):

@@ -260,9 +260,32 @@ static bool window_on(struct qoo_toplevel *w, struct qoo_output *output, int des
 
 /* ---- the list ---------------------------------------------------------------- */
 
+/* Keep at least one whole name in view below the fixed part. On a short
+ * screen the controls scroll with the names, leaving only column headings
+ * fixed. Return the space the controls now take in the scrolling pane. */
+static int pin_top(struct qoo_qooers *app, enum pane pane, int start, int headings, int row) {
+	struct wlr_box *view = &app->view[pane], *top = &app->view[PANE_TOP];
+	*top = *view;
+	int scrolls = 0;
+	if (app->full[PANE_TOP] + row > view->height) {
+		scrolls = headings < app->n ? app->pieces[headings].box.y : app->full[PANE_TOP];
+		for (int i = start; i < headings; i++) app->pieces[i].pane = pane;
+		for (int i = headings; i < app->n; i++) app->pieces[i].box.y -= scrolls;
+		app->full[PANE_TOP] -= scrolls;
+	}
+	top->height = app->full[PANE_TOP];
+	view->y += top->height;
+	view->height -= top->height;
+	return scrolls;
+}
+
+static int name_height(const struct qoo_qooers *app) {
+	return app->touch ? 62 : 54;
+}
+
 static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 	char id[48], line[160];
-	int w = app->view[PANE_LIST].width - 2 * 10, h = app->touch ? 62 : 54;
+	int w = app->view[PANE_LIST].width - 2 * 10, h = name_height(app);
 	bool asks = who->entry == QOO_ENTRY_ASKED;
 	snprintf(id, sizeof(id), "person-%u", who->id);
 	struct piece *p = qoo_page_add(app, PANE_LIST, LOOK_PERSON, asks ? DO_NOTHING : DO_PERSON, id,
@@ -337,7 +360,7 @@ static int add_begun(struct qoo_qooers *app, struct qoo_server *server, int y) {
 	}
 	for (int i = 0; i < n; i++) {
 		char id[48];
-		int h = app->touch ? 62 : 54;
+		int h = name_height(app);
 		snprintf(id, sizeof(id), "loan-%u", loans[i].install);
 		struct piece *p = qoo_page_add(app, PANE_LIST, LOOK_PERSON, DO_NOTHING, id, loans[i].what, 10, y, w, h);
 		qoo_text_copy(p->note, sizeof(p->note), loans[i].says);
@@ -360,12 +383,13 @@ static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 	enum { ASKED, HERE, NAMED, AWAY };
 	static const char *const heads[] = {"Want to come in", "Here now", "Named accounts", "Been here"};
 	struct wlr_box *list = &app->view[PANE_LIST];
-	int y = 10, w = list->width;
+	int first = 10, w = list->width;
 	if (app->searchable) {
-		qoo_page_find(app, PANE_FRAME, list->x + EDGE, list->y + GAP, w - 2 * EDGE);
-		list->y += qoo_page_button_height(app) + GAP;
-		list->height -= qoo_page_button_height(app) + GAP;
+		int start = app->n;
+		qoo_page_find(app, PANE_TOP, EDGE, GAP, w - 2 * EDGE);
+		first += pin_top(app, PANE_LIST, start, app->n, name_height(app));
 	}
+	int y = first;
 	for (int part = ASKED; part <= AWAY; part++) {
 		bool any = false;
 		struct qoo_person *who;
@@ -375,7 +399,7 @@ static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 			if (is != part || (part == AWAY && !who->stays) || !matches(app, who)) {
 				continue;
 			} else if (!any) {
-				y = qoo_page_head(app, PANE_LIST, heads[part], 18, y + (y > 10 ? 8 : 0), w - 36);
+				y = qoo_page_head(app, PANE_LIST, heads[part], 18, y + (y > first ? 8 : 0), w - 36);
 				any = true;
 			}
 			y = add_person(app, who, y);
@@ -384,7 +408,7 @@ static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 			y = add_begun(app, server, y);
 		}
 	}
-	if (y == 10 && app->find[0]) no_match(app, PANE_LIST, 18, y, w - 36);
+	if (y == first && app->find[0]) no_match(app, PANE_LIST, 18, y, w - 36);
 	app->full[PANE_LIST] += 8;
 	/* (At the foot, whatever is scrolled above them.) */
 	bool owned = qoo_people_owned(server);
@@ -893,6 +917,10 @@ static void build_make(struct qoo_qooers *app, struct qoo_cursor *by) {
 
 /* ---- the table -------------------------------------------------------------------- */
 
+static int table_row_height(const struct qoo_qooers *app) {
+	return app->touch ? 48 : 42;
+}
+
 static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	struct place all[MOST_PLACES];
 	int n = qoo_page_places(server, all, MOST_PLACES);
@@ -905,8 +933,8 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	if (app->first < 0) app->first = 0;
 	int each = (w - names) / (app->columns + 1) - GAP;
 	/* What each column is stays where it is, however far down the names go. */
-	struct wlr_box *page = &app->view[PANE_PAGE], *top = &app->view[PANE_TOP];
-	*top = *page;
+	struct wlr_box *page = &app->view[PANE_PAGE];
+	int start = app->n;
 	// Leave space for two whole rows on a phone on its side.
 	int gap = page->height < 330 ? 2 : GAP;
 	if (page->height < 330) y = 6;
@@ -940,7 +968,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		p->n = 2;
 		y += qoo_page_button_height(app) + gap;
 	}
-	int heading = 22;
+	int headings = app->n;
 	qoo_page_add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, "column-0", app->narrow ? "General" : "In general",
 		x + names + GAP, y, each, 22);
 	for (int c = 0; c < app->columns && c < n; c++) {
@@ -953,13 +981,10 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		if (h > page->height / 6) h = 22;
 		qoo_page_add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, id, name, x + names + GAP + (c + 1) * (each + GAP),
 			y, each, h);
-		if (h > heading) heading = h;
 	}
-	top->height = app->full[PANE_TOP] = y + heading + 4;
-	page->y += top->height;
-	page->height -= top->height;
-	y = 2;
-	int h = app->touch ? 48 : 42;
+	app->full[PANE_TOP] += 4;
+	int h = table_row_height(app), first_row = 2 + pin_top(app, PANE_PAGE, start, headings, 2 + h);
+	y = first_row;
 	struct wl_list *link = server->people.next;
 	bool last = false;
 	while (!last) {
@@ -1014,7 +1039,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		y += h + GAP;
 	}
-	if (y == 2) {
+	if (y == first_row) {
 		no_match(app, PANE_PAGE, x, y, w);
 	} else {
 		qoo_page_text(app, PANE_PAGE, "Press a square to change it. A frame marks a setting for that desktop.", x, y + 6, w);
@@ -1196,7 +1221,7 @@ static bool build(struct qoo_qooers *app) {
 	if (area.width <= 0) {
 		area = (struct wlr_box){0, 0, 1280, 720};
 	}
-	app->touch = qoo_phone_area(&area);
+	app->touch = qoo_touch_area(by, &area);
 	app->w = area.width - 16 < MOST_W ? area.width - 16 : MOST_W;
 	app->h = area.height - 16 < MOST_H ? area.height - 16 : MOST_H;
 	app->narrow = app->w < NARROW;
@@ -1337,21 +1362,39 @@ int qoo_page_line(cairo_t *cr, const char *font, const char *text, double x, con
 	return qoo_text_draw(cr, font, text, x, b->y + (b->height - qoo_page_high(font)) / 2.0, room, color);
 }
 
+/* Black or white, whichever has more contrast with the circle as drawn. */
+static const float *face_ink(const float fill[3]) {
+	static const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1};
+	static const double weight[3] = {0.2126, 0.7152, 0.0722};
+	double light = 0;
+	for (int i = 0; i < 3; i++) {
+		double c = fill[i];
+		light += weight[i] * (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+	}
+	return (light + 0.05) / 0.05 > 1.05 / (light + 0.05) ? black : white;
+}
+
 /* (Of nobody in particular, with no name: a question mark.) */
 void qoo_page_face(cairo_t *cr, struct qoo_person *who, const char *name, double x, double y, double size,
 		bool away) {
 	static const float nobody[3] = {0.93f, 0.82f, 0.34f};
 	const float *c = who ? who->color : name ? agent_color : nobody;
-	cairo_push_group(cr);
+	/* Mute the circle against the popup background, leaving the initial opaque. */
+	static const float background[3] = {0.12f, 0.13f, 0.16f};
+	float fill[3];
+	for (int i = 0; i < 3; i++) {
+		fill[i] = away ? 0.42f * c[i] + 0.58f * background[i] : c[i];
+	}
+	const float *ink = face_ink(fill);
 	cairo_new_path(cr);
 	cairo_arc(cr, x + size / 2, y + size / 2, size / 2, 0, 2 * M_PI);
-	cairo_set_source_rgb(cr, c[0], c[1], c[2]);
+	cairo_set_source_rgb(cr, fill[0], fill[1], fill[2]);
 	cairo_fill(cr);
 	if (who && is_main(who)) {
 		cairo_save(cr);
 		cairo_translate(cr, x + size / 2, y + size / 2);
 		cairo_scale(cr, size / 24, size / 24);
-		cairo_set_source_rgb(cr, dark_color[0], dark_color[1], dark_color[2]);
+		cairo_set_source_rgb(cr, ink[0], ink[1], ink[2]);
 		qoo_draw_shield(cr, -5.5, -6);
 		cairo_restore(cr);
 	} else {
@@ -1369,10 +1412,8 @@ void qoo_page_face(cairo_t *cr, struct qoo_person *who, const char *name, double
 		snprintf(font, sizeof(font), "Sans Bold %d", (int)(size * 0.36));
 		int w, h;
 		qoo_text_size(font, letter, 0, &w, &h);
-		qoo_text_draw(cr, font, letter, x + (size - w) / 2, y + (size - h) / 2, 0, dark_color);
+		qoo_text_draw(cr, font, letter, x + (size - w) / 2, y + (size - h) / 2, 0, ink);
 	}
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, away ? 0.42 : 1);
 }
 
 static int draw_tag(cairo_t *cr, struct qoo_person *who, double x, double middle) {
@@ -1833,7 +1874,8 @@ static void show(struct qoo_qooers *app) {
 	if (p) {
 		int *scroll = &app->scroll[p->pane], view = app->view[p->pane].height;
 		if (p->box.y + p->box.height + 12 > *scroll + view) *scroll = p->box.y + p->box.height + 12 - view;
-		if (p->box.y - 30 < *scroll) *scroll = p->box.y - 30; // (its top, where there is little room)
+		int above = MIN(30, MAX(0, view - p->box.height));
+		if (p->box.y - above < *scroll) *scroll = p->box.y - above;
 		clamp(app);
 	}
 }
@@ -2334,7 +2376,22 @@ static void page_by(struct qoo_qooers *app, int by) {
 		(was->does == DO_FIND && app->tab == TAB_PEOPLE)));
 	enum pane pane = app->asks.does ? PANE_PICK : list ? PANE_LIST : PANE_PAGE;
 	int before = app->scroll[pane], h = app->view[pane].height;
-	app->scroll[pane] += by * (h > 60 ? h - 60 : h);
+	int step = h > 60 ? h - 60 : h;
+	/* Where only one name fits, page to the next one. Allow for the search
+	 * field and group headings, whose heights differ from the names. */
+	if ((pane == PANE_LIST || (app->tab == TAB_TABLE && pane == PANE_PAGE)) &&
+			h < 2 * (pane == PANE_LIST ? name_height(app) : table_row_height(app)) + GAP) {
+		for (int i = 0; i < app->n; i++) {
+			const struct piece *p = &app->pieces[by > 0 ? i : app->n - 1 - i];
+			if (p->pane != pane || p->look != LOOK_PERSON || p->box.height > h) continue;
+			int to = p->box.y - before;
+			if (by > 0 ? to + p->box.height > h : to < 0) {
+				step = abs(to);
+				break;
+			}
+		}
+	}
+	app->scroll[pane] += by * step;
 	clamp(app);
 	if (app->scroll[pane] == before) return;
 	bool same = was && was->pane == pane;

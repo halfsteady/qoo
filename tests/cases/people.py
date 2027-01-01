@@ -7,7 +7,7 @@ import time
 from support import (
     qooctl, wait_for, Session, read, panel_item, sheet, sheet_row, person, press, CAN, may, pick, switch,
     row_in_view, click_row, qooers, chosen_of, desktops_of, shot_image, Reopening, one_replacement, put,
-    Guest, Wire, Image_open, lend, screen_name, usable, refused, level, shared_start, Own, ids,
+    Guest, Wire, Image_open, lend, screen_name, usable, refused, level, shared_start, Own, Told, ids,
     find_rows,
 )
 
@@ -963,6 +963,55 @@ def test_the_qooers_app(s):
     s.alive()
 
 
+def test_qooers_on_touch_tablets(s):
+    """Mine and Qooers keep their wide layout, with the same targets as on a phone."""
+    alex = Own(s, "Alex", "820x1180", home=True, touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    app = Told(s, alex.cursor)
+    app.new("Notes")
+    for size, touch in (("820x1180+touch", True), ("884x1104+touch", True), ("884x1104", False)):
+        s.cmd("audience", alex.id, "size", size)
+        for page, buttons in (("qooers", ("invite", "lend")), ("mine", ("go", "share", "close-it"))):
+            alex.cmd("sheet", page)
+            menu = sheet(s, alex.cursor)
+            rows = {r["id"]: r for r in menu["rows"]}
+            assert not menu["alone"]
+            assert rows["close"]["width"] == rows["close"]["height"] == (44 if touch else 34), size
+            for button in buttons:
+                row = rows[button]
+                assert row["visible"] and row["height"] == (42 if touch else 32), (size, row)
+
+
+def test_qooers_initials(s):
+    """The letter stands out on dark and light circles, even after somebody has left."""
+    alex = Own(s, "Alex", "390x750@2")
+    s.cmd("person", alex.who, "admin", "on")
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    alex.cmd("move", 370, 720)
+    rows = qooers(s, cursor=alex.cursor)
+
+    def luminance(rgb):
+        def linear(v):
+            c = v / 255
+            return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+        return sum(linear(v) * w for v, w in zip(rgb, (.2126, .7152, .0722)))
+
+    def check(who):
+        r = rows[f"person-{who}"]
+        x, y = 2 * (r["x"] + 25), 2 * r["y"] + r["height"]
+        im = alex.picture()
+        # The most common colour inside the circle is the fill. Sample the solid strokes too.
+        pixels = im.crop((x - 20, y - 20, x + 20, y + 20)).getcolors(1600)
+        fill = luminance(max(pixels)[1])
+        ink = [luminance(rgb) for count, rgb in pixels if count >= 5]
+        assert max((max(ink) + .05) / (fill + .05), (fill + .05) / (min(ink) + .05)) >= 4.5, who
+
+    check(robin)
+    for colour in ("#123456", "#fee883"):
+        s.cmd("cursor-color", alex.cursor, colour)
+        check(alex.who)
+
+
 def test_qooers_table_explains_the_order(s):
     """The order of the settings stays in view, even on the last row."""
     alex = Own(s, "Alex", "390x750")
@@ -1787,6 +1836,84 @@ def test_the_qooers_app_when_people_go(s):
     s.cmd("button", 1, "left")
     assert people()["Kim"]["entry"] == "in"
     s.alive()
+
+
+def test_qooers_people_with_the_keyboard_up(s):
+    """A page from Find reveals the whole matching name, clear of the field and footer."""
+    alex = Own(s, "Alex", "390x750", touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    names = [s.cmd("person", "new", text=f"Robin{i}")["person"]["id"] for i in range(3)]
+    for i in range(8):
+        s.cmd("person", "new", text=f"Guest {i}")
+    c = alex.cursor
+    for width in (320, 390, 750):
+        for height in (240, 250, 264, 265, 266, 270, 280, 300, 330):
+            size = f"{width}x{height}+touch"
+            s.cmd("audience", alex.id, "size", f"{width}x750+touch")
+            qooers(s, "people", c)
+            click_row(s, "find", c)
+            s.type(c, "robin")
+            s.cmd("audience", alex.id, "size", size)
+            assert sheet_row(s, "find", c)["visible"], size
+            seen = set()
+            for i in range(len(names) + 1):
+                if i:
+                    alex.cmd("key", "Page_Down")
+                rows = {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+                for who in names:
+                    row = rows[f"person-{who}"]
+                    if row["visible"]:
+                        assert row["y"] >= rows["find"]["y"] + rows["find"]["height"], size
+                        assert row["y"] + row["height"] <= rows["invite"]["y"], size
+                        seen.add(who)
+            assert seen == set(names), (size, seen)
+            s.type(c, "2")
+            assert sheet_row(s, "find", c)["visible"], size
+            alex.cmd("key", "Down")
+            assert sheet_row(s, f"person-{names[2]}", c)["visible"], size
+
+
+def test_qooers_table_with_the_keyboard_up(s):
+    """Each match can be seen in full with its column headings, even at keyboard heights."""
+    alex = Own(s, "Alex", "390x750", touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    names = [s.cmd("person", "new", text=f"Zoë {i}")["person"]["id"] for i in range(3)]
+    for i in range(8):
+        s.cmd("person", "new", text=f"Guest {i}")
+    c = alex.cursor
+
+    def rows():
+        return {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+
+    for width in (320, 390, 750):
+        s.cmd("audience", alex.id, "size", f"{width}x750+touch")
+        qooers(s, "table", c)
+        click_row(s, "find", c)
+        for height in range(240, 331):
+            size = f"{width}x{height}+touch"
+            s.type(c, "z")
+            s.cmd("audience", alex.id, "size", size)
+            first = rows()
+            assert first["find"]["visible"], size
+            if width == 390 and height >= 313:
+                assert first[f"row-{names[0]}"]["visible"], size
+            seen = set()
+            for i in range(len(names)):
+                # Where only a single row fits below the fixed controls, a page is one name.
+                page = width == 390 and height >= 313 and i > 0
+                alex.cmd("key", "Page_Down" if page else "Down")
+                now = rows()
+                head = now["column-1"]
+                assert head["visible"] and head["y"] == first["column-1"]["y"], size
+                for who in names:
+                    cell = now[f"cell-{who}-1"]
+                    if cell["visible"] and now[f"row-{who}"]["visible"]:
+                        assert cell["y"] >= head["y"] + head["height"] and cell["y"] + cell["height"] <= height - 8
+                        seen.add(who)
+            assert seen == set(names), (size, seen)
+            if width == 390:
+                assert now["find"]["visible"] == (height >= 313), size
+            alex.cmd("key", "Escape")
 
 
 def test_the_table_of_qooers_keeps_its_headings(s):
