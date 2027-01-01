@@ -447,7 +447,7 @@ struct piece *qoo_page_switch(struct qoo_qooers *app, enum pane pane, enum does 
  * says so where it is lent a cursor: there it can be shut in.) */
 static const char *says(enum qoo_can can, bool agent) {
 	return can == QOO_CAN_OPEN && !agent ?
-		"They run as you, with your files" : qoo_cans[can].says;
+		"They run as you, with your files and sign-ins" : qoo_cans[can].says;
 }
 
 /* All of them, side by side where there is room. */
