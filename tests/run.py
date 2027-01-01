@@ -416,6 +416,13 @@ from cases.rights import (
     test_kept_to_a_desktop_of_one_screen, test_onto_a_desktop_of_another_screen,
     test_each_gets_their_own_answer, test_waiting_for_a_desktop,
 )
+from cases.sharepage import (
+    test_share_page_sets_what_the_switches_set, test_share_page_changes_nothing_by_itself,
+    test_share_page_as_everyone_again, test_share_page_for_who_cannot_be_given_it,
+    test_share_page_with_nobody_here, test_share_page_while_people_come_and_go,
+    test_share_page_and_a_second_tap, test_share_page_at_home, test_share_page_with_the_keys,
+    test_share_page_fits,
+)
 from cases.agents import (
     test_a_window_an_agent_had_is_let_go, test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_a_screen_goes_from_under_an_agent, test_an_agent_whose_desktop_goes,
@@ -896,6 +903,11 @@ TESTS = [
     test_minimized_window_in_the_bar, test_panel_app_letters,
     test_panel_after_an_app_arrives,
     test_mine_after_an_app_arrives,
+    test_share_page_sets_what_the_switches_set, test_share_page_changes_nothing_by_itself,
+    test_share_page_as_everyone_again, test_share_page_for_who_cannot_be_given_it,
+    test_share_page_with_nobody_here, test_share_page_while_people_come_and_go,
+    test_share_page_and_a_second_tap, test_share_page_at_home, test_share_page_with_the_keys,
+    test_share_page_fits,
     test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_lets_go_of_what_is_closed_to_them, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,
