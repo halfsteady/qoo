@@ -1703,10 +1703,10 @@ def test_an_agents_tools_answer_anything(s):
     assert one.told(one.answer(number))[0] == ["The person said yes."]
     # What is no call at all gets an error, or nothing if there is nobody to tell.
     for said in ('{"id":"a","method":"tools/call","params":[1]}', '{"id":"a","method":"initialize","params":{"clientInfo":"x"}}',
-                 '{"id":[1],"method":"ping"}', "{", '{"id":"a","method":"tools/call","params":{"name":["look"]}}'):
+                 '{"id":[1],"method":"ping"}', "{", "[" * 200000, '{"id":"a","method":"tools/call","params":{"name":["look"]}}'):
         one.program.stdin.write(said + "\n")
         one.program.stdin.flush()
-        assert one.hear()["error"]["message"], said
+        assert one.hear()["error"]["message"], said[:99]
     for said in ('[1]', '"x"', '7', '{"method":"notifications/cancelled","params":{"requestId":[1]}}', '{"method":5,"params":5}'):
         one.program.stdin.write(said + "\n")
     assert one.ask("ping") == {} and not one.use("look")[2] and len(s.cmd("shares")["shares"]) == 1

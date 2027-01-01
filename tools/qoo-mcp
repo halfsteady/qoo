@@ -344,7 +344,7 @@ class Server:
         for line in sys.stdin:
             try:
                 said = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # (the other: brackets within brackets, without end)
                 self.send(id=None, error={"code": -32700, "message": "not JSON"})
                 continue
             if not isinstance(said, dict):
