@@ -118,6 +118,7 @@ bool wire_get_hello(struct wire_in in, struct wire_hello *out) {
 	out->major = wire_u16(&in);
 	out->minor = wire_u16(&in);
 	out->program = wire_str(&in);
+	out->features = in.at < in.end ? wire_u32(&in) : 0; // (an older host has none)
 	return !in.bad && magic == WIRE_MAGIC;
 }
 
@@ -226,6 +227,24 @@ bool wire_get_caret(struct wire_in in, struct wire_caret *out) {
 	out->height = wire_f32(&in);
 	out->geometry = wire_u32(&in);
 	return !in.bad && extent(out->height); // (outside of the window is not wrong)
+}
+
+bool wire_get_handoff_state(struct wire_in in, struct wire_handoff_state *out) {
+	out->state = wire_u8(&in);
+	out->sequence = wire_u32(&in);
+	return !in.bad && out->state < WIRE_HANDOFF_COUNT;
+}
+
+bool wire_get_match(struct wire_in in, struct wire_match *out) {
+	*out = (struct wire_match){ .generation = wire_u32(&in) };
+	uint8_t show = wire_u8(&in);
+	out->show = show;
+	bool digits = true;
+	for (int i = 0; i < 6 && show; i++) {
+		out->digits[i] = (char)wire_u8(&in);
+		digits = digits && out->digits[i] >= '0' && out->digits[i] <= '9';
+	}
+	return !in.bad && out->generation && show <= 1 && digits;
 }
 
 /* ---- writing ------------------------------------------------------------- */

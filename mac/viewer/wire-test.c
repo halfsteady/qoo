@@ -113,6 +113,8 @@ static unsigned read_all(struct wire_in in) {
 	struct wire_notice_text notice;
 	struct wire_outcome outcome;
 	struct wire_caret caret;
+	struct wire_handoff_state handoff;
+	struct wire_match match;
 	if (wire_get_hello(in, &hello)) {
 		sum += touch(hello.program.text, hello.program.length);
 	}
@@ -147,7 +149,49 @@ static unsigned read_all(struct wire_in in) {
 	if (wire_get_caret(in, &caret)) {
 		CHECK(caret.height >= 0 && caret.height <= 32768 && !isnan(caret.x + caret.y));
 	}
+	if (wire_get_handoff_state(in, &handoff)) {
+		CHECK(handoff.state < WIRE_HANDOFF_COUNT);
+	}
+	if (wire_get_match(in, &match)) {
+		CHECK(match.generation && strlen(match.digits) == (match.show ? 6 : 0) &&
+			strspn(match.digits, "0123456789") == strlen(match.digits));
+	}
 	return sum;
+}
+
+/* What an older host leaves out, and the numbers that are compared. */
+static void test_handoff(void) {
+	struct wire_out out = {0};
+	wire_put_u32(&out, WIRE_MAGIC);
+	wire_put_u32(&out, 0x10000);
+	wire_put_str(&out, "host 1");
+	size_t old = out.size;
+	wire_put_u32(&out, WIRE_FEATURE_HANDOFF | 0x80);
+	struct wire_hello hello;
+	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + old, false }, &hello) &&
+		hello.features == 0);
+	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + out.size, false }, &hello) &&
+		hello.features == 0x81);
+	CHECK(!wire_get_hello((struct wire_in){ out.data, out.data + old + 2, false }, &hello));
+	wire_free(&out);
+	static const struct {
+		const char *bytes;
+		size_t size;
+		bool good, show;
+	} said[] = {
+		{ "\0\0\0\1\1" "004217", 11, true, true }, { "\0\0\0\1\0", 5, true, false },
+		{ "\0\0\0\1\1" "00421", 10, false, false }, { "\0\0\0\1", 4, false, false },
+		{ "\0\0\0\0\1" "004217", 11, false, false }, { "\0\0\0\1\2" "004217", 11, false, false },
+		{ "\0\0\0\1\1" " 04217", 11, false, false }, { "\0\0\0\1\1" "0042\0007", 11, false, false },
+	};
+	for (size_t i = 0; i < sizeof(said) / sizeof(said[0]); i++) {
+		const uint8_t *at = (const uint8_t *)said[i].bytes;
+		struct wire_match match;
+		bool good = wire_get_match((struct wire_in){ at, at + said[i].size, false }, &match);
+		CHECK(good == said[i].good);
+		CHECK(!good || (match.show == said[i].show && match.generation == 1 &&
+			!strcmp(match.digits, match.show ? "004217" : "")));
+	}
 }
 
 /* Good bodies with a few bytes changed or missing get further into the
@@ -217,6 +261,7 @@ static void test_anything(void) {
 int main(void) {
 	test_parts();
 	test_strings();
+	test_handoff();
 	test_anything();
 	puts("wire: all fine");
 	return 0;

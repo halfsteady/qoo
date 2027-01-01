@@ -21,6 +21,7 @@ generated = []
 foreach name, xml : {
   'xdg-shell': 'stable/xdg-shell/xdg-shell.xml',
   'xdg-toplevel-tag-v1': 'staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml',
+  'presentation-time': 'stable/presentation-time/presentation-time.xml',
   'viewporter': 'stable/viewporter/viewporter.xml',
   'fractional-scale-v1': 'staging/fractional-scale/fractional-scale-v1.xml',
   'tablet-v2': 'stable/tablet/tablet-v2.xml', # (cursor-shape mentions it)
@@ -39,7 +40,8 @@ endforeach
 
 executable('qoo-mac',
   ['main.c', 'reach.c', 'app.c', 'input.c', 'window.c', 'video.c', 'keys.c', 'link.c',
-    'wire.c', 'clip.c', 'caret.c', 'shape.c', 'order.c', 'door.c', 'launcher.c', 'say.c', generated],
+    'wire.c', 'clip.c', 'caret.c', 'shape.c', 'order.c', 'door.c', 'launcher.c', 'say.c',
+    'handoff.c', generated],
   dependencies: [
     dependency('wayland-client'),
     dependency('wayland-server'), # (its event loop)

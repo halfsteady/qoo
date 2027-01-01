@@ -13,6 +13,7 @@ after [enabling browser pairing](#connecting-a-mac-from-the-browsers-page-a-tria
 | Browser pairing | Tested with simulated windows. Typing and clicking through pairing have not been tried on a real Mac |
 | [Typing and clicking](host/README.md#optional-textedit-input-under-review) | *Let qoo type and click* is experimental and limited to background TextEdit documents in *My apps*. *One window* is view only |
 | [The Mac around a virtual machine](#the-mac-that-this-machine-runs-on): setting up, pictures, clicks, keys | Simulated Mac, in a virtual machine with a real ssh |
+| [Going over to the real window](#using-a-window-on-the-mac-itself) on the Mac around a virtual machine | Simulated Mac. Not tried on a real Mac |
 | Two cursors in two apps on one Mac login | Open question (see Turns below) |
 | [Clipboard](#the-clipboard) | Viewer paste tested with a simulated Mac |
 | App-drawn pointers, sound, Mac menu bar, files and dragging between apps | Future work |
@@ -64,6 +65,36 @@ other windows are on another Space then, where the host passes on no clicks or k
 there are new pictures of a window while the virtual machine's window covers it, or while it
 is on another Space, has not been measured yet. Browsers and apps made like them are known to
 stop drawing when they are covered.
+
+### Using a window on the Mac itself
+
+Where qoo runs in a virtual machine on that very Mac, a picture of a Mac window can have a
+button, **Use on this Mac**. It has the Mac bring the real window to the front, and from
+then on you use it there, with the Mac's own keyboard and mouse. This has not been tried on
+a real Mac yet, and needs a host that can do it.
+
+It is off on both sides until somebody switches it on. In qoo that is *Settings → General →
+Use windows on this Mac*. The switch is there for an admin at that Mac, and for nobody
+else. `qooctl set mac_handoff off` turns it off again; on is for Settings alone.
+
+Click the button. This works while the pointer is the virtual machine's own. With
+`qoo-spice` running, UTM moves the pointer through that program, and qoo does not take it
+for a mouse at the Mac.
+
+Only whoever sits at that Mac can do this: nobody in a browser or on a screen of their
+own, no agent, and nothing at the control socket.
+
+While the window is in use there, its picture in qoo is dark and says *In use on the Mac*.
+Nothing you type or click in qoo goes to it. **To come back to qoo**, click in the
+virtual machine's window, or choose UTM with the Mac's app switcher (*Cmd+Tab*) if the
+real window covers it. Then click or type in the picture again: qoo does not take that up
+by itself.
+
+Before the first time, the Mac has to know which of its windows is this qoo. You choose it
+there, and both show a number of six digits for a minute at most. Say yes at the Mac only if
+it is the same. qoo shows that number on this machine's own screen only, never in a
+browser, a screenshot or a shared screen. While anybody takes pictures of the screen, it says so
+in place of the number.
 
 ### Connecting a Mac from the browser's page (a trial)
 
@@ -340,8 +371,8 @@ Each side sends HELLO first and reads nothing else before the other's.
 
 | Kind | Body |
 |---|---|
-| `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
-| `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
+| `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version, `u32 features` (left out: 0). Bit 0: [going over to the Mac](#going-over-to-the-mac) |
+| `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264), `u32 features` (left out: 0) |
 | `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done (somebody chose Stop Sharing), 1 wrong version, 2 bad message, 3 not now: nothing is shared, another viewer is connected, or the Mac was locked and somebody has to start again there, 4 replaced by another viewer. After 3, and after a stream that just ends, a viewer that was connected before tries again; after the others it does not |
 | `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking, or somebody at the Mac has it so for now), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change. While `session` is not 0 the viewer shows the windows grey. When it is 0 again, the next picture of each live window is a key picture. As it stops being 0 the viewer lets go of buttons and keys (LEAVE, FOCUS 0) and sends no input until it is 0 again; then FOCUS 1. The host lets go of everything by itself all the same. When `input` becomes 1 the viewer sends FOCUS 1 once more |
 
@@ -359,6 +390,8 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels (at most 512 each way, and the hot spot is in it), `f32 scale` in pixels for each point (0.5 to 8), then `w × h` times RGBA, the colours already multiplied by the alpha, as a Mac bitmap has them. What an agent points with is drawn by qoo all the same |
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
+| `0x8021` HANDOFF_STATE | window | `u8 state`, `u32 sequence`: see [Going over to the Mac](#going-over-to-the-mac) |
+| `0x8022` MATCH | 0 | `u32 generation`, `u8 show`, and 6 digits if that is 1: see the same |
 | `0x8020` CARET | window | `f32 x, y, height` in the window's points, `u32 geometry`: where the next letter goes, the top of a line that high. Optional, see Input |
 | `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
 | `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. The host asks macOS not to bring it to the front; the app itself may do so all the same, and it decides whether it opens a window. Implies SHOW, and brings back windows that were closed here only (see CLOSE) or could not be shown |
@@ -497,6 +530,49 @@ When somebody else goes on in the same window, whoever was there lets go first
   behind it, so nothing is sent while nobody types. The viewer forgets it when
   the window gets another geometry or the Mac is locked. A viewer that does not
   know this message skips it.
+
+### Going over to the Mac
+
+For a viewer whose screen is a window of the very Mac that the host is on: somebody there
+goes on in the real window. Each side says with bit 0 of `features` that it can do this. If
+either does not, none of these messages is sent, and everything is as without them. The
+viewer leaves the bit out when its qoo has nothing of the kind. All four kinds have the top
+bit set, and a side looks for the ones it knows before it skips those it does not.
+
+| Kind | id | Body |
+|---|---|---|
+| `0x8126` PLACE | window | `u32 revision`, `u8 valid`; if that is 1 also `u32 output`, `u32 geometry`, `f32 x, y, width, height`, `f32` width and height of the output, `f32 scale` of the output: 41 bytes, or 5 |
+| `0x8136` HANDOFF | window | `u32 cursor`, `u8 who` (always 1), `u32 sequence`, `u32 revision`, `u32 geometry`, `u32 number`, `f32 x, y`: 29 bytes |
+| `0x8021` HANDOFF_STATE | window | `u8 state` 0 not possible, 1 possible, 2 asked for, 3 in use at the Mac; `u32 sequence` of the HANDOFF it comes from, or 0: 5 bytes |
+| `0x8022` MATCH | 0 | `u32 generation`, `u8 show`; if that is 1 also six ASCII digits: 11 bytes, or 5 |
+
+- **PLACE** says where the picture of that window is on the viewer's screen, in that screen's
+  logical points from its top left corner. It is the picture that is displayed, with the title
+  bar the Mac drew, and nothing of what qoo draws around it. `revision` is counted
+  for each window, from 1. It is valid only while qoo is certain: one screen, not turned or zoomed, and
+  all of the picture on it, at rest. That another window of qoo lies over it does not make it invalid. It is
+  said again when something about it changes, and once more just before a HANDOFF, never
+  for each picture. PLACE moves and raises nothing.
+- **HANDOFF** is a completed press of the button by whoever is at that Mac. `number` is the
+  last picture of it that was displayed, not one that was only decoded. `x, y` are as in
+  BUTTON. The click is not sent as BUTTON as well. `who` proves nothing; qoo has seen to it that it is so.
+- It gets **one RESULT**: 0 the window is in front at the Mac, 1 no turn for it, 2 the
+  picture or the place was old, 3 this window cannot, 4 called off. The viewer waits as
+  long as that takes, and has a line of its own to say for each from 1 to 4.
+- **HANDOFF_STATE** 1 does not depend on whether the window takes input from qoo. From its
+  HANDOFF on, and while the state is 2 or 3, the viewer sends no input for that window: it has let go of
+  all that was held, and throws away what comes. Nothing is sent later. When the state is
+  0 or 1 again, input begins with the next fresh key or press. A state for a
+  sequence that is not the last one is old and ignored, and so is a 2 without a sequence.
+- **MATCH** has the viewer show six digits on that screen, also while no window is open. The
+  Mac shows the same, and somebody there compares them. Generations go up from 1. One that was cleared, replaced or is
+  older than 60 seconds is not shown again, and clearing an old one leaves a newer one. There is no answer. The viewer shows them only
+  where nobody else can see them, and keeps them nowhere.
+- When the Mac is locked or the connection ends, all of this is over: states are 0, places and the
+  digits are gone, and revisions and generations start anew.
+
+qoo tells the viewer where its windows are and who pressed the button by `qoo_handoff_manager_v1`
+in `protocol/qoo-hands-v1.xml`. qoo gives that to `qoo-mac` and to no other program.
 
 ### The clipboard
 

@@ -67,8 +67,10 @@ struct input {
 static struct wire_out *begin(struct input *input, enum wire_kind kind,
 		struct window *window) {
 	struct link *link = input->instance->viewer->link;
-	if (!link || !window || !window->id || input->instance->viewer->trouble) {
-		return NULL; // (the Mac does not know it, or not yet again; or is locked)
+	if (!link || !window || !window->id || input->instance->viewer->trouble ||
+			handoff_holds(window_root(window))) {
+		return NULL; // (the Mac does not know it, or not yet again; or is locked; or it is
+		             // in use there)
 	}
 	struct wire_out *out = link_begin(link, kind, window->id);
 	const struct actor *actor = kind == WIRE_V_FOCUS || kind == WIRE_V_KEY ?
@@ -81,6 +83,8 @@ static struct wire_out *begin(struct input *input, enum wire_kind kind,
 static void send(struct input *input) {
 	link_send(input->instance->viewer->link);
 }
+
+static void resume(struct input *input, struct window *window);
 
 /* ---- pointer ------------------------------------------------------------- */
 
@@ -107,7 +111,7 @@ static void put_place(struct input *input, struct wire_out *out) {
 /* (In a window that has no picture yet there is nothing to point at.) */
 static bool seen(struct input *input) {
 	return input->over && input->over->picture_geometry &&
-		!input->instance->viewer->trouble;
+		!input->instance->viewer->trouble && !handoff_holds(window_root(input->over));
 }
 
 static void send_motion(struct input *input) {
@@ -219,6 +223,9 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 	int which = button == BTN_LEFT ? 0 : button == BTN_RIGHT ? 1 :
 		button == BTN_MIDDLE ? 2 : -1;
 	bool down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+	if (down && seen(input)) {
+		resume(input, input->over);
+	}
 	if (which == 0 && down && on_title(input)) {
 		input->title.serial = serial;
 		input->title.x = input->x;
@@ -312,10 +319,22 @@ static const struct wl_pointer_listener pointer_listener = {
 /* ---- keyboard ------------------------------------------------------------ */
 
 static void send_focus(struct input *input, struct window *window, bool on) {
-	struct wire_out *out = begin(input, WIRE_V_FOCUS, window);
+	struct wire_out *out = window && handoff_waits(window) ? NULL : begin(input, WIRE_V_FOCUS, window);
 	if (out) {
 		wire_put_u8(out, on);
 		send(input);
+	}
+}
+
+/* It was in use on the Mac, and is back: now somebody does something in it again. (That it
+ * is back is no reason for the Mac to take keys from here.) */
+static void resume(struct input *input, struct window *window) {
+	if (window && handoff_resume(window_root(window))) {
+		input->moved = input->over; // (it goes there first)
+		if (input->focus == window_root(window)) {
+			clip_tell(input->instance->clip);
+			send_focus(input, input->focus, true);
+		}
 	}
 }
 
@@ -450,6 +469,9 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
 	if (window != input->focus) {
 		let_go_keyboard(input);
 		input->focus = window;
+		if (window) {
+			handoff_resume(window); // (they came to it by themselves)
+		}
 		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
 		if (window) {
@@ -481,7 +503,8 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 	struct input *input = data;
 	xkb_keycode_t code = key + 8;
 	bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
-	if (!input->state || input->instance->viewer->trouble) {
+	if (!input->state || input->instance->viewer->trouble ||
+			(input->focus && handoff_holds(input->focus))) {
 		return; // (what goes down now is not known to be down later, either)
 	}
 	int at = 0;
@@ -491,6 +514,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 	struct mac_key means = {0};
 	bool repeats = xkb_keymap_key_repeats(input->keymap, code);
 	if (down) {
+		resume(input, input->focus);
 		input->press_serial = serial;
 		if (at < input->ndown || at == DOWN_MAX) {
 			return; // it is down already, or nobody has that many fingers
@@ -718,7 +742,7 @@ void input_found(struct input *input, struct window *window) {
 }
 
 bool input_has_keys(struct input *input) {
-	return input && input->focus && input->focus->id;
+	return input && input->focus && input->focus->id && !handoff_holds(input->focus);
 }
 
 bool input_types_in(struct input *input, const struct window *window) {
@@ -728,6 +752,15 @@ bool input_types_in(struct input *input, const struct window *window) {
 void input_pause(struct input *input) {
 	if (input) {
 		send_leave(input);
+		let_go_keys(input);
+	}
+}
+
+void input_withhold(struct input *input, struct window *window) {
+	if (input && input->over && window_root(input->over) == window) {
+		send_leave(input);
+	}
+	if (input && input->focus == window) {
 		let_go_keys(input);
 	}
 }

@@ -11,6 +11,7 @@
  *   input.c   what its pointer and keyboard do, told to the Mac
  *   window.c  one window: its frame of surfaces and its size
  *   video.c   pictures; keys.c keys
+ *   handoff.c using a window on the Mac itself, where that is the one we are on
  *
  * Every running Mac app has a connection of its own because that is what qoo
  * gives a focus, a pointer and a clipboard to. To qoo they are as separate as
@@ -101,6 +102,8 @@ struct viewer {
 	uint32_t sequence; // of the last press, key or scroll
 	uint8_t clipboard; // enum wire_clipboard: what is switched on at the Mac
 	uint32_t clips;    // the last CLIP
+	bool handoff;      // windows can be used on the Mac itself: both sides know how
+	struct room *room; // for the number that goes with it; NULL: qoo has none of that
 	uint64_t secret;   // so that we know what was copied through this connection
 	int status;        // what to exit with
 	bool done;
@@ -143,6 +146,9 @@ struct instance {
 	struct xdg_wm_base *wm;
 	struct wp_cursor_shape_manager_v1 *shapes;
 	struct qoo_hands_manager_v1 *hands; // NULL: nobody says who does what
+	struct qoo_handoff_manager_v1 *handoffs; // NULL: none of its windows can go over
+	struct wp_presentation *presentation;
+	bool handoffs_on;       // (it is switched on in qoo)
 	struct xdg_activation_v1 *activation;
 	struct xdg_toplevel_tag_manager_v1 *tags;
 	struct wl_seat *seat;
@@ -219,6 +225,7 @@ struct window {
 	                            // has its own line to qoo, and what comes by one can be
 	                            // read before what was sent earlier by another.)
 	struct caret *caret;        // NULL: the Mac has never said where it is
+	struct handoff *handoff;    // NULL: it cannot be used on the Mac from here
 };
 
 /* app.c */
@@ -340,6 +347,36 @@ uint32_t input_press_serial(struct input *input);
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
 /* qoo has taken over a drag: as far as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
+
+/* Nothing more goes to the Mac from this window: what is held in it is let go of. */
+void input_withhold(struct input *input, struct window *window);
+
+/* handoff.c */
+/* Before the host is met: would qoo have it? And then: does the host? */
+bool handoff_offered(struct viewer *viewer);
+void handoffs_met(struct viewer *viewer, uint32_t features);
+void handoffs_lost(struct viewer *viewer); // (with the line to the Mac)
+void handoffs_tend(struct viewer *viewer); // between turns of the loop
+void handoffs_finish(struct viewer *viewer);
+void handoff_listen(struct instance *instance);
+void handoff_open(struct window *window); // (does nothing if it is, or cannot be)
+void handoff_lost(struct window *window);
+void handoff_close(struct window *window);
+void handoff_draws(struct window *window); // its picture is about to be committed
+void handoff_faded(struct window *window); // and that is not the Mac's any more
+void handoff_follow(struct window *window); // something about it has changed
+void handoff_told(struct window *window, const struct wire_handoff_state *told);
+/* False: that is not about this. */
+bool handoff_result(struct window *window, const struct wire_outcome *outcome);
+/* Nothing that is done in it here goes to the Mac. */
+bool handoff_holds(const struct window *window);
+/* It did not, and the Mac does not take its keys again before somebody types anew. That they
+ * do now: true, once. */
+bool handoff_waits(const struct window *window);
+bool handoff_resume(struct window *window);
+/* A number to compare with the one on the Mac. (What is in it is gone then.) */
+void number_told(struct viewer *viewer, struct wire_match *match);
+void number_forget(struct viewer *viewer);
 
 /* caret.c */
 void caret_told(struct window *window, const struct wire_caret *at);

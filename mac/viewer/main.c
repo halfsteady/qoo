@@ -63,6 +63,7 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 		return false;
 	}
 	viewer->met = true;
+	handoffs_met(viewer, hello.features);
 	if (!viewer->lost) {
 		fprintf(stderr, "qoo-mac: connected to %s\n", words(hello.program));
 	}
@@ -235,8 +236,28 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (!id || !wire_get_result(body, &outcome)) {
 			return false;
 		}
-		if ((window = window_by_id(viewer, id))) {
+		if ((window = window_by_id(viewer, id)) && !handoff_result(window, &outcome)) {
 			window_result(window, outcome.result);
+		}
+		return true;
+	}
+	case WIRE_HANDOFF_STATE: {
+		struct wire_handoff_state state;
+		if (viewer->handoff && (!id || !wire_get_handoff_state(body, &state))) {
+			return false;
+		}
+		if (viewer->handoff && (window = window_by_id(viewer, id))) {
+			handoff_told(window, &state);
+		}
+		return true;
+	}
+	case WIRE_MATCH: {
+		struct wire_match match;
+		if (viewer->handoff && (id || !wire_get_match(body, &match))) {
+			return false;
+		}
+		if (viewer->handoff) {
+			number_told(viewer, &match);
 		}
 		return true;
 	}
@@ -591,6 +612,7 @@ int main(int argc, char *argv[]) {
 		wl_list_for_each_safe(instance, next, &viewer.instances, link) {
 			instance_tend(instance);
 		}
+		handoffs_tend(&viewer);
 		wl_event_loop_dispatch_idle(viewer.loop);
 		if (viewer.parted) {
 			continue;
@@ -607,6 +629,7 @@ int main(int argc, char *argv[]) {
 	door_close(viewer.door);
 	orders_forget(&viewer);
 	forget_all(&viewer);
+	handoffs_finish(&viewer);
 	for (int i = 0; i < viewer.wanted_count; i++) {
 		free(viewer.wanted[i].name);
 		free(viewer.wanted[i].bundle);

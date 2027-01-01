@@ -58,6 +58,9 @@ static void say_hello(struct viewer *viewer) {
 	wire_put_f32(out, (float)viewer->first_scale);
 	wire_put_u8(out, 1);
 	wire_put_u8(out, WIRE_H264);
+	if (handoff_offered(viewer)) {
+		wire_put_u32(out, WIRE_FEATURE_HANDOFF);
+	}
 	link_send(viewer->link);
 }
 

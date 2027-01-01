@@ -7,6 +7,7 @@
 
 #include "cursor-shape-v1-client.h"
 #include "fractional-scale-v1-client.h"
+#include "presentation-time-client.h"
 #include "qoo-hands-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
 #include "viewer.h"
@@ -301,6 +302,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 		{ &wp_single_pixel_buffer_manager_v1_interface, 1, (void **)&instance->pixels },
 		{ &wp_cursor_shape_manager_v1_interface, 1, (void **)&instance->shapes },
 		{ &qoo_hands_manager_v1_interface, 2, (void **)&instance->hands },
+		{ &qoo_handoff_manager_v1_interface, 1, (void **)&instance->handoffs },
+		{ &wp_presentation_interface, 1, (void **)&instance->presentation },
 		{ &xdg_wm_base_interface, 3, (void **)&instance->wm },
 		{ &xdg_activation_v1_interface, 1, (void **)&instance->activation },
 		{ &xdg_toplevel_tag_manager_v1_interface, 1, (void **)&instance->tags },
@@ -353,6 +356,8 @@ static void instance_disconnect(struct instance *instance) {
 	DROP(tags, xdg_toplevel_tag_manager_v1_destroy)
 	DROP(shapes, wp_cursor_shape_manager_v1_destroy)
 	DROP(hands, qoo_hands_manager_v1_destroy)
+	DROP(handoffs, qoo_handoff_manager_v1_destroy)
+	DROP(presentation, wp_presentation_destroy)
 	DROP(pixels, wp_single_pixel_buffer_manager_v1_destroy)
 	DROP(viewporter, wp_viewporter_destroy)
 	DROP(scales, wp_fractional_scale_manager_v1_destroy)
@@ -363,7 +368,7 @@ static void instance_disconnect(struct instance *instance) {
 	DROP(registry, wl_registry_destroy)
 	DROP(display, wl_display_disconnect)
 #undef DROP
-	instance->failed = instance->behind = false;
+	instance->failed = instance->behind = instance->handoffs_on = false;
 }
 
 bool instance_connect(struct instance *instance) {
@@ -386,6 +391,7 @@ bool instance_connect(struct instance *instance) {
 		return false;
 	}
 	xdg_wm_base_add_listener(instance->wm, &wm_listener, instance);
+	handoff_listen(instance);
 	instance->input = input_create(instance);
 	instance->clip = clip_create(instance);
 	instance->source = wl_event_loop_add_fd(instance->viewer->loop,
@@ -491,6 +497,7 @@ static void drop(struct instance *instance, bool menus) {
 }
 
 void apps_lost(struct viewer *viewer) {
+	handoffs_lost(viewer);
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
 		app->id = 0;
@@ -563,6 +570,9 @@ void apps_trouble(struct viewer *viewer, const char *trouble) {
 		}
 	}
 	viewer->trouble = trouble;
+	if (trouble) {
+		number_forget(viewer);
+	}
 	wl_list_for_each(instance, &viewer->instances, link) {
 		if (!trouble) {
 			clip_tell(instance->clip);
@@ -574,6 +584,7 @@ void apps_trouble(struct viewer *viewer, const char *trouble) {
 			if (trouble) {
 				window_fade(window);
 			}
+			handoff_follow(window);
 		}
 	}
 }
