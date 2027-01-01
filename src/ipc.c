@@ -3281,6 +3281,21 @@ static int ipc_accept(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
+/* Is somebody there, at that socket? */
+static bool answers(const char *path) {
+	struct sockaddr_un addr = {.sun_family = AF_UNIX};
+	if (!path || strlen(path) >= sizeof(addr.sun_path)) {
+		return false;
+	}
+	strcpy(addr.sun_path, path);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	bool there = fd >= 0 && (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 || errno == EAGAIN);
+	if (fd >= 0) {
+		close(fd);
+	}
+	return there;
+}
+
 bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 	wl_list_init(&server->ipc_clients);
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
@@ -3296,6 +3311,11 @@ bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 	server->ipc_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (server->ipc_fd < 0) {
 		return false;
+	}
+	/* Started in another qoo, this one is not what people join there: it has the same
+	 * settings, and would want the same port. */
+	if (answers(getenv("QOO_SOCKET"))) {
+		setenv("QOO_JOINING", "off", 1);
 	}
 	unlink(addr.sun_path);
 	/* (Whoever can open it is at the desk: its owner, and nobody else,

@@ -18,7 +18,7 @@ import urllib.request
 
 from support import (
     ROOT, qooctl, wait_for, Vnc, read, expect_file, answer, panel_item, sheet, person, qooers, screen_name, desktops_of,
-    shot_pixel, shot_image, ask_as, take, lend, Browser, Own, tailscale, certificate, Serving, Wire,
+    shot_pixel, shot_image, ask_as, take, lend, Browser, Own, tailscale, certificate, Serving, Wire, Session,
 )
 
 
@@ -1842,6 +1842,58 @@ def test_sharing_without_docker(s):
     good, said = share(*port_is, "HEADLESS-7")
     assert not good and "did not start" in said and not notes(), said
     s.alive()
+
+
+class Joined(Session):
+    """A qoo that people can join by a browser from its start on, without Docker."""
+    def __init__(self, s, name):
+        tools, asked = os.path.join(s.dir, "tools"), os.path.join(s.dir, "tailscaled")
+        os.mkdir(tools)
+        with open(tools + "/tailscale", "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.2 || echo "{}"\n')
+        os.chmod(tools + "/tailscale", 0o755)
+        tailscale(asked, {})
+        self.port = next(p for p in range(26000, 27000, 7) if all(Serving.free(p + n) for n in (0, 180)))
+        Session.__init__(self, name, settings="joining = on\n", env={
+            "PATH": f"{tools}:{ROOT}/scripts:{ROOT}/tools:{os.environ['PATH']}", "QOO_TAILSCALED": asked,
+            "QOO_REPO": ROOT, "QOO_AT_LOGIN_PORT": str(self.port)})
+        self.gate = f"{self.runtime}/qoo-gate-wayland-0-{self.port}"
+        self.url = f"http://127.0.0.2:{self.port + 180}/"
+        wait_for(lambda: self.cmd("address").get("address") == self.url, "people to be able to join", 20)
+
+    def programs(self):
+        """What is at work for it."""
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                if self.runtime in read(f"/proc/{pid}/environ") and "State:\tZ" not in read(f"/proc/{pid}/status"):
+                    found.append((int(pid), read(f"/proc/{pid}/cmdline").replace("\0", " ")))
+        return found
+
+    def close(self):
+        # (It shares for as long as it runs, and a moment longer.)
+        with contextlib.suppress(Exception):
+            self.cmd("set", "joining", "off")
+            wait_for(lambda: not os.path.exists(self.gate), "the end of sharing")
+        Session.close(self)
+
+
+def test_a_qoo_within_a_qoo_is_not_joined(s):
+    """It is started in a terminal of one that people can join, with the same settings."""
+    q = Joined(s, "outer")
+    inner = None
+    try:
+        env = {name: value for name, value in q.env.items() if name not in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")}
+        assert env["QOO_SOCKET"] and "joining = on" in read(env["QOO_SETTINGS"])
+        inner = Session("inner", env=env)
+        time.sleep(2)
+        assert not inner.cmd("address")["address"] and "why" not in inner.cmd("address"), inner.cmd("address")
+        assert not [n for n in os.listdir(inner.runtime) if n.startswith("qoo-share")]
+        assert q.cmd("address")["address"] == q.url
+    finally:
+        if inner:
+            inner.close()
+        q.close()
 
 
 def test_a_log_with_little_room(s):
