@@ -4546,6 +4546,45 @@ def test_goes_on():
             assert len([h for h in json.load(f)["heard"] if h[0] == "click"]) == 6
 
 
+def test_busy_widget():
+    """A widget sharing a processor can still answer. One that cannot gets three intervals."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run():
+        w = hub.Widget(None, SimpleNamespace(id="busy", about={}, data={}))
+        w.process, w.send = Mock(), Mock()
+
+        def sample(runnable=True, spent=0.25):
+            w.watch(w.spent + spent, runnable, 1)
+
+        for _ in range(6):
+            sample(False)  # sleeps between short jobs
+            sample(spent=0)  # ready but given no processor time
+        w.send.assert_not_called()
+        for _ in range(3):
+            sample()
+            w.send.assert_not_called()
+            sample()
+            w.send.assert_called_once_with("P")
+            sample()
+            sample()
+            await w.reported({"op": "pong"})
+            w.send.reset_mock()
+        for _ in range(4):
+            sample()
+        w.send.assert_called_once_with("P")
+        w.process.kill.assert_not_called()
+        sample()
+        w.process.kill.assert_called_once_with()
+        assert w.resting and "end" in w.resting
+
+    asyncio.run(run())
+
+
 def test_stands_firm():
     """What a widget's script can try: lines of its own, never coming to an end, odd numbers, much of everything."""
     with Session("firm") as q:

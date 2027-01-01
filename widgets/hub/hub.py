@@ -125,13 +125,13 @@ def words(said):
 
 
 def cpu(pid):
-    """Seconds of a processor that it has used."""
+    """Seconds of processor time and whether it is running or ready to run."""
     try:
         with open(f"/proc/{pid}/stat") as f:
             fields = f.read().rpartition(")")[2].split()
-        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), fields[0] == "R"
     except (OSError, IndexError, ValueError):
-        return 0
+        return 0, False
 
 
 class Runner:
@@ -172,6 +172,7 @@ class Runner:
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE if "--check" in self.args else asyncio.subprocess.DEVNULL)
         finally:
             theirs.close()
+        self.spent = self.hot = 0
         self.come, self.to = await asyncio.open_connection(sock=ours, limit=1 << 23)
         self.reading = asyncio.ensure_future(self.read())
         if self.gone: # (taken away meanwhile: then there was no process yet to be ended)
@@ -1075,6 +1076,21 @@ class Widget(Runner):
             kind = s.get("type") or ("boolean" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else "choice" if s.get("options") else "text")
             fields.append({"key": key, "label": s.get("label") or key, "type": kind, "value": value, "options": s.get("options"), "min": s.get("min"), "max": s.get("max"), "step": s.get("step")})
         return fields
+
+    def watch(self, spent, runnable, every):
+        # Under load it can spend much less than a core and still be
+        # ready to run at every sample. It must also have made progress.
+        used, self.spent = spent - self.spent, spent
+        if used <= 0 or (not runnable and used < 0.8 * every):
+            self.hot = 0
+            return
+        self.hot += 1
+        if self.hot == 2:
+            self.send("P")
+        elif self.hot >= 5:
+            log(f"{self}: does not come to an end")
+            self.resting = "It never came to an end with what it was doing"
+            self.process.kill()
 
     trouble = None
 
@@ -2536,17 +2552,7 @@ class Hub:
             for w in self.widgets.values():
                 if not w.process or w.process.returncode is not None:
                     continue
-                before, w.spent = w.spent, cpu(w.process.pid)
-                if w.spent - before < 0.8 * every:
-                    w.hot = 0
-                    continue
-                w.hot += 1
-                if w.hot == 2:
-                    w.send("P")
-                elif w.hot >= 5:
-                    log(f"{w}: does not come to an end")
-                    w.resting = "It never came to an end with what it was doing"
-                    w.process.kill()
+                w.watch(*cpu(w.process.pid), every)
 
     async def end_with_qoo(self):
         """A replacement can have the same socket name. Stay with this connection."""
