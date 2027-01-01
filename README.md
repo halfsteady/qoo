@@ -365,7 +365,10 @@ asked is still connected. The first reply is always `pending`; `share asked` on 
 connection then says how it went, with the share once it is allowed. That also holds for a
 program started by *Lend*, where you have said yes already and no question comes.
 After a no, or no answer, `share ask` with that *NAME* is refused for a minute (`busy`), and so
-it is after three questions in a row that were taken back unanswered.
+it is after three questions in a row that were taken back unanswered. It goes by the name alone,
+so a program with another name can ask at once, and two with the same name wait for each other:
+any program of yours can have a name refused for a minute by asking with it and hanging up. What you
+lend yourself, by *Lend*, does not wait.
 `qooctl share ask-view NAME` asks for less: to
 **watch only**. Such a share gets pictures, and is told which windows, desktops and
 screens there are. It cannot click or type. A program that sends `bind` on its
@@ -384,7 +387,8 @@ time in each session qoo asks you whether to lend it a cursor. After *Allow* the
 so on), `ask_for_window` and `leave`. It has what every agent has here, set in *Qooers →
 Somebody new*, and its cursor goes when its session ends. If you say no, or don't answer, qoo
 doesn't ask you about it again for a minute, even if it is started anew. That goes by the name it
-gives: it keeps an eager agent from nagging, and doesn't stop one that means to. Until an agent uses one
+gives: it keeps an eager agent from nagging, and doesn't stop one that means to. Two sessions of
+the same agent have one name, so a no to one of them holds for both. Until an agent uses one
 of these, nothing happens in qoo. Like anything in a terminal of yours, the agent's own program
 still runs as you: this gives it a pointer, and is no wall.
 

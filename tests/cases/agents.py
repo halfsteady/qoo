@@ -1641,8 +1641,10 @@ def test_an_agent_asks_only_so_often(s):
     one.program.kill()
     words, _, bad = Mcp(s, "codex-mcp-client").use("look")
     assert bad and "refused, or not answered, a moment ago" in words[0] and not questions(), words
-    told = s.q.cmd("share", "ask", "Codex")
-    assert (told["ok"], told["code"]) == (False, "busy"), told
+    # (Nor is it another name with something in it that nobody sees.)
+    for name in ("Codex", "Codex  ", " Codex", "Codex\u200b", "\u00a0\ufeffCodex\u2003"):
+        told = s.q.cmd("share", "ask", text=name)
+        assert (told["ok"], told.get("code")) == (False, "busy"), (name, told)
     # Another one can be asked about. One that is interrupted may ask again, and not for ever.
     other = Mcp(s, "other")
     for _ in range(3):
@@ -1669,7 +1671,7 @@ def test_an_agent_asks_only_so_often(s):
         answer(s, 1, note, "refuse")
     assert bodies[0][0].startswith("“windows all apart off helper” wants a cursor"), bodies[0]
     assert "the windows it opens" in bodies[0][2] and len({len(b) for b in bodies}) == 1, bodies
-    assert bodies[1][0].startswith('“x "  wants nothing. It can use: nothing.'), bodies[1]
+    assert bodies[1][0].startswith('“x " wants nothing. It can use: nothing. "” wants'), bodies[1]
     assert bodies[2][0].startswith("“an agent” wants a cursor"), bodies[2]
     s.alive()
 

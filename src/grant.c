@@ -642,22 +642,27 @@ void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size) {
  * (or no answer, which is one) nobody is asked about that one again for a minute; and after
  * three questions that it took back itself before there was an answer. A program that is
  * started again has the same name, so that gets it nothing. This is manners and no wall: one
- * that gives another name is another one. */
+ * that gives another name is another one, and two of the same name wait for each other. */
 #define BACK_MOST 3
 static struct asked {
 	char label[64];
-	uint32_t at; // when it last came to nothing
+	uint64_t at; // when it last came to nothing
 	bool no;
 	int back; // so many were taken back
 } asked[8];
 
-static uint32_t asked_wait(void) {
+/* (Not by qoo_now_msec, which begins again after 49 days: what is from then would count.) */
+static uint64_t asked_now(void) {
+	return qoo_now_usec() / 1000;
+}
+
+static uint64_t asked_wait(void) {
 	const char *wait = getenv("QOO_ASK_AGAIN_MS"); // (for the tests)
-	return wait ? (uint32_t)atoi(wait) : 60000;
+	return wait ? (uint64_t)atoi(wait) : 60000;
 }
 
 static bool asked_lately(const struct asked *one) {
-	return one->label[0] && qoo_now_msec() - one->at < asked_wait();
+	return one->label[0] && asked_now() - one->at < asked_wait();
 }
 
 static struct asked *asked_by(const char *label) {
@@ -674,23 +679,31 @@ static void asked_note(const char *label, bool no) {
 	if (!one) { // (in place of the one that was longest ago)
 		one = &asked[0];
 		for (size_t i = 1; i < sizeof(asked) / sizeof(asked[0]); i++) {
-			if (one->label[0] && (!asked[i].label[0] || (int32_t)(asked[i].at - one->at) < 0)) {
+			if (asked[i].at < one->at) { // (never: 0)
 				one = &asked[i];
 			}
 		}
 		*one = (struct asked){0};
 		snprintf(one->label, sizeof(one->label), "%s", label);
 	}
-	one->at = qoo_now_msec();
+	one->at = asked_now();
 	one->no = one->no || no;
 	one->back += !no;
 }
 
+/* What it is called in the question, and here. What cannot be seen makes no other name of it:
+ * space before, after, or more than one. */
 static void asked_label(char *to, size_t size, const char *label) {
-	qoo_text_line(to, size, label ? label + strspn(label, " ") : "");
-	if (!to[strspn(to, " ")]) {
-		snprintf(to, size, "an agent");
+	char line[256];
+	qoo_text_line(line, sizeof(line), label ? label : "");
+	size_t n = 0;
+	for (const char *s = line; *s; s++) {
+		if (*s != ' ' || (n > 0 && line[n - 1] != ' ')) {
+			line[n++] = *s;
+		}
 	}
+	line[n - (n > 0 && line[n - 1] == ' ')] = '\0';
+	qoo_text_copy(to, size, line[0] ? line : "an agent");
 }
 
 /* So many seconds until somebody can be asked about that one again, or 0. */
@@ -699,7 +712,7 @@ unsigned qoo_grant_ask_wait(const char *label) {
 	asked_label(name, sizeof(name), label);
 	struct asked *one = asked_by(name);
 	return one && (one->no || one->back >= BACK_MOST) ?
-		(asked_wait() - (qoo_now_msec() - one->at)) / 1000 + 1 : 0;
+		(unsigned)((asked_wait() - (asked_now() - one->at)) / 1000) + 1 : 0;
 }
 
 /*
