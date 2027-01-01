@@ -8,7 +8,7 @@ const novnc = process.env.NOVNC || '/usr/share/novnc';
 
 // RFB 3.8 with a single 800x600 display and optional continuous updates. After the
 // handshake, record every key, pointer and clipboard message on this line.
-function screen(ws, input, probes, sizes, areas) {
+function screen(ws, input, probes, sizes, areas, requests, offer) {
   const main = new URL(ws.url()).searchParams.get('screen') === 'main';
   const hello = Buffer.from('RFB 003.008\n');
   const init = Buffer.from([3, 32, 2, 88, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255,
@@ -23,7 +23,9 @@ function screen(ws, input, probes, sizes, areas) {
       else if (!main && data.startsWith('size ')) sizes.push(data);
       else if (main || (data !== 'away' && !data.startsWith('size '))) input.push(data);
     } else if (replies.length) {
-      ws.send(replies.shift());
+      const reply = replies.shift();
+      if (offer && reply === init) setTimeout(() => ws.send(reply), 200);
+      else ws.send(reply);
     } else {
       // A WebSocket frame can hold several RFB messages.
       while (data.length) {
@@ -31,6 +33,8 @@ function screen(ws, input, probes, sizes, areas) {
         const length = type === 2 ? 4 + 4 * data.readUInt16BE(2) :
           type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6, 150: 10, 255: 12 }[type];
         assert(length && length <= data.length, 'Unexpected client message ' + type);
+        if (type === 2 && offer) setTimeout(() => ws.send(Buffer.from([150])), 320);
+        if (type === 3) requests.push([...data.subarray(0, length)]);
         if (type === 150) areas.push([...data.subarray(0, length)]);
         else if (type >= 4) input.push([...data.subarray(0, length)]);
         data = data.subarray(length);
@@ -425,7 +429,7 @@ async function hardwareKeys(page, line, input) {
 }
 
 async function run(page, main, phone = false) {
-  const input = [], probes = [], lines = [], errors = [], sizes = [], areas = [];
+  const input = [], probes = [], lines = [], errors = [], sizes = [], areas = [], requests = [];
   if (phone === 'wide') await page.addInitScript(() => {
     const media = window.matchMedia.bind(window);
     const mouse = new EventTarget();
@@ -468,7 +472,7 @@ async function run(page, main, phone = false) {
   await page.routeWebSocket('**/*', ws => {
     assert.equal(new URL(ws.url()).searchParams.get('screen'), main ? 'main' : 'own');
     lines.push(ws);
-    screen(ws, input, probes, sizes, areas);
+    screen(ws, input, probes, sizes, areas, requests, phone === 'keyboard');
   });
   const visible = selector => page.locator(selector).waitFor();
   const seen = hidden => page.evaluate(hidden => {
@@ -533,7 +537,11 @@ async function run(page, main, phone = false) {
   // Even an unsolicited ServerCutText must leave the device clipboard alone.
   lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
   if (phone === 'keyboard') {
+    // The offer takes longer than 250 ms but less than three handshake trips.
+    for (let i = 0; i < 100 && !areas.some(Array.isArray); i++) await page.waitForTimeout(20);
     await hardwareKeys(page, lines.at(-1), input);
+    assert.deepEqual(areas.filter(Array.isArray), [[150, 1, 0, 0, 0, 0, 3, 32, 2, 88]]);
+    assert.deepEqual(requests, [], 'Asked for the first picture a second time');
     assert.deepEqual(errors, []);
     console.log('PASS held keys, repeat, focus changes and Mac Caps Lock');
     return;
@@ -601,6 +609,9 @@ async function run(page, main, phone = false) {
   await page.waitForTimeout(60); // Flush noVNC's throttled mouse events.
   const extra = presses() - pressed;
 
+  // Without an offer at negotiation we still need the original request.
+  for (let i = 0; i < 50 && !requests.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(requests, [[3, 0, 0, 0, 0, 0, 3, 32, 2, 88]]);
   // Offer continuous updates. The server may resize while we are away.
   const full = [150, 1, 0, 0, 0, 0, 3, 32, 2, 88];
   areas.length = 0;

@@ -88,6 +88,7 @@
 - After unplugging a device or switching consoles, each keyboard and mouse returns to the same pointer. Two people could previously swap pointers and lose focus in their windows.
 - The pointer now matches the hand in a virtual machine with another screen, including one viewed only from elsewhere.
 - With Greek, Russian or another alphabet, qoo shortcuts and Ctrl or Command shortcuts in apps now follow the corresponding key on a second layout or a US keyboard. Digit shortcuts work on French keyboards too.
+- **Opening qoo in a browser sends the picture once.** It used to arrive twice, also after each lost connection. Coming back now takes about half the data, and a slow line is free for you sooner.
 - On a slow connection, the browser skips key repeats while data is waiting to be sent. Held keys used to keep repeating after release.
 - When two Mac windows opened together, choosing *Mac windows* again could return to the wrong one. It now returns to the last one used.
 - The zoom hint in the bar now includes what the wheel does.
