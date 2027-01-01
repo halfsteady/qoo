@@ -404,9 +404,7 @@ sets defaults for new windows. Choose *Apply to open windows too*
   reopens after a restart. Personal permissions survive renames. Desktop
   rules follow the desktop’s position.
 
-![An earlier version of Qooers showing a person's desktops and windows](docs/people.png)
-
-*The table is now called Permissions. Individual switches replace the presets shown here.*
+![Robin's permissions in Qooers, including the rules for each desktop](docs/people.png)
 
 ### Home: a desktop of your own
 
@@ -483,8 +481,6 @@ blank part of the bar for its menu. Navigate with arrows, Enter and Escape.
 Each cursor has its own menu in its own colour.
 
 ![Two menus open at once, one in each cursor's colour](docs/menus.png)
-
-*In current versions the lending command is called Lend a cursor to an agent…*
 
 **Desktops.** Each screen starts with four. Click a number beside *Apps*
 to switch, or hover for a live preview. A dot marks desktops with windows.
@@ -1681,6 +1677,7 @@ Before and after a change to how something is drawn, or to what is kept:
   window, the view of all desktops, lists) and says what they cost: processor time, how
   many pictures, how much of each was new, how much went to the graphics card. Keep the
   numbers with `--save`, and see them beside the next ones with `--against`.
+- In the dev container, run [`python3 tests/pictures.py docs`](tests/pictures.py) to remake the README pictures. Append scene names such as `people menus` to choose just those.
 - [tests/scenes.py](tests/scenes.py) takes pictures of the same scenes and says how they
   differ from those of another version, or of another renderer.
 - [tests/growth.py](tests/growth.py) lets everything come and go hundreds of times and
