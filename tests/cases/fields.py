@@ -23,6 +23,19 @@ def test_field_in_apps(s):
     assert "Lock screen" in [row["action"] for row in sheet(s)["shortcuts"]]
 
 
+def test_field_clicks(s):
+    s.cmd("launcher", 1, "open")
+    s.type(1, "hello world")
+    box = sheet(s)
+    x, y = box["x"] + 30, box["y"]
+    s.cmd("click", 1, x, y + 3)
+    assert 0 < search(s)[1] < 5, search(s)
+    s.cmd("click", 1, x, y + 3)
+    assert search(s) == ("hello world", 5, 0), search(s)
+    s.cmd("click", 1, x + 100, y + 49)
+    assert search(s) == ("hello world", 11, 11), search(s)
+
+
 def test_field_whole_letters(s):
     s.cmd("launcher", 1, "open")
     for letter in ("e\u0301", "👩‍💻", "🇨🇦", "שׁ"):

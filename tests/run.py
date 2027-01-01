@@ -54,6 +54,7 @@ from support import (
 )
 from cases.fields import (
     test_field_in_apps,
+    test_field_clicks,
     test_field_whole_letters,
     test_field_mac,
     test_field_on_a_lent_cursor,
@@ -65,6 +66,7 @@ from cases.field_sheets import (
     test_field_install,
     test_field_rename,
     test_field_homes,
+    test_field_bad_values,
     test_field_layout,
     test_field_paste_one_line_in_settings, test_field_try_layout,
 )
@@ -557,9 +559,11 @@ TESTS = [
     test_field_install,
     test_field_rename,
     test_field_homes,
+    test_field_bad_values,
     test_field_layout,
     test_field_paste_one_line_in_settings, test_field_try_layout,
     test_field_in_apps,
+    test_field_clicks,
     test_field_whole_letters,
     test_field_mac,
     test_field_on_a_lent_cursor,

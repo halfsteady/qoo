@@ -249,7 +249,8 @@ struct qoo_field {
 	uint32_t loan, revision;
 	struct _PangoLayout *layout;
 	struct wlr_box box;
-	double scroll, origin;
+	double scroll, origin, click_x, click_y;
+	uint32_t clicked;
 };
 struct _PangoLayout *qoo_text_layout(cairo_t *cr, const char *font, const char *text, int max_width);
 void qoo_field_clear(struct qoo_launcher *launcher);

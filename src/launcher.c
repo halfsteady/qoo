@@ -611,6 +611,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			button.y + (button.height - bh) / 2.0, 0, text_color);
 	}
 	qoo_field_draw(launcher, cr, "query", "Sans 13", launcher->query, tx, ty - 2, room, th + 4, text_color);
+	launcher->field.box.y = 0;
+	launcher->field.box.height = LAUNCHER_PAD + LAUNCHER_SEARCH;
 	if (!launcher->query[0]) {
 		const char *hint = launcher->shortcuts ? "Search shortcuts" :
 			launcher->find_only ? "Search open windows" :

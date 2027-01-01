@@ -1,5 +1,6 @@
 /* One editable line per open popup. Rows and pieces are rebuilt as results
  * change, so keep byte positions and the last drawn text, never a row pointer. */
+#include <math.h>
 #include <pango/pangocairo.h>
 #include <string.h>
 
@@ -60,7 +61,7 @@ static void paste_done(void *data, const char *words, const char *why) {
 	if (loan) qoo_clip_record(cursor->server, loan, true);
 	/* Keep one more character to know whether the last letter fits in full. */
 	char line[sizeof(launcher->field.value) + 4];
-	int n = 0;
+	int n = 0, keep = 0;
 	while (*words && n < (int)sizeof(launcher->field.value)) {
 		gunichar c = g_utf8_get_char_validated(words, -1);
 		if (c == (gunichar)-1 || c == (gunichar)-2) {
@@ -69,11 +70,18 @@ static void paste_done(void *data, const char *words, const char *why) {
 		}
 		words = g_utf8_next_char(words);
 		if (c == '\r' && *words == '\n') words++;
-		if (c == '\r' || c == '\n' || c == '\t' || c == 0x2028 || c == 0x2029) c = ' ';
-		if ((g_unichar_isprint(c) && g_unichar_type(c) != G_UNICODE_FORMAT) || c == 0x200c || c == 0x200d) n += g_unichar_to_utf8(c, line + n);
+		if (c == '\r' || c == '\n' || c == 0x85 || c == 0x2028 || c == 0x2029) {
+			if (n) line[n++] = ' '; // keep only between lines
+			continue;
+		}
+		if (c == '\t') c = ' ';
+		if ((g_unichar_isprint(c) && g_unichar_type(c) != G_UNICODE_FORMAT) || c == 0x200c || c == 0x200d) {
+			n += g_unichar_to_utf8(c, line + n);
+			keep = n;
+		}
 	}
-	line[n] = '\0';
-	if (n) qoo_launcher_insert(launcher, line);
+	line[keep] = '\0';
+	if (keep) qoo_launcher_insert(launcher, line);
 }
 
 /* A true result consumes the key. Only a change of text needs committing. */
@@ -86,6 +94,7 @@ bool qoo_field_key(struct qoo_launcher *launcher, const char *id, char *value, s
 	bool cmd = (mods & WLR_MODIFIER_LOGO) && launcher->mac;
 	bool ctrl = mods & WLR_MODIFIER_CTRL;
 	bool word = ctrl || (launcher->mac && (mods & WLR_MODIFIER_ALT));
+	f->clicked = 0;
 	f->changed = false;
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_grant *loan = qoo_lent(cursor);
@@ -176,7 +185,7 @@ void qoo_field_draw(struct qoo_launcher *launcher, cairo_t *cr, const char *id, 
 	f->box = (struct wlr_box){x - 9, y, width + 20, height};
 	f->origin = x - f->scroll;
 	cairo_save(cr);
-	cairo_rectangle(cr, x, y, width + 3, height);
+	cairo_rectangle(cr, x - 1, y, width + 4, height);
 	cairo_clip(cr);
 	if (f->anchor != f->caret) {
 		int *ranges, n;
@@ -195,7 +204,7 @@ void qoo_field_draw(struct qoo_launcher *launcher, cairo_t *cr, const char *id, 
 	pango_cairo_show_layout(cr, f->layout);
 	const float *color = launcher->cursor->color;
 	cairo_set_source_rgb(cr, color[0], color[1], color[2]);
-	cairo_rectangle(cr, f->origin + caret, y + 3, 2, height - 6);
+	cairo_rectangle(cr, f->origin + caret - 1, y + 3, 1.5, height - 6);
 	cairo_fill(cr);
 	cairo_restore(cr);
 }
@@ -207,9 +216,21 @@ bool qoo_field_point(struct qoo_launcher *launcher, double x, double y, bool ext
 	if (!f->layout || (!extend && !wlr_box_contains_point(&f->box, x, y))) return false;
 	cancel(f);
 	int i, trailing;
-	pango_layout_xy_to_index(f->layout, (x - f->origin) * PANGO_SCALE, 0, &i, &trailing);
+	bool inside = pango_layout_xy_to_index(f->layout, (x - f->origin) * PANGO_SCALE, 0, &i, &trailing);
 	f->caret = g_utf8_offset_to_pointer(f->value + i, trailing) - f->value;
 	if (!extend) f->anchor = f->caret;
+	uint32_t now = qoo_now_msec();
+	if (!extend && !launcher->pressed && inside && f->clicked && now - f->clicked < 400 &&
+			fabs(x - f->click_x) < 5 && fabs(y - f->click_y) < 5 &&
+			g_unichar_isalnum(g_utf8_get_char(f->value + i))) {
+		f->caret = step(f->value, i, 1, true);
+		f->anchor = step(f->value, f->caret, -1, true);
+		f->clicked = 0;
+	} else {
+		f->clicked = extend || launcher->pressed ? 0 : now;
+		f->click_x = x;
+		f->click_y = y;
+	}
 	return true;
 }
 

@@ -1,6 +1,9 @@
 """Single-line editing in Settings, prompts and searches."""
+from contextlib import closing
+from pathlib import Path
+
 from support import (
-    Own, Typist, click_row, desktop_names, ids, level, middle, person, screen_name, sheet, sheet_row, tap, where, wait_for,
+    Own, Session, Typist, click_row, desktop_names, ids, level, middle, person, screen_name, sheet, sheet_row, tap, where, wait_for,
 )
 
 
@@ -109,7 +112,7 @@ def test_field_paste_one_line_in_settings(s):
     before = s.cmd("settings")["settings"].get("terminal")
     s.type(1, "old")
     s.cmd("key", 1, "ctrl+a")
-    s.cmd("clip", 1, "set", text="foot\n-T\tcafé")
+    s.cmd("clip", 1, "set", text="\n\nfoot\n-T\tcafé\u2028\n")
     s.cmd("key", 1, "ctrl+v")
     command = "foot -T café"
     wait_for(lambda: sheet_row(s, "terminal")["value"] == command, "a single line")
@@ -131,3 +134,25 @@ def test_field_try_layout(s):
     s.cmd("clip", c, "set", text="β")
     me.tap("ctrl+v")
     wait_for(lambda: sheet_row(s, "try", c)["value"] == "αβΑ", "pasting with the Greek layout")
+
+
+def test_field_bad_values(s):
+    """A setting with invalid bytes gets a readable draft. Moving the caret saves nothing."""
+    path = Path(s.dir) / "broken.settings"
+    raw = b"terminal=foot \xff-T Caf\xc3\xa9\xe2\x82\ndesktops.HEADLESS-1=A\xffB|Other||\n"
+    path.write_bytes(raw)
+    with closing(Session("field_bad", env={"QOO_SETTINGS": str(path)})) as q:
+        for page, name, value in (("general", "terminal", "foot -T Café"),
+                                  ("desktops", "desk-HEADLESS-1-1", "AB")):
+            q.cmd("sheet", 1, "settings", page)
+            click_row(q, name)
+            q.cmd("key", 1, "Home")
+            q.cmd("key", 1, "Right")
+            row = sheet_row(q, name)
+            assert (row["value"], row["caret"]) == (value, 1), row
+            q.cmd("key", 1, "End")
+            assert sheet_row(q, name)["caret"] == len(value.encode())
+            q.cmd("key", 1, "Tab")
+            q.cmd("key", 1, "Escape")
+            q.alive()
+    assert path.read_bytes() == raw

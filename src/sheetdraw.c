@@ -1083,6 +1083,8 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double tx = x + fx + 10;
 		if (selected) {
 			qoo_field_draw(launcher, cr, row->id, FONT, row->value, tx, y + 4, fw - 24, fh - 8, text_color);
+			launcher->field.box.y = MAX(y, sheet->cy);
+			launcher->field.box.height = MIN(y + fh, sheet->cy + sheet->ch) - launcher->field.box.y;
 		} else if (row->value[0]) {
 			/* Match the initial (end) position when clicked. */
 			qoo_text_size(FONT, row->value, 0, &tw, NULL);

@@ -1649,7 +1649,7 @@ void qoo_desktop_label(struct qoo_output *output, int desktop, char *label,
 		owner->xdg_toplevel->app_id) : NULL;
 	if (desktop >= 0 && desktop < output->ndesktops &&
 			output->desktop_names[desktop][0]) {
-		snprintf(label, size, "%s", output->desktop_names[desktop]);
+		qoo_text_copy(label, size, output->desktop_names[desktop]);
 	} else if (output->home && !owner) {
 		snprintf(label, size, "Home");
 	} else if (owner) {
