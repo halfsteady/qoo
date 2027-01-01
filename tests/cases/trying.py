@@ -319,14 +319,12 @@ def test_trying_keeps_out_of_the_way(s):
         assert told(s)["key"][0] == "D"
         way()
         assert told(s) is None, sheet(s)
-        if sheet(s)["page"] != "qooers":
-            page(s)
-            click_row(s, "trying")
-            assert told(s)["key"][0] == "Press a key", told(s)
-        s.cmd("launcher", 1, "close")
+        keys.tap("esc")
+        assert sheet(s) is None, sheet(s)  # (the keys are for Settings again)
     app.listen()
     keys.tap("alt+b")
-    wait_for(lambda: [l.split()[2:4] for l in app.heard("struck")] == [
+    # (The Escape that closed Settings is down yet as the app has its keys again.)
+    wait_for(lambda: [l.split()[2:4] for l in app.heard("struck") if l.split()[2] != "1"] == [
         ["56", "down"], ["48", "down"], ["48", "up"], ["56", "up"]], "the app to hear Alt+B")
     s.alive()
 
@@ -345,20 +343,22 @@ test_trying_keeps_out_of_the_way.env = LOCAL
 
 
 def test_trying_ends_with_the_lock(s):
-    """A password is not for it, and nor is what was there before."""
+    """A password is not for it, whatever a program opens meanwhile."""
     keys = Keys(s)
     keys.tap("shift")
     trying(s)
     keys.tap("x")
     s.cmd("lock")
-    keys.down("p")
-    time.sleep(1.7)  # (the page is made again from time to time)
-    assert told(s) is None or "P" not in str(told(s)), told(s)
-    keys.up("p")
-    for name in ("w", "enter"):
+    assert told(s) is None, told(s)
+    s.q.cmd("sheet", 1, "settings", "input")
+    row = next((r for r in (sheet(s) or {}).get("rows", []) if r["id"] == "trying"), None)
+    if row:
+        s.q.cmd("click", 1, row["x"] + 30, row["y"] + 12)
+    assert told(s) is None, told(s)
+    for name in ("p", "w", "enter"):
         keys.tap(name)
+        assert told(s) is None, told(s)
     wait_for(lambda: not s.cmd("locked")["locked"], "it to open")
-    wait_for(lambda: told(s) is None, "the page to be over")
     s.alive()
 
 

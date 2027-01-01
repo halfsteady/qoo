@@ -8,7 +8,7 @@
  *
  * It is about the hands of whoever has opened it, and it is for their eyes. Only keys that
  * would have gone to this very sheet are looked at, and only while the page is open; what it
- * knows is gone with the page, or when the screen locks. Nothing is written down, no picture
+ * knows is gone with the page, and the lock closes that. Nothing is written down, no picture
  * for somebody else has it, and the control socket is told of no key (sheet.c).
  *
  * Meanwhile the keys do nothing else. Trying Super+Q is not to close the window behind this,
@@ -252,7 +252,7 @@ static void came_from(struct from *from, struct qoo_device *device) {
  * nothing else is to hear of it. */
 bool qoo_trying_key(struct qoo_device *device, struct qoo_cursor *by, uint32_t keycode, bool pressed) {
 	struct qoo_sheet *sheet = open_pages ? page_of(by) : NULL;
-	if (!sheet || by->server->locked) {
+	if (!sheet || by->server->locked) { // (no sheet is open then: and this is where a password is typed)
 		return false;
 	} else if (!pressed) {
 		sheet_catch_up(sheet); // (what is held has changed)
@@ -293,7 +293,7 @@ bool qoo_trying_key(struct qoo_device *device, struct qoo_cursor *by, uint32_t k
 
 /* A mouse has moved (0), or has had that button pressed. */
 void qoo_trying_mouse(struct qoo_device *device, uint32_t button) {
-	if (!open_pages || !device || !device->cursor || device->server->locked) {
+	if (!open_pages || !device || !device->cursor) {
 		return;
 	}
 	struct qoo_sheet *sheet = page_of(device->cursor);

@@ -244,7 +244,7 @@ void sheet_build_inputs(struct qoo_sheet *sheet, struct qoo_server *server,
 		return;
 	}
 	bool may_try = sheet_may_try(by);
-	if (!strcmp(sheet->inner, "trying") && may_try && !server->locked) {
+	if (!strcmp(sheet->inner, "trying") && may_try) {
 		sheet_build_trying(sheet, by);
 		return;
 	}
