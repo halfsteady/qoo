@@ -630,7 +630,20 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             busy.clear()
             if words[-1] == "666x666@1":
                 raise ConnectionError("gone")
-            return {"ok": words[-1] not in no}
+            if words[-1] in no:
+                return {"ok": False, "error": "there is no memory left for a screen of that size"}
+            return {"ok": True}
+
+    class Older:
+        async def cmd(self, *words):
+            asked.append(words[-1])
+            if words[-1].endswith("+touch"):
+                return {"ok": False, "error": "a screen is from 320x240 to 7680x4320, or WIDTHxHEIGHT@2 "
+                        "(or @3) with as many times that in points"}
+            if words[1] == "new-bound":
+                return {"ok": True, "joined": False, "audience": {
+                    "id": 1, "person": 2, "socket": "x", "width": 390, "height": 750, "dense": 3}}
+            return {"ok": True}
 
     async def look():
         it = door.Door.__new__(door.Door)
@@ -687,6 +700,26 @@ def test_a_screen_is_fitted_one_at_a_time(s):
         del screen.wishes["g"]
         await it.fit(screen)
         assert asked == ["700x500@3", "640x480@1"] and screen.size == Size(640, 480, 1), asked
+
+        # A new door with an older qoo. Try the very same size once without +touch,
+        # whether first asked at the opening or when the pointer changes later.
+        phone = Size(390, 750, 3, True)
+        for opening in (True, False):
+            asked.clear()
+            it = door.Door.__new__(door.Door)
+            it.qoo, it.turn, it.screens = Older(), asyncio.Lock(), {}
+            _, screen = await it.opened(None, phone._replace(touch=opening), "", {"id": 2}, [])
+            screen.wishes = {"a": phone}
+            await it.fit(screen)
+            assert asked == (["screen=390x750@3+touch", "screen=390x750@3"] if opening else
+                             ["screen=390x750@3", "390x750@3+touch", "390x750@3"]), asked
+            assert screen.size == Size(390, 750, 3)
+            asked.clear()
+            screen.wishes["a"] = Size(750, 390, 3, True)
+            await it.fit(screen)
+            await it.fit(screen)
+            await it.opened(None, phone, "", {"id": 2}, [])
+            assert asked == ["750x390@3", "screen=390x750@3"], asked
 
     asyncio.run(look())
     s.alive()

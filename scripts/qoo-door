@@ -386,10 +386,6 @@ class Size(collections.namedtuple("Size", "width height dense touch", defaults=[
     def __str__(self):
         return f"{self.width}x{self.height}@{self.dense}" + ("+touch" if self.touch else "")
 
-    def choices(self):
-        for dense in range(self.dense, 0, -1):
-            yield self._replace(dense=dense)
-
 
 class Screen:
     """Somebody's own: there for as long as they are, and a while longer."""
@@ -1536,11 +1532,28 @@ class Door:
             dense -= 1
         return Size(width, height, dense, touch)
 
+    touch_sizes = True
+
+    def choices(self, size):
+        for dense in range(size.dense, 0, -1):
+            # Beyond these limits even a qoo that knows +touch gives the size error.
+            if size.width * dense <= 7680 and size.height * dense <= 4320:
+                yield size._replace(dense=dense, touch=size.touch and self.touch_sizes)
+
+    async def ask_size(self, size, words):
+        told = await self.qoo.cmd(*words(str(size)))
+        # The share may have been started again after an update, with qoo still running.
+        if size.touch and told.get("error", "").startswith("a screen is from 320x240 to 7680x4320"):
+            self.touch_sizes = False
+            size = size._replace(touch=False)
+            told = await self.qoo.cmd(*words(str(size)))
+        return size, told
+
     async def made(self, size, words):
         """Of that size, and as sharp as there is memory for. (`words`: what is
         asked of qoo, for a size.)"""
-        for one in size.choices():
-            told = await self.qoo.cmd(*words(str(one)))
+        for one in self.choices(size):
+            _, told = await self.ask_size(one, words)
             if told.get("ok"):
                 break
         return told
@@ -1561,8 +1574,11 @@ class Door:
         wish, tried = lambda: next(iter(screen.wishes.values()), screen.size), None
         while (size := wish()) not in (screen.size, tried):  # (which may be another by then)
             tried = size
-            for one in size.choices():
-                if one == screen.size or (await self.qoo.cmd("audience", screen.id, "size", str(one))).get("ok"):
+            for one in self.choices(size):
+                if one == screen.size:
+                    break
+                one, told = await self.ask_size(one, lambda value: ("audience", screen.id, "size", value))
+                if told.get("ok"):
                     screen.size = one
                     break
                 if size != wish():
