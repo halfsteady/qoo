@@ -27,6 +27,7 @@
 ### Everyday shortcuts
 
 - **Switch windows** with *Super+Tab* or *Alt+Tab*. Tap to go back and forth. Hold for live previews, most recent first. Release to switch or press *Escape* to cancel.
+- **Edit text anywhere in qoo.** In Apps, Settings, Qooers and when renaming, click or use the arrows to correct a word, select with *Shift* or by dragging, double-click a word, and copy, cut and paste. A pasted line never confirms anything by itself.
 - **Take a screenshot** with *Print* or *Super+Shift+S*. On the darkened screen, drag over an area, click a window or press *Enter* for the whole screen. *Shift+Print* takes it all immediately.
 - **Prefer Mac shortcuts?** Choose *Mac* in *Settings → General → Your shortcuts*. The choice is yours alone. See *Shortcuts* in Apps for your keys.
 - **Change resolution, scale, rotation and refresh rate** in *Settings → Screens*. Press *Keep it* within ten seconds to keep a change across restarts. Otherwise it goes back.
