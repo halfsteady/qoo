@@ -156,7 +156,7 @@ from cases.clipboard import (
     test_a_terminal_copies_when_it_is_done, test_a_person_pastes_into_an_agents_program,
     test_text_from_outside, test_an_agents_clipboard, test_what_an_agent_copied,
     test_an_agents_copy_in_flight, test_clipboard_drafts_are_bounded, test_text_at_the_end_of_a_pipe,
-    test_text_that_keeps_coming, test_many_pastes_in_progress, test_text_that_is_cut_short,
+    test_text_that_keeps_coming, test_many_pastes_at_once, test_too_many_pastes_at_once, test_text_that_is_cut_short,
     test_a_copy_starts_in_its_place,
 )
 from cases.notices import (
@@ -876,7 +876,7 @@ TESTS = [
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
     test_an_agents_clipboard, test_what_an_agent_copied, test_an_agents_copy_in_flight,
     test_clipboard_drafts_are_bounded,
-    test_text_at_the_end_of_a_pipe, test_text_that_keeps_coming, test_many_pastes_in_progress,
+    test_text_at_the_end_of_a_pipe, test_text_that_keeps_coming, test_many_pastes_at_once, test_too_many_pastes_at_once,
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,

@@ -409,7 +409,8 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 
 #define SLOW_MS 5000 // how long an app may take none of it, or say nothing
 #define MOST_MS 15000 // and how long for all of it, if it is to be read here
-#define PASTE_BYTES (8 * 1024 * 1024)
+#define KEEP_BYTES (8 * 1024 * 1024) // the most there is of one
+#define PASTE_BYTES (4 * KEEP_BYTES) // and of all that are being pasted
 #define PIECE 65536
 #define KEEP_PARTS 16 // of what is not only text, so many kinds
 
@@ -482,6 +483,9 @@ static int sending_step(int fd, uint32_t mask, void *data) {
 	}
 	if (n > 0) {
 		sending->at += (size_t)n;
+		/* (First is whoever has taken none of it for longest.) */
+		wl_list_remove(&sending->link);
+		wl_list_insert(sending->server->pastes.prev, &sending->link);
 		if (wl_event_source_timer_update(sending->timer, SLOW_MS) < 0) {
 			sending_end(sending);
 			return 0;
@@ -534,14 +538,16 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 		return;
 	}
 	/* Several requests can be reading the same bytes. Count those once.
-	 * Let the oldest go first, however many cursors are pasting. */
+	 * If it is too much, the one that has stood still for longest ends. */
 	sending->server = server;
 	wl_list_insert(server->pastes.prev, &sending->link);
 	if (sending->text->sending++ == 0) {
 		server->paste_bytes += sending->text->size;
 	}
 	/* (Not the one that has just begun: a picture of a big screen can be more.) */
-	while (server->paste_bytes > PASTE_BYTES && server->pastes.next != server->pastes.prev) {
+	const char *few = getenv("QOO_CLIP_MB");
+	size_t most = few ? (size_t)atoi(few) * 1024 * 1024 : PASTE_BYTES;
+	while (server->paste_bytes > most && server->pastes.next != server->pastes.prev) {
 		struct sending *first = wl_container_of(server->pastes.next, first, link);
 		sending_end(first);
 	}
@@ -1187,7 +1193,6 @@ void qoo_primary_request(struct qoo_cseat *cs, struct wlr_primary_selection_sour
 /* ---- keep a copy for a change of hands or the end of the app --------------- */
 
 #define KEEP_MS 3000 // how long an app may take over all of it
-#define KEEP_BYTES PASTE_BYTES
 
 struct qoo_clip_keep {
 	struct qoo_cursor *cursor;

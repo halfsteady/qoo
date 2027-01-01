@@ -1109,26 +1109,54 @@ def test_text_that_keeps_coming(s):
 test_text_that_keeps_coming.env = {"QOO_CLIP_MS": "600"}
 
 
-def test_many_pastes_in_progress(s):
-    """Nine different MiB, with readers at two cursors. Only the oldest goes."""
+def pastes(s, count):
+    """So many different texts of a MiB each, pasted at two cursors by turns, of which nobody
+    reads any yet: for each of them its program, and what that calls it."""
     two = s.new_cursor()
-    left, right = Told(s, 1), Told(s, two)
+    left, right, begun = Told(s, 1), Told(s, two), []
     left.new("left")
     right.new("right")
-    for n in range(9):
+    for n in range(count):
         who, app, title = (two, right, "right") if n % 2 else (1, left, "left")
         piece = chr(65 + n) * 8000
-        for _ in range(131):
+        for _ in range(1024 * 1024 // 8000):
             s.cmd("clip", who, "more", text=piece)
-        s.cmd("clip", who, "set", text=piece[:1024 * 1024 - 131 * 8000])
+        s.cmd("clip", who, "set", text=piece[:1024 * 1024 % 8000])
         app.do("take", title)
         assert app.heard("taking") == [f"taking {n // 2 + 1}"]
-    for app, title, count in ((left, "left", 5), (right, "right", 4)):
-        app.do("waiting", title)
-        assert app.heard("pipe") == [
-            f"pipe {n} " + ("closed" if app is left and n == 1 else "open")
-            for n in range(1, count + 1)]
+        begun.append((app, title, n // 2 + 1))
+    return begun
+
+
+def pasted(begun, n, *all_):
+    """How much of that one comes now: a piece, or the rest of it."""
+    app, title, which = begun[n]
+    app.do("drink", title, which, *all_)
+    return int(app.heard("drank")[0].split()[1])
+
+
+def test_many_pastes_at_once(s):
+    """Nine at the same time: each has all of it."""
+    begun = pastes(s, 9)
+    assert [pasted(begun, n, "all") for n in range(9)] == [1024 * 1024] * 9
     s.alive()
+
+
+def test_too_many_pastes_at_once(s):
+    """If that would be too much to keep, the one ends of which nobody has taken any for longest."""
+    begun = pastes(s, 3)
+    time.sleep(0.1)
+    assert pasted(begun, 0) == 4096  # (so the second one it is)
+    app, title, _ = begun[1]
+    s.cmd("clip", 1, "set", text="D" * 8000)
+    begun[0][0].do("take", "left")
+    app.do("waiting", title)
+    assert app.heard("pipe") == ["pipe 1 closed"]
+    assert pasted(begun, 0, "all") == 1024 * 1024 - 4096 and pasted(begun, 2, "all") == 1024 * 1024
+    s.alive()
+
+
+test_too_many_pastes_at_once.env = {"QOO_CLIP_MB": "3"}
 
 
 def test_text_that_is_cut_short(s):

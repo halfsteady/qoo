@@ -56,6 +56,8 @@
  *     of NAME HANDLE               it is a dialog of the window with that handle
  *     timed NAME RRGGBB            draw it, and say when that was on the screen
  *     quiet MS                     say when nobody has done anything for so long
+ *     take NAME, drink NAME N [all]  ask for a paste, and read none of it yet; then a
+ *                                  piece of the Nth of those, or the rest of it
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -835,7 +837,7 @@ static char copy_how[32];
 static struct wl_data_source *offering;
 static struct wl_data_source *mine; // it pastes that by itself, as apps do, until it is told
 static const char *mine_text;
-static int taken[12], ntaken;
+static int taken[20], ntaken;
 static bool refuse_drop, read_drop, twice_drop, keep_drop;
 static struct surface *over; // what is dragged now
 static struct wl_data_offer *carried; // that
@@ -1028,7 +1030,7 @@ static void copy(const char *text, const char *mime, const char *how, uint32_t s
 /* Ask for a paste, check it has started, then do not read any of it. */
 static void take(struct wl_display *display) {
 	int ends[2];
-	if (!copied || ntaken == 12 || pipe(ends) < 0) return;
+	if (!copied || ntaken == 20 || pipe(ends) < 0) return;
 	fcntl(ends[0], F_SETPIPE_SZ, 4096);
 	wl_data_offer_receive(copied, "text/plain", ends[1]);
 	close(ends[1]);
@@ -1420,6 +1422,15 @@ static void obey(struct wl_display *display, char *line) {
 			poll(&fd, 1, 0);
 			say("pipe %d %s", i + 1, fd.revents & POLLHUP ? "closed" : "open");
 		}
+	} else if (!strcmp(word[0], "drink") && atoi(word[2]) > 0 && atoi(word[2]) <= ntaken) {
+		static char some[65536]; // (one piece, or all of it)
+		size_t all = 0;
+		ssize_t n;
+		do {
+			n = read(taken[atoi(word[2]) - 1], some, 4096);
+			all += n > 0 ? (size_t)n : 0;
+		} while (n > 0 && word[3] && !strcmp(word[3], "all"));
+		say("drank %zu", all);
 	} else if (!strcmp(word[0], "slowly")) {
 		slowly = true;
 	} else if (!strcmp(word[0], "quickly")) {
