@@ -404,7 +404,8 @@ def test_hub_killed():
         q.hub.kill()
         q.hub.wait()
         wait_for(lambda: not shown(), lambda: f"them to go: {shown()}")
-        assert not any(os.path.exists(f"/proc/{pid}") for pid in before.values())
+        wait_for(lambda: not any(os.path.exists(f"/proc/{pid}") for pid in before.values()),
+                 "the orphaned widget processes to be reaped")
         q.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "start", "--kept"], env=q.env, stderr=open(q.log, "a"))
         its = lambda: [int(p) for p in open(f"/proc/{q.hub.pid}/task/{q.hub.pid}/children").read().split()]
         both = sorted(f"qoo.widget.{id}" for id in ids)
@@ -3372,7 +3373,9 @@ def test_agents_kept_out():
             f = c.makefile("rw")
             start = '{"as": "%s", "id": "%s", "op": ' % (share["token"], note)
             for odd in ('"read", "wait": NaN}', '"read", "wait": "soon"}', '"read", "wait": -1}', '"read", "wait": [1]}', '"put", "store": {"a": NaN}}',
-                        '"put", "store": {"a": 1e999}}', '"put", "settings": {"a": -Infinity}}', '"put", "store": {"": 1}}', '"put", "store": {"a": %s1%s}}' % ("[" * 100000, "]" * 100000),
+                        '"put", "store": {"a": 1e999}}', '"put", "settings": {"a": -Infinity}}', '"put", "store": {"": 1}}',
+                        '"put", "store": {"a": %s1%s}}' % ("[" * 100000, "]" * 100000),
+                        '"put", "settings": {"a": %s1%s}}' % ('{"b":[' * 65, ']}' * 65),
                         '"put", "store": {"a": "%s"}}' % ("x" * (1 << 20)), '"put"}', '"new", "source": "\\ud800"}', '"add", "id": "note", "settings": 5}', '[]}', '{"a": 1}}', '"read"', "[]", "5", ""):
                 f.write((odd if odd in ("[]", "5", "") else start + odd) + "\n")
                 f.flush()

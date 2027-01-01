@@ -2277,6 +2277,17 @@ class Hub:
             return {}
         if not isinstance(said, dict) or not all(isinstance(k, str) and 0 < len(k) <= 200 for k in said):
             raise No(f"{key}: an object, with a value for each name", "bad")
+        # How far the JSON library can go depends on the process stack.
+        levels = [iter(said.values())]
+        while levels:
+            for value in levels[-1]:
+                if isinstance(value, (dict, list)):
+                    if len(levels) > 128:
+                        raise No(f"{key}: at most 128 levels in a value", "bad")
+                    levels.append(iter(value.values() if isinstance(value, dict) else value))
+                    break
+            else:
+                levels.pop()
         try:
             size = len(json.dumps(said, allow_nan=False)) # (NaN and Infinity are nothing that a widget could read)
         except (ValueError, RecursionError):

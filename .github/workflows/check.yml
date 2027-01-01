@@ -1,0 +1,105 @@
+name: Linux checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.suite }} ${{ matrix.part }}/${{ matrix.count }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {suite: qoo, part: 1, count: 4}
+          - {suite: qoo, part: 2, count: 4}
+          - {suite: qoo, part: 3, count: 4}
+          - {suite: qoo, part: 4, count: 4}
+          - {suite: widgets, part: 1, count: 1}
+          - {suite: viewer, part: 1, count: 1}
+          - {suite: page, part: 1, count: 1}
+    env:
+      SUITE: ${{ matrix.suite }}
+      PART: ${{ matrix.part }}
+      COUNT: ${{ matrix.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Cache only dependencies, never a checkout, build directory or test result.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: image
+        with:
+          path: ${{ runner.temp }}/image.tar
+          key: linux-${{ runner.arch }}-${{ matrix.suite }}-${{ hashFiles('docker/**', 'mac/Dockerfile', 'widgets/Dockerfile', 'widgets/tools/icons.py', '.github/page.Dockerfile') }}
+
+      - name: Prepare test images
+        shell: bash
+        run: |
+          mkdir -p build/ci
+          exec > >(tee build/ci/images.log) 2>&1
+          archive="$RUNNER_TEMP/image.tar"
+          if [[ '${{ steps.image.outputs.cache-hit }}' == true ]]; then
+            docker load -i "$archive"
+            exit 0
+          fi
+          docker build -t qoo-dev docker
+          images=(qoo-dev)
+          case "$SUITE" in
+            widgets)
+              docker build -t qoo-widgets-dev widgets
+              images+=(qoo-widgets-dev) ;;
+            viewer)
+              docker build -t qoo-mac-dev mac
+              images+=(qoo-mac-dev) ;;
+            page)
+              docker build -t qoo-page-dev -f .github/page.Dockerfile .github
+              images=(qoo-page-dev) ;;
+          esac
+          docker save -o "$archive" "${images[@]}"
+
+      - name: Build and test
+        run: bash .github/check.sh "$SUITE" "$PART" "$COUNT"
+
+      - name: Report failures
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### $SUITE $PART/$COUNT failed"
+            if [[ -d build/ci ]]; then
+              # The Python runners print FAIL followed by a name. The parts
+              # checker also reports tests interrupted before returning a result.
+              awk '/^FAIL  +[[:alnum:]_]+/ {print $2}
+                   /^test_[[:alnum:]_]+ (failed|unfinished)$/ {print $1}
+                   $2 ~ /^qoo-mac:(wire|keys)$/ && $3 != "OK" {print substr($2, 9)}' build/ci/*.log |
+                grep -Ex '[[:alnum:]_-]+' | sort -u | sed 's/^/- /' || true
+              if [[ -s build/ci/failed ]]; then
+                echo "Failed steps"
+                grep -Ex '[[:alnum:]_-]+' build/ci/failed | sed 's/^/- /'
+              fi
+            else
+              echo "The job stopped before the tests started. See the setup log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep logs and pictures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.suite }}-${{ matrix.part }}-${{ github.run_attempt }}
+          retention-days: 4
+          path: |
+            build/ci/
+            build/meson-logs/
+            build-mac/meson-logs/
+            widgets/build/meson-logs/
+            build/connect-a-mac-*.png
