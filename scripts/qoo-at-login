@@ -17,8 +17,10 @@ PORT=${QOO_AT_LOGIN_PORT:-5902} # (the browser's is 180 higher)
 if [ "${1:-}" = share ]; then
 	# (Settings have the last word. They say "off" only where somebody has turned it off.)
 	[ "${QOO_JOINING:-}" != off ] || exit 0
-	SHARE=$R/scripts/qoo-share
-	[ -f "$SHARE" ] || SHARE=$(dirname "$(readlink -f "$0")")/qoo-share # (in the bundle)
+	# The one that came with this. (In the bundle that is not in scripts/.)
+	SHARE=${QOO_REPO:+$QOO_REPO/scripts/qoo-share}
+	[ -f "$SHARE" ] || SHARE=$(dirname "$(readlink -f "$0")")/qoo-share
+	[ -f "$SHARE" ] || SHARE=$R/scripts/qoo-share
 	# A new session can have exactly the same display and socket names.
 	identity() { stat -c %i.%.9Y "$1" 2>/dev/null; }
 	[ -S "${QOO_SOCKET:-}" ] || exit 1

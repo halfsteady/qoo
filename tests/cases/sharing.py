@@ -1913,6 +1913,32 @@ def test_a_killed_qoo_is_shared_no_more(s):
         Session.close(q)
 
 
+def test_sharing_by_what_came_with_it(s):
+    """An installed one has nothing to do with a checkout that lies around at home."""
+    tried = os.path.join(s.dir, "tried")
+    places = {"installed": f"{s.dir}/opt/qoo/bin", "checkout": f"{s.dir}/Code/qoo/scripts"}
+    for name, place in places.items():
+        os.makedirs(place)
+        with open(place + "/qoo-share", "w") as f:
+            f.write(f"echo {name} >> {tried}\nexit 1\n")
+    open(places["checkout"] + "/hw.sh", "w").close()
+    shutil.copy(os.path.join(ROOT, "scripts", "qoo-at-login"), places["installed"])
+    os.mkdir(os.path.join(s.dir, "tools"))
+    with open(s.dir + "/tools/tailscale", "w") as f:
+        f.write("#!/bin/sh\necho 127.0.0.2\n")
+    os.chmod(s.dir + "/tools/tailscale", 0o755)
+    for more, which in (({}, "installed"), ({"QOO_REPO": f"{s.dir}/Code/qoo"}, "checkout")):
+        env = {**s.env, **more, "PATH": f"{s.dir}/tools:{ROOT}/tools:{os.environ['PATH']}"}
+        share = subprocess.Popen(["bash", places["installed"] + "/qoo-at-login", "share"], env=env, stdout=s.log, stderr=s.log)
+        try:
+            wait_for(lambda: os.path.exists(tried), "it to try")
+            assert set(read(tried).split()) == {which}, read(tried)
+        finally:
+            share.terminate()
+            share.wait(10)
+        os.unlink(tried)
+
+
 def test_a_log_with_little_room(s):
     """However little it may be, what is kept has room: it is not cut again and again."""
     from run import OUT
