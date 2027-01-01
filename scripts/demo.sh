@@ -34,10 +34,15 @@ for n in $(seq "$SCREENS"); do
 	done
 done
 
+# The names this machine goes by in the tailnet: the page is opened at one of them.
+NAMES=
+[ -z "$TS" ] || NAMES=$(tailscale status --self --json 2>/dev/null | python3 -c 'import json,sys; me = json.load(sys.stdin)["Self"]; name = me.get("DNSName", "").rstrip("."); print(me["HostName"], name.split(".")[0], name)' 2>/dev/null || true)
+
 docker run -d --name $NAME --init -u "$(id -u):$(id -g)" $PORTS \
 	-v "$PWD:/src:ro" -w /tmp \
 	-e QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1440x810}" \
 	-e QOO_DEMO_SCREENS="$SCREENS" \
+	-e QOO_DEMO_NAMES="$NAMES" \
 	-e QOO_MOD="${QOO_MOD:-alt}" \
 	-e TZ="$(cat /etc/timezone 2>/dev/null || true)" \
 	qoo-dev sh /src/scripts/demo-session.sh >/dev/null

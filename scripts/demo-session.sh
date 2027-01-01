@@ -29,6 +29,7 @@ export WAYLAND_DISPLAY=wayland-0
 # every viewer; its pointer stays on the screen it is looking at.
 for n in $(seq "$SCREENS"); do
 	wayvnc -S "$XDG_RUNTIME_DIR/wayvnc-$n" -o "HEADLESS-$n" -f 60 -t 0.0.0.0 $((5899 + n)) &
-	websockify --web /usr/share/novnc $((6079 + n)) 127.0.0.1:$((5899 + n)) >/dev/null 2>&1 &
+	PYTHONPATH=/src/scripts websockify --web /usr/share/novnc --auth-plugin qoo_origin.OwnPage \
+		--auth-source "${QOO_DEMO_NAMES:-}" $((6079 + n)) 127.0.0.1:$((5899 + n)) >/dev/null 2>&1 &
 done
 wait $QOO

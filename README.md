@@ -123,6 +123,10 @@ Anyone who can reach it can connect without a password.
     qoo-share              # this machine only
     qoo-share --tailnet    # also reachable from your other devices on Tailscale
 
+In a browser, open it at `localhost` (an SSH tunnel may use another port), at an
+IP address of this machine or at its Tailscale name. Pages from anywhere else
+can't connect to it.
+
 To share an existing screen, find its name with `qooctl outputs`. For
 example, if it's `HDMI-A-1`, choose one of these for
 [a view of your own](#5-everybody-with-a-screen-of-their-own).

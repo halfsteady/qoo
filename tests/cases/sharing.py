@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -1040,6 +1041,59 @@ esac""")
             (f"HEADLESS-{i + 1}", str(5900 + i)) for i in range(n)]
         assert [a[-2:] for a in calls("websockify")] == [
             [str(6080 + i), f"127.0.0.1:{5900 + i}"] for i in range(n)]
+        assert all("--auth-plugin qoo_origin.OwnPage" in " ".join(a) for a in calls("websockify"))
+        assert all(("here" in a) == bool(address) for a in calls("websockify"))
+
+
+def test_share_for_its_own_page(s):
+    """Without the door there is no password either. So what a browser says of the page that
+    wants to connect counts: one from elsewhere, open at this machine, may not."""
+    at = Serving(s)
+    path = at.run + "/qoo-wayland-7.sock"
+    open(path, "w").close()
+    at.says("status", json.dumps({"Self": {"DNSName": "desk.example.invalid."}}))
+    good, said = at.do("qoo-share", "--port", str(at.port), "--tailnet", "HEADLESS-1", WAYLAND_DISPLAY="wayland-7",
+                       QOO_SOCKET=path, PATH=f"{at.top}/dist/bin:{at.env['PATH']}")
+    assert good, said
+    # What the container would have run, here.
+    args, _, runs = at.told("run").partition(" sh -c ")
+    assert f"{at.top}/scripts/qoo_origin.py:/qoo/qoo_origin.py:ro" in args, args
+    names = args.partition(" NAMES=")[2].partition(" -e ")[0]
+    tool = at.top + "/tools/wayvnc"
+    with open(tool, "w") as f:
+        f.write("#!/bin/sh\nexec sleep 100\n")
+    os.chmod(tool, 0o755)
+    with socket.create_server(("127.0.0.1", 0)) as vnc:
+        port = at.port + 180
+        runs = runs.replace("PYTHONPATH=/qoo ", f"PYTHONPATH={at.top}/scripts ").replace(" 6080 ", f" 127.0.0.1:{port} ") \
+            .replace("127.0.0.1:5900", f"127.0.0.1:{vnc.getsockname()[1]}")
+        viewer = subprocess.Popen(["sh", "-c", runs], env={**at.env, "NAMES": names, "SCREEN": "HEADLESS-1"},
+                                  start_new_session=True)
+        try:
+            wait_for(lambda: not at.free(port), "websockify")
+
+            def answer(host, origin):
+                page = Browser(port, "", Host=host, Origin=origin)
+                page.line.close()
+                return page.status
+            for name in ("127.0.0.1", "localhost", "here", "desk", "desk.example.invalid", "Desk.Example.Invalid", "[::1]"):
+                assert answer(f"{name}:{port}", f"http://{name}:{port}") == 101, name
+            assert answer("localhost:8080", "http://localhost:8080") == 101, "a tunnel has a port of its own"
+            for host, origin in (
+                    (f"127.0.0.1:{port}", "http://evil.example"),
+                    (f"127.0.0.1:{port}", f"http://evil.example:{port}"),
+                    (f"evil.example:{port}", f"http://evil.example:{port}"),  # (a name that leads here)
+                    (f"localhost:{port}", "http://localhost:3000"),
+                    (f"localhost:{port}", "http://localhost"),
+                    (f"127.0.0.1:{port}", "null"),
+                    (f"127.0.0.1:{port}", f"file://127.0.0.1:{port}"),
+                    (f"127.0.0.1:{port}", "http://[")):
+                assert answer(host, origin) == 403, (host, origin)
+            assert answer(f"127.0.0.1:{port}", None) == 403
+        finally:
+            os.killpg(viewer.pid, signal.SIGKILL)
+            viewer.wait()
+    s.alive()
 
 
 def test_share_launchers(s):

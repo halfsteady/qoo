@@ -207,8 +207,10 @@ if [ -n "$TAILNET" ]; then
 fi
 [ -z "$SIGNIN" ] || [ -S "${QOO_TAILSCALED:-/var/run/tailscale/tailscaled.sock}" ] ||
 	fail "Tailscale does not run here in a way that it can be asked who somebody is"
-if [ -n "$DOOR" ]; then
-	SELF=$(dirname "$(readlink -f "$0")")
+SELF=$(dirname "$(readlink -f "$0")")
+if [ -z "$DOOR" ]; then
+	[ -f "$SELF/qoo_origin.py" ] || fail "there is no $SELF/qoo_origin.py"
+else
 	PAGE=$SELF/../collaboration/door/page
 	[ -d "$PAGE" ] || PAGE=$SELF/../share/qoo/door
 	for one in "$SELF/qoo-door" "$PAGE/index.html" "$PAGE/page.js" "$PAGE/page.css"; do
@@ -288,9 +290,9 @@ same_session() {
 same_session
 
 # At login the address can be there before the name. Give it a moment before
-# starting the door, which needs to know which names to answer to.
+# starting what people come to, which needs to know which names to answer to.
 FULL= CALLED=
-if [ -n "$DOOR" ] && [ -n "$TAILNET" ]; then
+if [ -n "$TAILNET" ]; then
 	for i in 1 2 3; do
 		# (The second word: do others find it by that?)
 		FULL=$(timeout 2 tailscale status --self --peers=false --json 2>/dev/null | python3 -c '
@@ -378,10 +380,15 @@ keep_log() {
 
 # What the container is given, and what it does. The door talks to qoo itself,
 # and goes to the sockets of the screens that it has made for people.
-SERVE='websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1 &
+# Without the door it is websockify, for our own page only (qoo_origin.py).
+NAMES=$(hostname | tr 'A-Z' 'a-z')
+[ -z "$FULL" ] || NAMES="$NAMES $FULL ${FULL%%.*}"
+SERVE='PYTHONPATH=/qoo websockify --web /usr/share/novnc --auth-plugin qoo_origin.OwnPage \
+		--auth-source "$NAMES" 6080 127.0.0.1:5900 >/dev/null 2>&1 &
 	exec wayvnc -o "$SCREEN" -f 60 -t 0.0.0.0 5900'
 WHERE="/vnc.html?autoconnect=1&resize=scale"
 set -- -v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
+	-v "$SELF/qoo_origin.py:/qoo/qoo_origin.py:ro" -e NAMES="$NAMES" \
 	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp
 if [ -n "$DOOR" ]; then
 	NAMES="--name $(hostname | tr 'A-Z' 'a-z')"
