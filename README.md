@@ -393,11 +393,17 @@ or *Apps* if you have both. Search appears at ten items. Admins can open
 *Everybody’s* and choose *Who may use it…* for someone else’s window
 (*Share…* on narrow screens).
 
-Use *Share…* or the window menu’s *Share this window…* to set permissions
-for everyone or by person. *Stop sharing* keeps a window between you and
-admins. On a shared Home choose *Stop sharing this window*. *What I open*
-sets defaults for new windows. Choose *Apply to open windows too*
-(*Apply to open windows* on narrow screens) to update existing windows.
+Use *Share…* or the window menu’s *Share this window…* to say who may use
+it. The people who are here come first. Choose *Grey box*, *View only* or
+*Click & type* for each of them, and for *Everyone else* below. *More* has
+each permission by itself, such as moving and closing, and the way back to
+the default for this window. What applies now is marked. If it is none of
+the three, its name stands in place of *More*. Changes apply immediately.
+
+*Stop sharing* keeps a window between you and admins. On a shared Home
+choose *Stop sharing this window*. *What I open* sets defaults for new
+windows. Choose *Apply to open windows too* (*Apply to open windows* on
+narrow screens) to update existing windows.
 
 - You can restrict access others already have. If they can click and
   type, you can also let them move and close the window.
