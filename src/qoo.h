@@ -1397,7 +1397,8 @@ bool qoo_force_quit(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 /* sizes.c */
 void qoo_sizes_init(struct qoo_server *server, const char *base);
 void qoo_sizes_finish(struct qoo_server *server);
-void qoo_sizes_save(struct qoo_server *server);
+bool qoo_sizes_snapshot(struct qoo_server *server);
+bool qoo_sizes_save(struct qoo_server *server);
 void qoo_sizes_changed(struct qoo_server *server);
 void qoo_sizes_forgotten(struct qoo_server *server, uint32_t who, const char *person);
 bool qoo_sizes_find(struct qoo_toplevel *w, bool first, int *width, int *height,
@@ -1407,6 +1408,9 @@ void qoo_sizes_note(struct qoo_toplevel *w);
 /* reopen.c */
 struct qoo_app;
 void qoo_reopen_init(struct qoo_server *server);
+bool qoo_reopen_freeze(struct qoo_server *server);
+void qoo_reopen_thaw(struct qoo_server *server);
+bool qoo_reopen_frozen(struct qoo_server *server);
 void qoo_reopen_finish(struct qoo_server *server);
 bool qoo_reopen_key(char key[44], struct qoo_person *who);
 bool qoo_reopen_known(struct qoo_server *server, char *key, uint32_t *id);
@@ -1562,10 +1566,11 @@ bool qoo_own_touch(struct qoo_cursor *cursor);
 int qoo_own_bar(struct qoo_cursor *cursor);
 void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out);
 const char *qoo_homes_records(struct qoo_server *server, bool views);
-void qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later);
+bool qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later);
 void qoo_homes_tick(struct qoo_server *server);
 struct qoo_output *qoo_reopen_home(struct qoo_server *server, struct qoo_launch *launch);
-void qoo_homes_save(struct qoo_server *server);
+void qoo_homes_freeze(struct qoo_server *server, bool frozen);
+bool qoo_homes_save(struct qoo_server *server);
 void qoo_homes_save_later(struct qoo_server *server);
 void qoo_homes_say(struct qoo_server *server, struct qoo_cursor *cursor);
 struct qoo_output *qoo_home_make(struct qoo_person *who);

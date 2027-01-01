@@ -23,7 +23,7 @@ enum { MAX_BYTES = 4 * 1024 * 1024, MAX_HOMES = 4096 };
 struct qoo_home_store {
 	char path[544];
 	int lock;
-	bool ready;
+	bool ready, frozen;
 	char *records[2], *last;
 	/* Where windows and views are is written every few seconds while somebody moves
 	 * them, and a disk can take its time: so that is not waited for. One at a time;
@@ -47,16 +47,17 @@ const char *qoo_homes_records(struct qoo_server *server, bool views) {
 static void save(struct qoo_server *server, bool later);
 
 /* What is where. It is in the file when this returns, unless it may be `later`. */
-void qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later) {
+bool qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later) {
 	struct qoo_home_store *s = server->home_store;
-	if (!s || !s->ready) return;
+	if (!s || !s->ready) return !records[0];
 	bool same = !strcmp(records, qoo_homes_records(server, views));
-	if (same && (later || (!s->late && !s->writing.text))) return;
+	if (same && (later || (!s->late && !s->writing.text))) return true;
 	if (!same) {
 		g_free(s->records[views]);
 		s->records[views] = g_strdup(records);
 	}
 	save(server, later);
+	return later || !s->late;
 }
 
 /* Every now and then: is there something left to write? */
@@ -225,13 +226,20 @@ static void save(struct qoo_server *server, bool later) {
 	}
 }
 
-void qoo_homes_save(struct qoo_server *server) {
+bool qoo_homes_save(struct qoo_server *server) {
+	struct qoo_home_store *s = server->home_store;
 	save(server, false);
+	return s && s->ready && !s->late;
 }
 
-/* Size and the first-use hint can wait. Changes of access must be saved at once. */
+/* Leave the saved roster and sizes as they were before closing apps.
+ * Explicit changes (in particular to access) still go through save. */
+void qoo_homes_freeze(struct qoo_server *server, bool frozen) {
+	if (server->home_store) server->home_store->frozen = frozen;
+}
+
 void qoo_homes_save_later(struct qoo_server *server) {
-	save(server, true);
+	if (server->home_store && !server->home_store->frozen) save(server, true);
 }
 
 /* Parse the whole roster into temporary records. Unrecognized identities stay
@@ -445,7 +453,7 @@ bool qoo_homes_stuck(struct qoo_server *server) {
 
 void qoo_homes_finish(struct qoo_server *server) {
 	struct qoo_home_store *s = server->home_store;
-	qoo_homes_save(server);
+	if (!s->frozen || s->late || s->writing.text) qoo_homes_save(server);
 	if (s->lock >= 0) close(s->lock);
 	g_free(s->records[0]);
 	g_free(s->records[1]);
