@@ -98,7 +98,7 @@ int qoo_homes_for(struct qoo_cursor *by, struct qoo_output **homes, int most) {
 void qoo_home_used(struct qoo_output *out) {
 	if (!out || !out->home_new) return;
 	out->home_new = false;
-	qoo_homes_save(out->server);
+	qoo_homes_save_later(out->server);
 }
 
 /* Has it been opened to anybody? (Admins may go everywhere.) */

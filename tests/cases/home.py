@@ -887,7 +887,17 @@ def test_homes_atomic_save(s):
             assert "First" in old.read() and "Second" in read(path)
             assert os.stat(path).st_mode & 0o777 == 0o600
     with home.session("again") as q:
-        assert homes(q)[person(q, "Alex")]["name"] == "Second"
+        who = person(q, "Alex")
+        assert homes(q)[who]["name"] == "Second"
+        # A direct write fails, then the path is writable again. No other
+        # change or orderly shutdown should be needed to put it right.
+        os.rename(path, path + ".old")
+        os.mkdir(path)
+        q.cmd("desktop-name", f"home:{who}", 1, text="Third")
+        assert "Could not save homes" in read(q.log.name)
+        os.rmdir(path)
+        os.rename(path + ".old", path)
+        wait_for(lambda: "Third" in read(path), "the failed write to be retried", 9)
 
 
 def test_homes_single_writer(s):
@@ -2891,14 +2901,35 @@ def test_homes_slow_disk(s):
     home = Reopening(s)
     shim = os.path.join(s.dir, "slow")
     with open(shim + ".c", "w") as f:
-        f.write("#include <time.h>\nint fsync(int fd) { (void)fd; struct timespec t = {0, 900000000};\n"
-                "nanosleep(&t, 0); return 0; }\n")
+        f.write(r"""
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+int fsync(int fd) {
+    char name[48], path[1024] = {0};
+    snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
+    if (readlink(name, path, sizeof(path) - 1) > 0 && strstr(path, "settings.homes.")) {
+        fprintf(stderr, "Homes written by %s\n", getpid() == gettid() ? "main" : "worker");
+        struct timespec t = {0, 900000000};
+        nanosleep(&t, 0);
+    }
+    return 0;
+}
+""")
     subprocess.run(["cc", "-shared", "-fPIC", "-o", shim + ".so", shim + ".c"], check=True)
     asan = os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"
     path = home.env["QOO_SETTINGS"] + ".homes"
     with home.session("slow", LD_PRELOAD=shim + ".so", ASAN_OPTIONS=asan) as q:
-        alex = Own(q, "Alex", home=True)
+        alex = Own(q, "Alex", "1600x900", home=True)
+        start = len(read(q.log.name))
+        q.cmd("audience", alex.id, "size", "1200x760")
+        wait_for(lambda: "1200 760 1" in read(path), "the new size")
         w = home.launch(q, "scribble", alex.cursor)
+        wait_for(lambda: "HOME-new-" not in read(path), "the first window", 8)
+        writes = read(q.log.name)[start:]
+        assert "Homes written by main" not in writes and writes.count("Homes written by worker") >= 2, writes
         time.sleep(5)
         was, longest = read(path), 0
         for i in range(90):
@@ -2937,9 +2968,12 @@ def test_homes_unreadable(s):
             f.write(text)
         os.chmod(path, mode)
         with home.session(name) as q:
+            assert [n["summary"] for n in q.notifications()] == ["Homes could not be read"]
             home.offer(q, 0)
             alex = Own(q, "Alex", home=True)
             home.offer(q, 0, alex.cursor)
+            alex.cmd("sheet", "notifications")
+            assert "Homes could not be read" in json.dumps(sheet(q, alex.cursor))
             assert not homes(q)[alex.who]["name"] and not q.windows()
             q.cmd("desktop-name", f"home:{alex.who}", 1, text="Temporary")
             # Nobody is forgotten in one place and kept in the other.

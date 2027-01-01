@@ -1634,6 +1634,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 			return !on ? "there is no screen now" : server->view_no_room ?
 				QOO_NO_ROOM : "a picture for them could not be made";
 		}
+		qoo_homes_say(server, audience->cursor);
 		audience->keeper = bound ? server->ipc_current : NULL;
 	}
 	fprintf(out, "{\"ok\":true,\"joined\":%s,", there ? "true" : "false");

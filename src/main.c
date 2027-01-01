@@ -256,6 +256,7 @@ int main(int argc, char *argv[]) {
 
 	qoo_notify_init(&server);
 	qoo_config_say(&server);
+	qoo_homes_say(&server, NULL);
 	qoo_log_init(&server);
 
 	struct qoo_autostart *entry;

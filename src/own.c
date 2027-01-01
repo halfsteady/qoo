@@ -1322,7 +1322,7 @@ void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out) {
 		if (w->output == out && !qoo_toplevel_on_plane(w)) qoo_toplevel_refit(w);
 	}
 	for (int i = 0; i < out->ndesktops; i++) qoo_own_forget(out, i);
-	qoo_homes_save(out->server);
+	qoo_homes_save_later(out->server);
 }
 
 static int match_home(void *data) {

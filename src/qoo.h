@@ -1561,6 +1561,8 @@ void qoo_homes_update(struct qoo_server *server, bool views, const char *records
 void qoo_homes_tick(struct qoo_server *server);
 struct qoo_output *qoo_reopen_home(struct qoo_server *server, struct qoo_launch *launch);
 void qoo_homes_save(struct qoo_server *server);
+void qoo_homes_save_later(struct qoo_server *server);
+void qoo_homes_say(struct qoo_server *server, struct qoo_cursor *cursor);
 struct qoo_output *qoo_home_make(struct qoo_person *who);
 void qoo_home_forget(struct qoo_person *who);
 void qoo_homes_describe(struct qoo_server *server, struct qoo_cursor *by, FILE *out);

@@ -34,7 +34,7 @@ struct qoo_home_store {
 		size_t length;
 		bool ok;
 	} writing;
-	bool late; // there is something newer than what is being written
+	bool late; // something newer, or a write to retry
 };
 
 const char *qoo_homes_records(struct qoo_server *server, bool views) {
@@ -204,6 +204,8 @@ static void save(struct qoo_server *server, bool later) {
 				g_free(s->last);
 				s->last = g_steal_pointer(&sum);
 			} else {
+				s->late = true; // retry at the next tick, even if nothing else changes
+				g_clear_pointer(&s->last, g_free);
 				wlr_log(WLR_ERROR, "Could not save homes");
 			}
 		}
@@ -213,6 +215,11 @@ static void save(struct qoo_server *server, bool later) {
 
 void qoo_homes_save(struct qoo_server *server) {
 	save(server, false);
+}
+
+/* Size and the first-use hint can wait. Changes of access must be saved at once. */
+void qoo_homes_save_later(struct qoo_server *server) {
+	save(server, true);
 }
 
 /* Parse the whole roster into temporary records. Unrecognized identities stay
@@ -404,6 +411,16 @@ void qoo_homes_init(struct qoo_server *server) {
 	}
 	s->ready = ok;
 	if (ok && !wl_list_empty(&server->people)) qoo_homes_save(server);
+}
+
+/* Once at the machine and once when somebody opens a screen of their own. */
+void qoo_homes_say(struct qoo_server *server, struct qoo_cursor *cursor) {
+	if (server->home_store->ready || server->settings_unread) return;
+	qoo_notify_show(server, cursor, "Homes could not be read", cursor ?
+		"Your Home is temporary. Its layout and invitations will not be saved. Tell the person "
+		"who runs qoo." :
+		"Homes are temporary. Their layouts and invitations will not be saved. Check the "
+		"settings.homes file and restart qoo.");
 }
 
 /* There is a file with people's own desktops, and it cannot be read: whose they are stays as
