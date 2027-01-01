@@ -2160,6 +2160,8 @@ void qoo_pick_end(struct qoo_cursor *cursor);
 void qoo_pick_move(struct qoo_cursor *cursor);
 bool qoo_pick_button(struct qoo_cursor *cursor, uint32_t button, bool down);
 void qoo_pick_key(struct qoo_cursor *cursor, xkb_keysym_t sym);
+void qoo_picks_draw(struct qoo_server *server, struct qoo_output *output,
+	struct qoo_audience *audience);
 void qoo_picks_show(struct qoo_server *server, bool on);
 void qoo_picks_drop(struct qoo_server *server, struct qoo_output *output);
 

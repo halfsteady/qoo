@@ -49,6 +49,7 @@
 - **Take a screenshot…** in Apps does the same as *Print*. Type *screenshot* to find it. Apps closes before the picture is taken.
 - Each person chooses their own screenshot, even on a screen of their own. The picture leaves out pointers, goes to the clipboard and appears in a notification. If you can open apps, it also goes into *Pictures*.
 - **No Print key?** On a screen of your own, choose *Take a screenshot…* from the desktop name on a phone, or right-click an empty part of the bar.
+- On a touch screen, *Whole screen* and *Cancel* are buttons while you choose what to take a picture of. Neither is in the picture.
 
 ### Windows and apps
 
@@ -85,6 +86,8 @@
 - **Apps moves down its list with less work.** An icon that has been drawn once is kept, instead of being made from its file again with every key.
 - **Less memory after a screen changes size.** qoo kept the backgrounds of up to three earlier sizes, about 25 MB each on a sharp display.
 - `qooctl stats` shows how much there is of everything qoo keeps, what drawing costs on each screen, and how often the graphics card refused a picture. `tests/speed.py`, `tests/growth.py` and `tests/scenes.py` use it to compare versions.
+- **More fits on a tablet or a small window.** In the bar, the weekday and then the date make room before the names of windows are cut short. Menus are as wide as what they say, and a long one ends between two lines. On a low screen, *Qooers* and *Settings* always leave room for a whole row.
+- The buttons under a widget you are trying out are large enough for a finger if you asked for it on a touch screen.
 - In *Settings → Screens*, preview how much room a scale gives before choosing it. On a screen of your own, the page explains that the size follows your browser.
 - **A virtual machine’s screen follows its window.** Resize the window for a desktop of that many points, with the bar and windows in place. Choose a fixed resolution instead in *Settings → Screens*.
 - **Copy on the Mac, paste in qoo, and the other way round.** In a virtual machine, text and pictures go between qoo and the computer that shows it. Only the person with that window’s keyboard and mouse shares this clipboard, never an agent or anyone elsewhere. Passwords marked by a password manager stay in qoo. Turn it off in *Settings → General*. It needs `tools/qoo-spice` in the machine (`sudo scripts/install-spice`). A notification tells you when an update brings a newer one.
@@ -105,6 +108,7 @@
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
 - When an address sends a widget on to another one, only widgets that may use both get what is there. Before, one could receive what another had just read.
 - Several large pictures or texts can be pasted at the same time without one being cut short.
+- Initials stay readable on every colour that a person can have.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
 - **A screen shared with `qoo-share` can only be opened from its own page.** Without `--door`, any page open in a browser on this machine could connect to it. `./dev demo` checks this too. With `--door`, and for `./dev host`, this was already so.
 - **In a virtual machine the pointer stays under your hand** when the screen changes size, and when a second qoo runs in a window there. Before, it could be off for up to half a second, or for as long as the other qoo ran. It also no longer waits when qoo is busy.

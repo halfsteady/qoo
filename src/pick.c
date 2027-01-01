@@ -48,6 +48,7 @@ struct qoo_pick {
 	struct qoo_audience *audience;
 	struct wl_event_source *timer; // an app does not wait for ever
 	bool pressed, dragged;
+	bool waits;            // what is lit is another one: to be seen with the next picture
 	double from_x, from_y; // where they pressed
 	struct wlr_box lit;    // what they would have
 	uint32_t window;       // which is that window, or 0
@@ -237,6 +238,24 @@ static void redraw(struct qoo_server *server, struct qoo_output *output,
 	}
 	pixman_region32_fini(&dark);
 	pixman_region32_fini(&none);
+}
+
+/* A mouse can say a thousand times a second where it is: with each picture of that screen is
+ * often enough. */
+void qoo_picks_draw(struct qoo_server *server, struct qoo_output *output,
+		struct qoo_audience *audience) {
+	struct qoo_pick where = {.output = output, .audience = audience};
+	struct qoo_cursor *cursor;
+	bool waits = false;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->pick && cursor->pick->waits && beside(cursor->pick, &where)) {
+			cursor->pick->waits = false;
+			waits = true;
+		}
+	}
+	if (waits) {
+		redraw(server, output, audience);
+	}
 }
 
 /* While a picture is taken they are not there. */
@@ -508,9 +527,15 @@ static void follow(struct qoo_pick *pick) {
 	} else if (pick->what == QOO_PICK_PICTURE) {
 		lit = pick->lit; // (what they pressed on)
 	} // (a screen, or a colour as it is there: all of it)
-	if (!wlr_box_equal(&lit, &pick->lit) || !pick->noted || pick->dragged) {
+	bool first = !pick->noted;
+	if (!wlr_box_equal(&lit, &pick->lit) || first || pick->dragged) {
 		pick->lit = lit;
-		redraw(cursor->server, pick->output, pick->audience);
+		pick->waits = true;
+		wlr_output_schedule_frame(pick->audience ? pick->audience->wlr_output :
+			pick->output->wlr_output);
+	}
+	if (first) {
+		qoo_picks_draw(cursor->server, pick->output, pick->audience);
 	}
 }
 

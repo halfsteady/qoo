@@ -531,6 +531,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 	}
 	if (!view) {
 		qoo_plane_tick(output);
+		qoo_picks_draw(server, output, NULL);
 		if (output->sleeping) {
 			return qoo_sleep_picture(output);
 		}

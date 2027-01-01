@@ -566,6 +566,7 @@ static void frame_done(struct wlr_scene_node *node, bool on_screen,
 /* The picture as things are, now, and not when the next one is due. */
 bool qoo_audience_present(struct qoo_audience *audience) {
 	qoo_shades_follow(audience->server);
+	qoo_picks_draw(audience->server, NULL, audience);
 	refresh(audience);
 	audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
 	return !audience->behind && audience->shown;
@@ -574,6 +575,7 @@ bool qoo_audience_present(struct qoo_audience *audience) {
 static void audience_frame(struct wl_listener *listener, void *data) {
 	struct qoo_audience *audience = wl_container_of(listener, audience, frame);
 	qoo_shades_follow(audience->server);
+	qoo_picks_draw(audience->server, NULL, audience);
 	if (audience->dirty) {
 		refresh(audience);
 	} else if (audience->moved) {
