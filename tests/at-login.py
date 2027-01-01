@@ -565,6 +565,14 @@ def run(case):
             return subprocess.Popen(argv, env=env, cwd=box, stdin=slave if tty else subprocess.DEVNULL,
                                     stdout=console, stderr=console, start_new_session=True)
 
+        if case == "restart-update":
+            # A login from before says which session it is with words, and goes on through each
+            # restart. What it starts to share the screen is the new one by then.
+            now = login.read_text()
+            words = now.replace("QOO_SCREEN_SESSION=$current QOO_RESTARTED_FROM=$previous \\\n\t\t", "").replace(
+                """ share\" >>""", """ share '$current' '$previous'\" >>""")
+            assert words.count("$previous") == 1 and "QOO_SCREEN_SESSION=$current" not in words
+            write(login, words, True)
         process = start(case in ("tty", "prompt", "restart-login"))
         path = runtime / "qoo-wayland-0.sock"
 
@@ -616,9 +624,12 @@ def run(case):
                 time.sleep(.5)
                 write(box / "ip", "127.0.0.2\n")
                 (box / "offline").unlink(missing_ok=True)
-            if case in ("dev-hw", "restart-login", "restart-fail", "restart-twice"):
+            if case in ("dev-hw", "restart-login", "restart-update", "restart-fail", "restart-twice"):
                 if case != "dev-hw":
                     wait(page, "first page")
+                if case == "restart-update":
+                    write(box / "new-login", now, True)
+                    (box / "new-login").rename(login)
                 new = box / "dist/bin/qoo"
                 new.unlink()
                 after = 'echo failed-restart; exit 42' if case == "restart-fail" else f'exec "{ROOT}/build/qoo" "$@"'
@@ -749,7 +760,7 @@ def run(case):
 CASES = ("normal", "log", "restart-log", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
          "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "retry-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
-         "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw", "switch", "switch-login")
+         "restart-login", "restart-update", "restart-fail", "restart-twice", "restart-windows", "dev-hw", "switch", "switch-login")
 
 if __name__ == "__main__":
     for case in sys.argv[1:] or CASES:

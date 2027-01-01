@@ -15,6 +15,9 @@ RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 PORT=${QOO_AT_LOGIN_PORT:-5902} # (the browser's is 180 higher)
 
 if [ "${1:-}" = share ]; then
+	# (A login from before this was so says which session it is with words, and goes on through
+	# each restart: what it starts here is the new one.)
+	export QOO_SCREEN_SESSION=${2:-${QOO_SCREEN_SESSION:-}} QOO_RESTARTED_FROM=${3:-${QOO_RESTARTED_FROM:-}}
 	# (Settings have the last word. They say "off" only where somebody has turned it off.)
 	[ "${QOO_JOINING:-}" != off ] || exit 0
 	# The one that came with this. (In the bundle that is not in scripts/.)
