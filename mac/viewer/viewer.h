@@ -64,7 +64,8 @@ struct viewer {
 	const char *program; // and the host's name there
 	struct link *link; // NULL: not connected
 	enum command_key command;
-	double scale;      // pixels asked for, for each point
+	double scale;      // pixels asked for, for each point; 0: as many as the screen has
+	double first_scale; // what the host was told to begin with, this time
 	bool quiet;        // it shows no windows: it was only asked for a list
 	bool all;          // every app is shown
 	time_t all_since;
@@ -137,6 +138,7 @@ struct instance {
 	struct wl_subcompositor *subcompositor;
 	struct wl_shm *shm;
 	struct wp_viewporter *viewporter;
+	struct wp_fractional_scale_manager_v1 *scales; // NULL: nobody says how sharp a screen is
 	struct wp_single_pixel_buffer_manager_v1 *pixels;
 	struct xdg_wm_base *wm;
 	struct wp_cursor_shape_manager_v1 *shapes;
@@ -178,6 +180,7 @@ struct window {
 	struct wl_surface *surface, *picture;
 	struct wl_subsurface *sub;
 	struct wp_viewport *surface_view, *picture_view;
+	struct wp_fractional_scale_v1 *sharp;
 	struct wl_buffer *plain, *clear; // what is under the picture
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
@@ -189,7 +192,9 @@ struct window {
 	int told_width, told_height; // by qoo; 0: as we like
 	bool held_to_size;          // (tiled, full screen: not ours to change)
 	bool resizing, fullscreen;
+	double scale;               // of the screen it is on; 0: not known yet
 	int asked_width, asked_height; // of the Mac, with `serial`
+	double asked_scale;
 	uint32_t serial;
 	double offset_x, offset_y;  // of the picture in the box
 
@@ -239,6 +244,8 @@ struct instance *instance_by_id(struct viewer *viewer, uint32_t id);
 struct instance *instance_know(struct app *app, uint32_t window,
 	const struct wire_window *about);
 bool instance_connect(struct instance *instance); // (does nothing if it is)
+/* Of the screens there are, the sharpest: pixels for each point. */
+double screens_scale(void);
 void instance_destroy(struct instance *instance);
 /* Between turns of the loop: read what is waiting, send what is written, and
  * let go of connections nobody needs. */

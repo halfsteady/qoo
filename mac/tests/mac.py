@@ -608,6 +608,38 @@ def test_mac_keys_of_a_macs_keyboard(s):
     assert told("ctrl+c") == [(0x08, ord("c"), CONTROL)]
 
 
+def test_mac_as_sharp_as_the_screen(s):
+    """A picture has as many pixels as the screen it is on, also once that has another scale or
+    the window goes to another. With --scale it has those that were asked for."""
+    out = s.cmd("outputs")["outputs"][0]["name"]
+    s.cmd("output", out, "scale", 2)
+    mac = start(s)
+    assert mac.hello["scale"] == 2, mac.hello
+    w = opened(s, mac, 11, 1, title="A", w=400, h=240, color=BLUE)
+    def sharp(scale, at=w):
+        wait_for(lambda: at.scale == scale and not at.waiting and at.draw().size == tuple(
+            max(16, int(v * scale + 0.5) // 2 * 2) for v in (at.w, at.h)), f"{scale} pixels for each point ({at.scale})")
+        assert (at.w, at.h) == (400, 240) == content(s, at)[2:], (at.w, at.h, content(s, at))
+    # (Nobody asks for what it has been told of already.)
+    w.scale = mac.hello["scale"]
+    assert all(m["scale"] == 2 for m in mac.said("size", 11)), mac.said("size")
+    for scale in 1.5, 1, 2:
+        s.cmd("output", out, "scale", scale)
+        sharp(scale)
+    fine = [m for m in mac.said("size", 11) if m["scale"] != 2]
+    assert [m["scale"] for m in fine] == [1.5, 1], fine
+    s.viewer.terminate()
+    s.viewer.wait(5)
+    wait_for(lambda: not s.windows(), "it to go")
+    mac.heard.clear()
+    connect(s, mac, "--scale", "1")
+    wait_for(lambda: mac.hello["scale"] == 1 and s.windows(), "the window again")
+    s.cmd("output", out, "scale", 1.5)
+    time.sleep(0.5)
+    assert not mac.said("size"), mac.said("size")
+    s.cmd("output", out, "scale", 1)
+
+
 def test_mac_shows_where_one_types(s):
     """The Mac says where the next letter goes, and a line is drawn there, over
     the picture and only in the window that has the keyboard."""

@@ -208,6 +208,10 @@ shortcut of qoo's own (⌘Space, ⌘Tab, ⌘Q) stays that. For everybody else, a
 program types, ⌘ is a setting (`--command alt | super | ctrl`), because qoo's own shortcuts
 and ⌘ want the same key on many keyboards.
 
+**As sharp as the screen.** The viewer asks for as many pixels for each point as the screen
+has where the window is, and again when that changes. `--scale N` asks for N everywhere,
+for a slow line or a machine with little to spare.
+
 **Hidden windows cost next to nothing.** `qoo-mac` tells the host when a picture
 has waited a second for its window to be on some screen, and when it is again.
 In between no picture is made, sent or decoded; the window's capture and decoder
