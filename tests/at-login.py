@@ -352,6 +352,19 @@ def switched(box, runtime, env, changes):
             assert told("set joining on")["ok"]
             wait(there, "no page after switching it on again", 10)
             wait(lambda: len(loops()) == 1, "more than one is at it", 3)
+        # And all of that at once: the last word counts.
+        for how in ("off", "on", "off", "on"):
+            assert told("set joining " + how)["ok"]
+        wait(lambda: not there(), "it goes on as it was")
+        wait(there, "no page after going to and fro", 15)
+        wait(lambda: len(loops()) == 1, "more than one is at it", 3)
+        # Stopped by hand, that is how it stays, and it says so.
+        share = {**env, "QOO_SOCKET": str(path), "WAYLAND_DISPLAY": "wayland-0", "PATH": f"{box}/dist/bin:{env['PATH']}"}
+        subprocess.run([box / "scripts/qoo-share", "stop"], env=share, timeout=15, check=True, stdout=subprocess.DEVNULL)
+        os.write(changes, b"something else\n")  # (or it notices within a minute)
+        wait(lambda: "It was stopped" in told().get("why", ""), "it does not say that it was stopped", 12)
+        assert not page() and told("set joining on")["ok"]
+        wait(there, "no page after switching it on again", 10)
         # A second one that is started for the same session (at login, say) leaves it alone.
         viewer = next(runtime.glob("*.viewer")).read_text()
         again = {**env, "QOO_SOCKET": str(path), "WAYLAND_DISPLAY": "wayland-0", "PATH": f"{box}/dist/bin:{env['PATH']}"}

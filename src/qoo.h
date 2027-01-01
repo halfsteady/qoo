@@ -3016,6 +3016,7 @@ const char *qoo_joining_trouble(struct qoo_server *server);
 bool qoo_joining_may(struct qoo_cursor *cursor);
 void qoo_joining_begin(struct qoo_server *server);
 void qoo_joining_changed(struct qoo_server *server);
+void qoo_joining_finish(void);
 
 /* ipc.c */
 char *qoo_next_word(char **rest);

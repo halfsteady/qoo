@@ -3304,6 +3304,7 @@ bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 
 void qoo_ipc_finish(struct qoo_server *server) {
 	qoo_cliplink_finish(server);
+	qoo_joining_finish();
 	/* The last change of home or sharing may still be on its way. Give the hub the
 	 * final places on its own connection, never via the widgets themselves. */
 	struct ipc_client *client;

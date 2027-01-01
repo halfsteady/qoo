@@ -1231,7 +1231,7 @@ def test_joining_from_a_browser(s):
     os.mkdir(tools)
     for name in ("qoo-at-login", "qoo-share"):
         with open(f"{tools}/{name}", "w") as f:
-            f.write(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
+            f.write(f'#!/bin/sh\necho "{name} $*" >> {log}\n[ ! -e {tools}/slow ] || {{ sleep 0.6; echo "{name} done" >> {log}; }}\n')
         os.chmod(f"{tools}/{name}", 0o755)
     env = {"PATH": tools + ":" + os.environ["PATH"], "QOO_SETTINGS": os.path.join(s.dir, "kept")}
     ran = lambda: read(log).splitlines() if os.path.exists(log) else []
@@ -1304,6 +1304,16 @@ def test_joining_from_a_browser(s):
         wait_for(lambda: q.cmd("address")["address"] == url, "what is there to stay")
     with contextlib.closing(Session("joining_from_a_browser-3", env=env)) as q:
         wait_for(lambda: ran()[4:] == ["qoo-at-login share"], "it to be started with qoo")
+        # Changed again before that was done: what stops is not in the way of what starts
+        # after it, and what was about to start does not.
+        open(tools + "/slow", "w").close()
+        for how in ("off", "on", "off", "on"):
+            q.cmd("set", "joining", how)
+        wait_for(lambda: ran()[5:] == ["qoo-share stop", "qoo-share done", "qoo-at-login share"], "them to take turns")
+        q.cmd("set", "joining", "off")
+        wait_for(lambda: ran()[8:] == ["qoo-share stop", "qoo-share done"], "it to be stopped")
+        assert "why" not in q.cmd("address")
+        q.cmd("set", "joining", "on")
     with contextlib.closing(Session("joining_from_a_browser-4", env={**env, "PATH": os.environ["PATH"]})) as q:
         assert "not installed" in q.cmd("address")["why"]
     s.alive()
