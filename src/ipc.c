@@ -853,6 +853,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					"another request is already waiting for an answer");
 				return;
 			}
+			qoo_lend_asked(server, pid);
 			fputs("{\"ok\":true,\"request\":", out);
 			qoo_grant_ask_write(server, out, true);
 			fputc('}', out);

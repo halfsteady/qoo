@@ -2900,6 +2900,7 @@ void qoo_menu_running(struct qoo_cursor *cursor, int x, int y);
 void qoo_menu_sound(struct qoo_cursor *cursor, int x, int y);
 void qoo_running_describe(struct qoo_cursor *by, FILE *out);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
+void qoo_lend_asked(struct qoo_server *server, pid_t pid);
 void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant);
 void qoo_loan_failed(struct qoo_server *server, uint32_t loan);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);

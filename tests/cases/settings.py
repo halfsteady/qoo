@@ -4,12 +4,13 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from support import (
     ROOT, qooctl, wait_for, read, expect_file, sheet, sheet_row, person, press, may, pick, row_in_view,
     click_row, qooers, chosen_of, desktop_names, desktops, desktops_of, near, Reopening, middle,
-    infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend, plugged,
+    infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend, plugged, answer,
 )
 
 
@@ -1041,13 +1042,13 @@ def test_lending_is_an_admin_page(s):
     wait_for(lambda: not sheet(s, c) or rows() == usual, "lending to go")
 
 
-def test_lending_says_yes_once(s):
-    """Pressing Lend, beside what is lent, is the answer to the question the
-    adapter then asks: that one, for just that, and no other."""
+def lends_by_the_page(s):
+    """An adapter that says to qoo what it finds in a file, and what lends by the page with it
+    and returns what it was told. (A line "once PATH" waits until there is that.)"""
     adapter = os.path.join(s.dir, "adapter")
     with open(adapter, "w") as f:
         f.write(f"""#!{sys.executable}
-import json, os, socket, sys
+import json, os, socket, sys, time
 print("Choose a task on x\\n  1  demo/main\\nTask number (Enter to cancel) ", end="", flush=True)
 if not sys.stdin.readline().strip().isdigit():
     sys.exit(1)
@@ -1059,26 +1060,40 @@ def cmd(text):
     return json.loads(wire.readline())
 how = open({s.dir + '/how'!r}).read()
 for text in how.splitlines():
+    while text.startswith("once ") and not os.path.exists(text[5:]):
+        time.sleep(0.05)
+    if text.startswith("once "):
+        continue
     reply = cmd(text)
     print(json.dumps(reply), file=open({s.dir + '/reply'!r}, "a"), flush=True)
 print("\\nlent", flush=True)
-import time
 while not os.path.exists({s.dir + '/leave'!r}):
     time.sleep(0.05)
 """)
     os.chmod(adapter, 0o755)
     s.cmd("set", "agent.command", text=adapter)
 
-    def ask(*how):
+    def ask(*how, first=None):
         for name in ("how", "reply"):
             with open(os.path.join(s.dir, name), "w") as f:
                 f.write("\n".join(how) + "\n" if name == "how" else "")
         s.cmd("sheet", 1, "settings", "agents")
         click_row(s, "lend-1")
         click_row(s, "task-1")
+        if first:
+            first()
         click_row(s, "lend-go")
-        wait_for(lambda: len(read(os.path.join(s.dir, "reply")).splitlines()) == len(how), "its questions")
-        return [json.loads(line).get("request", {}) for line in read(os.path.join(s.dir, "reply")).splitlines()]
+        told = lambda: [json.loads(line) for line in read(os.path.join(s.dir, "reply")).splitlines()]
+        wait_for(lambda: len(told()) == len([line for line in how if not line.startswith("once ")]), "its questions")
+        return told()
+    return adapter, ask
+
+
+def test_lending_says_yes_once(s):
+    """Pressing Lend, beside what is lent, is the answer to the question the
+    adapter then asks: that one, for just that, and no other."""
+    adapter, told = lends_by_the_page(s)
+    ask = lambda *how: [reply.get("request", {}) for reply in told(*how)]
 
     def over():
         for share in s.cmd("shares")["shares"]:
@@ -1134,6 +1149,54 @@ while not os.path.exists({s.dir + '/leave'!r}):
 
 
 test_lending_says_yes_once.env = {"QOO_AGENT_WINDOWS": None}
+
+
+def test_a_yes_on_the_page_after_a_no(s):
+    """Whoever lends by the page has said yes, whatever they said to that one a moment ago:
+    also where a script has started the adapter, and where it has to ask twice, because
+    somebody else's question was in the way."""
+    adapter, lend_it = lends_by_the_page(s)
+    script, leave = os.path.join(s.dir, "script"), os.path.join(s.dir, "leave")
+    with open(script, "w") as f:
+        f.write(f"#!/bin/sh\n'{adapter}' \"$@\"\nexit $?\n")
+    os.chmod(script, 0o755)
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+
+    def no():
+        line = qooctl.Qoo(s.env["QOO_SOCKET"])
+        assert line.cmd("share", "ask", "demo/main")["ok"]
+        answer(s, 1, wait_for(questions, "the question")[0], "refuse")
+        assert line.cmd("share", "ask", "demo/main")["code"] == "busy"
+
+    def came(asked, got):
+        """It has its cursor, and is in the list as itself: nothing of it is still to come."""
+        assert asked["ok"] and got["request"]["state"] == "allowed" and not questions(), (asked, got)
+        assert [share["label"] for share in s.cmd("shares")["shares"]] == ["demo/main"]
+        assert not [row for row in qooers(s) if row.startswith(("loan-", "drop-"))]
+        s.cmd("unshare", got["request"]["share"]["id"])
+        open(leave, "w").close()
+        wait_for(lambda: not subprocess.run(["pgrep", "-f", adapter], capture_output=True).stdout, "it to end")
+        os.unlink(leave)
+        s.cmd("sheet", 1, "close")
+
+    s.cmd("set", "agent.command", text=script)
+    no()
+    came(*lend_it("share ask demo/main", "share asked"))
+    # Somebody else's question is open at that moment. It is told so, and may come back.
+    s.cmd("set", "agent.command", text=adapter)
+    no()
+    free, other = os.path.join(s.dir, "free"), qooctl.Qoo(s.env["QOO_SOCKET"])
+    def begin():
+        assert other.cmd("share", "ask", "other")["ok"]
+        threading.Thread(target=lambda: (wait_for(lambda: "already waiting" in read(os.path.join(s.dir, "reply")), "it to be told"),
+                                         other.sock.close(), other.file.close(), time.sleep(0.3), open(free, "w").close())).start()
+    busy, *then = lend_it("share ask demo/main", "once " + free, "share ask demo/main", "share asked", first=begin)
+    assert not busy["ok"] and "another request" in busy["error"], busy
+    came(*then)
+    s.alive()
+
+
+test_a_yes_on_the_page_after_a_no.env = {"QOO_AGENT_WINDOWS": None}
 
 
 def test_settings_unread(s):
