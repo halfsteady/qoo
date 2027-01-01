@@ -379,28 +379,44 @@ bool qoo_device_went(struct qoo_device *device) {
 
 /* ---- where it points ---------------------------------------------------- */
 
-/* A tablet is a picture of one screen, and a virtual machine's is the window that shows it.
- * Left to itself it would be spread over all screens together, and with one more of them
- * (one that somebody only looks at, say) the pointer would not be under the hand. */
-void qoo_device_map(struct qoo_device *device) {
-	struct qoo_server *server = device->server;
+/* A tablet is a picture of one screen, and a virtual machine's is the window that shows it: the
+ * screen that it is named for (by udev, WL_OUTPUT), or else this machine's first. */
+static struct qoo_output *pictured(struct qoo_server *server, const char *name) {
 	struct qoo_output *output, *to = NULL;
-	if (!device->plug || !device->absolute || !device->cursor) {
-		return;
-	}
-	const char *name = wlr_pointer_from_input_device(device->wlr_device)->output_name;
 	wl_list_for_each_reverse(output, &server->outputs, link) { // (the first is the last)
 		if (output->going || wlr_box_empty(&output->box)) {
 			continue;
 		} else if (name && !strcmp(name, output->wlr_output->name)) {
-			to = output;
-			break;
+			return output;
 		} else if (!to || (wlr_output_is_drm(output->wlr_output) && !wlr_output_is_drm(to->wlr_output))) {
 			to = output;
 		}
 	}
+	return to;
+}
+
+/* Left to itself it would be spread over all screens together, and with one more of them
+ * (one that somebody only looks at, say) the pointer would not be under the hand. */
+void qoo_device_map(struct qoo_device *device) {
+	if (!device->plug || !device->absolute || !device->cursor) {
+		return;
+	}
+	struct qoo_output *to = pictured(device->server,
+		wlr_pointer_from_input_device(device->wlr_device)->output_name);
 	wlr_cursor_map_input_to_output(device->cursor->wlr_cursor, device->wlr_device,
 		to ? to->wlr_output : NULL);
+}
+
+/* The screen that the pointer of tools/qoo-spice is on, or NULL. */
+struct qoo_output *qoo_machine_output(struct qoo_server *server) {
+	const char *name = NULL;
+	struct qoo_plug *plug;
+	wl_list_for_each(plug, &server->plugs, link) {
+		if (plug->passed_on && plug->device && plug->kind == QOO_DEVICE_POINTER) {
+			name = wlr_pointer_from_input_device(plug->device->wlr_device)->output_name;
+		}
+	}
+	return pictured(server, name);
 }
 
 /* The screens are others now, or elsewhere. */
@@ -409,6 +425,7 @@ void qoo_devices_map(struct qoo_server *server) {
 	wl_list_for_each(device, &server->devices, link) {
 		qoo_device_map(device);
 	}
+	qoo_cliplink_screens(server);
 }
 
 /* It has said where it is, and not how far it has gone. */
@@ -416,6 +433,7 @@ void qoo_device_absolute(struct qoo_device *device) {
 	if (device && !device->absolute) {
 		device->absolute = true;
 		qoo_device_map(device);
+		qoo_cliplink_screens(device->server);
 	}
 }
 

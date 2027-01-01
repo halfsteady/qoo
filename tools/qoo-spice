@@ -21,12 +21,13 @@ computers one clipboard. Python alone. Why it is there, and not spice-vdagent:
 
 So: one tablet of our own (uinput), the same one for good. Its range has nothing to do with the
 size of the screen; what the server says in pixels is turned into parts of the screen here. And a
-second line, to qoo (src/cliplink.c), for what is copied and pasted: see Clip.
+second line, to qoo (src/cliplink.c): it says how big the screen is (see Screen), and what is
+copied and pasted goes over it (see Clip).
 
 If this program ends, however it ends, the port closes, the server sees that, and the pointer is
 QEMU's tablet again. It never opens the port before it has a tablet to pass things on to. All of
 it is one loop that never waits for anybody: however much is on its way from one clipboard to the
-other, the pointer is passed on in between.
+other, and whatever qoo is doing, the pointer is passed on in between.
 
 It runs as the person whose qoo it is, not as root. systemd opens the two devices for it, hands
 them over (see scripts/install-spice), and keeps the tablet through a restart of this program: LISTEN_FDS
@@ -159,39 +160,21 @@ class Tablet:
 # --- how big the screen is --------------------------------------------------------------------
 
 class Screen:
-    """In pixels: what the places of the pointer are measured in. qoo knows. Where there is no qoo
-    yet, it is what the window asked for last, or else what the screen says it would like."""
+    """In pixels: what the places of the pointer are measured in. qoo says so, and again when it changes
+    (`told`, see Qoo). Where there is no qoo yet, it is what the window asked for last, or else what
+    the screen says it would like."""
 
     def __init__(self):
-        self.asked = self.size = None
-        self.looked = -9
+        self.told = self.asked = None
+        self.size, self.looked = (1280, 800), -9
 
     def now(self):
-        if time.monotonic() - self.looked > 0.5:
+        if self.told:
+            self.size = self.told
+        elif time.monotonic() - self.looked > 0.5:
             self.looked = time.monotonic()
-            self.size = self.from_qoo() or self.asked or self.from_kernel() or self.size or (1280, 800)
+            self.size = self.asked or self.from_kernel() or self.size
         return self.size
-
-    @staticmethod
-    def from_qoo():
-        for path in glob.glob(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "qoo-*.sock")):
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                    s.settimeout(0.25)
-                    s.connect(path)
-                    s.sendall(b"outputs\n")
-                    said = b""
-                    while not said.endswith(b"\n"):
-                        more = s.recv(65536)
-                        if not more:
-                            break
-                        said += more
-                for o in json.loads(said).get("outputs", ()):
-                    if not o["virtual"] and o["enabled"] and o["mode"]["width"] > 0:
-                        return o["mode"]["width"], o["mode"]["height"]
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-        return None
 
     @staticmethod
     def from_kernel():
@@ -205,43 +188,82 @@ class Screen:
         return None
 
 
-# --- the clipboard ----------------------------------------------------------------------------
+# --- qoo --------------------------------------------------------------------------------------
 
 class Qoo:
-    """The line to qoo for what is copied and pasted: src/cliplink.c says what goes over it. It is
-    looked for every two seconds for as long as there is none (qoo starts later, or again)."""
+    """The line to qoo, for how big the screen is and for what is copied and pasted: src/cliplink.c says
+    what goes over it. As long as there is none it is looked for every two seconds, and twice a second
+    while the pointer moves (qoo starts later, or again). There may be several. The one that has this
+    machine's keyboard and mouse takes it. One that is a window in there says no, and is asked nothing
+    else."""
 
-    def __init__(self, clip):
-        self.clip, self.paths, self.next, self.why = clip, [], 0, None
+    def __init__(self, clip, screen):
+        self.clip, self.screen, self.paths, self.next, self.why = clip, screen, [], 0, None
         self.sock, self.linked, self.known = None, False, []
+        self.older, self.aside, self.asked = None, None, 0
         with open(__file__, "rb") as mine:
             self.known.append(mine.read())
 
+    def call(self, path, words):
+        """A connection on which that is said, or None: nobody is there, or it has no time now."""
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
+        try:
+            sock.connect(path)
+            sock.sendall(words.encode() + b"\n")
+        except OSError:
+            return sock.close()
+        return sock
+
     def look(self):
-        """Call on the next qoo there is. One that says no is not the one, or not yet."""
-        if self.sock or time.monotonic() < self.next and not self.paths:
+        """Call on the next qoo there is. One that says no is not the one, or not yet; and one that
+        says nothing is not to keep us from the others."""
+        now = time.monotonic()
+        if self.linked:
+            return self.ask() if self.older else None
+        if self.sock and now - self.called > 2:
+            self.close()
+        if self.sock or now < self.next and not self.paths:
             return
         if not self.paths:
-            self.next = time.monotonic() + 2
+            self.next = now + 0.5
             self.paths = sorted(glob.glob(os.path.join(
                 os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "qoo-*.sock")))
         while self.paths and not self.sock:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
-            try:
-                self.path = self.paths.pop(0)
-                sock.connect(self.path)
-                sock.sendall(b"clip-link\ntake text/plain image/png\n")
-            except OSError: # (left over from one that is gone, or it has no time now)
-                sock.close()
-                continue
-            self.sock, self.raw, self.ends, self.linked = sock, b"", collections.deque(), False
+            self.path, self.called = self.paths.pop(0), now
+            self.sock = self.call(self.path, "clip-link\ntake text/plain image/png")
+            self.raw, self.ends, self.older = b"", collections.deque(), None
 
     def close(self):
         if self.sock:
             self.sock.close()
             for end in self.ends:
                 os.close(end)
-        self.sock, self.linked = None, False
+        if self.aside:
+            self.aside.close()
+        self.sock, self.linked, self.aside, self.screen.told = None, False, None, None
+
+    def ask(self):
+        """This qoo is older than this program, until it is started again, and does not say by itself
+        how big the screen is. So it is asked, twice a second while something happens, and what it
+        answers is there for the next movement."""
+        if not self.aside and time.monotonic() - self.asked > 0.5:
+            self.asked, self.answer = time.monotonic(), b""
+            self.aside = self.call(self.path, "outputs")
+
+    def answered(self):
+        try:
+            data = self.aside.recv(65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        self.answer += data
+        if not data or self.answer.endswith(b"\n"):
+            self.aside.close()
+            self.aside = None
+            outputs = json.loads(self.answer).get("outputs", ()) if data else ()
+            sizes = [o["mode"] for o in outputs if o["enabled"] and not o["virtual"] and o["mode"]["width"]]
+            self.screen.told = (sizes[0]["width"], sizes[0]["height"]) if sizes else None
 
     def say(self, *words):
         if self.linked:
@@ -290,12 +312,11 @@ class Qoo:
         home = os.path.expanduser("~") + "/"
         command = "~/" + command[len(home):] if command.startswith(home) else command
         say("there is a newer one: sudo", command)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC) as aside:
-            try: # (qoo hears it all the same if nobody waits for the answer)
-                aside.connect(self.path)
-                aside.sendall(f"notify 0 {OLD[0]}\\n{OLD[1]}\\nsudo {command}\n".encode())
-            except OSError as e:
-                say("qoo could not be told:", e)
+        aside = self.call(self.path, f"notify 0 {OLD[0]}\\n{OLD[1]}\\nsudo {command}")
+        if aside: # (qoo hears it all the same if nobody waits for the answer)
+            aside.close()
+        else:
+            say("qoo could not be told")
 
     def told(self, said):
         if not self.linked:
@@ -307,13 +328,18 @@ class Qoo:
             self.linked, self.why = True, None
             say("one clipboard with qoo")
             self.newer()
+        elif "screen" in said:
+            self.older, self.screen.told = False, tuple(said["screen"] or ()) or None
         elif "shares" in said:
+            self.older = self.older is not False
             self.clip.shared(bool(said["shares"]))
         elif "copied" in said and self.ends:
             self.clip.copied(said["copied"], self.ends.popleft())
         elif "paste" in said and self.ends:
             self.clip.paste(said["paste"], self.ends.popleft())
 
+
+# --- the clipboard ----------------------------------------------------------------------------
 
 class Copy:
     """What an app here hands over, as it comes."""
@@ -428,7 +454,7 @@ class Clip:
     and the last answer is what stays), and a copy is never taken back (UTM clears it for that, too)."""
 
     def __init__(self, line):
-        self.line, self.qoo = line, Qoo(self)
+        self.line, self.qoo = line, Qoo(self, line.screen)
         self.shares, self.mine, self.coming, self.due = False, None, None, False
         self.wishes, self.making = {}, [] # what was asked for, by its SPICE type; and what is being handed out
         self.heard = 0
@@ -593,6 +619,8 @@ class Clip:
     def watch(self, poll):
         if self.qoo.sock:
             poll.register(self.qoo.sock, select.POLLIN)
+        if self.qoo.aside:
+            poll.register(self.qoo.aside, select.POLLIN)
         if self.coming:
             poll.register(self.coming.fd, select.POLLIN)
         for wish in (*self.wishes.values(), *self.making): # (0: whether it is still there)
@@ -604,6 +632,8 @@ class Clip:
         now = time.monotonic()
         if self.qoo.sock and self.qoo.sock.fileno() in ready:
             self.qoo.read()
+        if self.qoo.aside and self.qoo.aside.fileno() in ready:
+            self.qoo.answered()
         if self.coming and self.coming.fd in ready:
             done = self.coming.read(self.largest)
             if done:

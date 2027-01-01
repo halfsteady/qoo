@@ -98,6 +98,7 @@
 
 ### Fixes in this update
 
+- **In a virtual machine the pointer stays under your hand** when the screen changes size, and when a second qoo runs in a window there. Before, it could be off for up to half a second, or for as long as the other qoo ran. It also no longer waits when qoo is busy.
 - **A screenshot is for whoever took it.** The small picture on *Screenshot saved* is grey in the pictures of agents and others who may not see everything. And one taken while somebody swipes between desktops no longer shows a window that is hidden from the person who takes it.
 - Saying *It is mine* to a second mouse could end the session if a program had typed with that pointer.
 - When an agent’s share ends while it holds a key, nobody else’s keys are let go of.

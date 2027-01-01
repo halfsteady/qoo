@@ -2634,6 +2634,7 @@ bool qoo_device_went(struct qoo_device *device);
 void qoo_device_absolute(struct qoo_device *device);
 void qoo_device_map(struct qoo_device *device);
 void qoo_devices_map(struct qoo_server *server);
+struct qoo_output *qoo_machine_output(struct qoo_server *server);
 void qoo_device_sent(struct qoo_device *device, struct qoo_cursor *from, const char *undo);
 struct qoo_cursor *qoo_device_shares(struct qoo_device *device);
 void qoo_device_ask(struct qoo_device *device, struct qoo_cursor *cursor);
@@ -2995,6 +2996,7 @@ void qoo_cliplink_open(struct qoo_server *server, int with, const char *come, si
 void qoo_cliplink_copied(struct qoo_cursor *cursor);
 void qoo_cliplink_follow(struct qoo_server *server);
 void qoo_cliplink_changed(struct qoo_server *server);
+void qoo_cliplink_screens(struct qoo_server *server);
 void qoo_cliplink_finish(struct qoo_server *server);
 
 /* ipc.c */

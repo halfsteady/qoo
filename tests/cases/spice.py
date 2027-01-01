@@ -1,7 +1,9 @@
 """tools/qoo-spice: the pointer and the clipboard of the window that shows a virtual machine. (Whether the screen
 follows that window is up to QEMU and SPICE, and needs a real one.)"""
+import contextlib
 import io
 import itertools
+import json
 import os
 import queue
 import shutil
@@ -12,11 +14,12 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
-from support import ROOT, Session, Told, titled, wait_for
+from support import ROOT, Session, Told, qooctl, stopped, titled, wait_for
 from cases.cliplink import LOCAL, copy, hands
 
-MOUSE, CLIPBOARD, ANNOUNCE, GRAB, REQUEST, RELEASE, GONE, LARGEST = 1, 4, 6, 7, 8, 9, 13, 14
+MOUSE, MONITORS, REPLY, CLIPBOARD, ANNOUNCE, GRAB, REQUEST, RELEASE, GONE, LARGEST = 1, 2, 3, 4, 6, 7, 8, 9, 13, 14
 NONE, TEXT, PNG, BMP, TIFF = 0, 1, 2, 3, 4
 CAN = sum(1 << bit for bit in (0, 1, 2, 5, 6, 10, 17))  # (what spice-gtk says of itself, more or less)
 OLD = sum(1 << bit for bit in (0, 1, 2, 5))  # (one clipboard, and grabs without a number)
@@ -183,6 +186,74 @@ class Mac:
         while not events or events[-1] != (0, 0, 0):
             events.append(struct.unpack("@llHHi", os.read(self.moves, 24))[2:])
         return events[:-1]
+
+    def size(self):
+        """How big a screen it takes this one for: the tablet moves, and how far depends on that."""
+        self.step = not getattr(self, "step", False)
+        x, y = 400 + self.step, 300 + self.step
+        self.point(x, y)
+        at = {which: value for kind, which, value in self.moved() if kind == 3}
+        return round((x + 0.5) * 65536 / at[0]), round((y + 0.5) * 65536 / at[1])
+
+    def asks_for(self, width, height):
+        """The window has another size now, and would like a screen to match."""
+        self.send(MONITORS, struct.pack("<IIIIIii", 1, 0, height, width, 32, 0, 0))
+        assert self.hear() == (REPLY, struct.pack("<II", MONITORS, 1))
+
+
+class Other:
+    """What else there may be at such a socket. It says to each word what it has for it, or else nothing at all, and
+    keeps what it was told on each line."""
+
+    def __init__(self, where, name, **says):
+        self.says, self.told, self.lines = says, [], []
+        self.door = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.door.bind(os.path.join(where, f"qoo-{name}.sock"))
+        self.door.listen()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        with contextlib.suppress(OSError):
+            while True:
+                line, told = self.door.accept()[0], []
+                self.lines.append(line), self.told.append(told)
+                threading.Thread(target=self.listen, args=(line, told), daemon=True).start()
+
+    def listen(self, line, told):
+        with contextlib.suppress(OSError), line.makefile("r") as words:
+            for word in words:
+                told.append(word.rstrip("\n"))
+                answer = self.says.get(told[-1].split()[0].replace("-", "_"))
+                if answer:
+                    line.sendall(answer.encode())
+
+    def close(self):
+        os.unlink(self.door.getsockname())
+        for one in (self.door, *self.lines):
+            with contextlib.suppress(OSError):
+                one.shutdown(socket.SHUT_RDWR)
+            one.close()
+
+
+def outputs(width, height):
+    """What a qoo says that is asked for its screens (a part of it)."""
+    return json.dumps({"ok": True, "outputs": [
+        {"name": "Virtual-1", "enabled": True, "virtual": False, "mode": {"width": width, "height": height}}]}) + "\n"
+
+
+def moving(mac, size, seconds=1.3):
+    """The pointer moves all that time, is never late, and where it belongs on a screen of that size. (One may be late:
+    this machine has other things to do.)"""
+    late, until = [], time.monotonic() + seconds
+    while time.monotonic() < until:
+        began = time.monotonic()
+        took = mac.size()
+        late.append(time.monotonic() - began)
+        assert took == size, took
+        time.sleep(0.01)
+    late.sort()
+    print(f"  {len(late)} movements, the slowest after {late[-1] * 1000:.1f} and {late[-2] * 1000:.1f} ms")
+    assert late[-2] < 0.15, late[-3:]
 
 
 def on(s, cursor=1):
@@ -546,3 +617,125 @@ def test_an_old_qoo_spice_says_so(s):
 
 
 test_an_old_qoo_spice_says_so.env = LOCAL
+
+
+def test_the_pointer_and_the_size_of_the_screen(s):
+    """The window says where the pointer is in pixels. How many there are it is told by qoo, and again when that
+    changes: with the clipboard turned off as well. It waits for qoo never, and without one it goes by what the
+    window has asked for."""
+    wires = hands(s)
+    mac = Mac(s)
+    wait_for(lambda: mac.size() == (1600, 900), "qoo's size")
+    s.cmd("output", "HEADLESS-1", "mode", "1280x800")
+    wait_for(lambda: mac.size() == (1280, 800), "the next one")
+    s.cmd("output", "HEADLESS-1", "scale", "2", "transform", "90")
+    moving(mac, (1280, 800), 0.3)
+    s.cmd("set", "share_clipboard", "off")
+    s.cmd("output", "HEADLESS-1", "scale", "1", "transform", "normal", "mode", "1440x900")
+    wait_for(lambda: mac.size() == (1440, 900), "the one after that")
+    mac.asks_for(1000, 600)  # (it was asked for, and qoo has not done it)
+    moving(mac, (1440, 900), 0.3)
+    with stopped(s.proc.pid):
+        moving(mac, (1440, 900))
+    mac.close()
+    for wire in wires:
+        wire.line.close()
+    s.alive()
+
+    where = {**LOCAL, "XDG_RUNTIME_DIR": tempfile.mkdtemp(prefix="qoo-spice-")}
+    mac = None
+    for n, size in enumerate(((1600, 900), (1280, 720))):
+        again = Session(f"{s.name}-{n}", env={**where, "QOO_HEADLESS_SIZE": f"{size[0]}x{size[1]}"})
+        try:
+            if not mac:
+                mac = Mac(again)
+                mac.asks_for(1000, 600)
+                moving(mac, (1000, 600), 0.3)  # (it is no virtual machine yet, and says no)
+            wires = hands(again)
+            wait_for(lambda: mac.size() == size, "this qoo's")
+            for wire in wires:
+                wire.line.close()
+        finally:
+            again.close()
+        wait_for(lambda: mac.size() == (1000, 600), "what was asked for, without one")
+    mac.close()
+
+
+test_the_pointer_and_the_size_of_the_screen.env = LOCAL
+
+
+def test_a_qoo_in_a_window_of_this_one(s):
+    """Somebody runs a second qoo in a window. Its screen is that window, and no business of the pointer's."""
+    from run import OUT
+    inner = os.path.join(s.runtime, "qoo-wayland-1.sock")
+    binary = os.environ.get("QOO_BIN", os.path.join(ROOT, "build", "qoo"))
+    with open(os.path.join(OUT, f"{s.name}-inner.log"), "w") as log:
+        nested = subprocess.Popen([binary], env={**s.env, "WLR_BACKENDS": "wayland", "HOME": tempfile.mkdtemp()},
+                                  stdout=log, stderr=log)
+    try:
+        wait_for(lambda: os.path.exists(inner) and s.windows(), "the other one")
+        q = qooctl.Qoo(inner)
+        screen = wait_for(lambda: q.cmd("outputs")["outputs"], "its screen")[0]
+        size = screen["mode"]["width"], screen["mode"]["height"]
+        assert not screen["virtual"] and size != (1600, 900), screen
+        assert "not in a window of another computer" in q.cmd("clip-link")["error"]
+        wires = hands(s)
+        mac = Mac(s)
+        wait_for(lambda: mac.size() == (1600, 900), "the size of this one")
+        moving(mac, (1600, 900))
+        s.cmd("output", "HEADLESS-1", "mode", "1280x800")
+        wait_for(lambda: mac.size() == (1280, 800), "the next size")
+        moving(mac, (1280, 800), 0.7)
+        mac.close()
+        for wire in wires:
+            wire.line.close()
+        q.file.close(), q.sock.close()
+    finally:
+        nested.terminate()
+        nested.wait()
+    s.alive()
+
+
+test_a_qoo_in_a_window_of_this_one.env = LOCAL
+
+
+def test_one_line_to_qoo(s):
+    """Nobody is asked for anything while the pointer moves. There is one line, to the qoo that takes it, and it says
+    how big the screen is. One that says no is asked nothing else, and one that hangs keeps nobody from the next."""
+    where = tempfile.mkdtemp(prefix="qoo-spice-")
+    here = types.SimpleNamespace(env={**s.env, "XDG_RUNTIME_DIR": where}, log=s.log)
+    no = '{"ok":false,"error":"this machine is not in a window of another computer"}\n'
+    hangs = Other(where, "a")
+    inner = Other(where, "b", clip_link=no, outputs=outputs(640, 480))
+    qoo = Other(where, "c", clip_link='{"ok":true}\n{"screen":[1600,900]}\n{"shares":false}\n', outputs=outputs(800, 600))
+    mac = Mac(here)
+    mac.asks_for(1000, 600)
+    wait_for(lambda: mac.size() == (1600, 900), "the line")
+    line = ["clip-link", "take text/plain image/png"]
+    moving(mac, (1600, 900), 3)
+    assert qoo.told == [line], qoo.told
+    assert all(told == line for told in inner.told + hangs.told), (inner.told, hangs.told)
+    for said, size in (("[1280,800]", (1280, 800)), ("null", (1000, 600)), ("[1440,900]", (1440, 900))):
+        qoo.lines[0].sendall(f'{{"screen":{said}}}\n'.encode())
+        wait_for(lambda: mac.size() == size, said)
+    assert len(qoo.told) == 1, qoo.told
+    hangs.close(), inner.close(), qoo.close()
+    wait_for(lambda: mac.size() == (1000, 600), "it to do without")
+
+    # One from before this, which runs until it is started again, says nothing of the size. That one is asked,
+    # and nobody else; and nobody waits for what it says.
+    inner = Other(where, "b", clip_link=no, outputs=outputs(640, 480))
+    qoo = Other(where, "c", clip_link='{"ok":true}\n{"shares":false}\n', outputs=outputs(1600, 900))
+    wait_for(lambda: mac.size() == (1600, 900), "what it answers")
+    qoo.lines[0].sendall(b'{"shares":true}\n')  # (somebody changes that)
+    qoo.says["outputs"] = outputs(1280, 800)
+    wait_for(lambda: mac.size() == (1280, 800), "what it answers next")
+    moving(mac, (1280, 800))
+    qoo.says["outputs"] = None
+    moving(mac, (1280, 800))
+    assert {tuple(told) for told in qoo.told[1:]} == {("outputs",)}, qoo.told
+    assert all(told == line for told in inner.told), inner.told
+    inner.close(), qoo.close()
+    wait_for(lambda: mac.size() == (1000, 600), "it to do without")
+    mac.close()
+    s.alive()

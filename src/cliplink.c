@@ -1,5 +1,5 @@
 /*
- * One clipboard with another computer.
+ * One clipboard with another computer, and how big the screen is that it shows.
  *
  * Where qoo runs in a virtual machine, whoever sits at that machine sits at another
  * computer: it shows qoo in a window, and has a clipboard as well. What they copy there is
@@ -10,12 +10,21 @@
  *   offer TYPE…  the other computer has that on its clipboard now (nothing: no longer)
  *   guess TYPE…  it may have that: only for who has nothing on theirs
  * and qoo says, one JSON object to a line,
+ *   {"screen":[1600,900]}   how big the screen is, before anything else and when that changes
  *   {"shares":true}         whether this is wanted at all, at first and when that changes
  *   {"copied":"text/plain"} with a file descriptor to read: somebody has copied this
  *   {"paste":"text/plain"}  with one to write to: an app is pasting what was offered
  * Text is "text/plain", in UTF-8, whatever an app calls it. qoo hands on the two ends of a
  * pipe and has no part in what goes through it, so nothing here takes time, however much is
  * copied; and nobody waits for a program that does not read what it is told.
+ *
+ * How big is the screen? The other computer says where its pointer is in pixels of the picture
+ * that this machine sends it. So that is the mode of the monitor: how the screen is scaled or
+ * turned makes no difference, since it happens inside that picture. Of several monitors it is the
+ * one that the tablet of that program moves on (qoo_machine_output), and another one when
+ * that is turned off. null: there is none now. It is said whether the clipboard is shared or not.
+ * A program that is older than this passes over it, as over anything that it does not know. One
+ * that hears "shares" and no "screen" before it knows that qoo is older.
  *
  * Whose clipboard is it? That of whoever sits at that window: the keyboard and the pointer of a
  * virtual machine come from there (devices.c). It is one cursor's, the one that has the
@@ -51,6 +60,7 @@ struct qoo_cliplink {
 	char buf[1024];
 	size_t len;
 	bool shares;
+	int width, height; // of the screen, as it was told; -1: not yet
 	struct types take, offer;
 	bool guess;
 	uint64_t since; // the offer is as old as that (see clip_order)
@@ -103,6 +113,34 @@ static bool say_type(struct qoo_cliplink *link, const char *what, const char *ty
 	char value[80];
 	snprintf(value, sizeof(value), "\"%s\"", type); // (types_read takes no other letters)
 	return say(link, what, value, fd);
+}
+
+/* How things are, until something else is said. If there is no room for that (it has read nothing
+ * for long), what it knows would stay wrong. So it is hung up on, and is told all of it anew when
+ * it calls again. (The end comes back as an event, and not in the middle of whatever this is.) */
+static void tell(struct qoo_cliplink *link, const char *what, const char *value) {
+	if (!say(link, what, value, -1)) {
+		shutdown(link->fd, SHUT_RDWR);
+	}
+}
+
+static void tell_shares(struct qoo_cliplink *link) {
+	tell(link, "shares", link->shares ? "true" : "false");
+}
+
+static void tell_screen(struct qoo_cliplink *link) {
+	struct qoo_output *output = qoo_machine_output(link->server);
+	int width = output ? output->wlr_output->width : 0;
+	int height = output ? output->wlr_output->height : 0;
+	if (width != link->width || height != link->height) {
+		char value[32] = "null";
+		if (width > 0 && height > 0) {
+			snprintf(value, sizeof(value), "[%d,%d]", width, height);
+		}
+		link->width = width;
+		link->height = height;
+		tell(link, "screen", value);
+	}
 }
 
 /* ---- from there to here ------------------------------------------------- */
@@ -305,6 +343,7 @@ void qoo_cliplink_open(struct qoo_server *server, int with, const char *come, si
 	}
 	link->server = server;
 	link->shares = wanted();
+	link->width = link->height = -1;
 	memcpy(link->buf, come, size);
 	link->len = size;
 	link->fd = fcntl(with, F_DUPFD_CLOEXEC, 0);
@@ -319,7 +358,8 @@ void qoo_cliplink_open(struct qoo_server *server, int with, const char *come, si
 	}
 	server->cliplink = link;
 	wlr_log(WLR_INFO, "clipboard: shared with the computer that shows this one");
-	say(link, "shares", link->shares ? "true" : "false", -1);
+	tell_screen(link);
+	tell_shares(link);
 	if (!link_lines(link)) {
 		link_close(link);
 	}
@@ -331,8 +371,15 @@ void qoo_cliplink_changed(struct qoo_server *server) {
 	if (link && link->shares != wanted()) {
 		link->shares = !link->shares;
 		link->offer.n = 0; // (it says anew what there is)
-		say(link, "shares", link->shares ? "true" : "false", -1);
+		tell_shares(link);
 		follow(link);
+	}
+}
+
+/* There may be another screen under that pointer, or the same one in another size. */
+void qoo_cliplink_screens(struct qoo_server *server) {
+	if (server->cliplink) {
+		tell_screen(server->cliplink);
 	}
 }
 
