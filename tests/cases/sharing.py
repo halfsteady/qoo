@@ -1896,6 +1896,23 @@ def test_a_qoo_within_a_qoo_is_not_joined(s):
         q.close()
 
 
+def test_a_killed_qoo_is_shared_no_more(s):
+    """Nobody can tidy up after itself when it is killed. What it had started sees to that."""
+    q = Joined(s, "killed")
+    try:
+        assert os.path.exists(q.gate) and any("qoo-gate" in line for _, line in q.programs()), q.programs()
+        q.proc.kill()
+        q.proc.wait(5)
+        with contextlib.suppress(AssertionError):
+            wait_for(lambda: not q.programs(), "the end of what it had started", 15)
+        assert not q.programs() and not os.path.exists(q.gate) and Serving.free(q.port + 180), q.programs()
+    finally:
+        for pid, _ in q.programs():
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        Session.close(q)
+
+
 def test_a_log_with_little_room(s):
     """However little it may be, what is kept has room: it is not cut again and again."""
     from run import OUT

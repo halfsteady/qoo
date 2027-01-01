@@ -43,9 +43,21 @@ if [ "${1:-}" = share ]; then
 		exec 3< <(exec ip monitor address 2>/dev/null)
 		monitor=$!
 	fi
-	trap 'rm -f "$login"; [ -z "$monitor" ] || kill "$monitor" 2>/dev/null; fine' EXIT
-	here() { [ -f "$login" ] && [ "$(identity "$QOO_SOCKET")" = "$session" ]; }
 	gate=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT/on
+	on=
+	# (A qoo that was killed leaves its socket behind, with nobody at it.)
+	lives() { [ "$(identity "$QOO_SOCKET")" = "$session" ] && grep -qsF " $QOO_SOCKET" /proc/net/unix; }
+	here() { [ -f "$login" ] && lives; }
+	over() {
+		rm -f "$login"
+		[ -z "$monitor" ] || kill "$monitor" 2>/dev/null
+		if lives; then
+			fine
+		elif [ -n "$on" ] && [ "$(identity "$gate")" = "$on" ]; then
+			rm -rf "${gate%/*}" # (and what says who comes ends, too)
+		fi
+	}
+	trap over EXIT
 	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
 	# Why nobody can come in yet, or just now ($1: the address of this machine, if it has one),
 	# for Settings and for whoever wants to invite somebody. It is said each time: qoo
@@ -71,11 +83,15 @@ if [ "${1:-}" = share ]; then
 		[ -z "$said" ] || timeout 5 qooctl address failed >/dev/null 2>&1 || true
 		said=
 	}
+	again=60
 	# Most days the address never changes. Wake on a notification, and allow the interface
 	# to settle before asking Tailscale. Not true after so many seconds without any.
 	changed() {
 		if [ -z "$monitor" ]; then
-			sleep 60
+			# Nothing tells it here: once a minute it may have changed.
+			sleep "$1"
+			((SECONDS >= again)) || return 1
+			again=$((SECONDS + 60))
 		elif read -r -t "$1" -u 3; then
 			while read -r -t 0.3 -u 3; do :; done
 		elif [ "$?" -gt 128 ]; then
@@ -94,7 +110,6 @@ if [ "${1:-}" = share ]; then
 	}
 	look=10
 	! command -v docker >/dev/null || look=60
-	on=
 	# A manual stop or replacement also cancels pending address retries.
 	wanted() { here && { [ -z "$on" ] || [ "$(identity "$gate")" = "$on" ]; }; }
 	tries=0
