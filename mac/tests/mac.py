@@ -185,11 +185,15 @@ def test_mac_two_cursors_two_apps(s):
     before = len(mac.said("focus"))
     words = {1: "thequickbrownfox", agent: "JUMPSOVERTHEDOG"}
 
+    together = threading.Barrier(len(words), timeout=5)
+    pairs = min(map(len, words.values()))
+
     def typing(cursor):
         q = run.qooctl.Qoo(s.env["QOO_SOCKET"])
-        for letter in words[cursor]:
+        for i, letter in enumerate(words[cursor]):
+            if i < pairs:
+                together.wait()
             assert q.cmd("type", cursor, text=letter)["ok"]
-            time.sleep(0.01)
     threads = [threading.Thread(target=typing, args=(c,)) for c in words]
     for t in threads:
         t.start()
@@ -2573,7 +2577,8 @@ def test_mac_paste(s):
     mac.want(b.instance, mac.clips[b.instance]["serial"])
     mac.want(a.instance, 1)
     mac.want(777, 1)
-    wait_for(lambda: len(mac.said("clip_data")) == count + 3, "the answers")
+    wait_for(lambda: len(mac.pastes) == before + 3, "the answers")
+    assert len(mac.said("clip_data")) == count + 3
     assert mac.pastes[before:] == [1, 1, 1], mac.pastes
     # The line breaks: all of it is told anew.
     mac.conn.shutdown(socket.SHUT_RDWR)
@@ -2690,7 +2695,8 @@ def test_mac_paste_only_what_was_meant(s):
     old = serial()
     copied_in_qoo(s, 1, b"second")
     on_the_mac(s, mac, a, fakemac.TEXT)
-    assert serial() > old and [asked(old), asked()] == [1, 1]
+    wait_for(lambda: serial() > old and mac.clips[a.instance]["what"] == fakemac.TEXT, "the new text")
+    assert [asked(old), asked()] == [1, 1]
     # The keys go to another window of the same app, and back.
     typed()
     s.click_window(1, b.here)
@@ -2868,8 +2874,9 @@ def test_mac_copy_stays_there(s):
     on_the_mac(s, mac, b, fakemac.THERE)
     assert pastes(s, mac, b) == "no longer there" and b.text == "styled", b.text
     # After a new connection nobody knows of it any more.
+    before = len(mac.copies)
     s.cmd("key", 1, "super+c")
-    wait_for(lambda: mac.clips[b.instance]["copy"] == len(mac.copies), "the next copy")
+    wait_for(lambda: mac.clips[b.instance]["copy"] == before + 1 == len(mac.copies), "the next copy")
     mac.conn.shutdown(socket.SHUT_RDWR)
     wait_for(lambda: mac.viewers == 2 and mac.clips.get(b.instance), "it to be back", 8)
     assert mac.clips[b.instance]["what"] == fakemac.NOTHING, mac.clips
