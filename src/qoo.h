@@ -1411,13 +1411,13 @@ void qoo_sizes_note(struct qoo_toplevel *w);
 /* exit.c and exitnote.c */
 enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART, QOO_EXIT_OFF, QOO_EXIT_REBOOT };
 struct qoo_exit_waiting {
-	const char *action;
+	const char *action, *after, *about;
 	bool admin, requester;
 	uint32_t generation;
 	int count;
 	struct qoo_blocker {
 		uint32_t id;
-		char label[160];
+		char label[160], absent[40];
 		bool show, hung;
 	} rows[4];
 };

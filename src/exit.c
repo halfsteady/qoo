@@ -97,6 +97,14 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 	*info = (struct qoo_exit_waiting){
 		.action = e->action == QOO_EXIT_QUIT ? "Quit" :
 			e->action == QOO_EXIT_OFF ? "Shut down" : "Restart",
+		.about = e->action == QOO_EXIT_QUIT ? "Qoo is about to quit." :
+			e->action == QOO_EXIT_OFF ? "The computer is about to shut down." :
+			e->action == QOO_EXIT_REBOOT ? "The computer is about to restart." :
+			"Qoo is about to restart.",
+		.after = e->action == QOO_EXIT_QUIT ? "Qoo quits after that." :
+			e->action == QOO_EXIT_OFF ? "The computer shuts down after that." :
+			e->action == QOO_EXIT_REBOOT ? "The computer restarts after that." :
+			"Qoo restarts after that.",
 		.requester = requester(c->server) == driver, .admin = admin(c) && admin(driver),
 		.generation = e->generation * 31 + c->server->openings,
 	};
@@ -107,6 +115,12 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 		if (info->count++ >= 4) continue;
 		struct qoo_blocker *row = &info->rows[info->count - 1];
 		label(c, w, row->label);
+		struct qoo_person *who = qoo_person_by_id(c->server, w->opened_by);
+		if (who && who != c->who && !qoo_person_cursor(who) && !qoo_audience_of(who)) {
+			if (known(c, w)) qoo_text_copy(row->absent, sizeof(row->absent), who->name);
+			info->generation++;
+			continue;
+		}
 		struct qoo_toplevel *front = question(w);
 		if (w->id && known(c, w) && can_show(c, front)) {
 			row->id = w->id;
@@ -176,6 +190,9 @@ void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
 	struct qoo_exit_waiting info;
 	if (!qoo_exit_waiting(c, &info)) return;
 	if (id) {
+		int i = 0;
+		while (i < info.count && i < 4 && info.rows[i].id != id) i++;
+		if (i >= info.count || i >= 4 || !info.rows[i].show) return;
 		struct qoo_toplevel *w = qoo_toplevel_by_id(server, id);
 		if (!w || !waits(w) || (!info.requester && w->opened_by != c->who->id) ||
 				!known(c, w)) return;

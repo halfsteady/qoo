@@ -30,7 +30,7 @@ struct card {
 	uint32_t generation;
 	bool confirm;
 	int nlines, nbuttons;
-	struct line lines[6]; // heading, up to four windows, and how many more
+	struct line lines[7]; // heading, pending action, up to four windows, and how many more
 	struct button buttons[6]; // a Show for each, Not now, and the override
 };
 
@@ -66,9 +66,9 @@ static void layout(struct card *card, const struct qoo_exit_waiting *info, int r
 	if (confirm) {
 		snprintf(title, sizeof(title), "%s?", anyway);
 	} else if (!info->requester) {
-		const char *verb = !strcmp(info->action, "Quit") ? "quit" :
-			!strcmp(info->action, "Shut down") ? "shut down" : "restart";
-		snprintf(title, sizeof(title), "Qoo is about to %s.", verb);
+		snprintf(title, sizeof(title), "%s", info->about);
+	} else if (info->count == 1 && first->absent[0]) {
+		snprintf(title, sizeof(title), "%s’s window is open, and %s isn’t here.", first->absent, first->absent);
 	} else if (info->count == 1 && !strcmp(first->label, "another person")) {
 		snprintf(title, sizeof(title), "Waiting for another person to close a window");
 	} else if (info->count == 1) {
@@ -84,22 +84,28 @@ static void layout(struct card *card, const struct qoo_exit_waiting *info, int r
 			snprintf(words, sizeof(words), "Unsaved changes may be lost.");
 		} else if (!info->requester) {
 			snprintf(words, sizeof(words), "%s is still open.", first->label);
+		} else if (first->absent[0]) {
+			snprintf(words, sizeof(words), "%s", info->after);
 		} else {
-			snprintf(words, sizeof(words), "%s", first->hung ?
+			snprintf(words, sizeof(words), "%s %s", info->after, first->hung ?
 				"It is not responding." : "It may be asking something.");
 		}
 		line(card, y, width, words);
 		y += LINE;
 	} else {
+		if (info->requester) {
+			line(card, y, width, info->after);
+			y += LINE;
+		}
 		for (int i = 0; i < rows; i++) {
 			const struct qoo_blocker *row = &info->rows[i];
-			int h = row->show ? high : LINE;
-			snprintf(words, sizeof(words), "%s%s", row->label, row->hung ? " (not responding)" : "");
-			line(card, y + (h - 16) / 2, width - (row->show ? SHOW_W + GAP : 0), words);
+			snprintf(words, sizeof(words), "%s%s", row->label,
+				row->absent[0] ? " (not here)" : row->hung ? " (not responding)" : "");
+			line(card, y + (high - 16) / 2, width - (row->show ? SHOW_W + GAP : 0), words);
 			if (row->show) {
 				button(card, SHOW, row->id, "Show", PAD + width - SHOW_W, y, SHOW_W, high);
 			}
-			y += h + 2;
+			y += high + 2;
 		}
 		if (info->count > rows) {
 			snprintf(words, sizeof(words), "and %d more", info->count - rows);
@@ -200,7 +206,8 @@ static bool place(struct qoo_cursor *cursor, struct qoo_audience *own,
 	bool touch = qoo_touch_area(cursor, &area) || area.width < 378;
 	int high = touch ? 44 : 32, margin = touch ? 0 : PAD;
 	/* Keep a person's name and a long app name together when there is room. */
-	bool long_name = info->count == 1 && g_utf8_strlen(info->rows[0].label, -1) > 20;
+	bool long_name = info->count == 1 && (g_utf8_strlen(info->rows[0].label, -1) > 20 ||
+		info->rows[0].absent[0] || strlen(info->after) > 26);
 	int width = touch ? area.width : MIN(area.width - 2 * margin, long_name ? 420 : 354);
 	for (int rows = MIN(info->count, 4); rows > 0; rows--) {
 		memset(card, 0, sizeof(*card));
@@ -382,7 +389,12 @@ void qoo_exit_note_describe(struct qoo_cursor *cursor, FILE *out) {
 	fprintf(out, "{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"title\":",
 		card->box.x, card->box.y, card->box.width, card->box.height);
 	qoo_json_string(out, card->lines[0].words);
-	fputs(",\"buttons\":[", out);
+	fputs(",\"lines\":[", out);
+	for (int i = 0; i < card->nlines; i++) {
+		if (i) fputc(',', out);
+		qoo_json_string(out, card->lines[i].words);
+	}
+	fputs("],\"buttons\":[", out);
 	for (int i = 0; i < card->nbuttons; i++) {
 		const struct button *b = &card->buttons[i];
 		fprintf(out, "%s{\"label\":", i ? "," : "");

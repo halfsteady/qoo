@@ -267,3 +267,47 @@ def test_gentle_hung(s):
 
 
 test_gentle_hung.env = FAST
+
+
+def test_gentle_absent(s):
+    """An absent person's question is theirs. Either they return or the admin decides."""
+    kim = Own(s, "Kim", "390x844", home=True, touch=True)
+    app = Told(s, kim.cursor, "org.example.Ink")
+    win = app.new("Letter")
+    s.cmd("audience", kim.id, "end")
+    wait_for(lambda: kim.cursor not in s.cursors(), "Kim to leave")
+    s.cmd("quit", "restart")
+    card = note(s)
+    assert card["title"] == "Kim’s window is open, and Kim isn’t here.", card
+    assert [b["label"] for b in card["buttons"]] == ["Not now", "Restart anyway…"], card
+    assert card["lines"][1] == "Qoo restarts after that.", card
+    assert win in s.windows()
+    kim = Own(s, "Kim", "390x844", home=True, touch=True)
+    wait_for(lambda: "Kim: Ink" in note(s)["title"], "Kim to be back")
+    assert [b["label"] for b in note(s, kim.cursor)["buttons"]] == ["Show"]
+    press(s, "Not now")
+
+
+test_gentle_absent.env = FAST
+
+
+def test_gentle_lines(s):
+    """The action stays visible. Labels are equally spaced with or without a Show button."""
+    app = Told(s, 1, "org.example.Ink")
+    app.new("First")
+    s.cmd("quit")
+    card = note(s)
+    assert card["lines"][1] == "Qoo quits after that. It may be asking something.", card
+    app.new("Second")
+    app.new("Third")
+    wait_for(lambda: "3 windows" in note(s)["title"], "the updated count")
+    card = note(s)
+    assert card["lines"][1] == "Qoo quits after that.", card
+    assert card["lines"][2:] == ["Ink"] * 3
+    # With all three out of sight each needs Show, but the rows must not get taller.
+    s.cmd("desktop", 1, 2)
+    wait_for(lambda: sum(b["label"] == "Show" for b in note(s)["buttons"]) == 3, "all three buttons")
+    assert note(s)["height"] == card["height"]
+
+
+test_gentle_lines.env = FAST
