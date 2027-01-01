@@ -1,4 +1,5 @@
 /* Measuring and drawing sheets. Input uses the same boxes. */
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -376,8 +377,8 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			row->h = i == 0 ? 28 : 40;
 			break;
 		case ROW_TEXT:
-			row->h = qoo_text_block(NULL, FONT_SMALL, row->label, 0, 0,
-				sheet->cw - 24, 12, NULL) + 10;
+			row->h = qoo_text_block(NULL, FONT_SMALL, sheet_label(row), 0, 0,
+				sheet->cw - 24, INT_MAX, NULL) + 10;
 			break;
 		case ROW_SEP:
 			row->h = 9;
@@ -937,7 +938,7 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		return;
 	}
 	if (row->kind == ROW_TEXT) {
-		qoo_text_block(cr, FONT_SMALL, row->label, x + 12, y + 4, w - 24, 12,
+		qoo_text_block(cr, FONT_SMALL, sheet_label(row), x + 12, y + 4, w - 24, INT_MAX,
 			dim_color);
 		return;
 	}

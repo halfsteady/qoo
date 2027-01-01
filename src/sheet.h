@@ -71,6 +71,7 @@ struct sheet_row {
 	enum row_kind kind;
 	char id[48];
 	char label[640];
+	const char *paragraph; // long, static entries in About
 	char value[256];  // the text at the right, or what a field holds
 	char hint[72];    // shown in an empty field
 	char tail[16];    // a small button at the end of the row
@@ -117,6 +118,10 @@ struct sheet_row {
 	int y, h;         // where it is among the rows
 	int label_h;      // when the name and the detail each need the width
 };
+
+static inline const char *sheet_label(const struct sheet_row *row) {
+	return row->paragraph ? row->paragraph : row->label;
+}
 
 struct qoo_sheet {
 	enum sheet_kind kind;

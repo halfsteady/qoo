@@ -592,7 +592,7 @@ static void news_link(struct qoo_sheet *sheet, const char *id, const char *label
 static void news_text(struct qoo_sheet *sheet, int i) {
 	sheet_add_header(sheet, news[i].title);
 	for (const char *const *row = news[i].rows; *row; row++) {
-		sheet_add_text(sheet, *row);
+		sheet_add_row(sheet, ROW_TEXT, "", NULL)->paragraph = *row;
 	}
 }
 

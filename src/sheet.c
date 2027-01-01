@@ -1352,7 +1352,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", rows[row->kind]);
 		qoo_json_string(out, row->id);
 		fputs(",\"label\":", out);
-		qoo_json_string(out, row->notice ? sheet_notice_label(sheet, row) : row->label);
+		qoo_json_string(out, row->notice ? sheet_notice_label(sheet, row) : sheet_label(row));
 		fputs(",\"value\":", out);
 		if (row->levels == LEVELS_OWN && !row->nchoices) {
 			char value[sizeof(row->hint) + sizeof(row->value) + 8];

@@ -627,7 +627,7 @@ def test_all_changes_in_about(s):
     expected = [line.replace("  - ", "    ◦  ", 1) if line.startswith("  - ") else
                 line.replace("- ", "•  ", 1) if line.startswith("- ") else line
                 for line in source if line and not line.startswith("#")]
-    assert " ".join(entries).split() == " ".join(expected).split()
+    assert entries == expected, "each bullet must wrap as a single paragraph"
     s.alive()
 
 
