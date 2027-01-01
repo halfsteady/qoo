@@ -8,6 +8,8 @@ network namespaces and tests/out separate. Run these commands in order:
     python3 tests/parts.py work /results/current   # in each worker
     python3 tests/parts.py check /results/current  # after all workers exit
 
+Use --shard I N on plan to give job I of N (counting from 1) its own list.
+Pass --mac on plan and work to run the viewer tests instead.
 Use a new directory for each run. Pass --previous /results/last to plan
 to start the longest tests from the last run first. Check the exit codes
 of all workers as well as the final check.
@@ -37,7 +39,7 @@ FIRST = [
 ]
 
 
-def plan(directory, names, previous):
+def plan(directory, names, previous, shard=None):
     tests = [test.__name__ for test in run.selected(names)]
     if not tests or len(tests) != len(set(tests)):
         sys.exit("Empty or duplicate test list")
@@ -45,6 +47,11 @@ def plan(directory, names, previous):
     if previous:
         times = json.loads((previous / "seconds.json").read_text())
     tests.sort(key=lambda name: times.get(name, 0), reverse=True)
+    if shard:
+        index, count = shard
+        if not 1 <= index <= count <= len(tests):
+            sys.exit("Expected a job number and count between 1 and the number of tests")
+        tests = tests[index - 1::count]
     try:
         directory.mkdir()
     except FileExistsError:
@@ -95,11 +102,17 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("names", nargs="*")
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--shard", type=int, nargs=2, metavar=("I", "N"))
+    parser.add_argument("--mac", action="store_true")
     args = parser.parse_args()
+    if args.mac:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mac" / "tests"))
+        import mac
+        run.TESTS = mac.TESTS
     if args.action == "plan":
-        return plan(args.directory, args.names, args.previous)
-    if args.names or args.previous:
-        parser.error("only plan takes test names or --previous")
+        return plan(args.directory, args.names, args.previous, args.shard)
+    if args.names or args.previous or args.shard:
+        parser.error("only plan takes test names, --shard or --previous")
     names = (args.directory / "tests").read_text().splitlines()
     if args.action == "work":
         return work(args.directory, names)

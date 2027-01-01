@@ -2,7 +2,19 @@
 from pathlib import Path
 import tempfile
 
+import parts
 import run
+
+
+def check_shards():
+    """Every selected name belongs to exactly one job, including overlapping names."""
+    with tempfile.TemporaryDirectory() as root:
+        names = []
+        for i in range(1, 5):
+            job = Path(root) / str(i)
+            parts.plan(job, [], None, (i, 4))
+            names.extend((job / "tests").read_text().splitlines())
+        assert sorted(names) == sorted(test.__name__ for test in run.TESTS)
 
 
 def check():
@@ -22,4 +34,5 @@ def check():
 
 
 if __name__ == "__main__":
+    check_shards()
     check()
