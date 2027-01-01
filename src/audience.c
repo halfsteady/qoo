@@ -1175,13 +1175,13 @@ void qoo_audience_finish(struct qoo_server *server) {
 /* A picture of what they see, as of now. (Not an older one, if this one
  * cannot be made.) */
 struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
-		const char *path, int *width, int *height, qoo_shot_done done, void *data) {
+		int most, const char *path, int *width, int *height, qoo_shot_done done, void *data) {
 	if (!qoo_audience_present(audience)) {
 		return NULL;
 	}
 	struct wlr_box all = {0, 0, audience->width, audience->height}, taken;
 	return qoo_shot_of(audience->server, audience->wlr_output, NULL, audience->shown, &all,
-		NULL, NULL, path, false, &taken, width, height, done, data);
+		NULL, NULL, most, path, false, &taken, width, height, done, data);
 }
 
 /* ---- the control socket ---------------------------------------------------- */

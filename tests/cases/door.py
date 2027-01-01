@@ -1558,6 +1558,11 @@ def test_owner_at_the_main_screen(s):
     wait_for(lambda: two in at(), "the owner at the main screen")
     assert at()[two]["admin"], at()
     assert [at()[one]["called"] for one in (1, two)] == ["Main screen", str(two)]  # (two, and not one name)
+    # They would shut themselves out by the switch for people to join. That is for who is at the machine.
+    s.cmd("address", "http://desk.example:6082/", "signin")
+    s.cmd("sheet", two, "settings", "qooers")
+    assert not sheet_row(s, "joining", two)["enabled"], sheet_row(s, "joining", two)
+    s.cmd("sheet", two, "close")
     # So the homes of others are theirs to go to, by the button for it.
     desk = Desk(s, two)
     at_desk_visit(s, desk, alex.who)

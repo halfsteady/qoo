@@ -677,6 +677,7 @@ struct qoo_server {
 	char address[200];  // where others can come in, if whoever opened that has said so
 	bool address_signs; // and they sign in there
 	char address_macs[20]; // what that share reported when it started
+	char address_why[200]; // or why nobody can come in yet, if it has said that
 	bool settings_unsaved;
 	const char *screenshot_cmd; // instead of qoo's own way (pick.c), or NULL
 
@@ -1905,6 +1906,7 @@ struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 /* text.c: text and numbers from outside */
 void qoo_json_string(FILE *out, const char *s);
 void qoo_text_copy(char *to, size_t size, const char *from);
+void qoo_text_line(char *to, size_t size, const char *from);
 bool qoo_number(const char *word, double *value);
 
 /* grant.c: sharing a cursor with a program */
@@ -2125,6 +2127,7 @@ void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 void qoo_frame_token(struct qoo_output *output, char *token, size_t size);
 bool qoo_frame_current(struct qoo_server *server, const char *token);
 void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size);
+unsigned qoo_grant_ask_wait(const char *label);
 bool qoo_grant_ask(struct qoo_server *server, const char *label,
 	const struct qoo_terms *terms, pid_t pid, bool answered);
 bool qoo_grant_ask_unheard(struct qoo_server *server);
@@ -2159,11 +2162,11 @@ typedef void (*qoo_shot_done)(void *data, bool ok, const char *base64,
 	size_t size);
 struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
 	struct qoo_cursor *cursor,
-	const struct wlr_box *crop, const char *path, struct wlr_box *taken,
+	const struct wlr_box *crop, int most, const char *path, struct wlr_box *taken,
 	int *width, int *height, qoo_shot_done done, void *data);
 struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
 	struct qoo_output *screen, struct wlr_buffer *shown, const struct wlr_box *box, const struct wlr_box *crop,
-	const pixman_region32_t *hidden,
+	const pixman_region32_t *hidden, int most,
 	const char *path, bool raw, struct wlr_box *taken, int *width, int *height,
 	qoo_shot_done done, void *data);
 struct qoo_shot_job *qoo_shot_clean(struct qoo_cursor *cursor, struct qoo_output *output,
@@ -2287,7 +2290,7 @@ struct qoo_cursor *qoo_audience_cursor(struct qoo_audience *audience);
 bool qoo_audience_waits(struct qoo_audience *audience);
 bool qoo_audience_current(struct qoo_server *server, uint32_t id, uint32_t revision);
 struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
-	const char *path, int *width, int *height, qoo_shot_done done, void *data);
+	int most, const char *path, int *width, int *height, qoo_shot_done done, void *data);
 void qoo_audience_write_all(struct qoo_server *server, FILE *out);
 const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *out);
 uint32_t qoo_audience_let_act(struct qoo_server *server, struct wl_client *client);
@@ -2765,6 +2768,7 @@ enum qoo_out {
 	QOO_OUT_GUEST,  // by a link, or on a screen of their own
 	QOO_OUT_STAY,   // the same, signed in: they do not come back until they are let in
 };
+bool qoo_cursor_views(struct qoo_cursor *cursor);
 enum qoo_out qoo_out_how(struct qoo_cursor *by, struct qoo_person *who);
 const char *qoo_out_label(struct qoo_person *who, enum qoo_out how);
 void qoo_out_note(struct qoo_cursor *by, struct qoo_person *who, enum qoo_out how, char *text, size_t size);
@@ -2949,6 +2953,7 @@ void qoo_menu_running(struct qoo_cursor *cursor, int x, int y);
 void qoo_menu_sound(struct qoo_cursor *cursor, int x, int y);
 void qoo_running_describe(struct qoo_cursor *by, FILE *out);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
+void qoo_lend_asked(struct qoo_server *server, pid_t pid);
 void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant);
 void qoo_loan_failed(struct qoo_server *server, uint32_t loan);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);
@@ -3060,6 +3065,15 @@ void qoo_cliplink_follow(struct qoo_server *server);
 void qoo_cliplink_changed(struct qoo_server *server);
 void qoo_cliplink_screens(struct qoo_server *server);
 void qoo_cliplink_finish(struct qoo_server *server);
+
+/* joining.c: coming in from a browser, switched on and off */
+bool qoo_joining_offered(struct qoo_server *server);
+bool qoo_joining_on(struct qoo_server *server);
+const char *qoo_joining_trouble(struct qoo_server *server);
+bool qoo_joining_may(struct qoo_cursor *cursor);
+void qoo_joining_begin(struct qoo_server *server);
+void qoo_joining_changed(struct qoo_server *server);
+void qoo_joining_finish(void);
 
 /* ipc.c */
 char *qoo_next_word(char **rest);

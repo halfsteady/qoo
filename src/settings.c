@@ -553,6 +553,31 @@ static void mac_setting(struct qoo_sheet *sheet, struct qoo_server *server) {
 	if (now) sheet_add_text(sheet, "To disconnect now, use the Connect a Mac page or stop sharing on the Mac.");
 }
 
+/* Coming in from a browser (joining.c): the one switch for it, and how it goes. */
+static void joining_setting(struct qoo_sheet *sheet, struct qoo_server *server, struct qoo_cursor *by) {
+	if (!qoo_joining_offered(server)) {
+		return;
+	}
+	bool on = qoo_joining_on(server);
+	const char *trouble = qoo_joining_trouble(server);
+	struct sheet_row *row = add_switch(sheet, "joining", "People can join from a browser", on, "on", "off");
+	row->disabled = !qoo_joining_may(by);
+	snprintf(row->value, sizeof(row->value), "%s", row->disabled ? "Only at the machine itself" :
+		trouble ? server->address[0] ? "Not now" : "Not yet" : on ? "On" : "Off");
+	if (trouble) {
+		sheet_add_text(sheet, trouble);
+	} else if (on) {
+		char line[400];
+		snprintf(line, sizeof(line), "At %s. Turning it off ends all sharing of this session, also what "
+			"was begun by hand, and whoever came by it has to leave.", server->address);
+		sheet_add_text(sheet, line);
+	} else {
+		sheet_add_text(sheet, "They sign in with Tailscale, and you let them in. Each has a pointer "
+			"and a keyboard of their own.");
+	}
+	sheet_add_sep(sheet);
+}
+
 /* For admins that is an app of its own (qooers.c); others see who is here. */
 static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
@@ -562,6 +587,7 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		sheet_add_text(sheet, "See who’s here, invite people and choose which desktops they can use. "
 			"Open Qooers from Apps or from Admin in the bar on the main screen.");
 		sheet_add_sep(sheet);
+		joining_setting(sheet, server, by);
 		sheet_add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
 		sheet_add_sep(sheet);
 		mac_setting(sheet, server);
@@ -726,6 +752,9 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 	}
 	case ACT_SET_TO:
 		/* (The row carries what a click turns the setting to.) */
+		if (!strcmp(row->ref, "joining") && !qoo_joining_may(sheet->launcher->cursor)) {
+			break; // (made for somebody else at the same cursor)
+		}
 		qoo_setting_set(server, row->ref, row->hint);
 		break;
 	case ACT_SET_BACKDROP:

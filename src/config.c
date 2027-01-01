@@ -32,6 +32,8 @@
  *                                # /etc/xdg/autostart is left alone
  *   share_clipboard = on         # in a virtual machine, with the computer that shows it;
  *                                # or off
+ *   joining = off                # or on: people can come in from a browser, signed in
+ *                                # to Tailscale (see qoo-share)
  *
  * Most settings are also environment variables (see `qoo -h`); the
  * environment wins, so a one-off `QOO_MOD=alt qoo` behaves as expected.
@@ -86,6 +88,7 @@ static const struct {
 	{"fullscreen", "QOO_FULLSCREEN"},
 	{"autostart_apps", "QOO_AUTOSTART_APPS"},
 	{"share_clipboard", "QOO_SHARE_CLIPBOARD"},
+	{"joining", "QOO_JOINING"},
 };
 
 static char *trim(char *text) {
@@ -490,6 +493,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_layouts_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
+	} else if (!strcmp(key, "joining")) {
+		qoo_joining_changed(server);
 	} else if (!strcmp(key, "share_clipboard")) {
 		qoo_cliplink_changed(server);
 	}

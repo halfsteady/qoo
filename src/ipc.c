@@ -824,7 +824,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			/* share ask LABEL: put the question to whoever is at the desk;
 			 * "share asked" then says how it went, with the share and its
 			 * secret once it is allowed. (ask-view: to look only.) The
-			 * question lasts no longer than the connection that asked. */
+			 * question lasts no longer than the connection that asked. After a
+			 * no, that LABEL is "busy" for a minute. */
 			unescape(rest);
 			pid_t pid = ipc_pid(server);
 			/* (It may be the one that somebody has just told to, on the page that
@@ -834,10 +835,20 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				.desktop = -1}, told;
 			snprintf(asks.screen, sizeof(asks.screen), "%s",
 				screen ? screen->wlr_output->name : "");
-			bool answered = qoo_lend_terms(server, pid, &told) &&
+			bool sent = qoo_lend_terms(server, pid, &told);
+			bool answered = sent && told.desktop >= -1 &&
 				view == told.view && (!said || level == told.level) &&
 				(!apart_said || apart == told.apart) &&
 				(!screen || !strcmp(told.screen, asks.screen));
+			/* (Whoever has sent it has not had enough of it.) */
+			unsigned wait = sent ? 0 : qoo_grant_ask_wait(rest);
+			if (wait) {
+				char why[120];
+				snprintf(why, sizeof(why), "that was refused, or not answered, a moment ago: "
+					"ask again in %u seconds, if at all", wait);
+				reply_busy(out, why);
+				return;
+			}
 			if (!qoo_grant_ask(server, rest, answered ? &told : &asks, pid,
 					answered)) {
 				reply_error(out, server->locked ? "the screen is locked" :
@@ -846,6 +857,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					"another request is already waiting for an answer");
 				return;
 			}
+			qoo_lend_asked(server, pid);
 			fputs("{\"ok\":true,\"request\":", out);
 			qoo_grant_ask_write(server, out, true);
 			fputc('}', out);
@@ -957,11 +969,23 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "shot")) {
-		/* shot screen NAME | window ID | cursor ID  [FILE]
+		/* shot screen NAME | window ID | cursor ID  [most=N] [FILE]
 		 * A picture of a screen, of a window as it shows on its screen, or
-		 * of the screen a cursor is on: into FILE, or back as base64. */
+		 * of the screen a cursor is on: into FILE, or back as base64. With
+		 * most=N, its longer side has no more than so many pixels. */
 		char *kind = qoo_next_word(&rest), *which = qoo_next_word(&rest);
 		while (*rest == ' ') rest++;
+		int most = 0;
+		if (!strncmp(rest, "most=", 5)) {
+			const char *number = qoo_next_word(&rest) + 5;
+			size_t digits = strspn(number, "0123456789");
+			most = number[digits] || digits > 6 ? 0 : atoi(number);
+			if (most < 16) {
+				reply_error(out, "most=N wants a number, 16 to 999999");
+				return;
+			}
+			while (*rest == ' ') rest++;
+		}
 		const char *path = *rest ? rest : NULL;
 		struct qoo_output *output = NULL;
 		struct qoo_shadow *view = NULL; // a desktop out of sight, pictured
@@ -979,7 +1003,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			struct qoo_audience *audience =
 				qoo_audience_by_id(server, (uint32_t)atoi(which));
 			int width, height;
-			client->shot = audience ? qoo_audience_shot(audience, path, &width,
+			client->shot = audience ? qoo_audience_shot(audience, most, path, &width,
 				&height, ipc_shot_done, client) : NULL;
 			if (!client->shot) {
 				reply_error(out, audience ? "could not take the picture" :
@@ -1021,7 +1045,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		if (!output || (output->home && !view) || (view && view->output != output)) {
 			reply_error(out, "usage: shot screen NAME | window ID | cursor ID | "
-				"audience ID [FILE]  (a window must be showing)");
+				"audience ID [most=N] [FILE]  (a window must be showing)");
 			return;
 		}
 		struct ipc_client *client = server->ipc_current;
@@ -1051,7 +1075,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		struct wlr_box taken;
 		int width, height;
-		client->shot = qoo_shot(output, view, server->ipc_cursor, crop, path, &taken, &width, &height,
+		client->shot = qoo_shot(output, view, server->ipc_cursor, crop, most, path, &taken, &width, &height,
 			ipc_shot_done, client);
 		if (!client->shot) {
 			reply_error(out, "could not take the picture");
@@ -1958,26 +1982,38 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		write_cursor(out, cursor);
 		fputc('}', out);
 	} else if (!strcmp(cmd, "address")) {
-		/* address [URL [signin] | none]: where this can be joined with a browser (to be
-		 * shown to whoever wants to invite somebody), for as long as qoo runs. */
+		/* address [URL [signin] | none | failed [WHY]]: where this can be joined with a
+		 * browser (to be shown to whoever wants to invite somebody), for as long as qoo
+		 * runs; or why it cannot be yet, or for now: an address that there is stays, and
+		 * counts again once that is over (failed, and no WHY). */
 		char *url = qoo_next_word(&rest);
+		bool failed = !strcmp(url, "failed");
 		size_t plain = 0;
 		while (url[plain] > ' ' && url[plain] < 0x7f) {
 			plain++;
 		}
-		if (url[0] && strcmp(url, "none") && ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
+		if (failed) {
+			qoo_text_line(server->address_why, sizeof(server->address_why), rest);
+		} else if (url[0] && strcmp(url, "none") && ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
 				url[plain] || plain >= sizeof(server->address))) {
-			reply_error(out, "usage: address [URL [signin] | none] (http:// or https://)");
+			reply_error(out, "usage: address [URL [signin] | none | failed [WHY]] (http:// or https://)");
 			return;
 		} else if (url[0]) {
 			snprintf(server->address, sizeof(server->address), "%s", strcmp(url, "none") ? url : "");
+			server->address_why[0] = '\0';
 			server->address_signs = !strcmp(qoo_next_word(&rest), "signin");
 			snprintf(server->address_macs, sizeof(server->address_macs), "%s",
 				server->address_signs ? qoo_next_word(&rest) : "");
 		}
 		fputs("{\"ok\":true,\"address\":", out);
 		qoo_json_string(out, server->address);
-		fprintf(out, ",\"signin\":%s}", server->address_signs ? "true" : "false");
+		fprintf(out, ",\"signin\":%s", server->address_signs ? "true" : "false");
+		const char *why = qoo_joining_trouble(server);
+		if (why) {
+			fputs(",\"why\":", out);
+			qoo_json_string(out, why);
+		}
+		fputc('}', out);
 	} else if (!strcmp(cmd, "sheet")) {
 		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | running |
 		 * sound | notifications | desktop OUTPUT N |
@@ -3253,6 +3289,21 @@ static int ipc_accept(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
+/* Is somebody there, at that socket? */
+static bool answers(const char *path) {
+	struct sockaddr_un addr = {.sun_family = AF_UNIX};
+	if (!path || strlen(path) >= sizeof(addr.sun_path)) {
+		return false;
+	}
+	strcpy(addr.sun_path, path);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	bool there = fd >= 0 && (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 || errno == EAGAIN);
+	if (fd >= 0) {
+		close(fd);
+	}
+	return there;
+}
+
 bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 	wl_list_init(&server->ipc_clients);
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
@@ -3268,6 +3319,11 @@ bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 	server->ipc_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (server->ipc_fd < 0) {
 		return false;
+	}
+	/* Started in another qoo, this one is not what people join there: it has the same
+	 * settings, and would want the same port. */
+	if (answers(getenv("QOO_SOCKET"))) {
+		setenv("QOO_JOINING", "off", 1);
 	}
 	unlink(addr.sun_path);
 	/* (Whoever can open it is at the desk: its owner, and nobody else,
@@ -3289,6 +3345,7 @@ bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 
 void qoo_ipc_finish(struct qoo_server *server) {
 	qoo_cliplink_finish(server);
+	qoo_joining_finish();
 	/* The last change of home or sharing may still be on its way. Give the hub the
 	 * final places on its own connection, never via the widgets themselves. */
 	struct ipc_client *client;

@@ -109,8 +109,8 @@ Every command prints one line of JSON. Examples:
                                         the bar says about it
     qooctl address http://desk:6082/    where others can come in with a browser, to be
                                         shown under Qooers, Invite (then "signin", if
-                                        they sign in there; none: nowhere. qoo-share
-                                        says it by itself)
+                                        they sign in there; none: nowhere; failed WHY:
+                                        not yet. qoo-share says it by itself)
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way
@@ -167,7 +167,9 @@ Every command prints one line of JSON. Examples:
     qooctl shot screen HEADLESS-1 a.png   a picture of a screen, as it is now
     qooctl shot window 5 a.png            ...of one window (as it shows on screen)
     qooctl shot cursor 2 a.png            ...of the screen cursor 2 is on
-                                        (with no file name: base64 in the reply)
+                                        (with no file name: base64 in the reply;
+                                        most=1568 before it: no more pixels than that
+                                        on the longer side)
     qooctl screenshot 1                 what Print does: cursor 1 chooses a part of its
                                         screen, and has it on its clipboard and in a file
     qooctl screenshot 1 whole           ...all of it, at once; or: window 5 | area X Y

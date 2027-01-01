@@ -16,7 +16,7 @@
 #include "qoo.h"
 
 /* Do they only look at this machine's screen from elsewhere? */
-static bool views(struct qoo_cursor *cursor) {
+bool qoo_cursor_views(struct qoo_cursor *cursor) {
 	struct qoo_device *device;
 	bool any = false;
 	wl_list_for_each(device, &cursor->server->devices, link) {
@@ -64,7 +64,7 @@ enum qoo_out qoo_out_how(struct qoo_cursor *by, struct qoo_person *who) {
 	} else if (!about || !qoo_cursor_local(about)) {
 		return QOO_OUT_NO;
 	}
-	return views(about) ? QOO_OUT_VIEWER : heir(about, by) ? QOO_OUT_REMOVE : QOO_OUT_LAST;
+	return qoo_cursor_views(about) ? QOO_OUT_VIEWER : heir(about, by) ? QOO_OUT_REMOVE : QOO_OUT_LAST;
 }
 
 /* What that is called, to whoever is about to do it. */

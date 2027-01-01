@@ -70,6 +70,10 @@
 
 ### People, widgets and sharing
 
+- **Let people join from a browser with one switch.** Turn on *Settings → Qooers → People can join from a browser*, or press *Invite…* in *Qooers*. They sign in with Tailscale and you let them in, as with `qoo-share --door --tailnet`. qoo shows the address to give them, or what is still missing. It stays on across restarts, follows a new address and begins again if a part of it ends. It is off until an admin at the machine turns it on. Turning it off ends all sharing of this session.
+- **Sharing works without Docker.** `qoo-share` then uses the machine’s own wayvnc and noVNC, for example in a virtual machine. Without Docker it never opens a screen to your tailnet without a sign-in.
+- **Claude Code and Codex can ask for a pointer of their own.** Add `qoo-mcp` to them once. The first time they use the desktop in a session, qoo asks you. They look, click and type beside you, with the permissions every agent has.
+- **Nobody is asked about the same agent again and again.** After a no, or no answer, qoo refuses the next question about it for a minute.
 - **Remove a pointer** by right-clicking a name in the bar. *Remove* is for someone at this machine, even with a mouse in hand. Their keyboard, mouse and windows become yours, so moving the mouse won’t bring the pointer back. Use *End the loan* for an agent or *Show out* for a remote visitor. The same action is at the top of their page in *Qooers*, alongside their devices. The former *More…* choices are on the page.
 - **When a second mouse moves, qoo asks whether it’s yours.** qoo remembers your answer. A laptop’s touchpad and stick share a pointer, as do a virtual machine’s mouse and tablet. Capturing a mouse in UTM used to add a second pointer. If a shortcut sends a keyboard or mouse to a new pointer, a card offers *Put it back*.
 - *Super* and a digit now send your keyboard only to an existing pointer. Otherwise the app receives the key. To create a pointer deliberately, use *Ctrl+Alt+Super* and a digit. The same card offers to undo it.
@@ -98,6 +102,7 @@
 - qoo handles pinching an infinite desktop once per frame, as it already did for moving it.
 - Players can synchronize sound and picture more precisely. Chat apps can tell when nobody is at the desk. An agent working alone counts as nobody there.
 - Apps, the session bus and systemd now know the desktop is qoo on Wayland, even after a console login that used to report a plain terminal. The bus and systemd forget this when qoo exits.
+- `qooctl shot cursor 2 most=1568` takes a smaller picture, for programs that only take pictures up to some size.
 - Scripts and agents can inspect activity with `qooctl running`. Scripts can control playback and sound with `qooctl volume`, `qooctl mute` and `qooctl media`.
 - `qooctl devices` lists each device’s settings. `qooctl device` changes a mouse setting or selects a keyboard layout. `qooctl set keyboard_layout` applies immediately and rejects unknown layouts.
 - `qooctl cursor-remove` refuses to remove the last admin or the last cursor at the machine.

@@ -4,7 +4,8 @@
 # returns to the caller. Restart qoo stays in this login and uses dist again.
 #
 #   qoo-at-login          start it. A key within 3 seconds gives a text prompt instead.
-#   qoo-at-login share    (qoo runs this itself once it is up) serve its screen at 6082
+#   qoo-at-login share    (qoo runs this itself once it is up, or when Settings → Qooers
+#                         has it so) serve its screen at 6082
 #
 # Set QOO_REPO to the checkout if this is installed outside it.
 # What happened: $XDG_RUNTIME_DIR/qoo-console.log, and qoo-console-share.log beside it.
@@ -14,25 +15,108 @@ RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 PORT=${QOO_AT_LOGIN_PORT:-5902} # (the browser's is 180 higher)
 
 if [ "${1:-}" = share ]; then
-	export QOO_SCREEN_SESSION=${2:-} QOO_RESTARTED_FROM=${3:-}
-	exec >"$RUNTIME/qoo-console-share.log" 2>&1 </dev/null
+	# (Settings have the last word. They say "off" only where somebody has turned it off.)
+	[ "${QOO_JOINING:-}" != off ] || exit 0
+	# The one that came with this. (In the bundle that is not in scripts/.)
+	SHARE=${QOO_REPO:+$QOO_REPO/scripts/qoo-share}
+	[ -f "$SHARE" ] || SHARE=$(dirname "$(readlink -f "$0")")/qoo-share
+	[ -f "$SHARE" ] || SHARE=$R/scripts/qoo-share
 	# A new session can have exactly the same display and socket names.
 	identity() { stat -c %i.%.9Y "$1" 2>/dev/null; }
 	[ -S "${QOO_SOCKET:-}" ] || exit 1
 	session=$(identity "$QOO_SOCKET") || exit 1
 	# qoo-share stop can cancel this even before the first gate is ready.
 	login=$RUNTIME/qoo-share-$WAYLAND_DISPLAY-$session.login
+	# One is enough, whoever starts it. One that was told to stop and has not noticed yet
+	# makes room.
+	exec 9>>"$login.loop"
+	flock 9
+	if other=$(tail -n 1 "$login.loop") && [ -n "$other" ] &&
+		grep -qs qoo-at-login "/proc/$other/cmdline"; then
+		[ ! -f "$login" ] || exit 0
+		kill "$other"
+		for i in {1..40}; do [ -d "/proc/$other" ] || break; sleep 0.05; done
+	fi
+	echo $$ >>"$login.loop"
 	echo "$PORT" >"$login" || exit 1
+	exec 9>&- >"$RUNTIME/qoo-console-share.log" 2>&1 </dev/null
 	monitor=
 	if command -v ip >/dev/null; then
 		exec 3< <(exec ip monitor address 2>/dev/null)
 		monitor=$!
 	fi
-	trap 'rm -f "$login"; [ -z "$monitor" ] || kill "$monitor" 2>/dev/null' EXIT
-	here() { [ -f "$login" ] && [ "$(identity "$QOO_SOCKET")" = "$session" ]; }
 	gate=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT/on
-	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
 	on=
+	# (A qoo that was killed leaves its socket behind, with nobody at it.)
+	lives() { [ "$(identity "$QOO_SOCKET")" = "$session" ] && grep -qsF " $QOO_SOCKET" /proc/net/unix; }
+	here() { [ -f "$login" ] && lives; }
+	over() {
+		rm -f "$login"
+		[ -z "$monitor" ] || kill "$monitor" 2>/dev/null
+		if lives; then
+			fine
+		elif [ -n "$on" ] && [ "$(identity "$gate")" = "$on" ]; then
+			rm -rf "${gate%/*}" # (and what says who comes ends, too)
+		fi
+	}
+	trap over EXIT
+	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
+	# Why nobody can come in yet, or just now ($1: the address of this machine, if it has one),
+	# for Settings and for whoever wants to invite somebody. ($2: what is known of it.) It is
+	# said each time: qoo forgets it when that is turned off and on.
+	said=
+	trouble() {
+		local why
+		if [ -n "${2:-}" ]; then
+			why=$2
+		elif ! command -v tailscale >/dev/null; then
+			why="Tailscale is not installed on this machine."
+		elif [ -z "$1" ] && [ -n "$on" ]; then
+			why="Tailscale is not connected just now. If it stays so, in a terminal: sudo tailscale up"
+		elif [ -z "$1" ]; then
+			why="Tailscale is not signed in on this machine. In a terminal: sudo tailscale up"
+		else
+			why=$(tail -n 1 "$RUNTIME/qoo-console-share.log")
+			why=${why#qoo-share: }
+			why=${why^}
+		fi
+		said=1
+		timeout 5 qooctl address failed "$why" >/dev/null 2>&1 || true
+	}
+	fine() {
+		[ -z "$said" ] || timeout 5 qooctl address failed >/dev/null 2>&1 || true
+		said=
+	}
+	again=60
+	# Most days the address never changes. Wake on a notification, and allow the interface
+	# to settle before asking Tailscale. Not true after so many seconds without any.
+	changed() {
+		if [ -z "$monitor" ]; then
+			# Nothing tells it here: once a minute it may have changed.
+			sleep "$1"
+			((SECONDS >= again)) || return 1
+			again=$((SECONDS + 60))
+		elif read -r -t "$1" -u 3; then
+			while read -r -t 0.3 -u 3; do :; done
+		elif [ "$?" -gt 128 ]; then
+			return 1
+		else
+			monitor= # ip monitor is unavailable
+			exec 3<&-
+			return 1
+		fi
+	}
+	# Do they all run still: what says who comes, and what shows them the screen? If one was
+	# killed, whoever comes meets nobody. (It takes asking Docker, where there is one.)
+	runs() {
+		timeout 10 sh "$SHARE" --runs "$PORT" >/dev/null 2>&1
+		[ $? != 3 ]
+	}
+	look=10
+	! command -v docker >/dev/null || look=60
+	# It can end again soon after each start. It is begun again all the same, and while that
+	# is so, this is said: the address alone would promise too much.
+	short=
 	# A manual stop or replacement also cancels pending address retries.
 	wanted() { here && { [ -z "$on" ] || [ "$(identity "$gate")" = "$on" ]; }; }
 	tries=0
@@ -43,30 +127,46 @@ import json, sys
 all = [o for o in json.load(sys.stdin)["outputs"] if o["enabled"]]
 print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 			wanted && QOO_LOGIN_SESSION=$session flock -n -o "$RUNTIME/qoo-share-$WAYLAND_DISPLAY-$PORT.lock" \
-				timeout -k 2 45 sh "$R/scripts/qoo-share" --door --tailnet --port "$PORT" "$screen"; then
+				timeout -k 2 45 sh "$SHARE" --door --tailnet --port "$PORT" "$screen"; then
 			# If sharing was stopped or replaced by hand, leave it that way.
 			on=$(identity "$gate") || exit 0
+			said= # (by the address that it has said there is)
+			since=$SECONDS
+			[ -z "$short" ] || trouble "$ip" "$short"
 			while wanted; do
-				# Most days the address never changes. Wake on a notification
-				# and allow the interface to settle before asking Tailscale.
-				if [ -n "$monitor" ]; then
-					if read -r -t 60 -u 3; then
-						while read -r -t 0.3 -u 3; do :; done
-					elif [ "$?" -gt 128 ]; then
-						continue # idle, just check that this is still our session
-					else
-						monitor= # ip monitor is unavailable
-						exec 3<&-
-						continue
-					fi
-				else
-					sleep 60
-				fi
+				changed "$look" && moved=1 || moved= # idle, but for a look around
 				wanted || exit 0
+				if ! runs; then
+					# What is left is of no use to anybody, and its address is none. (If
+					# it was not stopped or replaced meanwhile.)
+					wanted || exit 0
+					rm -rf "${gate%/*}"
+					timeout 5 qooctl address none >/dev/null 2>&1 || true
+					on=
+					short=
+					if ((SECONDS - since < look + 20)); then
+						log=$RUNTIME/qoo-last-door.log
+						[ -s "$log" ] || log=$RUNTIME/qoo-last-gate.log
+						short="Sharing ended soon after it started, and is tried again. What it said last is in $log"
+						trouble "$ip" "$short"
+					fi
+					break
+				fi
+				[ -n "$moved$said" ] || continue
 				now=$(address)
-				[ -n "$now" ] && [ "$now" != "$ip" ] || continue
-				# Let qoo-share check the new address before retiring the old one.
-				break
+				if [ -z "$now" ]; then
+					# What is shared stays: it is often there again in a moment, and
+					# so is whoever came that way.
+					trouble ""
+				elif [ "$now" = "$ip" ] && [ -n "$short" ] && ((SECONDS - since < look)); then
+					trouble "$ip" "$short"
+				elif [ "$now" = "$ip" ]; then
+					short=
+					fine
+				else
+					# Let qoo-share check the new address before retiring the old one.
+					break
+				fi
 			done
 			wanted || exit 0
 			tries=0
@@ -76,14 +176,16 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 		# file still says whether a stop or a manual replacement took over.
 		[ -e "$gate" ] || on=
 		wanted || exit 0
-		# Try soon while services start, then back off. Allow at least two minutes.
+		trouble "$ip"
+		# Try soon while services start, then back off. After two minutes, wait for an
+		# address to come: somebody may sign in to Tailscale hours from now.
 		((++tries))
 		case $tries in
 		1) sleep 0.2 ;;
 		2) sleep 0.5 ;;
 		3) sleep 1 ;;
-		44) echo "qoo-at-login: sharing did not start"; exit 1 ;;
-		*) sleep 3 ;;
+		[4-9] | [1-3]? | 4[0-3]) sleep 3 ;;
+		*) changed 60 || true ;;
 		esac
 	done
 	exit 0
@@ -104,16 +206,17 @@ if [ -t 0 ]; then
 	echo
 fi
 # Only an explicit restart (exit 85) keeps the login. Give the door a
-# way to tell returning browsers which session this one replaces.
+# way to tell returning browsers which session this one replaces. (By qoo, whoever has it
+# share the screen: this one at its start, or the switch in Settings.)
 previous=
 while :; do
 	began=$SECONDS
 	read -r current </proc/sys/kernel/random/uuid || current=
 	# Start fresh, then append so qoo can trim the log while writers are active.
 	: >"$RUNTIME/qoo-console.log" || exit 1
-	QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
-		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} \
-		-s "'$(readlink -f "$0")' share '$current' '$previous'" >>"$RUNTIME/qoo-console.log" 2>&1
+	QOO_SCREEN_SESSION=$current QOO_RESTARTED_FROM=$previous \
+		QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
+		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} -s "'$(readlink -f "$0")' share" >>"$RUNTIME/qoo-console.log" 2>&1
 	status=$?
 	[ "$status" = 85 ] || break
 	previous=$current

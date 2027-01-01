@@ -155,6 +155,10 @@ example, if it's `HDMI-A-1`, choose one of these for
 
 `qoo-share stop` ends all screen shares for this session.
 
+Without Docker, `qoo-share` uses wayvnc and noVNC as they are installed on the machine
+(`sudo apt install --no-install-recommends wayvnc novnc`). What it starts then runs as you,
+and `--tailnet` works only together with `--door` and its sign-in.
+
 ### 3. From a script or an agent
 
 In the terminal where you started the demo, create a cursor.
@@ -379,11 +383,36 @@ been meant for what was there before. The question lasts only as long as the pro
 asked is still connected. The first reply is always `pending`; `share asked` on the same
 connection then says how it went, with the share once it is allowed. That also holds for a
 program started by *Lend*, where you have said yes already and no question comes.
+After a no, or no answer, `share ask` with that *NAME* is refused for a minute (`busy`), and so
+it is after three questions in a row that were taken back unanswered. It goes by the name alone,
+so a program with another name can ask at once, and two with the same name wait for each other:
+any program of yours can have a name refused for a minute by asking with it and hanging up. What you
+lend yourself, by *Lend*, does not wait.
 `qooctl share ask-view NAME` asks for less: to
 **watch only**. Such a share gets pictures, and is told which windows, desktops and
 screens there are. It cannot click or type. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
+
+**Claude Code, Codex and others that speak MCP** ask for a cursor by themselves, with
+`tools/qoo-mcp` (`qoo-mcp` in the bundle). Tell them about it once, from this checkout:
+
+    claude mcp add --scope user qoo -- "$PWD/tools/qoo-mcp"
+    codex mcp add qoo -- "$PWD/tools/qoo-mcp"
+
+Then ask for something on the desktop: *open the calculator and show me 12 × 34*. The first
+time in each session qoo asks you whether to lend it a cursor. After *Allow* the agent can
+`look` (a picture, and where the windows are), `act` (click, type, press keys, open an app and
+so on), `ask_for_window` and `leave`. It has what every agent has here, set in *Qooers →
+Somebody new*, and its cursor goes when its session ends. If you say no, or don't answer, qoo
+doesn't ask you about it again for a minute, even if it is started anew. That goes by the name it
+gives: it keeps an eager agent from nagging, and doesn't stop one that means to. Two sessions of
+the same agent have one name, so a no to one of them holds for both. Until an agent uses one
+of these, nothing happens in qoo. Like anything in a terminal of yours, the agent's own program
+still runs as you: this gives it a pointer, and is no wall.
+
+A picture can be asked for in a smaller size: `shot cursor 3 most=1568` has no more pixels than
+that on its longer side, and `scale` in the answer says how many there are to a point.
 
 **A desktop as somebody else sees it**: an *audience* is one more picture of a
 desktop, for somebody who may not see all of it. For them each window is
@@ -575,6 +604,18 @@ On Linux with Docker, Python and Tailscale, run `./dev image` once and after
 updates, then `./dev host`. **Apps in this session can read your real files.**
 Someone allowed to open a terminal can run commands as you. Check
 [permissions](#who-may-do-what) before inviting anyone.
+
+**Or turn it on in a session that runs already**, on the machine's own screen: *Settings →
+Qooers → People can join from a browser*, or *Invite…* in *Qooers*. It is off until an admin
+at the machine turns it on. The address to give to others is there, or what is missing
+for it, such as `sudo tailscale up`. This does what `qoo-share --door --tailnet` does, with the
+same sign-in, now and each time qoo starts, and follows a new Tailscale address. Turning it
+off ends all sharing of this session, as `qoo-share stop` does, also what was begun by hand, and
+whoever came by it has to leave. So it is for who is at the machine: somebody who looks at its
+screen in a browser cannot press it, also where they share a cursor with you. From a script:
+`qooctl set joining on` (or `off`), and `qooctl address` says how it stands. It works without
+Docker too, with wayvnc and noVNC installed. One session of a machine can have it on at a time:
+the address is the same for all of them, and another that has it on waits for it.
 
 Open the printed link (normally `http://<this-machine>:6082/`) from another
 device signed in to Tailscale as you. On the host itself use a VNC viewer at
@@ -1451,6 +1492,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
                                  # and /etc/xdg/autostart
     share_clipboard = on         # in a virtual machine, with the computer that
                                  # shows it; or off
+    joining = off                # or on: people can join from a browser, signed
+                                 # in to Tailscale
 
 `qoo -h` lists common environment variables. The environment
 wins over what Settings kept, which wins over the config file, so
@@ -1735,6 +1778,12 @@ The window says where your hand is in pixels of its picture. How large that pict
 `qoo-spice` hears from qoo, and again at once when it changes: with the window, or when you choose
 another size in Settings. If the machine has several monitors, that pointer moves on the first. A
 second qoo that runs in a window in the machine has no part in this.
+
+**Somebody else, or you from the Mac's browser,** comes in as on any other machine: with
+Tailscale in the virtual machine and on the device they use, and *Settings → Qooers → People can
+join from a browser* ([more](#5-everybody-with-a-screen-of-their-own)). The address is the
+virtual machine's own in Tailscale. So it stays the same when UTM gives the machine another one,
+and it does not matter whether UTM's network is *Shared* or *Bridged*.
 
 `qoo-spice` is a user's program and not root's, and needs nothing but Python. If it stops, the
 pointer goes on as QEMU's own, and it is started again. `journalctl -u qoo-spice` has what it says.
@@ -2034,6 +2083,7 @@ refused, it was not done yet with the one before.
     src/audience.c   a desktop as somebody else sees it
     src/audience.h   what a viewer sees, shared by audience.c and own.c
     src/guest.c      the pointer and keys of somebody who may use windows there
+    src/joining.c    the switch for coming in from a browser
     src/own.c        a screen of somebody's own: where they look from, its bar
     src/capture.c    copying just what changed on a viewer's screen for VNC
 
@@ -2047,6 +2097,7 @@ refused, it was not done yet with the one before.
 ### Tools, tests and scripts
 
     tools/qooctl     control-socket client (also a Python module)
+    tools/qoo-mcp    a cursor for Claude Code, Codex and others that speak MCP
     tools/qoo-spice  in a virtual machine: the size, the pointer and the clipboard of its window
     tests/run.py     test list and runner, with screenshots in tests/out/
     tests/support.py shared sessions, clients and helpers

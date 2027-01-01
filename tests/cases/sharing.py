@@ -14,10 +14,11 @@ import tempfile
 import termios
 import threading
 import time
+import urllib.request
 
 from support import (
     ROOT, qooctl, wait_for, Vnc, read, expect_file, answer, panel_item, sheet, person, qooers, screen_name, desktops_of,
-    shot_pixel, shot_image, ask_as, take, lend, Browser, Own, tailscale, certificate, Serving,
+    shot_pixel, shot_image, ask_as, take, lend, Browser, Own, tailscale, certificate, Serving, Wire, Session,
 )
 
 
@@ -1046,6 +1047,28 @@ esac""")
         assert all(("here" in a) == bool(address) for a in calls("websockify"))
 
 
+def only_its_own_page(port, *names):
+    """A browser says which page wants to connect, and where to."""
+    def answer(host, origin):
+        page = Browser(port, "", Host=host, Origin=origin)
+        page.line.close()
+        return page.status
+    for name in ("127.0.0.1", "localhost", "[::1]", *names):
+        assert answer(f"{name}:{port}", f"http://{name}:{port}") == 101, name
+    assert answer("localhost:8080", "http://localhost:8080") == 101, "a tunnel has a port of its own"
+    for host, origin in (
+            (f"127.0.0.1:{port}", "http://evil.example"),
+            (f"127.0.0.1:{port}", f"http://evil.example:{port}"),
+            (f"evil.example:{port}", f"http://evil.example:{port}"),  # (a name that leads here)
+            (f"localhost:{port}", "http://localhost:3000"),
+            (f"localhost:{port}", "http://localhost"),
+            (f"127.0.0.1:{port}", "null"),
+            (f"127.0.0.1:{port}", f"file://127.0.0.1:{port}"),
+            (f"127.0.0.1:{port}", "http://[")):
+        assert answer(host, origin) == 403, (host, origin)
+    assert answer(f"127.0.0.1:{port}", None) == 403
+
+
 def test_share_for_its_own_page(s):
     """Without the door there is no password either. So what a browser says of the page that
     wants to connect counts: one from elsewhere, open at this machine, may not."""
@@ -1072,28 +1095,18 @@ def test_share_for_its_own_page(s):
                                   start_new_session=True)
         try:
             wait_for(lambda: not at.free(port), "websockify")
-
-            def answer(host, origin):
-                page = Browser(port, "", Host=host, Origin=origin)
-                page.line.close()
-                return page.status
-            for name in ("127.0.0.1", "localhost", "here", "desk", "desk.example.invalid", "Desk.Example.Invalid", "[::1]"):
-                assert answer(f"{name}:{port}", f"http://{name}:{port}") == 101, name
-            assert answer("localhost:8080", "http://localhost:8080") == 101, "a tunnel has a port of its own"
-            for host, origin in (
-                    (f"127.0.0.1:{port}", "http://evil.example"),
-                    (f"127.0.0.1:{port}", f"http://evil.example:{port}"),
-                    (f"evil.example:{port}", f"http://evil.example:{port}"),  # (a name that leads here)
-                    (f"localhost:{port}", "http://localhost:3000"),
-                    (f"localhost:{port}", "http://localhost"),
-                    (f"127.0.0.1:{port}", "null"),
-                    (f"127.0.0.1:{port}", f"file://127.0.0.1:{port}"),
-                    (f"127.0.0.1:{port}", "http://[")):
-                assert answer(host, origin) == 403, (host, origin)
-            assert answer(f"127.0.0.1:{port}", None) == 403
+            only_its_own_page(port, "here", "desk", "desk.example.invalid", "Desk.Example.Invalid")
         finally:
             os.killpg(viewer.pid, signal.SIGKILL)
             viewer.wait()
+    # And on a machine without Docker, where it runs by itself.
+    share = lambda *words: subprocess.run(["sh", ROOT + "/scripts/qoo-share", *words], check=True, timeout=40, stdout=subprocess.DEVNULL,
+                                          env={**s.env, "PATH": f"{ROOT}/tools:{os.environ['PATH']}"})
+    port = next(p for p in range(26000, 27000, 7) if all(Serving.free(p + n) for n in (0, 180)))
+    share("--port", str(port), "HEADLESS-1")
+    only_its_own_page(port + 180, socket.gethostname())
+    share("stop")
+    assert Serving.free(port + 180)
     s.alive()
 
 
@@ -1685,6 +1698,264 @@ def test_serving_a_session(s):
     assert at.do("host.sh", "stop")[0] and at.left() == nothing, at.left()
     good, said = at.do("qoo-share", "--help", WAYLAND_DISPLAY="")
     assert good and "qoo-share stop" in said and "set -e" not in said and "WAYLAND" not in said, said
+
+
+def by_the_gate(at, query, port, **who):
+    """A browser as qoo-gate passes it on to the door, which says first who that is."""
+    line = socket.socket(socket.AF_UNIX)
+    line.settimeout(10)
+    line.connect(at + "/door")
+    line.sendall(json.dumps({"account": "ts:7", "login": "me@example.com", "name": "Sam", "owner": True, **who}).encode() + b"\n")
+    return Browser(port, query, line=line)
+
+
+def test_sharing_without_docker(s):
+    """On a machine without Docker the same programs run as they are installed there:
+    somebody who signs in comes to the screen with a cursor of their own, nobody comes
+    by the tailnet without that, and a stop leaves nothing."""
+    assert not shutil.which("docker")
+    tools = os.path.join(s.dir, "tools")
+    os.mkdir(tools)
+    with open(tools + "/tailscale", "w") as f:
+        f.write('#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.2 || echo "{}"\n')
+    os.chmod(tools + "/tailscale", 0o755)
+    asked = os.path.join(s.dir, "tailscaled")
+    tailscale(asked, {})
+    port = next(p for p in range(25000, 26000, 7) if all(Serving.free(p + n) for n in (0, 180)))
+    env = {**s.env, "PATH": f"{tools}:{ROOT}/tools:{os.environ['PATH']}", "QOO_TAILSCALED": asked}
+    name = f"qoo-share-wayland-0-{port}"
+    viewer, gate = f"{s.runtime}/{name}.viewer", f"{s.runtime}/qoo-gate-wayland-0-{port}"
+
+    def share(*words, **more):
+        done = subprocess.run(["sh", os.path.join(ROOT, "scripts", "qoo-share"), *words], env={**env, **more},
+                              capture_output=True, text=True, timeout=40, stdin=subprocess.DEVNULL)
+        return done.returncode == 0, done.stdout + done.stderr
+
+    def group(leader):
+        """What is left of it. (Nobody waits for what has ended in this container.)"""
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                state, _, its = read(f"/proc/{pid}/stat").rpartition(")")[2].split()[:3]
+                if int(its) == leader and state != "Z":
+                    found.append(int(pid))
+        return found
+    leads = lambda: int(read(viewer))
+    notes = lambda: [n for n in os.listdir(s.runtime) if n.startswith((name, "qoo-gate-"))]
+    port_is = ("--port", str(port))
+    # Passwordless is for this machine alone.
+    for words in (("--tailnet",), ("--door", "--tailnet", "--no-signin")):
+        good, said = share(*port_is, *words, "HEADLESS-1")
+        assert not good and "who does not sign in" in said and not notes(), said
+    # What is not installed is said, with how to get it.
+    few = os.path.join(s.dir, "few")
+    os.mkdir(few)
+    for tool in ("sh", "sed", "id", "stat", "dirname", "readlink", "rm", "flock", "python3", "cat", "awk", "tr", "tail"):
+        os.symlink(shutil.which(tool), f"{few}/{tool}")
+    good, said = share(*port_is, "--door", "--tailnet", "HEADLESS-1", PATH=few)
+    assert not good and "wayvnc is not installed" in said and "apt install" in said and not notes(), said
+    # With a sign-in there is the gate, the door behind it, and no VNC port for anybody.
+    good, said = share(*port_is, "--door", "--tailnet", "HEADLESS-1")
+    assert good and f"http://127.0.0.2:{port + 180}/" in said and "VNC" not in said, said
+    assert Serving.free(port) and not Serving.free(port + 180)
+    assert s.cmd("address")["address"] == f"http://127.0.0.2:{port + 180}/" and os.path.exists(gate + "/door.log")
+    term = s.terminal(1, os.path.join(s.dir, "typed"))
+    # (Whoever is at this machine has the first mouse.)
+    here = Wire(os.path.join(s.runtime, "wayland-0"))
+    here.mouse()
+    here.move(77, 88)
+    at = lambda one: (round(s.cursors()[one]["x"]), round(s.cursors()[one]["y"]))
+    wait_for(lambda: at(1) == (77, 88), "the first mouse")
+    before = s.cursors()
+    browser = by_the_gate(gate, "screen=main", port)
+    sam = browser.viewer()
+    window = s.windows()[term["id"]]["content"]
+    x, y = window["x"] + 30, window["y"] + 30
+    sam.pointer(x, y)
+    theirs = wait_for(lambda: set(s.cursors()) - set(before), "a cursor of their own").pop()
+    wait_for(lambda: all(abs(a - b) <= 1 for a, b in zip(at(theirs), (x, y))), "it to follow them")
+    sam.click(x, y)
+    wait_for(lambda: s.cursors()[theirs]["focus"] == term["id"], "them to be in the window")
+    sam.type("hello from afar\n")
+    expect_file(os.path.join(s.dir, "typed"), "hello from afar\n")
+    assert at(1) == (77, 88) and len(s.cursors()) == len(before) + 1
+    # Shared again, it is another one, and whoever was there is told.
+    first = leads()
+    assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0] and leads() != first and not group(first)
+    browser.close()
+    # A stop ends it for whoever is there, and nothing is left, not even the address.
+    browser, first = by_the_gate(gate, "screen=main", port), leads()
+    browser.viewer()
+    good, said = share("stop")
+    assert good and not group(first) and not notes() and not s.cmd("address").get("address"), (said, notes())
+    with contextlib.suppress(ConnectionError):
+        browser.reason()
+    assert Serving.free(port + 180)
+    # It ended by itself (with the gate), or was killed: the next one starts all the same.
+    assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0]
+    first = leads()
+    os.unlink(gate + "/on")
+    wait_for(lambda: not group(first), "the door to go with its gate")
+    assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0]
+    first = leads()
+    os.killpg(first, signal.SIGKILL)
+    assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0] and leads() != first
+    # One of them is killed while somebody is there: the rest goes with it, or with a stop.
+    runs = lambda: subprocess.run(["sh", os.path.join(ROOT, "scripts", "qoo-share"), "--runs", str(port)], env=env).returncode
+    for which in ("the door", "the one that leads them"):
+        assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0] and runs() == 0
+        first = leads()
+        browser = by_the_gate(gate, "screen=main", port)
+        browser.viewer()
+        lines = {pid: read(f"/proc/{pid}/cmdline") for pid in group(first)}
+        assert any("wayvnc" in line for line in lines.values()), lines
+        os.kill(next(pid for pid, line in lines.items() if line.startswith("python3")) if which == "the door" else first, signal.SIGKILL)
+        if which == "the door":
+            wait_for(lambda: not group(first), "what it had started to go with it")
+            assert runs() == 3
+        assert share("stop")[0] and not group(first) and not notes(), (which, group(first))
+        with contextlib.suppress(ConnectionError):
+            browser.reason()
+    assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0]
+    os.kill(int(read(gate + "/pid")), signal.SIGKILL)
+    assert runs() == 3
+    # Its number is another program's by now: that one is left alone.
+    assert share("stop")[0]
+    with subprocess.Popen(["sleep", "60"], start_new_session=True) as other:
+        with open(viewer, "w") as f:
+            print(other.pid, file=f)
+        good, said = share("stop")
+        assert good and other.poll() is None and not notes(), said
+        other.terminate()
+    # Without people: VNC and a page with it, from here only; also a screen of its own.
+    good, said = share(*port_is)
+    assert good and f"localhost:{port}" in said and "HEADLESS-2" in s.outputs(), said
+    plain = Vnc(port)
+    assert (plain.width, plain.height) == (1920, 1080)
+    with urllib.request.urlopen(f"http://127.0.0.1:{port + 180}/vnc.html", timeout=5) as page:
+        assert b"noVNC" in page.read()
+    first = leads()
+    assert share("stop")[0] and not group(first) and not notes() and "HEADLESS-2" not in s.outputs()
+    good, said = share(*port_is, "--door", "HEADLESS-1")
+    assert good and not Serving.free(port), said
+    with urllib.request.urlopen(f"http://127.0.0.1:{port + 180}/", timeout=5) as page:
+        assert b"page.js" in page.read()
+    # A screen that is not there.
+    good, said = share(*port_is, "HEADLESS-7")
+    assert not good and "did not start" in said and not notes(), said
+    s.alive()
+
+
+class Joined(Session):
+    """A qoo that people can join by a browser from its start on, without Docker."""
+    def __init__(self, s, name):
+        tools, asked = os.path.join(s.dir, "tools"), os.path.join(s.dir, "tailscaled")
+        os.mkdir(tools)
+        with open(tools + "/tailscale", "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.2 || echo "{}"\n')
+        os.chmod(tools + "/tailscale", 0o755)
+        tailscale(asked, {})
+        self.port = next(p for p in range(26000, 27000, 7) if all(Serving.free(p + n) for n in (0, 180)))
+        Session.__init__(self, name, settings="joining = on\n", env={
+            "PATH": f"{tools}:{ROOT}/scripts:{ROOT}/tools:{os.environ['PATH']}", "QOO_TAILSCALED": asked,
+            "QOO_REPO": ROOT, "QOO_AT_LOGIN_PORT": str(self.port)})
+        self.gate = f"{self.runtime}/qoo-gate-wayland-0-{self.port}"
+        self.url = f"http://127.0.0.2:{self.port + 180}/"
+        wait_for(lambda: self.cmd("address").get("address") == self.url, "people to be able to join", 20)
+
+    def programs(self):
+        """What is at work for it."""
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                if self.runtime in read(f"/proc/{pid}/environ") and "State:\tZ" not in read(f"/proc/{pid}/status"):
+                    found.append((int(pid), read(f"/proc/{pid}/cmdline").replace("\0", " ")))
+        return found
+
+    def close(self):
+        # (It shares for as long as it runs, and a moment longer.)
+        with contextlib.suppress(Exception):
+            self.cmd("set", "joining", "off")
+            wait_for(lambda: not os.path.exists(self.gate), "the end of sharing")
+        Session.close(self)
+
+
+def test_a_qoo_within_a_qoo_is_not_joined(s):
+    """It is started in a terminal of one that people can join, with the same settings."""
+    q = Joined(s, "outer")
+    inner = None
+    try:
+        env = {name: value for name, value in q.env.items() if name not in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")}
+        assert env["QOO_SOCKET"] and "joining = on" in read(env["QOO_SETTINGS"])
+        inner = Session("inner", env=env)
+        time.sleep(2)
+        assert not inner.cmd("address")["address"] and "why" not in inner.cmd("address"), inner.cmd("address")
+        assert not [n for n in os.listdir(inner.runtime) if n.startswith("qoo-share")]
+        assert q.cmd("address")["address"] == q.url
+    finally:
+        if inner:
+            inner.close()
+        q.close()
+
+
+def test_off_means_that_nobody_can_come_in(s):
+    """Also by what somebody has begun by hand, at another port; and Settings say so."""
+    q = Joined(s, "off")
+    try:
+        other = next(p for p in range(27000, 28000, 7) if all(Serving.free(p + n) for n in (0, 180)))
+        done = subprocess.run(["sh", ROOT + "/scripts/qoo-share", "--port", str(other), "HEADLESS-1"], env=q.env,
+                              capture_output=True, text=True, timeout=40)
+        assert done.returncode == 0 and not Serving.free(other), done.stderr
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert any("ends all sharing of this session, also what was begun by hand" in row["label"] for row in sheet(q)["rows"]), sheet(q)
+        q.cmd("set", "joining", "off")
+        wait_for(lambda: Serving.free(other) and Serving.free(other + 180) and not os.path.exists(q.gate), "the end of both", 20)
+        wait_for(lambda: not q.cmd("address")["address"], "no address")
+    finally:
+        q.close()
+
+
+def test_a_killed_qoo_is_shared_no_more(s):
+    """Nobody can tidy up after itself when it is killed. What it had started sees to that."""
+    q = Joined(s, "killed")
+    try:
+        assert os.path.exists(q.gate) and any("qoo-gate" in line for _, line in q.programs()), q.programs()
+        q.proc.kill()
+        q.proc.wait(5)
+        with contextlib.suppress(AssertionError):
+            wait_for(lambda: not q.programs(), "the end of what it had started", 15)
+        assert not q.programs() and not os.path.exists(q.gate) and Serving.free(q.port + 180), q.programs()
+    finally:
+        for pid, _ in q.programs():
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        Session.close(q)
+
+
+def test_sharing_by_what_came_with_it(s):
+    """An installed one has nothing to do with a checkout that lies around at home."""
+    tried = os.path.join(s.dir, "tried")
+    places = {"installed": f"{s.dir}/opt/qoo/bin", "checkout": f"{s.dir}/Code/qoo/scripts"}
+    for name, place in places.items():
+        os.makedirs(place)
+        with open(place + "/qoo-share", "w") as f:
+            f.write(f"echo {name} >> {tried}\nexit 1\n")
+    open(places["checkout"] + "/hw.sh", "w").close()
+    shutil.copy(os.path.join(ROOT, "scripts", "qoo-at-login"), places["installed"])
+    os.mkdir(os.path.join(s.dir, "tools"))
+    with open(s.dir + "/tools/tailscale", "w") as f:
+        f.write("#!/bin/sh\necho 127.0.0.2\n")
+    os.chmod(s.dir + "/tools/tailscale", 0o755)
+    for more, which in (({}, "installed"), ({"QOO_REPO": f"{s.dir}/Code/qoo"}, "checkout")):
+        env = {**s.env, **more, "PATH": f"{s.dir}/tools:{ROOT}/tools:{os.environ['PATH']}"}
+        share = subprocess.Popen(["bash", places["installed"] + "/qoo-at-login", "share"], env=env, stdout=s.log, stderr=s.log)
+        try:
+            wait_for(lambda: os.path.exists(tried), "it to try")
+            assert set(read(tried).split()) == {which}, read(tried)
+        finally:
+            share.terminate()
+            share.wait(10)
+        os.unlink(tried)
 
 
 def test_a_log_with_little_room(s):

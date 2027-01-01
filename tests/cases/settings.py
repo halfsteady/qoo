@@ -1,14 +1,16 @@
 """Settings, appearance, key bindings and the Lend page."""
+import contextlib
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from support import (
     ROOT, qooctl, wait_for, read, expect_file, sheet, sheet_row, person, press, may, pick, row_in_view,
     click_row, qooers, chosen_of, desktop_names, desktops, desktops_of, near, Reopening, middle,
-    infinite, screen_name, no_admin, Own, homes, one_replacement,
+    infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend, plugged, answer,
 )
 
 
@@ -1040,13 +1042,13 @@ def test_lending_is_an_admin_page(s):
     wait_for(lambda: not sheet(s, c) or rows() == usual, "lending to go")
 
 
-def test_lending_says_yes_once(s):
-    """Pressing Lend, beside what is lent, is the answer to the question the
-    adapter then asks: that one, for just that, and no other."""
+def lends_by_the_page(s):
+    """An adapter that says to qoo what it finds in a file, and what lends by the page with it
+    and returns what it was told. (A line "once PATH" waits until there is that.)"""
     adapter = os.path.join(s.dir, "adapter")
     with open(adapter, "w") as f:
         f.write(f"""#!{sys.executable}
-import json, os, socket, sys
+import json, os, socket, sys, time
 print("Choose a task on x\\n  1  demo/main\\nTask number (Enter to cancel) ", end="", flush=True)
 if not sys.stdin.readline().strip().isdigit():
     sys.exit(1)
@@ -1058,26 +1060,40 @@ def cmd(text):
     return json.loads(wire.readline())
 how = open({s.dir + '/how'!r}).read()
 for text in how.splitlines():
+    while text.startswith("once ") and not os.path.exists(text[5:]):
+        time.sleep(0.05)
+    if text.startswith("once "):
+        continue
     reply = cmd(text)
     print(json.dumps(reply), file=open({s.dir + '/reply'!r}, "a"), flush=True)
 print("\\nlent", flush=True)
-import time
 while not os.path.exists({s.dir + '/leave'!r}):
     time.sleep(0.05)
 """)
     os.chmod(adapter, 0o755)
     s.cmd("set", "agent.command", text=adapter)
 
-    def ask(*how):
+    def ask(*how, first=None):
         for name in ("how", "reply"):
             with open(os.path.join(s.dir, name), "w") as f:
                 f.write("\n".join(how) + "\n" if name == "how" else "")
         s.cmd("sheet", 1, "settings", "agents")
         click_row(s, "lend-1")
         click_row(s, "task-1")
+        if first:
+            first()
         click_row(s, "lend-go")
-        wait_for(lambda: len(read(os.path.join(s.dir, "reply")).splitlines()) == len(how), "its questions")
-        return [json.loads(line).get("request", {}) for line in read(os.path.join(s.dir, "reply")).splitlines()]
+        told = lambda: [json.loads(line) for line in read(os.path.join(s.dir, "reply")).splitlines()]
+        wait_for(lambda: len(told()) == len([line for line in how if not line.startswith("once ")]), "its questions")
+        return told()
+    return adapter, ask
+
+
+def test_lending_says_yes_once(s):
+    """Pressing Lend, beside what is lent, is the answer to the question the
+    adapter then asks: that one, for just that, and no other."""
+    adapter, told = lends_by_the_page(s)
+    ask = lambda *how: [reply.get("request", {}) for reply in told(*how)]
 
     def over():
         for share in s.cmd("shares")["shares"]:
@@ -1133,6 +1149,54 @@ while not os.path.exists({s.dir + '/leave'!r}):
 
 
 test_lending_says_yes_once.env = {"QOO_AGENT_WINDOWS": None}
+
+
+def test_a_yes_on_the_page_after_a_no(s):
+    """Whoever lends by the page has said yes, whatever they said to that one a moment ago:
+    also where a script has started the adapter, and where it has to ask twice, because
+    somebody else's question was in the way."""
+    adapter, lend_it = lends_by_the_page(s)
+    script, leave = os.path.join(s.dir, "script"), os.path.join(s.dir, "leave")
+    with open(script, "w") as f:
+        f.write(f"#!/bin/sh\n'{adapter}' \"$@\"\nexit $?\n")
+    os.chmod(script, 0o755)
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+
+    def no():
+        line = qooctl.Qoo(s.env["QOO_SOCKET"])
+        assert line.cmd("share", "ask", "demo/main")["ok"]
+        answer(s, 1, wait_for(questions, "the question")[0], "refuse")
+        assert line.cmd("share", "ask", "demo/main")["code"] == "busy"
+
+    def came(asked, got):
+        """It has its cursor, and is in the list as itself: nothing of it is still to come."""
+        assert asked["ok"] and got["request"]["state"] == "allowed" and not questions(), (asked, got)
+        assert [share["label"] for share in s.cmd("shares")["shares"]] == ["demo/main"]
+        assert not [row for row in qooers(s) if row.startswith(("loan-", "drop-"))]
+        s.cmd("unshare", got["request"]["share"]["id"])
+        open(leave, "w").close()
+        wait_for(lambda: not subprocess.run(["pgrep", "-f", adapter], capture_output=True).stdout, "it to end")
+        os.unlink(leave)
+        s.cmd("sheet", 1, "close")
+
+    s.cmd("set", "agent.command", text=script)
+    no()
+    came(*lend_it("share ask demo/main", "share asked"))
+    # Somebody else's question is open at that moment. It is told so, and may come back.
+    s.cmd("set", "agent.command", text=adapter)
+    no()
+    free, other = os.path.join(s.dir, "free"), qooctl.Qoo(s.env["QOO_SOCKET"])
+    def begin():
+        assert other.cmd("share", "ask", "other")["ok"]
+        threading.Thread(target=lambda: (wait_for(lambda: "already waiting" in read(os.path.join(s.dir, "reply")), "it to be told"),
+                                         other.sock.close(), other.file.close(), time.sleep(0.3), open(free, "w").close())).start()
+    busy, *then = lend_it("share ask demo/main", "once " + free, "share ask demo/main", "share asked", first=begin)
+    assert not busy["ok"] and "another request" in busy["error"], busy
+    came(*then)
+    s.alive()
+
+
+test_a_yes_on_the_page_after_a_no.env = {"QOO_AGENT_WINDOWS": None}
 
 
 def test_settings_unread(s):
@@ -1217,6 +1281,221 @@ def test_mac_choice(s):
 
 
 test_mac_choice.settings = "# Nothing chosen yet\n"
+
+
+def joining_programs(s):
+    """What the switch for joining starts, in place of the real ones: the environment for a qoo
+    that finds them, and what has been started so far."""
+    tools, log = os.path.join(s.dir, "tools"), os.path.join(s.dir, "log")
+    os.mkdir(tools)
+    for name in ("qoo-at-login", "qoo-share"):
+        with open(f"{tools}/{name}", "w") as f:
+            f.write(f'#!/bin/sh\necho "{name} $*" >> {log}\n[ ! -e {tools}/slow ] || {{ sleep 0.6; echo "{name} done" >> {log}; }}\n')
+        os.chmod(f"{tools}/{name}", 0o755)
+    env = {"PATH": tools + ":" + os.environ["PATH"], "QOO_SETTINGS": os.path.join(s.dir, "kept"), "QOO_TEST_LOCAL_INPUT": "1"}
+    return tools, env, lambda: read(log).splitlines() if os.path.exists(log) else []
+
+
+def test_joining_from_a_browser(s):
+    """The switch for it starts and stops what lets people in, says how that goes, and is
+    for an admin at the machine. Nothing is started that nobody has asked for."""
+    rows = lambda q, cursor=1: {r["id"]: r for r in sheet(q, cursor)["rows"] if r["id"]}
+    lines = lambda q, cursor=1: " ".join(r["label"] for r in sheet(q, cursor)["rows"])
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert "joining" not in rows(s)  # (without the programs for it there is nothing to switch)
+    tools, env, ran = joining_programs(s)
+    url = "http://desk.example:6082/"
+    with contextlib.closing(Session("joining_from_a_browser-2", env=env)) as q:
+        q.cmd("sheet", 1, "settings", "qooers")
+        row = sheet_row(q, "joining")
+        assert row["enabled"] and not row["on"] and row["value"] == "Off" and "sign in with Tailscale" in lines(q)
+        time.sleep(0.3)
+        assert ran() == [] and "why" not in q.cmd("address")
+        click_row(q, "joining")
+        wait_for(lambda: ran() == ["qoo-at-login share"], "it to be started")
+        assert sheet_row(q, "joining")["on"] and sheet_row(q, "joining")["value"] == "Not yet" and "Starting" in lines(q)
+        # Why not, and then where: by whoever was started.
+        why = "Tailscale is not signed in on this machine. In a terminal: sudo tailscale up"
+        assert q.cmd("address", "failed", why) == {"ok": True, "address": "", "signin": False, "why": why}
+        wait_for(lambda: why in lines(q), "the reason")
+        q.screenshot("not-yet")
+        q.cmd("sheet", 1, "qooers")
+        click_row(q, "invite")
+        assert {"closed", "joining"} <= set(rows(q)) and not {"step-1", "address"} & set(rows(q))
+        assert rows(q)["joining"]["label"] == "Turn it off"
+        assert "why" not in q.cmd("address", url, "signin")
+        wait_for(lambda: rows(q).get("address", {}).get("value") == url, "the address")
+        assert {"step-1", "step-2", "step-3"} <= set(rows(q)) and "closed" not in rows(q)
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert sheet_row(q, "joining")["value"] == "On" and url in lines(q)
+        q.screenshot("on")
+        # It may be out of reach for a while. What was said of it counts again after that.
+        gone = "Tailscale is not connected just now."
+        assert q.cmd("address", "failed", gone) == {"ok": True, "address": url, "signin": True, "why": gone}
+        wait_for(lambda: gone in lines(q), "that it is gone")
+        assert sheet_row(q, "joining")["value"] == "Not now" and sheet_row(q, "joining")["on"]
+        q.cmd("sheet", 1, "qooers")
+        click_row(q, "invite")
+        assert "closed" in rows(q) and "address" not in rows(q)
+        q.screenshot("not-now")
+        assert q.cmd("address", "failed") == {"ok": True, "address": url, "signin": True}
+        wait_for(lambda: rows(q).get("address", {}).get("value") == url, "the address again")
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert sheet_row(q, "joining")["value"] == "On"
+        # Somebody who is here by a browser would shut themselves out; others do not see it.
+        alex = Own(q, "Alex", "390x844", touch=True)
+        q.cmd("person", alex.who, "admin", "on")
+        alex.cmd("sheet", "settings", "qooers")
+        box = sheet_row(q, "joining", alex.cursor)
+        assert not box["enabled"] and box["value"] == "Only at the machine itself" and box["height"] >= 40, box
+        alex.cmd("click", *middle(box))
+        alex.picture().save(q.screenshot("phone"))
+        alex.cmd("sheet", "qooers")
+        click_row(q, "invite", alex.cursor)
+        assert rows(q, alex.cursor)["address"]["value"] == url
+        no_admin(q, alex.cursor)
+        alex.cmd("sheet", "settings", "qooers")
+        assert "joining" not in rows(q, alex.cursor) and url not in lines(q, alex.cursor)
+        # So would somebody who looks at the main screen from elsewhere, also as an admin there.
+        mouse = plugged(q, "A mouse")
+        mouse.move(300, 300)
+        wait_for(lambda: q.cursors()[1]["x"] == 300, "the mouse at the machine")
+        before = set(q.cursors())
+        afar = q.vnc_server(5917)
+        afar.pointer(1200, 700)
+        theirs = (wait_for(lambda: set(q.cursors()) - before, "a cursor of their own")).pop()
+        q.cmd("sheet", theirs, "settings", "qooers")
+        box = sheet_row(q, "joining", theirs)
+        assert not box["enabled"] and box["value"] == "Only at the machine itself", box
+        afar.click(*middle(box))
+        q.cmd("sheet", theirs, "qooers")
+        click_row(q, "invite", theirs)
+        assert rows(q, theirs)["address"]["value"] == url
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert sheet_row(q, "joining")["enabled"] and ran() == ["qoo-at-login share"]
+        q.cmd("cursor-remove", theirs)
+        share, agent = lend(q, "helper")
+        for words in (("set", "joining", "off"), ("address", "failed", "x")):
+            assert not agent.cmd(*words)["ok"], words
+        assert ran() == ["qoo-at-login share"]
+        # Off. What was said of it before is not said any more.
+        click_row(q, "joining")
+        wait_for(lambda: ran()[1:] == ["qoo-share stop"], "it to be stopped")
+        q.cmd("address", "none")
+        assert "joining = off\n" in read(env["QOO_SETTINGS"]) and "why" not in q.cmd("address")
+        wait_for(lambda: sheet_row(q, "joining")["value"] == "Off", "it to be off")
+        # The other way to it: where somebody is invited.
+        q.cmd("sheet", 1, "qooers")
+        click_row(q, "invite")
+        assert rows(q)["joining"]["label"] == "Turn it on" and "step-1" not in rows(q)
+        q.screenshot("invite")
+        q.cmd("sheet", alex.cursor, "close")
+        q.cmd("person", alex.who, "admin", "on")
+        alex.cmd("sheet", "qooers")
+        click_row(q, "invite", alex.cursor)
+        assert "closed" in rows(q, alex.cursor) and "joining" not in rows(q, alex.cursor)
+        click_row(q, "joining")
+        wait_for(lambda: ran()[2:] == ["qoo-at-login share"], "it to be started again")
+        # What somebody else has begun is stopped by it, too, and that is remembered.
+        q.cmd("address", url, "signin")
+        q.cmd("set", "joining", "off")
+        wait_for(lambda: ran()[3:] == ["qoo-share stop"], "it to be stopped again")
+        q.cmd("set", "joining", "on")
+        wait_for(lambda: q.cmd("address")["address"] == url, "what is there to stay")
+    with contextlib.closing(Session("joining_from_a_browser-3", env=env)) as q:
+        wait_for(lambda: ran()[4:] == ["qoo-at-login share"], "it to be started with qoo")
+        # Changed again before that was done: what stops is not in the way of what starts
+        # after it, and what was about to start does not.
+        open(tools + "/slow", "w").close()
+        for how in ("off", "on", "off", "on"):
+            q.cmd("set", "joining", how)
+        wait_for(lambda: ran()[5:] == ["qoo-share stop", "qoo-share done", "qoo-at-login share"], "them to take turns")
+        q.cmd("set", "joining", "off")
+        wait_for(lambda: ran()[8:] == ["qoo-share stop", "qoo-share done"], "it to be stopped")
+        assert "why" not in q.cmd("address")
+        q.cmd("set", "joining", "on")
+    with contextlib.closing(Session("joining_from_a_browser-4", env={**env, "PATH": os.environ["PATH"]})) as q:
+        assert "not installed" in q.cmd("address")["why"]
+    s.alive()
+
+
+def test_who_turns_joining_off_at_a_shared_cursor(s):
+    """Somebody at the machine and somebody who looks at its screen from elsewhere can have the
+    same cursor. Then it is for whoever acts, each time, by the mouse as by the keys."""
+    _, env, _ = joining_programs(s)
+    afar_only = "Only at the machine itself"
+    def press(keys, *codes):
+        for code in codes:
+            keys.key(code, 1), keys.key(code, 0)
+        keys.sync()
+    for n, how in enumerate(("viewer first", "keyboard first", "mouse")):
+        shared = {"QOO_POINTERS": "shared"} if how == "mouse" else {}
+        with contextlib.closing(Session(f"who_turns_joining_off_at_a_shared_cursor-{n + 2}", env={**env, **shared})) as q:
+            row = lambda: sheet_row(q, "joining")
+            on = lambda: "joining = on\n" in read(env["QOO_SETTINGS"])
+            def at_it(hand, about):
+                """That hand does something, and then the switch is there for it."""
+                hand()
+                wait_for(lambda: row()["enabled"] and row()["value"] == "On", f"{about} ({how}) to be let")
+            def turned_away(about):
+                wait_for(lambda: row()["value"] == afar_only, f"{about} ({how}) to be told")
+                assert on() and row()["on"] and not row()["enabled"], (how, about, row())
+            q.cmd("set", "joining", "on")
+            q.cmd("address", "http://desk.example:6082/", "signin")
+            if how == "keyboard first":
+                keys = plugged(q, "Keys", port=2, keys=True)
+                press(keys, 42)
+            afar = q.vnc_server(5917)
+            afar.pointer(700, 500)
+            wait_for(lambda: (q.cursors()[1]["x"], q.cursors()[1]["y"]) == (700, 500), "the viewer to have the first cursor")
+            if how != "keyboard first":
+                keys = plugged(q, "Keys", port=2, keys=True)
+                press(keys, 42)
+            q.cmd("sheet", 1, "settings", "qooers")
+            at_it(lambda: press(keys, 42), "the keyboard")
+            assert len(q.cursors()) == 1
+            afar.click(*middle(row()))
+            turned_away("the viewer's click")
+            # By the keys, with the switch chosen by the one at the machine.
+            def choose():
+                press(keys, 42)
+                wait_for(lambda: row()["enabled"], "the switch to be there again")
+                for _ in range(12):
+                    if sheet(q)["rows"][sheet(q)["selected"]]["id"] == "joining":
+                        return
+                    press(keys, 108)
+                raise AssertionError("the switch cannot be reached")
+            choose()
+            afar.type("\n")
+            turned_away("the viewer's key")
+            if how == "mouse":
+                # Also where the mouse that moved last is the one at the machine.
+                mouse = plugged(q, "A mouse")
+                at_it(lambda: mouse.move(*middle(row())), "the mouse")
+                assert len(q.cursors()) == 1
+                afar.type("\n")
+                turned_away("the viewer's key after the mouse")
+                # Where people are invited, too.
+                q.cmd("address", "failed", "Not just now.")
+                q.cmd("sheet", 1, "qooers")
+                mouse.move(300, 300)
+                click_row(q, "invite")
+                there = lambda: {r["id"]: r for r in sheet(q)["rows"]}.get("joining")
+                mouse.move(310, 300)
+                box = wait_for(there, "the button for it")
+                afar.click(*middle(box))
+                wait_for(lambda: not there(), "the button to go")
+                assert on()
+                q.cmd("sheet", 1, "settings", "qooers")
+                mouse.move(300, 300)
+                wait_for(lambda: row()["enabled"], "the switch to be there for the mouse")
+                mouse.move(*middle(row()))
+                mouse.button(1), mouse.button(0)
+            else:
+                choose()
+                press(keys, 28)
+            wait_for(lambda: not on(), f"whoever is at the machine to turn it off ({how})")
+            q.alive()
 
 
 def test_broken_mac_choice(s):

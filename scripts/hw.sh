@@ -89,7 +89,9 @@ if [ -n "$WD" ]; then
 		docker network rm "qoo-share-$WD-net"
 	' sh "$WD" >/dev/null 2>&1 || true
 	rm -rf "$XDG_RUNTIME_DIR/qoo-apps-$WD"
-	rm -f "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.screen
+	# (Without Docker, what showed the screen has ended by itself: see qoo-share.)
+	rm -f "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.screen "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.viewer \
+		"$XDG_RUNTIME_DIR/qoo-share-$WD"-*.loop
 	sh scripts/session.sh end "$MARK.was" "$WD" 2>/dev/null || true
 fi
 rm -f "$MARK.was"

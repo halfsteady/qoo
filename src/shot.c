@@ -33,6 +33,7 @@ struct qoo_shot_job {
 	 * what is handed out is the way up that people see it.) */
 	ptrdiff_t origin, across, down;
 	int width, height; // of the part that is wanted
+	int to_w, to_h;    // and how big that is to be handed out, if smaller
 	char *path;              // the file to write; NULL: base64 in `text`
 	char *text;
 	size_t text_size;
@@ -136,16 +137,11 @@ static char *base64(const uint8_t *in, size_t size, size_t *length) {
 }
 
 /* The same in small, each point the middle of those it stands for. */
-static void shrink(struct qoo_shot_job *job) {
-	double by = fmin(1, fmin((double)QOO_SMALL_W / job->width,
-		(double)QOO_SMALL_H / job->height));
-	int w = (int)fmax(1, job->width * by), h = (int)fmax(1, job->height * by);
-	job->small = malloc((size_t)w * (size_t)h * sizeof(*job->small));
-	if (!job->small) {
-		return;
+static uint32_t *smaller(const struct qoo_shot_job *job, int w, int h) {
+	uint32_t *small = malloc((size_t)w * (size_t)h * sizeof(*small));
+	if (!small) {
+		return NULL;
 	}
-	job->small_w = w;
-	job->small_h = h;
 	for (int y = 0; y < h; y++) {
 		int y1 = y * job->height / h, y2 = (y + 1) * job->height / h;
 		for (int x = 0; x < w; x++) {
@@ -161,16 +157,48 @@ static void shrink(struct qoo_shot_job *job) {
 				}
 			}
 			n += n == 0;
-			job->small[y * w + x] = 0xff000000 | (uint32_t)(r / n) << 16 |
+			small[y * w + x] = 0xff000000 | (uint32_t)(r / n) << 16 |
 				(uint32_t)(g / n) << 8 | (uint32_t)(b / n);
 		}
 	}
+	return small;
+}
+
+/* A small one, to show beside what is said of it. */
+static void shrink(struct qoo_shot_job *job) {
+	double by = fmin(1, fmin((double)QOO_SMALL_W / job->width,
+		(double)QOO_SMALL_H / job->height));
+	int w = (int)fmax(1, job->width * by), h = (int)fmax(1, job->height * by);
+	job->small = smaller(job, w, h);
+	if (job->small) {
+		job->small_w = w;
+		job->small_h = h;
+	}
+}
+
+/* No bigger than was asked for. */
+static bool reduce(struct qoo_shot_job *job) {
+	if (job->to_w == job->width && job->to_h == job->height) {
+		return true;
+	}
+	uint32_t *small = smaller(job, job->to_w, job->to_h);
+	if (!small) {
+		return false;
+	}
+	free(job->pixels);
+	job->pixels = small;
+	job->width = job->to_w;
+	job->height = job->to_h;
+	job->origin = 0;
+	job->across = 1;
+	job->down = job->to_w;
+	return true;
 }
 
 static void *shot_work(void *data) {
 	struct qoo_shot_job *job = data;
 	struct bytes bytes = {0};
-	job->ok = encode(job, &bytes);
+	job->ok = reduce(job) && encode(job, &bytes);
 	if (job->ok && job->path) {
 		FILE *file = fopen(job->path, "wbe");
 		job->ok = file && fwrite(bytes.data, 1, bytes.size, file) == bytes.size;
@@ -425,11 +453,12 @@ static bool paint_pointer(struct qoo_shot_job *job, struct qoo_output *output,
 /* `shown`, which is what `on` shows at `box`, or the part of it inside
  * `crop` (both in the same coordinates), without what is in `hidden`, as a PNG: into the file at `path`,
  * or with no path as base64 text. `screen` is the one whose own picture it is, if it is.
- * *taken is the part pictured. `done` is called with it once it is ready: `raw` with the PNG
+ * *taken is the part pictured; with `most`, its longer side has no more points than that,
+ * in the picture. `done` is called with it once it is ready: `raw` with the PNG
  * itself. NULL if there is no picture to take. */
 struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
 		struct qoo_output *screen, struct wlr_buffer *shown, const struct wlr_box *box,
-		const struct wlr_box *crop, const pixman_region32_t *hidden, const char *path,
+		const struct wlr_box *crop, const pixman_region32_t *hidden, int most, const char *path,
 		bool raw, struct wlr_box *taken, int *width, int *height, qoo_shot_done done, void *data) {
 	/* Which part: the whole screen, or what of `crop` is on it. */
 	struct wlr_box part = *box;
@@ -486,6 +515,10 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 		}
 		job->width = want.width;
 		job->height = want.height;
+		/* (Said here: the thread has it from now on.) */
+		double by = most > 0 ? fmin(1, (double)most / (want.width > want.height ? want.width : want.height)) : 1;
+		*width = job->to_w = (int)fmax(1, round(want.width * by));
+		*height = job->to_h = (int)fmax(1, round(want.height * by));
 		job->origin = at[0] + want.x * job->across + want.y * job->down;
 		job->path = path ? strdup(path) : NULL;
 		job->raw = raw;
@@ -513,8 +546,6 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 		return NULL;
 	}
 	*taken = part;
-	*width = job->width;
-	*height = job->height;
 	return job;
 }
 
@@ -545,10 +576,11 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 /* The picture `output` is showing as of now (with a view: that desktop of it,
  * which is drawn out of sight, in the place of the screen's), or the part of
  * it inside `crop` (layout coordinates); as it is for `cursor`, if there is
- * one: what that one may not see is a grey box. After qoo_shot_ready(). */
+ * one: what that one may not see is a grey box. (`most` is as above.) After
+ * qoo_shot_ready(). */
 struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
 		struct qoo_cursor *cursor,
-		const struct wlr_box *crop, const char *path, struct wlr_box *taken,
+		const struct wlr_box *crop, int most, const char *path, struct wlr_box *taken,
 		int *width, int *height, qoo_shot_done done, void *data) {
 	struct qoo_server *server = output->server;
 	pixman_region32_t hidden;
@@ -557,7 +589,7 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 		not_for(cursor, output, view, &hidden);
 	}
 	struct qoo_shot_job *job = qoo_shot_of(server, output->wlr_output, view ? NULL : output,
-		view ? view->shown : output->shown, &output->box, crop, &hidden, path, false, taken,
+		view ? view->shown : output->shown, &output->box, crop, &hidden, most, path, false, taken,
 		width, height, done, data);
 	pixman_region32_fini(&hidden);
 	return job;
@@ -648,7 +680,7 @@ struct qoo_shot_job *qoo_shot_clean(struct qoo_cursor *cursor, struct qoo_output
 		not_for(cursor, output, NULL, &hidden);
 	}
 	struct qoo_shot_job *job = qoo_shot_of(server, scene_output->output, NULL, drawn, &all,
-		crop, &hidden, path, true, &taken, width, height, done, data);
+		crop, &hidden, 0, path, true, &taken, width, height, done, data);
 	pixman_region32_fini(&hidden);
 	wlr_buffer_unlock(drawn);
 	return job;

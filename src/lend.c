@@ -821,29 +821,47 @@ static struct qoo_cursor *lend_taken(struct qoo_server *server,
 	return NULL;
 }
 
-/* A question whether to lend a cursor has come from this program. Is it the one
- * that was just told to, on the page that says all that the question would? Then
- * those are the terms. (Once: should it ask again, somebody is asked. And not if
- * the desktop it was to have has gone since.) */
-bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms) {
+/* Whose adapter is this program, or what it has started? (It can be a script around the
+ * real one. Each leads a session of its own: see install_start.) */
+static struct qoo_install *install_of(struct qoo_server *server, pid_t pid) {
+	pid_t leader = pid > 0 ? getsid(pid) : -1;
 	for (int i = 0; pid > 0 && i < server->ninstalls; i++) {
 		struct qoo_install *install = &server->installs[i];
-		if (install->pid == pid && install->allowed) {
-			install->allowed = false;
-			*terms = install->terms;
-			return qoo_now_msec() - install->allowed_at < LEND_MS && terms->desktop >= -1;
+		if (install->pid > 0 && (install->pid == pid || install->pid == leader)) {
+			return install;
 		}
 	}
-	return false;
+	return NULL;
+}
+
+/* A question whether to lend a cursor has come from this program. Is it the one
+ * that was just told to, on the page that says all that the question would? Then
+ * those are the terms. (If the desktop it was to have has gone since, that is less
+ * than -1, and somebody is asked.) */
+bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms) {
+	struct qoo_install *install = install_of(server, pid);
+	if (!install || !install->allowed || qoo_now_msec() - install->allowed_at >= LEND_MS) {
+		return false;
+	}
+	*terms = install->terms;
+	return true;
+}
+
+/* Its question has been put, or answered with that: should it ask again, somebody is asked.
+ * (Not before: while another question is open it is told to come back.) */
+void qoo_lend_asked(struct qoo_server *server, pid_t pid) {
+	struct qoo_install *install = install_of(server, pid);
+	if (install) {
+		install->allowed = false;
+	}
 }
 
 /* Keep the grant number even if the adapter has already exited by the time
  * its connection closes. A new loan at this install has its own number. */
 void qoo_loan_came(struct qoo_server *server, struct qoo_grant *grant) {
-	for (int i = 0; grant->pid > 0 && i < server->ninstalls; i++) {
-		if (server->installs[i].pid == grant->pid) {
-			server->installs[i].loan = grant->id;
-		}
+	struct qoo_install *install = install_of(server, grant->pid);
+	if (install) {
+		install->loan = grant->id;
 	}
 }
 
