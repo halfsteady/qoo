@@ -886,18 +886,30 @@ def test_homes_atomic_save(s):
             assert os.fstat(old.fileno()).st_ino != os.stat(path).st_ino
             assert "First" in old.read() and "Second" in read(path)
             assert os.stat(path).st_mode & 0o777 == 0o600
-    with home.session("again") as q:
+    with home.session("again", QOO_TEST_HOMES_MS="250", LC_ALL="C") as q:
         who = person(q, "Alex")
         assert homes(q)[who]["name"] == "Second"
         # A direct write fails, then the path is writable again. No other
         # change or orderly shutdown should be needed to put it right.
         os.rename(path, path + ".old")
         os.mkdir(path)
-        q.cmd("desktop-name", f"home:{who}", 1, text="Third")
-        assert "Could not save homes" in read(q.log.name)
+        def rename(name):
+            q.cmd("desktop-name", f"home:{who}", 1, text=name)
+
+        rename("Third")
+        assert not q.notifications()
+        time.sleep(.3)
+        rename("Fourth")
+        rename("Fifth")
+        assert read(q.log.name).count("Could not save homes") == 1
+        notes = q.notifications()
+        assert [n["summary"] for n in notes] == ["Changes to Homes are not being saved"], notes
+        assert "is a directory" in notes[0]["body"].lower(), notes
         os.rmdir(path)
         os.rename(path + ".old", path)
-        wait_for(lambda: "Third" in read(path), "the failed write to be retried", 9)
+        wait_for(lambda: "Fifth" in read(path), "the failed write to be retried", 9)
+        rename("Sixth")  # also collects the result of the background retry
+        assert read(q.log.name).count("Homes are being saved again") == 1
 
 
 def test_homes_single_writer(s):

@@ -32,8 +32,10 @@ struct qoo_home_store {
 		pthread_t thread;
 		char *path, *text, *sum; // (`text` is NULL: nothing is being written)
 		size_t length;
-		bool ok;
+		GError *error;
 	} writing;
+	uint64_t failed_at;
+	bool warned;
 	bool late; // something newer, or a write to retry
 };
 
@@ -138,36 +140,54 @@ bool qoo_home_has_windows(struct qoo_output *out) {
 	return strstr(qoo_homes_records(out->server, false), out->wlr_output->name) != NULL;
 }
 
-static bool put(const char *path, const char *text, size_t length) {
-	return g_file_set_contents_full(path, text, length, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
-}
-
-static void *put_later(void *data) {
+static void *put(void *data) {
 	struct writing *w = data;
-	w->ok = put(w->path, w->text, w->length);
+	g_file_set_contents_full(w->path, w->text, w->length, G_FILE_SET_CONTENTS_CONSISTENT,
+		0600, &w->error);
 	return NULL;
 }
 
-/* What was being written is, or it is not known what is there. False: it still is. */
-static bool written(struct qoo_home_store *s, bool wait) {
+/* On the main loop, including for a write that was done in the background.
+ * Keep trying, without filling the log on a disk that may already be full. */
+static void completed(struct qoo_server *server) {
+	struct qoo_home_store *s = server->home_store;
 	struct writing *w = &s->writing;
-	if (!w->text) return true;
-	if (wait) pthread_join(w->thread, NULL);
-	else if (pthread_tryjoin_np(w->thread, NULL)) return false;
 	g_free(s->last);
-	s->last = w->ok ? g_steal_pointer(&w->sum) : NULL;
-	if (!w->ok) wlr_log(WLR_ERROR, "Could not save homes");
+	s->last = w->error ? NULL : g_steal_pointer(&w->sum);
+	if (w->error) {
+		s->late = true;
+		uint64_t now = qoo_now_usec();
+		if (!s->failed_at) {
+			s->failed_at = now;
+			wlr_log(WLR_ERROR, "Could not save homes: %s", w->error->message);
+		}
+		const char *test = server->session ? NULL : getenv("QOO_TEST_HOMES_MS");
+		int delay = test && atoi(test) > 0 ? atoi(test) : 60000;
+		if (!s->warned && now - s->failed_at >= (uint64_t)delay * 1000) {
+			qoo_notify_show(server, NULL, "Changes to Homes are not being saved", w->error->message);
+			s->warned = true;
+		}
+	} else if (s->failed_at) {
+		wlr_log(WLR_INFO, "Homes are being saved again");
+		s->failed_at = 0;
+		s->warned = false;
+	}
+	g_clear_error(&w->error);
 	g_clear_pointer(&w->sum, g_free);
 	g_clear_pointer(&w->text, g_free);
-	return true;
 }
 
 static void save(struct qoo_server *server, bool later) {
 	struct qoo_home_store *s = server->home_store;
 	if (!s || !s->ready) return;
-	if (!written(s, !later)) {
-		s->late = true;
-		return;
+	struct writing *w = &s->writing;
+	if (w->text) {
+		if (later && pthread_tryjoin_np(w->thread, NULL)) {
+			s->late = true;
+			return;
+		}
+		if (!later) pthread_join(w->thread, NULL);
+		completed(server);
 	}
 	s->late = false;
 	GString *text = g_string_new(NULL);
@@ -191,26 +211,20 @@ static void save(struct qoo_server *server, bool later) {
 		g_string_prepend_c(text, '\n');
 		g_string_prepend(text, sum);
 		g_string_prepend(text, MAGIC);
-		struct writing *w = &s->writing;
-		*w = (struct writing){.path = s->path, .length = text->len};
-		if (text->len > MAX_BYTES) {
-			wlr_log(WLR_ERROR, "Could not save homes: there is too much of them");
-		} else if (later && (w->text = g_strndup(text->str, text->len)) &&
-				!pthread_create(&w->thread, NULL, put_later, w)) {
-			w->sum = g_steal_pointer(&sum);
+		*w = (struct writing){.path = s->path, .length = text->len, .sum = g_steal_pointer(&sum)};
+		w->text = g_string_free(text, false);
+		if (w->length > MAX_BYTES) {
+			w->error = g_error_new_literal(G_FILE_ERROR, G_FILE_ERROR_NOSPC,
+				"The list of Homes is too large.");
+		} else if (later && !pthread_create(&w->thread, NULL, put, w)) {
+			return;
 		} else {
-			g_clear_pointer(&w->text, g_free);
-			if (put(s->path, text->str, text->len)) {
-				g_free(s->last);
-				s->last = g_steal_pointer(&sum);
-			} else {
-				s->late = true; // retry at the next tick, even if nothing else changes
-				g_clear_pointer(&s->last, g_free);
-				wlr_log(WLR_ERROR, "Could not save homes");
-			}
+			put(w);
 		}
+		completed(server);
+	} else {
+		g_string_free(text, true);
 	}
-	g_string_free(text, true);
 }
 
 void qoo_homes_save(struct qoo_server *server) {
