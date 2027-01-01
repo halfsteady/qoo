@@ -563,7 +563,7 @@ static void joining_setting(struct qoo_sheet *sheet, struct qoo_server *server, 
 	struct sheet_row *row = add_switch(sheet, "joining", "People can join from a browser", on, "on", "off");
 	row->disabled = !qoo_joining_may(by);
 	snprintf(row->value, sizeof(row->value), "%s", row->disabled ? "Only at the machine itself" :
-		trouble ? "Not yet" : on ? "On" : "Off");
+		trouble ? server->address[0] ? "Not now" : "Not yet" : on ? "On" : "Off");
 	if (trouble) {
 		sheet_add_text(sheet, trouble);
 	} else if (on) {

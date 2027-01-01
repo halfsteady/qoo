@@ -1975,26 +1975,26 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		write_cursor(out, cursor);
 		fputc('}', out);
 	} else if (!strcmp(cmd, "address")) {
-		/* address [URL [signin] | none | failed WHY]: where this can be joined with a
+		/* address [URL [signin] | none | failed [WHY]]: where this can be joined with a
 		 * browser (to be shown to whoever wants to invite somebody), for as long as qoo
-		 * runs; or why it cannot be yet. */
+		 * runs; or why it cannot be yet, or for now: an address that there is stays, and
+		 * counts again once that is over (failed, and no WHY). */
 		char *url = qoo_next_word(&rest);
 		bool failed = !strcmp(url, "failed");
-		if (failed) {
-			url = "none";
-		}
 		size_t plain = 0;
 		while (url[plain] > ' ' && url[plain] < 0x7f) {
 			plain++;
 		}
-		if (url[0] && strcmp(url, "none") && ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
+		if (failed) {
+			qoo_text_line(server->address_why, sizeof(server->address_why), rest);
+		} else if (url[0] && strcmp(url, "none") && ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
 				url[plain] || plain >= sizeof(server->address))) {
-			reply_error(out, "usage: address [URL [signin] | none | failed WHY] (http:// or https://)");
+			reply_error(out, "usage: address [URL [signin] | none | failed [WHY]] (http:// or https://)");
 			return;
 		} else if (url[0]) {
 			snprintf(server->address, sizeof(server->address), "%s", strcmp(url, "none") ? url : "");
-			qoo_text_copy(server->address_why, sizeof(server->address_why), failed ? rest : "");
-			server->address_signs = !failed && !strcmp(qoo_next_word(&rest), "signin");
+			server->address_why[0] = '\0';
+			server->address_signs = !strcmp(qoo_next_word(&rest), "signin");
 			snprintf(server->address_macs, sizeof(server->address_macs), "%s",
 				server->address_signs ? qoo_next_word(&rest) : "");
 		}

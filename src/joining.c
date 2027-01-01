@@ -45,8 +45,8 @@ bool qoo_joining_on(struct qoo_server *server) {
 
 /* Why nobody can come in although it is on, or NULL. */
 const char *qoo_joining_trouble(struct qoo_server *server) {
-	return server->address[0] || !wanted() ? NULL :
-		server->address_why[0] ? server->address_why :
+	return !qoo_joining_on(server) ? NULL : server->address_why[0] ? server->address_why :
+		server->address[0] ? NULL :
 		/* (It ends at once if another is at it, begun at login: that one is as quick.) */
 		sharing.ends || stopping.ends || qoo_now_msec() - begun < 10000 ? "Starting…" :
 		"It was stopped. Turn this off and on again to start it.";
@@ -81,12 +81,13 @@ static void run(struct qoo_server *server, struct errand *errand, const char *co
 static int sharing_over(int fd, uint32_t mask, void *data) {
 	struct qoo_server *server = data;
 	forget(&sharing);
-	server->address_why[0] = '\0';
+	if (qoo_now_msec() - begun > 5000) { // (or there is one that was at it before, and has said why)
+		server->address_why[0] = '\0';
+	}
 	return 0;
 }
 
 static void start(struct qoo_server *server) {
-	server->address_why[0] = '\0';
 	begun = qoo_now_msec();
 	if (!qoo_program_exists("qoo-at-login") || !qoo_program_exists("qoo-share")) {
 		snprintf(server->address_why, sizeof(server->address_why), "qoo-share is not installed here.");

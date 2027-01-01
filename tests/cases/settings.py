@@ -1260,6 +1260,19 @@ def test_joining_from_a_browser(s):
         q.cmd("sheet", 1, "settings", "qooers")
         assert sheet_row(q, "joining")["value"] == "On" and url in lines(q)
         q.screenshot("on")
+        # It may be out of reach for a while. What was said of it counts again after that.
+        gone = "Tailscale is not connected just now."
+        assert q.cmd("address", "failed", gone) == {"ok": True, "address": url, "signin": True, "why": gone}
+        wait_for(lambda: gone in lines(q), "that it is gone")
+        assert sheet_row(q, "joining")["value"] == "Not now" and sheet_row(q, "joining")["on"]
+        q.cmd("sheet", 1, "qooers")
+        click_row(q, "invite")
+        assert "closed" in rows(q) and "address" not in rows(q)
+        q.screenshot("not-now")
+        assert q.cmd("address", "failed") == {"ok": True, "address": url, "signin": True}
+        wait_for(lambda: rows(q).get("address", {}).get("value") == url, "the address again")
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert sheet_row(q, "joining")["value"] == "On"
         # Somebody who is here by a browser would shut themselves out; others do not see it.
         alex = Own(q, "Alex", "390x844", touch=True)
         q.cmd("person", alex.who, "admin", "on")

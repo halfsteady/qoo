@@ -857,9 +857,10 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	y += 40;
 	const char *address = server->address;
 	/* (Not with a link that somebody may have from elsewhere, and nothing here knows of.) */
-	if (!address[0] && qoo_joining_offered(server)) {
-		const char *trouble = qoo_joining_trouble(server);
-		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "closed", "Nobody can come in yet", x, y, w, 24);
+	const char *trouble = qoo_joining_trouble(server);
+	if ((!address[0] || trouble) && qoo_joining_offered(server)) {
+		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "closed", address[0] ?
+			"Nobody can come in just now" : "Nobody can come in yet", x, y, w, 24);
 		y = qoo_page_text(app, PANE_PAGE, trouble ? trouble : "Turn this on, and people can join from a "
 			"browser, each with a pointer and a keyboard of their own. They sign in with Tailscale, and "
 			"you let them in.", x, y + 26, w) + 14;

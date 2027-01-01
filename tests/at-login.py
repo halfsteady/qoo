@@ -433,11 +433,31 @@ def switched_at_login(box, runtime, env, login, changes):
     """The same switch, where a login has begun to share the screen already."""
     at = At(box, runtime)
     told, there = at.told, at.there
+    viewer = lambda: next(runtime.glob("*.viewer")).read_text()
+    write(box / "ip", "")
     with (box / "console").open("w") as console:
         process = subprocess.Popen([login], env=env, cwd=box, stdin=subprocess.DEVNULL,
                                    stdout=console, stderr=console, start_new_session=True)
     try:
+        # It waits for Tailscale already, and has said so, before anybody switches it on.
+        wait(lambda: (box / "queries").exists() and len((box / "queries").read_text().split()) > 2, "the login to wait", 12)
+        assert "why" not in told() and told("set joining on")["ok"]
+        wait(lambda: "sudo tailscale up" in told().get("why", ""), "what is missing is not said", 2)
+        time.sleep(1)
+        assert "sudo tailscale up" in told()["why"] and len(at.loops()) == 1, (told(), at.loops())
+        write(box / "ip", "127.0.0.2\n")
+        os.write(changes, b"address changed\n")
         wait(there, "no page", 12)
+        # Tailscale goes for a while. That is said, and nobody is thrown out by it.
+        before = viewer()
+        write(box / "ip", "")
+        os.write(changes, b"address changed\n")
+        wait(lambda: "not connected" in told().get("why", ""), "that it is gone is not said")
+        assert told()["address"] and viewer() == before and page()
+        write(box / "ip", "127.0.0.2\n")
+        os.write(changes, b"address changed\n")
+        wait(lambda: "why" not in told(), "that it is back is not said")
+        assert there() and viewer() == before
         # Whoever begins it, pages are told which session it is, and after a restart which it follows.
         first = at.asked()["session"]
         assert told("set joining off")["ok"]

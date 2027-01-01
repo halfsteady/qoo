@@ -43,25 +43,33 @@ if [ "${1:-}" = share ]; then
 		exec 3< <(exec ip monitor address 2>/dev/null)
 		monitor=$!
 	fi
-	trap 'rm -f "$login"; [ -z "$monitor" ] || kill "$monitor" 2>/dev/null' EXIT
+	trap 'rm -f "$login"; [ -z "$monitor" ] || kill "$monitor" 2>/dev/null; fine' EXIT
 	here() { [ -f "$login" ] && [ "$(identity "$QOO_SOCKET")" = "$session" ]; }
 	gate=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT/on
 	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
-	# Why nobody can come in yet, for Settings and for whoever wants to invite somebody.
+	# Why nobody can come in yet, or just now ($1: the address of this machine, if it has one),
+	# for Settings and for whoever wants to invite somebody. It is said each time: qoo
+	# forgets it when that is turned off and on.
 	said=
 	trouble() {
 		local why
 		if ! command -v tailscale >/dev/null; then
 			why="Tailscale is not installed on this machine."
-		elif [ -z "$ip" ]; then
+		elif [ -z "$1" ] && [ -n "$on" ]; then
+			why="Tailscale is not connected just now. If it stays so, in a terminal: sudo tailscale up"
+		elif [ -z "$1" ]; then
 			why="Tailscale is not signed in on this machine. In a terminal: sudo tailscale up"
 		else
 			why=$(tail -n 1 "$RUNTIME/qoo-console-share.log")
 			why=${why#qoo-share: }
 			why=${why^}
 		fi
-		[ "$why" = "$said" ] || timeout 5 qooctl address failed "$why" >/dev/null 2>&1 || true
-		said=$why
+		said=1
+		timeout 5 qooctl address failed "$why" >/dev/null 2>&1 || true
+	}
+	fine() {
+		[ -z "$said" ] || timeout 5 qooctl address failed >/dev/null 2>&1 || true
+		said=
 	}
 	# Most days the address never changes. Wake on a notification, and allow the interface
 	# to settle before asking Tailscale. Not true after so many seconds without any.
@@ -100,6 +108,7 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 				timeout -k 2 45 sh "$SHARE" --door --tailnet --port "$PORT" "$screen"; then
 			# If sharing was stopped or replaced by hand, leave it that way.
 			on=$(identity "$gate") || exit 0
+			said= # (by the address that it has said there is)
 			while wanted; do
 				changed "$look" && moved=1 || moved= # idle, but for a look around
 				wanted || exit 0
@@ -112,21 +121,28 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 					on=
 					break
 				fi
-				[ -n "$moved" ] || continue
+				[ -n "$moved$said" ] || continue
 				now=$(address)
-				[ -n "$now" ] && [ "$now" != "$ip" ] || continue
-				# Let qoo-share check the new address before retiring the old one.
-				break
+				if [ -z "$now" ]; then
+					# What is shared stays: it is often there again in a moment, and
+					# so is whoever came that way.
+					trouble ""
+				elif [ "$now" = "$ip" ]; then
+					fine
+				else
+					# Let qoo-share check the new address before retiring the old one.
+					break
+				fi
 			done
 			wanted || exit 0
-			tries=0 said=
+			tries=0
 			continue
 		fi
 		# A failed address change may have retired our old gate. The login
 		# file still says whether a stop or a manual replacement took over.
 		[ -e "$gate" ] || on=
 		wanted || exit 0
-		[ -e "$gate" ] || trouble
+		trouble "$ip"
 		# Try soon while services start, then back off. After two minutes, wait for an
 		# address to come: somebody may sign in to Tailscale hours from now.
 		((++tries))
