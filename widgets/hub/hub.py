@@ -1945,9 +1945,10 @@ class Hub:
         self.room()
         kept = library.Kept.new({"name": "New widget", "kept": await self.at(place, by), "trial": {"base": None}})
         who = await self.requester(by)
+        name = await self.name_of(by) if by else None
         w = self.run(kept)
         w.requested_by(who)
-        self.soon(w.make(text, await self.name_of(by) if by else None))
+        self.soon(w.make(text, name))
         return w
 
     async def at(self, place, by):
