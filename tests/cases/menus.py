@@ -1332,6 +1332,26 @@ def test_sliding_a_list(s):
     s.alive()
 
 
+def test_menu_label_width(s):
+    """The whole full-screen command, and the longest desktop name where there is room."""
+    sam = Own(s, "Sam", "1512x860@2", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    win = s.spawn_window(sam.cursor, "foot -T Studio -w 400x250")["id"]
+    sam.cmd("sheet", "window", win)
+    full = sheet_row(s, "fullscreen", sam.cursor)
+    assert full["label"] == "Full screen, on a separate desktop"
+    assert full["width"] - 24 > 232, full  # at 232 points the end is lost
+    sam.cmd("sheet", "close")
+    name = "W" * 31
+    s.cmd("desktop-name", screen_name(s), 2, name)
+    s.cmd("audience", sam.id, "size", "750x390@2+touch")
+    tap(sam, "desktops", 1)
+    row = sheet_row(s, "desktop-2", sam.cursor)
+    menu = sheet(s, sam.cursor)
+    assert name in row["label"] and menu["width"] <= 750 - 16, menu
+    assert row["width"] >= 31 * 13 + 24 or row["height"] > 40, row
+
+
 def test_permission_label_width(s):
     """All six labels fit the buttons, even on a 320-point screen."""
     sam = Own(s, "Sam", "390x750", touch=True)

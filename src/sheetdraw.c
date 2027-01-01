@@ -232,15 +232,13 @@ static int item_sides(const struct sheet_row *row) {
 }
 
 static int item_width(const struct sheet_row *row) {
-	int name, value = 0;
-	qoo_text_size(FONT, row->label, 0, &name, NULL);
-	if (row->value[0]) qoo_text_size(FONT_SMALL, row->value, 0, &value, NULL);
+	int name = label_width(FONT, row->label);
+	int value = row->value[0] ? label_width(FONT_SMALL, row->value) : 0;
 	int both = name + (value ? 12 + value : 0);
 	/* The detail at the right gets at most half the room plus 40. */
 	return item_sides(row) + (both > 2 * (value - 40) ? both : 2 * (value - 40));
 }
 
-/* Leave single-line items alone when both the name and its value fit. */
 /* Is it about the row above it? */
 static bool below(const struct sheet_row *row) {
 	return !strncmp(row->label, "  ", 2);
@@ -250,8 +248,8 @@ static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 	int one = sheet->touch ? ITEM_TALL :
 		sheet->kind == SHEET_SETTINGS && !row->one && !below(row) ? FIELD_H : ITEM_H;
 	/* (What an agent is doing is all there, if on a line of its own.) */
-	bool folds = sheet->touch || sheet->menu == MENU_HOMES ||
-		(sheet->menu == MENU_RUNNING && row->swatch);
+	bool folds = sheet->touch || sheet->menu == MENU_HOMES || sheet->menu == MENU_DESKTOPS ||
+		sheet->places || (sheet->menu == MENU_RUNNING && row->swatch);
 	int room = sheet->cw - (sheet->own_touch && row->cross ? ITEM_TALL - CROSS_W : 0);
 	if (!folds || item_width(row) <= room) return one;
 	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, room - item_sides(row), 2, NULL);
@@ -315,15 +313,21 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			if (sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ||
 					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
 		}
-		if (sheet->menu == MENU_HOMES) {
-			if (sheet->find[0] && launcher->width > w) w = launcher->width;
+		/* Fit commands and destinations, even in a window menu without
+		 * permission switches. Live titles and notices keep a steady width. */
+		if (sheet->menu == MENU_HOMES && sheet->find[0] && launcher->width > w) {
+			w = launcher->width;
+		}
+		if (sheet->kind == SHEET_MENU && sheet->menu != MENU_BACK &&
+				sheet->menu != MENU_WINDOWS && sheet->menu != MENU_RUNNING &&
+				sheet->menu != MENU_NOTICES && sheet->menu != MENU_SOUND) {
 			for (int i = 0; i < sheet->nrows && w < 420; i++) {
-				if (sheet->rows[i].action != ACT_DESK_GO) continue;
+				if (sheet->rows[i].kind != ROW_ITEM) continue;
 				int need = item_width(&sheet->rows[i]) + 2 * PAD;
 				if (need > w) w = need > 420 ? 420 : need;
 			}
 		}
-		if (sheet->touch && sheet->places) w = MENU_WIDE;
+		if (sheet->touch && sheet->places && w < MENU_WIDE) w = MENU_WIDE;
 		w = sheet->menu == MENU_BACK ? CARD_W : w;
 		w = w > area.width - 16 ? area.width - 16 : w;
 		sheet->cx = PAD;
