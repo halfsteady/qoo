@@ -330,6 +330,14 @@ def switched(box, runtime, env, changes):
                     found.append(pid)
         return found
 
+    def programs():
+        """Each that is at work for this machine, and its words."""
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                line = (Path("/proc") / pid / "cmdline").read_bytes().decode().split("\0")
+                if len(line) > 3 and str(box) in " ".join(line):
+                    yield int(pid), line
+
     there = lambda: page() and told().get("address") == "http://127.0.0.2:6082/"
     with (box / "console").open("w") as console:
         process = subprocess.Popen(["sh", "dev", "hw"], env=env, cwd=box, stdin=subprocess.DEVNULL,
@@ -363,6 +371,13 @@ def switched(box, runtime, env, changes):
         wait(lambda: not there(), "it goes on as it was")
         wait(there, "no page after going to and fro", 15)
         wait(lambda: len(loops()) == 1, "more than one is at it", 3)
+        # One of what it takes is killed. That is seen, and all of it begins again.
+        for one in ("qoo-door", "qoo-gate"):
+            before = next(runtime.glob("*.viewer")).read_text()
+            os.kill(next(pid for pid, line in programs() if line[0] == "python3" and line[2].endswith(one)), 9)
+            wait(lambda: not page(), "the page is there without " + one)
+            wait(lambda: there() and next(runtime.glob("*.viewer")).read_text() != before, "no page after the end of " + one, 20)
+            wait(lambda: len([line for _, line in programs() if line[0] == "python3"]) == 2, "something of before is left")
         # Stopped by hand, that is how it stays, and it says so.
         share = {**env, "QOO_SOCKET": str(path), "WAYLAND_DISPLAY": "wayland-0", "PATH": f"{box}/dist/bin:{env['PATH']}"}
         subprocess.run([box / "scripts/qoo-share", "stop"], env=share, timeout=15, check=True, stdout=subprocess.DEVNULL)

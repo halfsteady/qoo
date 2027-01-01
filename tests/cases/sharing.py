@@ -1798,6 +1798,25 @@ def test_sharing_without_docker(s):
     first = leads()
     os.killpg(first, signal.SIGKILL)
     assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0] and leads() != first
+    # One of them is killed while somebody is there: the rest goes with it, or with a stop.
+    runs = lambda: subprocess.run(["sh", os.path.join(ROOT, "scripts", "qoo-share"), "--runs", str(port)], env=env).returncode
+    for which in ("the door", "the one that leads them"):
+        assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0] and runs() == 0
+        first = leads()
+        browser = by_the_gate(gate, "screen=main", port)
+        browser.viewer()
+        lines = {pid: read(f"/proc/{pid}/cmdline") for pid in group(first)}
+        assert any("wayvnc" in line for line in lines.values()), lines
+        os.kill(next(pid for pid, line in lines.items() if line.startswith("python3")) if which == "the door" else first, signal.SIGKILL)
+        if which == "the door":
+            wait_for(lambda: not group(first), "what it had started to go with it")
+            assert runs() == 3
+        assert share("stop")[0] and not group(first) and not notes(), (which, group(first))
+        with contextlib.suppress(ConnectionError):
+            browser.reason()
+    assert share(*port_is, "--door", "--tailnet", "HEADLESS-1")[0]
+    os.kill(int(read(gate + "/pid")), signal.SIGKILL)
+    assert runs() == 3
     # Its number is another program's by now: that one is left alone.
     assert share("stop")[0]
     with subprocess.Popen(["sleep", "60"], start_new_session=True) as other:

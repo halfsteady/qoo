@@ -52,7 +52,8 @@ fail() {
 }
 
 # What shows a screen to others: a container with that name, or without Docker (HERE) a
-# group of processes, led by a shell that has the name as its last word.
+# group of processes. They know each other by CTL, which each of them was started with:
+# also if the shell that leads them has been killed.
 HERE=
 command -v docker >/dev/null 2>&1 || HERE=1
 NOVNC=/usr/share/novnc
@@ -65,8 +66,12 @@ viewer_there() { # (also one that has ended, and is not put away yet)
 }
 viewer_runs() {
 	if [ -n "$HERE" ]; then
-		LEADER=$(cat "$RUNTIME/$PREFIX-$1.viewer" 2>/dev/null) &&
-			[ "$(tr '\0' '\n' 2>/dev/null <"/proc/$LEADER/cmdline" | tail -n 1)" = "$PREFIX-$1" ]
+		LEADER=$(cat "$RUNTIME/$PREFIX-$1.viewer" 2>/dev/null) || return 1
+		for one in "$LEADER" $(pgrep -g "$LEADER" 2>/dev/null); do
+			! tr '\0' '\n' 2>/dev/null <"/proc/$one/environ" |
+				grep -qxF "CTL=$RUNTIME/$PREFIX-$1.ctl" || return 0
+		done
+		return 1
 	else
 		[ "$(docker inspect -f '{{.State.Running}}' "$PREFIX-$1" 2>/dev/null)" = true ]
 	fi
@@ -89,6 +94,19 @@ viewer_end() {
 	fi
 	rm -f "$RUNTIME/$PREFIX-$1.viewer" "$RUNTIME/$PREFIX-$1.ctl"
 }
+
+# Who says who comes (where there is a sign-in), at that port.
+gate_runs() {
+	pid=$(cat "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$1/pid" 2>/dev/null) &&
+		grep -qF -- "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$1/on" "/proc/$pid/cmdline" 2>/dev/null
+}
+# --runs PORT, for qoo-at-login: does all of it still run? Any of them can be killed, by the
+# kernel for want of memory, say. 3: no. (A Docker that does not answer says nothing of it.)
+if [ "${1:-}" = --runs ]; then
+	gate_runs "$2" || exit 3
+	viewer_runs "$2" || { [ -z "$HERE" ] && ! docker info >/dev/null 2>&1; } || exit 3
+	exit 0
+fi
 
 # Which virtual screens were made to be shared at that port, and are there still. They
 # are written down, each with which qoo it is a screen of: the container can have ended by
@@ -286,9 +304,6 @@ fi
 OLD=
 ! viewer_there "$PORT" || OLD=1
 OLD_GATE=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT
-gate_runs() {
-	pid=$(cat "$OLD_GATE/pid" 2>/dev/null) && grep -qF -- "$OLD_GATE/on" "/proc/$pid/cmdline" 2>/dev/null
-}
 # Can these be had, within so many seconds? If not, it says why.
 ports() {
 	python3 -c '
@@ -317,12 +332,12 @@ WEB_AT="127.0.0.1:$WEB ${TS:+$TS:$WEB}"
 # been stopped, they are free in a moment.)
 HELD=
 if [ -n "$HERE" ]; then
-	! viewer_runs "$PORT" || HELD="127.0.0.1:$PORT $(gate_runs || echo "127.0.0.1:$WEB")"
+	! viewer_runs "$PORT" || HELD="127.0.0.1:$PORT $(gate_runs "$PORT" || echo "127.0.0.1:$WEB")"
 elif [ -n "$OLD" ] && [ -n "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ]; then
 	HELD=$(docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' \
 		"$PREFIX-$PORT" 2>/dev/null || true)
 fi
-! gate_runs || HELD="$HELD $(tr '\0' '\n' <"/proc/$pid/cmdline" | sed -n '/^--listen$/{n;p;}' | tr '\n' ' ')"
+! gate_runs "$PORT" || HELD="$HELD $(tr '\0' '\n' <"/proc/$pid/cmdline" | sed -n '/^--listen$/{n;p;}' | tr '\n' ' ')"
 NEED=
 for at in $VNC_AT $WEB_AT; do
 	case " $HELD " in *" $at "*) ;; *) NEED="$NEED $at" ;; esac
@@ -394,7 +409,7 @@ if [ -z "${QOO_LOGIN_SESSION:-}" ] && [ -f "$LOGIN" ] && [ "$(cat "$LOGIN" 2>/de
 	rm -f "$LOGIN"
 fi
 
-if [ -n "$OLD" ] || gate_runs || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
+if [ -n "$OLD" ] || gate_runs "$PORT" || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
 	# (A virtual screen that is shared again stays, and goes with this one.)
 	case " $(added_for "$PORT") " in *" $SCREEN "*) KEPT=$SCREEN ;; esac
 	end "$PORT" "$SCREEN" || fail "could not stop the previous viewer"
@@ -523,20 +538,20 @@ same_session
 NAME=$PREFIX-$PORT
 if [ -n "$HERE" ]; then
 	# The same, as it is installed here. It ends with what it is for (the gate, or qoo
-	# itself), and all of it at once. Where people sign in there is no VNC port: nobody
-	# on this machine needs one.
+	# itself), and all of it at once, however that came. Where people sign in there is no
+	# VNC port: nobody on this machine needs one.
 	UNTIL=${GATE:+$GATE/on} GATE_LOG=${LOG:-} LOG=/dev/null
 	[ -n "$SIGNIN" ] || LISTEN="--listen 127.0.0.1:$WEB"
 	VNC='wayvnc -C /dev/null -S "$CTL" -o "$SCREEN" -f 60 127.0.0.1 "$PORT"'
 	SERVE='python3 -B "$DOOR" $LISTEN --page "$PAGE" --novnc "$NOVNC" --main "$SCREEN" $NAMES --while "$UNTIL"'
 	if [ -n "$SIGNIN" ]; then
 		keep_log door.log door
-		SERVE="$SERVE; exit"
+		SERVE="$SERVE; kill 0"
 	elif [ -n "$DOOR" ]; then
-		SERVE="$VNC & $SERVE; kill \$!"
+		SERVE="$VNC & $SERVE; kill 0"
 	else
 		SERVE='PYTHONPATH="$SELF" PYTHONDONTWRITEBYTECODE=1 websockify --web "$NOVNC" \
-			--auth-plugin qoo_origin.OwnPage --auth-source "$NAMES" "127.0.0.1:$WEB" "127.0.0.1:$PORT" & '"$VNC; kill \$!"
+			--auth-plugin qoo_origin.OwnPage --auth-source "$NAMES" "127.0.0.1:$WEB" "127.0.0.1:$PORT" & '"$VNC; kill 0"
 	fi
 	SCREEN="$SCREEN" PORT="$PORT" WEB="$WEB" SELF="$SELF" CTL="$RUNTIME/$NAME.ctl" NOVNC="$NOVNC" UNTIL="${UNTIL:-$SOCKET}" \
 		DOOR="${DOOR:+$SELF/qoo-door}" PAGE="${PAGE:-}" NAMES="${NAMES:-}" LISTEN="$LISTEN" \
