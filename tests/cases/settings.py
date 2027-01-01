@@ -179,7 +179,20 @@ echo eof > {said}.end
     s.type(1, "foot -T from-settings\n")
     wait_for(lambda: settings().get("terminal") == "foot -T from-settings", "the terminal to be kept")
     assert sheet_row(s, "terminal")["value"] == "foot -T from-settings"
-    assert sheet_row(s, "mod")["value"] == "Alt"
+    # The key for shortcuts, and when to lock: each shows all that it can be.
+    assert sheet_row(s, "mod")["pick"] == "Alt"
+    press(s, "mod", "Super")
+    assert settings()["mod"] == "super" and sheet_row(s, "mod")["pick"] == "Super"
+    press(s, "mod", "Alt")
+    assert settings()["mod"] == "alt"
+    assert sheet_row(s, "lock_after")["pick"] == "Never"
+    press(s, "lock_after", "1 hour")
+    assert settings()["lock_after"] == "60" and sheet_row(s, "lock_after")["pick"] == "1 hour"
+    s.cmd("set", "lock_after", "7")
+    s.cmd("sheet", 1, "settings", "general")
+    assert sheet_row(s, "lock_after")["pick"] == "" and sheet_row(s, "lock_after")["value"] == "After 7 minutes"
+    press(s, "lock_after", "Never")
+    assert settings()["lock_after"] == "0"
     s.cmd("key", 1, "Escape")
     assert not s.cursors()[1]["launcher"]
     before = set(s.windows())
@@ -455,6 +468,9 @@ echo eof > {said}.end
     s.alive()
 
 
+test_settings_page.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_all_changes_in_about(s):
     """All of this version and every earlier one can be read, in order, without
     making a sheet as tall as the entire change log. No admin rights needed."""
@@ -572,31 +588,30 @@ def test_appearance(s):
     clock = lambda: next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
     wide = clock()["width"]
     s.cmd("sheet", 1, "settings", "appearance")
-    assert sheet_row(s, "clock")["value"] == "0 to 23" and sheet_row(s, "clock_date")["on"]
+    assert sheet_row(s, "clock")["pick"] == "0 to 23" and sheet_row(s, "clock_date")["on"]
     click_row(s, "clock_date")
     assert settings()["clock_date"] == "off" and not sheet_row(s, "clock_date")["on"]
     wait_for(lambda: clock()["width"] < wide - 40, "the date to go from the bar")
     short = clock()["width"]
-    click_row(s, "clock")
-    assert settings()["clock"] == "12" and sheet_row(s, "clock")["value"].startswith("1 to 12")
+    press(s, "clock", "am and pm")
+    assert settings()["clock"] == "12" and sheet_row(s, "clock")["pick"] == "am and pm"
     wait_for(lambda: clock()["width"] > short + 8, "am or pm in the bar")
     s.screenshot("twelve")
-    click_row(s, "clock")
+    press(s, "clock", "0 to 23")
     click_row(s, "clock_date")
     # (Kept as chosen, not forgotten: the config file may say otherwise.)
     assert settings()["clock"] == "24" and settings()["clock_date"] == "on"
     wait_for(lambda: clock()["width"] == wide, "the clock as it was")
 
     # Pointers: bigger at once.
-    assert sheet_row(s, "cursor_size")["value"] == "Ordinary"
+    assert sheet_row(s, "cursor_size")["pick"] == "Ordinary"
     s.cmd("key", 1, "Escape")
     s.cmd("move", 1, 500, 500)
     tag = 500 + 28 + 3, 500 + 52 + 7  # where its name tag is at twice the size
     assert not near(s.pixel("small", *tag), (66, 153, 255))
     s.cmd("sheet", 1, "settings", "appearance")
-    click_row(s, "cursor_size")
-    click_row(s, "cursor_size")
-    assert settings()["cursor_size"] == "48" and sheet_row(s, "cursor_size")["value"] == "Larger"
+    press(s, "cursor_size", "Larger")
+    assert settings()["cursor_size"] == "48" and sheet_row(s, "cursor_size")["pick"] == "Larger"
     s.cmd("key", 1, "Escape")
     s.cmd("move", 1, 500, 500)
     assert near(s.pixel("big", *tag), (66, 153, 255))

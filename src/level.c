@@ -7,6 +7,7 @@
  * leaves it where it is. It is over the lock screen as well, as the keys work there, and
  * under the pointers. Nothing in it can be pressed: a click goes to what is behind it.
  */
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -130,12 +131,7 @@ static void level_draw(struct level *level, const char *instead) {
 	if (!cr) {
 		return;
 	}
-	qoo_rounded_rect(cr, 0.5, 0.5, w - 1, h - 1, 14);
-	cairo_set_source_rgba(cr, 0.10, 0.11, 0.14, 0.96);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.12);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	qoo_card(cr, 0, 0, w, h, QOO_CARD);
 	const float *color = level->off || instead ? dim : text;
 	double ix = 18, iy = (h - 24) / 2.0;
 	if (level->what == QOO_LEVEL_SPEAKER) {
@@ -171,6 +167,7 @@ static void level_draw(struct level *level, const char *instead) {
 	int y = box->height - h - LEVEL_BELOW;
 	wlr_scene_node_set_position(&level->node->node, box->x + (box->width - w) / 2,
 		box->y + (y > 8 ? y : 8));
+	qoo_lift(level->node, QOO_SHADE_HIGH, QOO_CARD, INT_MIN);
 }
 
 static void level_end(struct level *level) {
@@ -182,7 +179,9 @@ static void level_end(struct level *level) {
 }
 
 static int level_over(void *data) {
-	level_end(data);
+	struct level *level = data;
+	qoo_fade_out(level->output, level->node);
+	level_end(level);
 	return 0;
 }
 

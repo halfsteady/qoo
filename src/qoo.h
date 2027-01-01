@@ -56,7 +56,6 @@
 #include <xkbcommon/xkbcommon.h>
 
 #define QOO_BORDER 3
-#define QOO_TITLEBAR 26
 #define QOO_CONTROL_WIDTH 30  // one title bar button
 #define QOO_BESIDE 5 // from so far outside its frame a window can be resized
 #define QOO_PANEL_HEIGHT 34
@@ -708,6 +707,9 @@ struct qoo_server {
 	uint64_t clip_order; // counts copies, everybody's
 };
 
+#define QOO_LATES 5 // (how many steps there are in what stats.c counts)
+#define QOO_ASKED 7
+
 struct qoo_output {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -749,18 +751,41 @@ struct qoo_output {
 	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
 	struct qoo_given *given;  // what of it the graphics card has (buffers.c)
+	struct qoo_cost {         // what it has taken to draw it so far (stats.c)
+		uint64_t due;         // so often it was its turn
+		uint64_t pictures;    // ... and there was one to draw
+		uint64_t pointers;    // ... or only the pointer, that it draws itself, to move
+		uint64_t points;      // new in those pictures, all together
+		uint64_t copied;      // bytes of them that went to the card
+		uint64_t us, worst;   // the time they took, and the one that took longest
+		uint32_t lately;      // how long one takes, as the last few went (us)
+		uint32_t slow_at;     // they came late then (ms), or 0
+		/* What was waited for, by enum qoo_waiting: how often and how long (us) until a picture
+		 * with it was on its way, and until the monitor showed that. */
+		uint64_t waits[2], waited[2], sent[2], shows[2], shown[2];
+		/* A card can refuse a picture, being busy still. How often; the first of those in a row
+		 * that is waiting now (us); how many were taken after that, and how long it was (us, and
+		 * by lates[]). And how long after the monitor had said that the one before is on it
+		 * the card was asked: [0] for those that it took, [1] for those that it refused. */
+		uint64_t refused, refused_at, taken, late, late_least, late_most, flipped;
+		uint32_t lates[QOO_LATES + 1], asked[2][QOO_ASKED + 1];
+	} cost;
 	/* The one pointer that the monitor draws itself, over the picture (hwcursor.c). */
 	bool hw_can;
 	struct qoo_cursor *hw;          // NULL: all of them are in the picture
 	struct wlr_output_cursor *hw_is; // ... which wlroots knows as that
 	uint32_t hw_crtc;               // ... and the card
 	struct wlr_buffer *hw_there;    // the image that the card has now
+	int hw_x, hw_y;                 // ... and where, if it was told since it has that
+	bool hw_told;
 	const void *hw_refused;         // an image it did not take, and when
 	uint32_t hw_refused_at;
 	bool hw_watched;                // somebody takes pictures of this screen; or did, then
 	uint32_t hw_watched_at;
-	struct wl_event_source *again; // the screen refused a picture: it is tried again
-	int refused;              // ... so many times in a row
+	struct wl_event_source *again; // a frame is asked for then: the screen refused a picture,
+	int refused;              // ... so many times in a row; or without one there is no
+	uint64_t turn, told;      // next round before then (us), nor for the apps, who had theirs then
+	uint64_t asked;           // when that is, unless it is for a picture that was refused
 	uint32_t arrange;         // counts changes to what is where on it
 	uint32_t bar;             // ... and to what is where in its bar
 	struct wlr_scene_buffer *wallpaper;
@@ -768,10 +793,15 @@ struct qoo_output {
 	uint32_t serial;          // no other has had it
 	bool going;               // it is being taken away: nothing starts on it
 	struct qoo_slide *slide;  // it is turning from one desktop to another
+	struct qoo_late {
+		uint32_t at, since;      // when it drew last, and how long it has been like this
+		int frames, of, row;     // so many pictures of what moves now, and of those late
+		int again, level;        // so often in a row; and how much less is moved for that
+	} late;                      // how well it keeps up (anim.c)
 	struct qoo_overview *overview; // all its desktops are being looked at
 	struct qoo_visit *visit;  // it shows a desktop of somebody's own (visit.c)
 	struct qoo_cursor *swiping;
-	struct wl_listener frame;
+	struct wl_listener frame, present;
 	struct wl_listener commit;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -929,7 +959,7 @@ struct qoo_cursor {
 	uint32_t resize_edges;
 	/* While dragging a window against a screen edge: where it would land. */
 	enum qoo_tile snap;
-	struct wlr_scene_rect *snap_rect;
+	struct qoo_ring *snap_ring;
 
 	/* This cursor's pointer images, in its colour, drawn when first needed. */
 	struct wlr_buffer *images[QOO_SHAPE_COUNT];
@@ -1040,12 +1070,60 @@ struct qoo_cseat {
 	struct wl_listener drag_end;
 	struct qoo_drop *outgoing, *incoming;
 
+	/* Somebody there has a Mac's shortcuts and holds Command: the key of Ctrl that the app
+	 * has been told is down, for as long as it has the keyboard where it is now (0: none). */
+	uint32_t command_as;
+	struct wl_listener keyboard_focus;
+
 	struct wl_listener client_destroy;
 	struct wl_listener request_set_cursor;
 	struct wl_listener request_set_selection;
 	struct wl_listener request_set_primary_selection;
 	struct wl_listener request_start_drag;
 };
+
+/* What a leaf of a window's tree is, for whoever makes a copy of it (its node's `data`;
+ * NULL: something of the app's, or a picture of ours like any other). */
+enum qoo_part_kind {
+	QOO_PART_FACE,   // a plain surface
+	QOO_PART_LINE,   // the outer line of the frame: whose the window is
+	QOO_PART_LINING, // between that and what is in the window
+	QOO_PART_CORNER,
+	QOO_PART_MARKS,  // who is in it, and what was said of it
+	QOO_PART_TITLE,
+	QOO_PART_BUTTONS, // (`side`: at the right end of the title bar)
+	QOO_PART_SHADE,  // the shadow around it
+};
+
+struct qoo_part {
+	enum qoo_part_kind kind;
+	const float *color; // what it is meant to have, also while it is hidden behind a copy
+	int side;           // of a line: 0 to 3 for top, bottom, left and right; of a corner: which
+	int lining;         // how thick that is, within a line
+	int cut[2];         // and how much shorter the line is at either end, for the corners
+	                    // (-1: another part of it goes on there); or how round a corner is
+	bool under;         // that corner is behind one of the app's
+};
+
+/* The shadow of one thing (shade.c). */
+enum qoo_shade {
+	QOO_SHADE_NONE,
+	QOO_SHADE_LOW,
+	QOO_SHADE_HIGH, // of what is in front: somebody is in it, or it has just come up
+};
+
+struct qoo_shade_around {
+	struct wlr_scene_tree *tree;
+	struct wlr_scene_buffer **piece;
+	int n;
+	enum qoo_shade kind;
+	int width, height, round[4];
+	struct wlr_box seen; // the part of it that there is, from the corner of what casts it
+	double scale;
+	float opacity;
+};
+
+#define QOO_MARKS_MOST 5 // so many people are told apart on one window; then "+3"
 
 struct qoo_toplevel {
 	enum qoo_node_kind kind; // must be first
@@ -1093,9 +1171,29 @@ struct qoo_toplevel {
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
-	struct wlr_scene_rect *border[4];
+	/* The frame, from outside: its shadow; a line in the colour of whoever is in it
+	 * (top and bottom in as many parts as there are people, then the sides); the
+	 * lining; and the corners, which are pictures. */
+	struct qoo_shade_around shade;
+	struct wlr_scene_rect *line[2 * QOO_MARKS_MOST + 2];
+	struct wlr_scene_rect *lining[4];
 	struct wlr_scene_rect *titlebar;
-	struct wlr_scene_buffer *corner[4]; // of the frame, up to a round one of the app's
+	struct wlr_scene_buffer *corner[4];
+	struct qoo_part line_is[2 * QOO_MARKS_MOST + 2], lining_is[4], corner_is[4], bar_is;
+	float ring[QOO_MARKS_MOST][4]; // whose it is, from left to right
+	int nring;
+	struct qoo_edges {
+		double scale;
+		int width, height; // of all of it
+		int round[4], thick, nring; // how round each corner is, and how thick the line
+		int under[4]; // the app has a round one there: ours is behind it
+		int size[4];  // of the picture of that corner
+		float ring[QOO_MARKS_MOST][4], lining[4];
+	} edges; // what there is of those now
+	int app_round[4];         // how round the corners are that the app has drawn
+	uint32_t round_read;      // when that was looked at; 0: not yet
+	bool round_twice;         // and again, once it had settled
+	uint64_t round_shape;     // what it was made of then
 	struct wlr_scene_buffer *marks;     // who is in it
 	enum qoo_marks marks_way;
 	struct wlr_scene_buffer *title;
@@ -1103,8 +1201,6 @@ struct qoo_toplevel {
 	bool controls_plane;               // (without the middle one)
 	struct {
 		struct wlr_buffer *corner[4], *marks, *title, *controls;
-		float color[4]; // of the corners, and how they are drawn
-		double scale;
 	} held; // the pictures of those
 	int content_w, content_h; // size the frame was last laid out for
 	int most_w, most_h; // how large the app was last told that can be
@@ -1557,6 +1653,20 @@ struct qoo_effect;
 void qoo_anim_init(struct qoo_server *server);
 bool qoo_anim_on(void);
 bool qoo_anim_can(struct qoo_output *output);
+/* How long things take, in milliseconds: quick is what answers right where somebody is,
+ * short what appears or goes, medium what is seen to go from one place to another. */
+enum qoo_pace { QOO_QUICK = 100, QOO_SHORT = 160, QOO_MEDIUM = 240 };
+enum qoo_way {
+	QOO_COMES,  // to where it is wanted: fast at first, and gently to a stop
+	QOO_LEAVES, // out of the way (in four fifths of the time)
+	QOO_GOES,   // from here to there
+};
+bool qoo_anim_less(struct qoo_output *output);
+const char *qoo_anim_how(struct qoo_output *output);
+void qoo_anim_again(struct qoo_server *server);
+void qoo_anim_frame(struct qoo_output *output);
+struct qoo_anim *qoo_anim_go(struct qoo_output *output, double ms, enum qoo_way way,
+	qoo_anim_step step, qoo_anim_done done, void *data);
 struct qoo_anim *qoo_anim_start(struct qoo_output *output, int ms,
 	qoo_anim_step step, qoo_anim_done done, void *data);
 void qoo_anim_finish(struct qoo_anim *anim);
@@ -1573,6 +1683,9 @@ void qoo_effect_reshape(struct qoo_toplevel *toplevel);
 void qoo_effect_reshape_to(struct qoo_toplevel *toplevel, const struct wlr_box *box);
 void qoo_effect_drop(struct qoo_toplevel *toplevel);
 void qoo_fade_in(struct qoo_output *output, struct wlr_scene_buffer *node);
+void qoo_fade_out(struct qoo_output *output, struct wlr_scene_buffer *node);
+void qoo_glide(struct qoo_output *output, struct wlr_scene_buffer *node, int x, int y,
+	bool anew, int dx, int dy);
 void qoo_slide(struct qoo_output *output, int from, int to);
 void qoo_slide_hold(struct qoo_output *output, double pos);
 void qoo_slide_return(struct qoo_output *output);
@@ -1664,6 +1777,7 @@ void qoo_swipe_end(struct qoo_cursor *cursor, bool cancelled);
 
 /* wallpaper.c */
 void qoo_wallpaper_update(struct qoo_server *server);
+void qoo_wallpaper_tidy(void);
 int qoo_backdrop_count(void);
 const char *qoo_backdrop_id(int i);
 const char *qoo_backdrop_label(int i);
@@ -2192,15 +2306,45 @@ void qoo_guest_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 	struct wlr_scene_node *node, double *sx, double *sy);
 
+/* stats.c: what there is, and what drawing costs */
+uint64_t qoo_now_usec(void);
+uint64_t qoo_region_points(const pixman_region32_t *region);
+enum qoo_waiting { QOO_HAND, QOO_APP };
+void qoo_stats_since(enum qoo_waiting what);
+void qoo_stats_seen(struct qoo_output *output);
+uint32_t qoo_output_period(const struct qoo_output *output);
+void qoo_stats_shown(struct qoo_output *output, uint64_t when);
+void qoo_stats_asked(struct qoo_output *output, uint64_t when, bool taken);
+void qoo_stats_drawn(struct qoo_output *output, uint64_t began, uint64_t points);
+bool qoo_output_slow(const struct qoo_output *output);
+bool qoo_stats_leaks(void);
+void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out);
+
+/* paint.c: drawing them with the processor, on several of its cores */
+struct wlr_renderer *qoo_renderer_create(struct wlr_backend *backend);
+bool qoo_paints(const struct wlr_renderer *renderer);
+void qoo_texture_pad(struct wlr_texture *texture);
+void qoo_share_work(void (*work)(void *data, int i), void *data, int n, uint64_t points);
+
 /* buffers.c: memory for the pictures of screens */
+extern struct qoo_held {
+	int n;
+	size_t bytes;
+	uint64_t made; // (since qoo began; not counted for the pictures of screens)
+} qoo_pictures_held, qoo_drawn_held; // those, and what draw.c makes
 struct wlr_allocator *qoo_allocator_create(struct wlr_backend *backend,
 	struct wlr_renderer *renderer);
 struct wlr_allocator *qoo_allocator_over(struct wlr_allocator *card);
 struct qoo_given *qoo_given_create(struct wlr_output *output);
 void qoo_given_destroy(struct qoo_given *given);
-void qoo_given_wait(void);
+void qoo_given_wait(struct qoo_given *given, const pixman_region32_t *fresh);
+const pixman_region32_t *qoo_given_need(struct wlr_buffer *base);
+bool qoo_pictures_checked(void);
+bool qoo_given_strips(struct wlr_buffer *base, const pixman_region32_t *drawn);
+void qoo_given_strip(int top, int bottom);
+void qoo_given_strips_end(void);
 void qoo_damage_nothing(struct wlr_output_state *state);
-void qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
+uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
 void qoo_given_shown(struct qoo_given *given, const struct wlr_buffer *buffer);
 
 /* hwcursor.c: the pointer that a monitor draws by itself */
@@ -2332,6 +2476,7 @@ void qoo_widget_button(struct qoo_cursor *cursor, uint32_t time, uint32_t button
 void qoo_widget_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis axis, double delta);
 bool qoo_widget_still(struct qoo_toplevel *toplevel);
 struct qoo_app_key;
+bool qoo_widget_typing(struct qoo_cursor *cursor);
 bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	const struct wlr_keyboard_key_event *event, const struct qoo_app_key *key);
 void qoo_widget_focused(struct qoo_toplevel *toplevel);
@@ -2370,6 +2515,9 @@ struct qoo_cseat *qoo_cseat_for_surface(struct qoo_server *server,
 /* Recompute which cursor types into this client. skip_key (a keycode, or -1)
  * is left out of the pressed-keys list because it is about to be sent. */
 void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key);
+void qoo_cseat_tell_mods(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+void qoo_cseat_command(struct qoo_cseat *cs, uint32_t as);
+void qoo_cseat_set_keyboard(struct qoo_cseat *cs, struct qoo_cursor *cursor, struct wlr_keyboard *kb);
 void *qoo_seat_group(struct wlr_seat *seat, struct wl_client *client);
 
 /* cursor.c */
@@ -2420,6 +2568,7 @@ void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	struct wlr_seat *seat, struct wl_resource *resource);
 void qoo_cursor_drop_buttons(struct qoo_cursor *cursor);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
+void qoo_cursor_menu_gone(struct qoo_server *server, struct wlr_surface *menu);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
 void qoo_cursor_app_image(struct qoo_cursor *cursor, struct wlr_surface *surface,
@@ -2582,6 +2731,7 @@ void qoo_shortcut_styles_save(struct qoo_server *server);
 void qoo_shortcut_styles_load(struct qoo_server *server);
 void qoo_person_shortcuts(struct qoo_person *who, enum qoo_shortcut_style style);
 struct qoo_app_key qoo_mac_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb, uint32_t keycode);
+uint32_t qoo_command_as(struct qoo_cursor *cursor);
 void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods);
 bool qoo_mac_chord(struct qoo_cursor *cursor, uint32_t keycode, uint32_t *mods, xkb_keysym_t *sym,
 	int *digit);
@@ -2656,11 +2806,50 @@ void qoo_cursor_arrive(struct qoo_cursor *cursor);
 void qoo_cursor_park(struct qoo_cursor *cursor);
 void qoo_cursor_unpark(struct qoo_cursor *cursor);
 
+/* What windows look like: one choice for everybody (Settings, Appearance). */
+struct qoo_look {
+	int bar;      // how high the title bar is that qoo draws
+	int round;    // the corners of a window, where the app has not rounded them itself
+	int ring;     // how thick the line is in the colour of whoever is in it
+	int shadows;  // 1: there are
+	int left;     // 1: the buttons are at the left end of the title bar
+};
+const struct qoo_look *qoo_look(void);
+void qoo_look_read(void);
+void qoo_look_changed(struct qoo_server *server);
+void qoo_toplevel_relook(struct qoo_toplevel *toplevel, int taller);
+
+/* shade.c */
+void qoo_shade_reach(enum qoo_shade kind, int *side, int *top, int *bottom);
+void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent,
+	enum qoo_shade kind, int width, int height, const int round[4], const struct wlr_box *room);
+const struct wlr_box *qoo_shade_room(struct qoo_server *server, enum qoo_shade kind,
+	const struct wlr_box *box, struct wlr_box *room);
+void qoo_shades_follow(struct qoo_server *server);
+void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity);
+void qoo_shade_forget(struct qoo_shade_around *shade);
+bool qoo_not_there(struct wlr_scene_buffer *buffer, double *sx, double *sy);
+void qoo_lift(struct wlr_scene_buffer *node, enum qoo_shade kind, int round, int from);
+void qoo_lift_pass(struct wlr_scene_buffer *node, struct wlr_scene_buffer *to);
+
+/* ring.c */
+struct qoo_ring *qoo_ring_create(struct wlr_scene_tree *parent);
+void qoo_ring_destroy(struct qoo_ring *ring, bool gone);
+struct wlr_scene_node *qoo_ring_node(struct qoo_ring *ring);
+void qoo_ring_place(struct qoo_ring *ring, const struct wlr_box *box, int round, int thick,
+	const float *color, float tint, double alpha, const struct wlr_box *clip);
+void qoo_ring_hide(struct qoo_ring *ring);
+
 /* frame.c */
+void qoo_frame_edges(struct qoo_toplevel *toplevel);
+void qoo_frame_shade(struct qoo_toplevel *toplevel);
+void qoo_frame_whose(struct qoo_toplevel *toplevel);
+void qoo_frame_hide(struct qoo_toplevel *toplevel);
+enum qoo_control qoo_frame_control_at(struct qoo_toplevel *toplevel, double x);
 void qoo_frame_make(struct qoo_toplevel *toplevel);
 void qoo_frame_free(struct qoo_toplevel *toplevel);
 void qoo_frame_draw(struct qoo_toplevel *toplevel);
-void qoo_frame_opacity(struct qoo_toplevel *toplevel, float opacity);
+void qoo_frame_make_over(struct qoo_toplevel *toplevel);
 void qoo_frame_titled(struct qoo_toplevel *toplevel);
 void qoo_frame_moved(struct qoo_toplevel *toplevel);
 void qoo_frame_controls(struct qoo_toplevel *toplevel);
@@ -2668,7 +2857,6 @@ void qoo_frame_over(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_control control, bool pressed);
 bool qoo_frame_has_controls(struct qoo_toplevel *toplevel);
 bool qoo_frame_tab(struct qoo_toplevel *toplevel, struct wlr_box *box);
-const float *qoo_frame_bar(struct qoo_toplevel *toplevel);
 
 /* Right-click menus and the settings page (sheet.c). */
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);

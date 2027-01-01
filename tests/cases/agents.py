@@ -48,8 +48,8 @@ def test_a_window_an_agent_had_is_let_go(s):
     assert s.cursors()[1]["focus"] == own
     box = s.windows()[win]
     assert box["visible"]
-    wait_for(lambda: near(s.pixel("let-go", box["x"] + 1, box["y"] + 100),
-                          (69, 71, 82), 12), "a frame that is nobody's")
+    wait_for(lambda: near(s.pixel("let-go", box["x"], box["y"] + 100),
+                          (79, 82, 94), 12), "the line of a window that nobody is in")
 
 
 def test_a_desktop_is_closed_while_an_agent_types_in_it(s):

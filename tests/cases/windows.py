@@ -85,7 +85,7 @@ def test_an_app_knows_how_much_room_there_is(s):
     s.cmd("move", 1, 800, 450)
     app = Told(s, 1)
     said = lambda *kinds: [line for line in app.said() if line.split()[0] in kinds]
-    inner = lambda a: (a["width"] - 6, a["height"] - 32)
+    inner = lambda a: (a["width"] - 6, a["height"] - 34)
     huge = app.new("SSD-huge", "size=4000x3000x")
     time.sleep(0.3)
     w, h = inner(area)
@@ -162,6 +162,72 @@ def test_a_menu_stays_in_sight(s):
     assert up == [21, 80, 100, 120], up
     up = comes_out(app, "a longer one", "menu-to", "tray", 8, 20, 150, 100, 420)
     assert up == [21, -220, 100, 420], up
+    s.alive()
+
+
+def test_a_menu_closes_under_the_pointer(s):
+    """Escape, say, and the hand keeps still. What is under the pointer now hears that it is
+    there, and where, and the wheel turns that. Somebody else's pointer, resting in the same
+    app, has no part in it."""
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    page, other = app.new("SSD-page", "size=500x400"), Told(s, 1, "other")
+    back = other.new("SSD-back", "size=500x400")
+    s.cmd("place", page, 200, 200)
+    s.cmd("place", back, 740, 200)
+    c = s.windows()[page]["content"]
+    two = s.cmd("cursor-new", "two")["cursor"]["id"]
+    s.cmd("move", two, c["x"] + 400, c["y"] + 350)
+
+    def goes(menu, how, place, under, said, spot):
+        s.cmd("move", 1, c["x"] + 300, c["y"] + 300)
+        app.listen()
+        s.cmd("move", 1, *place)
+        s.cmd("move-rel", 1, 1, 0)
+        wait_for(lambda: app.heard("enter")[-1:] == [f"enter {menu}"], f"the pointer in {menu}")
+        said.listen()
+        app.do(how, menu)
+        heard = said.heard("leave", "enter", "came")
+        assert heard == ([f"leave {menu}"] if said is app else []) + [f"enter {under}", f"came {under} {spot[0]} {spot[1]}"], (how, heard)
+        said.listen()
+        s.cmd("scroll", 1, 1)
+        wait_for(lambda: said.heard("scroll") == [f"scroll {under}"], "the wheel")
+
+    inside = (c["x"] + 60, c["y"] + 70)
+    for how in ("hide", "shut"):
+        app.do("menu", how + "-1", "SSD-page", "at=20,30", "size=100x80")
+        goes(how + "-1", how, inside, "SSD-page", app, (61, 70))
+    # One that has all the keys.
+    s.cmd("click", 1, *inside)
+    app.do("menu", "keys", "SSD-page")
+    goes("keys", "shut", (c["x"] + 40, c["y"] + 40), "SSD-page", app, (41, 40))
+    # One of a menu, and then that.
+    app.do("menu", "first", "SSD-page", "at=20,30", "size=100x80")
+    app.do("menu", "second", "first", "at=20,20", "size=100x80")
+    goes("second", "shut", inside, "first", app, (40, 39))
+    goes("first", "shut", inside, "SSD-page", app, (61, 70))
+    # It hangs out over another app.
+    b = s.windows()[back]["content"]
+    app.do("menu", "wide", "SSD-page", "at=450,30", "size=300x80")
+    at = (b["x"] + 40, c["y"] + 60)
+    goes("wide", "shut", at, "SSD-back", other, (41, at[1] - b["y"]))
+    # What comes out of another program's bar.
+    app.do("panel", "bar", "top")
+    bar = s.cmd("layers")["layers"][0]
+    app.do("menu", "tray", "bar", "at=20,150", "size=100x120")
+    goes("tray", "shut", (bar["x"] + 60, bar["y"] + 100), "bar", app, (61, 100))
+
+    # A button is still down on it: that comes up nowhere else.
+    s.cmd("move", 1, *inside)
+    app.do("menu", "held", "SSD-page", "at=20,30", "size=100x80")
+    s.cmd("move-rel", 1, 1, 0)
+    app.listen()
+    s.cmd("button", 1, "left", "down")
+    wait_for(lambda: app.heard("button") == ["button held down"], "the button in the menu")
+    app.do("shut", "held")
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: app.heard("enter") == ["enter SSD-page"], "the pointer in the window")
+    assert not app.heard("button"), app.heard("button")
     s.alive()
 
 
@@ -242,7 +308,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     wait_for(lambda: inner(s, f)[0] == 1594, "it to fill the screen")
     app.do("hide", "SSD-f")
     area = s.outputs()["HEADLESS-1"]["usable"]
-    whole = area["width"] - 6, area["height"] - 32
+    whole = area["width"] - 6, area["height"] - 34
     g = opens("SSD-g", size=whole, tile="maximized", restored=True)
     s.cmd("tile", g, "none")
     wait_for(lambda: inner(s, g) == (520, 360), "its own size")
@@ -274,7 +340,7 @@ def test_an_app_opens_as_large_as_it_was(s):
     s.cmd("output-add", "1024x600")
     s.cmd("move", 1, 2000, 300)
     small = s.outputs()["HEADLESS-2"]["usable"]
-    opens("SSD-l", size=(1018, small["height"] - 32), restored=True)
+    opens("SSD-l", size=(1018, small["height"] - 34), restored=True)
     app.do("hide", "SSD-l")
 
     # It is kept beside the settings, for the next time; and not if that is turned off.

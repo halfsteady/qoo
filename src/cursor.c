@@ -40,10 +40,6 @@ static void cursor_restyled(struct qoo_cursor *cursor, bool named) {
 	if (!cursor->who->stays) { // (they are remembered by name)
 		qoo_setting_set(server, key, value);
 	}
-	if (cursor->snap_rect) {
-		wlr_scene_node_destroy(&cursor->snap_rect->node); // (made again, tinted)
-		cursor->snap_rect = NULL;
-	}
 	struct qoo_cursor *one; // (theirs in somebody's own desktop on a monitor is as they are)
 	wl_list_for_each(one, &server->cursors, link) {
 		if (one != cursor && !(one->visits && one->who == cursor->who)) {
@@ -704,9 +700,7 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 	if (qoo_plane_on(at, desktop)) {
 		/* An infinite desktop has no edges to fit it to: it goes on. */
 		cursor->snap = QOO_TILE_NONE;
-		if (cursor->snap_rect) {
-			wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
-		}
+		qoo_ring_hide(cursor->snap_ring);
 		qoo_own_snap(cursor, NULL);
 		qoo_plane_edge(cursor);
 		return;
@@ -741,22 +735,19 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 	cursor->snap = snap;
 	qoo_own_snap(cursor, snap == QOO_TILE_NONE ? NULL : &area);
 	if (snap == QOO_TILE_NONE) {
-		if (cursor->snap_rect) {
-			wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
-		}
+		qoo_ring_hide(cursor->snap_ring);
 		return;
 	}
-	if (!cursor->snap_rect) {
-		const float tint[4] = {cursor->color[0] * 0.22f, cursor->color[1] * 0.22f,
-			cursor->color[2] * 0.22f, 0.22f};
-		cursor->snap_rect = wlr_scene_rect_create(server->layer_panel, 0, 0, tint);
-		wlr_scene_node_lower_to_bottom(&cursor->snap_rect->node);
+	if (!cursor->snap_ring) {
+		cursor->snap_ring = qoo_ring_create(server->layer_panel);
+		wlr_scene_node_lower_to_bottom(qoo_ring_node(cursor->snap_ring));
 	}
 	struct qoo_shadow *view = qoo_cursor_view(cursor);
-	wlr_scene_node_set_position(&cursor->snap_rect->node,
-		area.x + (view ? view->dx : 0), area.y + (view ? view->dy : 0));
-	wlr_scene_rect_set_size(cursor->snap_rect, area.width, area.height);
-	wlr_scene_node_set_enabled(&cursor->snap_rect->node, true);
+	area.x += QOO_SNAP_IN + (view ? view->dx : 0);
+	area.y += QOO_SNAP_IN + (view ? view->dy : 0);
+	area.width -= 2 * QOO_SNAP_IN;
+	area.height -= 2 * QOO_SNAP_IN;
+	qoo_ring_place(cursor->snap_ring, &area, QOO_CARD, 2, cursor->color, 0.2f, 1, NULL);
 }
 
 static void cursor_process_move(struct qoo_cursor *cursor) {
@@ -1214,6 +1205,18 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	qoo_frame_over(cursor, over.toplevel, over.control, cursor->mode == QOO_MODE_CONTROL);
 }
 
+/* A menu closes, and the hand that was in it keeps still (Escape, say). What is under the
+ * pointer now is to hear that it is there: else the wheel turns nothing before the mouse moves,
+ * and nothing lights up. Only for whoever was in the menu: another pointer that rests over the
+ * same app has not come back to it by that. */
+void qoo_cursor_menu_gone(struct qoo_server *server, struct wlr_surface *menu) {
+	struct qoo_cseat *cs = qoo_cseat_for_surface(server, menu);
+	struct wlr_surface *in = cs ? cs->seat->pointer_state.focused_surface : NULL;
+	if (in && cs->pointer_owner && wlr_surface_get_root_surface(in) == menu) {
+		qoo_cursor_update_pointer(cs->pointer_owner, qoo_now_msec());
+	}
+}
+
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode,
 		uint32_t edges) {
@@ -1313,9 +1316,7 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 	cursor->mode = QOO_MODE_PASSTHROUGH;
 	cursor->grabbed = NULL;
 	cursor->snap = QOO_TILE_NONE;
-	if (cursor->snap_rect) {
-		wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
-	}
+	qoo_ring_hide(cursor->snap_ring);
 	qoo_own_snap(cursor, NULL);
 	if (panned) {
 		qoo_plane_let_go(cursor);
@@ -2307,9 +2308,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	if (cursor->sprite) {
 		wlr_scene_node_destroy(&cursor->sprite->node);
 	}
-	if (cursor->snap_rect) {
-		wlr_scene_node_destroy(&cursor->snap_rect->node);
-	}
+	qoo_ring_destroy(cursor->snap_ring, false);
 	cursor_drop_images(cursor);
 	struct qoo_person *who = cursor->who;
 	free(cursor);

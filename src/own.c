@@ -1059,15 +1059,20 @@ void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area) {
 	if (!audience || !audience->snap) {
 		return;
 	}
-	wlr_scene_node_set_enabled(&audience->snap->node, area && audience->output);
-	if (area && audience->output) {
-		struct wlr_box *box = &audience->output->box;
-		wlr_scene_node_set_position(&audience->snap->node,
-			(int)round(audience->mx + (area->x - box->x - audience->x) * audience->zoom),
-			(int)round(audience->my + (area->y - box->y - audience->y) * audience->zoom));
-		wlr_scene_rect_set_size(audience->snap, (int)round(area->width * audience->zoom),
-			(int)round(area->height * audience->zoom));
+	if (!area || !audience->output) {
+		qoo_ring_hide(audience->snap);
+		return;
 	}
+	const struct wlr_box *box = &audience->output->box;
+	const struct wlr_box at = {
+		(int)round(audience->mx + (area->x - box->x - audience->x) * audience->zoom) + QOO_SNAP_IN,
+		(int)round(audience->my + (area->y - box->y - audience->y) * audience->zoom) + QOO_SNAP_IN,
+		(int)round(area->width * audience->zoom) - 2 * QOO_SNAP_IN,
+		(int)round(area->height * audience->zoom) - 2 * QOO_SNAP_IN};
+	double was = qoo_draw_scale();
+	qoo_draw_set_scale(fmax(was, audience->dense));
+	qoo_ring_place(audience->snap, &at, QOO_CARD, 2, cursor->color, 0.2f, 1, NULL);
+	qoo_draw_set_scale(was);
 }
 
 /* ---- what is drawn --------------------------------------------------------- */
@@ -1352,10 +1357,7 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 	if (!cursor) {
 		return false;
 	}
-	const float tint[4] = {cursor->color[0] * 0.22f, cursor->color[1] * 0.22f,
-		cursor->color[2] * 0.22f, 0.22f};
-	audience->snap = wlr_scene_rect_create(audience->over, 0, 0, tint);
-	wlr_scene_node_set_enabled(&audience->snap->node, false);
+	audience->snap = qoo_ring_create(audience->over);
 	wlr_scene_node_reparent(&audience->icons->node, audience->over);
 	audience->people = wlr_scene_tree_create(audience->over);
 	audience->cursor = cursor;
@@ -1424,6 +1426,7 @@ void qoo_own_end(struct qoo_audience *audience) {
 	audience->nbanners = 0;
 	audience->people = NULL;
 	audience->over = NULL; // (all of it goes with the picture)
+	qoo_ring_destroy(audience->snap, true);
 	audience->snap = NULL;
 }
 

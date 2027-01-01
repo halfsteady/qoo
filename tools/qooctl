@@ -8,6 +8,9 @@ Every command prints one line of JSON. Examples:
     qooctl running [2]                  what is running here: windows by desktop, widgets,
                                         agents, people, what has no window, and how the
                                         machine is doing (as cursor 2 would find it)
+    qooctl stats                        how much there is of everything (windows, memory,
+                                        files), and for each screen how many pictures were
+                                        drawn, how long that took and whether it keeps up
     qooctl volume                       how loud it is, by which output, the microphone, and
                                         what is playing
     qooctl volume 50                    or: +5, -5; volume mic 50; volume output ID (as

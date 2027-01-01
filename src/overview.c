@@ -22,7 +22,6 @@
 
 #include "shell.h"
 
-#define OVERVIEW_MS 220
 #define REFRESH_MS 66
 #define LABEL_H 34
 #define IDLE_MS 60000    // (with a program waiting to see the screen again)
@@ -102,7 +101,7 @@ static void mini_add(struct qoo_mini *mini, struct wlr_scene_node *of, double x,
 	mini->windows = realloc(mini->windows,
 		(size_t)(mini->n + 1) * sizeof(*mini->windows));
 	mini->windows[mini->n++] = (struct mini_window){
-		qoo_mirror_create(mini->tree, of), x - mini->output->box.x,
+		qoo_mirror_create(mini->tree, of, QOO_COPY_NEAR), x - mini->output->box.x,
 		y - mini->output->box.y, scale};
 }
 
@@ -232,6 +231,7 @@ struct ov_window {
 	struct wlr_box frame; // where it is among the others, and how big
 	struct wlr_box from;  // where it is seen
 	struct wlr_box slot;  // and where it goes here
+	int round;            // how round it is there
 	struct qoo_mirror *mirror;
 	struct qoo_piece label;
 };
@@ -260,7 +260,7 @@ struct qoo_overview {
 	struct ov_window *windows;
 	int nwindows;
 	struct qoo_piece empty;
-	struct wlr_scene_rect *ring[4], *lit[4]; // round the window, and the desktop
+	struct qoo_ring *ring, *lit; // round the window, and the desktop
 
 	double open;      // 0: the desktop as it is, 1: all of this
 	double open_from, open_to;
@@ -294,42 +294,15 @@ static uint64_t names_sum(struct qoo_output *output) {
 	return sum;
 }
 
-static void ring_create(struct wlr_scene_rect **ring, struct wlr_scene_tree *tree) {
-	const float none[4] = {0};
-	for (int i = 0; i < 4; i++) {
-		ring[i] = wlr_scene_rect_create(tree, 1, 1, none);
-		wlr_scene_node_set_enabled(&ring[i]->node, false);
-	}
-}
+#define RING_GAP 3 // so far around what it is about
 
-/* A frame round a box, `thick` wide and just outside it. */
-static void ring_place(struct wlr_scene_rect **ring, const struct wlr_box *box,
-		int thick, const float *color, double alpha, const struct wlr_box *clip) {
-	struct wlr_box sides[4] = {
-		{box->x - thick, box->y - thick, box->width + 2 * thick, thick},
-		{box->x - thick, box->y + box->height, box->width + 2 * thick, thick},
-		{box->x - thick, box->y, thick, box->height},
-		{box->x + box->width, box->y, thick, box->height},
-	};
-	float shade[4];
-	for (int c = 0; c < 4; c++) {
-		shade[c] = (float)(color[c] * alpha);
-	}
-	for (int i = 0; i < 4; i++) {
-		bool seen = alpha > 0.01 && wlr_box_intersection(&sides[i], &sides[i], clip);
-		wlr_scene_node_set_enabled(&ring[i]->node, seen);
-		if (seen) {
-			wlr_scene_rect_set_size(ring[i], sides[i].width, sides[i].height);
-			wlr_scene_rect_set_color(ring[i], shade);
-			wlr_scene_node_set_position(&ring[i]->node, sides[i].x, sides[i].y);
-		}
-	}
-}
-
-static void ring_hide(struct wlr_scene_rect **ring) {
-	for (int i = 0; i < 4; i++) {
-		wlr_scene_node_set_enabled(&ring[i]->node, false);
-	}
+/* A line around that, whose corners are as round as `round`. */
+static void ring_about(struct qoo_ring *ring, const struct wlr_box *box, int round, int thick,
+		const float *color, double alpha, const struct wlr_box *clip) {
+	const int out = RING_GAP + thick;
+	const struct wlr_box all = {box->x - out, box->y - out, box->width + 2 * out,
+		box->height + 2 * out};
+	qoo_ring_place(ring, &all, round + out, thick, color, 0, alpha, clip);
 }
 
 static const float color_label[4] = {0.93f, 0.94f, 0.96f, 1.0f};
@@ -441,11 +414,15 @@ static void window_box(struct qoo_overview *ov, struct ov_window *window,
 	double off = (window->desktop - ov->pos) * ov->output->box.width;
 	bool home = window->desktop == ov->output->desktop && !window->minimized;
 	double t = home ? ov->open : 1;
+	if (home && qoo_anim_less(ov->output)) {
+		/* (It does not go there: it is gone here, and then there it is.) */
+		t = ov->open < 0.5 ? 0 : 1;
+	}
 	*x = between(frame->x, slot->x, t) + off;
 	*y = between(frame->y, slot->y, t);
 	*w = between(frame->width, slot->width, t);
 	*h = between(frame->height, slot->height, t);
-	*alpha = home ? 1 : ov->open;
+	*alpha = !home ? ov->open : qoo_anim_less(ov->output) ? fabs(2 * ov->open - 1) : 1;
 }
 
 static void overview_place(struct qoo_overview *ov) {
@@ -484,7 +461,7 @@ static void overview_place(struct qoo_overview *ov) {
 	uint32_t tint = ov->output->desktop_color[ov->output->desktop];
 	const float tinted[4] = {((tint >> 16) & 0xff) / 255.0f,
 		((tint >> 8) & 0xff) / 255.0f, (tint & 0xff) / 255.0f, 1.0f};
-	ring_place(ov->lit, &lit, 3, tint ? tinted : color_lit, o, screen);
+	ring_about(ov->lit, &lit, 2, 2, tint ? tinted : color_lit, o, screen);
 	if (!wlr_box_empty(&ov->plus_box)) {
 		qoo_piece_place(&ov->plus, ov->plus_box.x, ov->plus_box.y - rise, 1,
 			o * (ov->hot == ov->ndesktops ? 1 : 0.65), screen);
@@ -494,8 +471,10 @@ static void overview_place(struct qoo_overview *ov) {
 	qoo_piece_place(&ov->cross, crossed ? ov->desktops[ov->hot].box.x - 9 : 0,
 		crossed ? ov->desktops[ov->hot].box.y - 9 : 0, 1, crossed ? 1 : 0, screen);
 
-	/* The windows. */
+	/* The windows. What is written under them and the line about the chosen one come when
+	 * they are as good as there: on the way they pass over each other. */
 	bool any = false;
+	const double there = within((o - 0.9) / 0.1, 0, 1);
 	for (int i = 0; i < ov->nwindows; i++) {
 		struct ov_window *window = &ov->windows[i];
 		double x, y, w, h, alpha;
@@ -509,6 +488,11 @@ static void overview_place(struct qoo_overview *ov) {
 			h *= small;
 			alpha = 0.85;
 		}
+		/* (At whole points: how thick each side of its frame is does not change on the way.) */
+		x = round(x);
+		y = round(y);
+		w = fmax(1, round(w));
+		h = fmax(1, round(h));
 		bool here = fabs(window->desktop - ov->pos) < 1;
 		if (window->minimized) {
 			alpha *= 0.55;
@@ -517,21 +501,20 @@ static void overview_place(struct qoo_overview *ov) {
 			h / window->frame.height, here ? alpha : 0, screen);
 		double off = fabs(window->desktop - ov->pos);
 		qoo_piece_place(&window->label, x + (w - window->label.w) / 2.0, y + h + 8, 1,
-			dragged ? 0 : within((1 - 2 * off) * (o * 1.6 - 0.6), 0, 1), screen);
+			dragged ? 0 : within(1 - 2 * off, 0, 1) * there, screen);
 		any = any || window->desktop == ov->output->desktop;
 		if (window->id == ov->selected && !dragged && off < 0.02) {
 			struct qoo_cursor *by = qoo_cursor_by_id(ov->server, ov->by);
-			struct wlr_box box = {(int)round(x), (int)round(y), (int)round(w),
-				(int)round(h)};
-			ring_place(ov->ring, &box, 4, by ? by->color : color_lit,
-				within(o * 2 - 1, 0, 1), screen);
+			struct wlr_box box = {(int)x, (int)y, (int)w, (int)h};
+			ring_about(ov->ring, &box, window->round, 3, by ? by->color : color_lit,
+				there, screen);
 			any = true;
 		} else if (window->id == ov->selected) {
-			ring_hide(ov->ring);
+			qoo_ring_hide(ov->ring);
 		}
 	}
 	if (!window_by_id(ov, ov->selected)) {
-		ring_hide(ov->ring);
+		qoo_ring_hide(ov->ring);
 	}
 	struct wlr_box *usable = &ov->output->usable;
 	qoo_piece_place(&ov->empty, usable->x + (usable->width - ov->empty.w) / 2.0,
@@ -613,7 +596,8 @@ static void windows_fill(struct qoo_overview *ov) {
 			qoo_plane_map(output, toplevel->desktop, &map);
 			qoo_map_box(&map, &window->from);
 		}
-		window->mirror = qoo_mirror_create(ov->spread, &toplevel->tree->node);
+		window->mirror = qoo_mirror_create(ov->spread, &toplevel->tree->node,
+			QOO_COPY_ALL);
 	}
 	for (int d = 0; d < output->ndesktops; d++) {
 		struct ov_window *row[256];
@@ -632,6 +616,8 @@ static void windows_fill(struct qoo_overview *ov) {
 		toplevel = qoo_toplevel_by_id(ov->server, window->id);
 		qoo_piece_set(&window->label, ov->spread,
 			window_label(toplevel, window->slot.width));
+		window->round = (int)round(toplevel->edges.round[3] * (double)window->slot.width /
+			window->frame.width);
 	}
 	wlr_scene_node_set_enabled(&ov->spread->node, true);
 }
@@ -790,6 +776,8 @@ static void overview_destroy(struct qoo_overview *ov) {
 	for (int d = 0; d < ov->ndesktops; d++) {
 		qoo_mini_destroy(ov->desktops[d].mini);
 	}
+	qoo_ring_destroy(ov->ring, false);
+	qoo_ring_destroy(ov->lit, false);
 	wlr_scene_node_destroy(&ov->tree->node); // (and all that is in it)
 	qoo_plane_touch(ov->output);
 	struct qoo_cursor *cursor;
@@ -846,9 +834,8 @@ static void overview_go(struct qoo_overview *ov, double to) {
 	ov->open_from = ov->open;
 	ov->open_to = to;
 	if (qoo_anim_can(ov->output)) {
-		ov->opening = qoo_anim_start(ov->output,
-			(int)(OVERVIEW_MS * (0.4 + 0.6 * fabs(to - ov->open))), open_step,
-			open_done, ov);
+		ov->opening = qoo_anim_go(ov->output, QOO_MEDIUM * (0.4 + 0.6 * fabs(to - ov->open)),
+			QOO_GOES, open_step, open_done, ov);
 	} else {
 		open_step(ov, 1);
 		open_done(ov); // (which may be the end of it)
@@ -917,7 +904,7 @@ static struct qoo_overview *overview_new(struct qoo_cursor *cursor,
 				layer->layer_surface->current.layer ==
 				ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND && ov->nbehind < 4) {
 			struct wlr_scene_node *node = &layer->scene->tree->node;
-			ov->behind[ov->nbehind] = qoo_mirror_create(ov->tree, node);
+			ov->behind[ov->nbehind] = qoo_mirror_create(ov->tree, node, QOO_COPY_ALL);
 			qoo_mirror_place(ov->behind[ov->nbehind++], node->x, node->y, 1, 1, 1,
 				&output->box);
 		}
@@ -930,8 +917,8 @@ static struct qoo_overview *overview_new(struct qoo_cursor *cursor,
 	ov->strip = wlr_scene_tree_create(ov->tree);
 	ov->spread = wlr_scene_tree_create(ov->tree);
 	ov->over = wlr_scene_tree_create(ov->tree);
-	ring_create(ov->ring, ov->over);
-	ring_create(ov->lit, ov->over);
+	ov->ring = qoo_ring_create(ov->over);
+	ov->lit = qoo_ring_create(ov->over);
 	qoo_piece_set(&ov->cross, ov->over, cross_buffer());
 	qoo_piece_set(&ov->empty, ov->spread, qoo_draw_text(
 		"No windows on this desktop", "Sans 13", color_label_dim, NULL, 0, 0, 0));
@@ -1025,8 +1012,8 @@ bool qoo_overview_follow(struct qoo_output *output) {
 	overview_select(ov, qoo_cursor_by_id(ov->server, ov->by));
 	strip_fill(ov);
 	windows_fill(ov);
-	if (qoo_anim_can(output)) {
-		ov->turning = qoo_anim_start(output, OVERVIEW_MS, turn_step, turn_done, ov);
+	if (qoo_anim_can(output) && !qoo_anim_less(output)) {
+		ov->turning = qoo_anim_go(output, QOO_MEDIUM, QOO_GOES, turn_step, turn_done, ov);
 	} else {
 		turn_step(ov, 1);
 	}
@@ -1573,10 +1560,10 @@ void qoo_overview_describe(struct qoo_server *server, FILE *out) {
 	wl_list_for_each_reverse(output, &server->outputs, link) {
 		struct qoo_overview *ov = output->overview;
 		fprintf(out, "%s{\"output\":\"%s\",\"open\":%s,\"moving\":%s,\"desktop\":%d,"
-			"\"at\":%.3f,\"desktops\":[", first ? "" : ",", output->wlr_output->name,
+			"\"at\":%.3f,\"movement\":\"%s\",\"desktops\":[", first ? "" : ",", output->wlr_output->name,
 			ov && !ov->closing ? "true" : "false",
 			qoo_anim_busy(output) ? "true" : "false", output->desktop + 1,
-			ov ? ov->pos + 1 : output->desktop + 1.0);
+			ov ? ov->pos + 1 : output->desktop + 1.0, qoo_anim_how(output));
 		first = false;
 		for (int d = 0; ov && d < ov->ndesktops; d++) {
 			struct wlr_box *box = &ov->desktops[d].box;

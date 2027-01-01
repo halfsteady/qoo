@@ -62,7 +62,15 @@ static void usage(const char *argv0) {
 		"                            plum slate mist night\n"
 		"  QOO_CLOCK=12|24           the panel's clock (default 24)\n"
 		"  QOO_CLOCK_DATE=off        the time without the date\n"
-		"  QOO_ANIMATIONS=off        nothing slides, grows or fades\n"
+		"  QOO_ANIMATIONS=off        nothing slides, grows or fades (or fast, or relaxed;\n"
+		"                            default on)\n"
+		"  QOO_MOTION=less           things fade in place instead of moving\n"
+		"  QOO_SHADOWS=off           no shadows around windows\n"
+		"  QOO_CORNERS=slight|square less round corners, or none (default round)\n"
+		"  QOO_TITLE_BARS=compact|large  lower title bars, or higher ones (default regular)\n"
+		"  QOO_TITLE_BUTTONS=left    the buttons of a title bar at its left end\n"
+		"  QOO_ACCENT=subtle|strong  a thinner line in your colour around a window, or a\n"
+		"                            thicker one (default regular)\n"
 		"  QOO_INFINITE=on           desktops are infinite unless told otherwise\n"
 		"  QOO_MINIMAP=on|off        the map of an infinite desktop: always, or never\n"
 		"  QOO_PANEL=off             no panel\n"
@@ -145,7 +153,7 @@ int main(int argc, char *argv[]) {
 	}
 	qoo_people_init(&server);
 	qoo_desktop_init(&server);
-	server.renderer = wlr_renderer_autocreate(server.backend);
+	server.renderer = qoo_renderer_create(server.backend);
 	if (!server.renderer) {
 		wlr_log(WLR_ERROR, "failed to create renderer");
 		return 1;
@@ -241,8 +249,10 @@ int main(int argc, char *argv[]) {
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
 	sigaction(SIGCHLD, &ignore, NULL);
 	signal(SIGPIPE, SIG_IGN);
-	wl_event_loop_add_signal(server.loop, SIGINT, handle_signal, &server);
-	wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server);
+	struct wl_event_source *asked[] = {
+		wl_event_loop_add_signal(server.loop, SIGINT, handle_signal, &server),
+		wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server),
+	};
 
 	qoo_notify_init(&server);
 	qoo_config_say(&server);
@@ -279,6 +289,14 @@ int main(int argc, char *argv[]) {
 		wl_event_source_timer_update(fonts.timer, 200);
 	}
 	wl_display_run(server.display);
+	/* (Before anything is taken down: most of it is left to the kernel, see below, and what is
+	 * looked for here is what was lost along the way.) */
+	qoo_stats_leaks();
+	for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+		if (asked[i]) {
+			wl_event_source_remove(asked[i]);
+		}
+	}
 	if (fonts.timer) {
 		wl_event_source_remove(fonts.timer);
 	}

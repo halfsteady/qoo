@@ -238,6 +238,17 @@ static void item_place(struct qoo_audience *audience, struct item *item) {
 			item->bar > 0 ? 1 : 0, &all);
 		qoo_mirror_place(item->mirror, x + item->border * zoom,
 			y + (item->border + item->bar) * zoom, zoom, zoom, 1, &all);
+		/* (A line that would be thinner than it is shown has what is in the window under it:
+		 * that can end where the line is. Any other is behind, as menus go over it.) */
+		bool thin = item->border > 0 && item->border * zoom < 1;
+		bool over = item->tree->children.prev == &item->edge[3]->node.link;
+		for (int i = 0; i < 4 && thin != over; i++) {
+			if (thin) {
+				wlr_scene_node_raise_to_top(&item->edge[i]->node);
+			} else {
+				wlr_scene_node_lower_to_bottom(&item->edge[i]->node);
+			}
+		}
 	}
 }
 
@@ -282,7 +293,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 	if (audience->own) { // (all of it, just as it is)
 		item->border = item->bar = 0;
 		item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->tree->node,
-			audience->dense * aim(audience, item->pinned).zoom);
+			audience->dense * aim(audience, item->pinned).zoom, QOO_COPY_ALL);
 		return made;
 	}
 	uint64_t sum = title_sum(toplevel);
@@ -293,7 +304,8 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			qoo_draw_text(qoo_toplevel_title(toplevel), "Sans 10", name, NULL,
 				room, 0, 0));
 	}
-	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node, 1);
+	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node, 1,
+		QOO_COPY_APP);
 	return made;
 }
 
@@ -320,7 +332,8 @@ void qoo_audience_icon(struct qoo_audience *audience, struct qoo_cursor *by,
 	}
 	if (allowed && cs->pointer_owner == by && cs->drag_icon && cs->drag_icon->node.enabled &&
 			!audience->server->locked && !audience->paused) {
-		*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1);
+		*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1,
+			QOO_COPY_ALL);
 		qoo_mirror_place(*copy, x, y, 1, 1, 1, NULL);
 		return;
 	}
@@ -552,6 +565,7 @@ static void frame_done(struct wlr_scene_node *node, bool on_screen,
 
 /* The picture as things are, now, and not when the next one is due. */
 bool qoo_audience_present(struct qoo_audience *audience) {
+	qoo_shades_follow(audience->server);
 	refresh(audience);
 	audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
 	return !audience->behind && audience->shown;
@@ -559,6 +573,7 @@ bool qoo_audience_present(struct qoo_audience *audience) {
 
 static void audience_frame(struct wl_listener *listener, void *data) {
 	struct qoo_audience *audience = wl_container_of(listener, audience, frame);
+	qoo_shades_follow(audience->server);
 	if (audience->dirty) {
 		refresh(audience);
 	} else if (audience->moved) {
@@ -781,7 +796,7 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 	/* On a main screen in memory the door can use the same partial
 	 * copies. Its cursors too are all in the picture (output.c). */
 	if (server->capture_global && !strcmp(what, "ext_output_image_capture_source_manager_v1") &&
-			wlr_renderer_is_pixman(server->renderer) && qoo_viewer_line(client)) {
+			qoo_paints(server->renderer) && qoo_viewer_line(client)) {
 		return global == server->capture_global;
 	}
 	return global != server->capture_global;
@@ -911,6 +926,7 @@ void qoo_audience_wallpaper(struct qoo_audience *audience) {
 		audience->width, audience->height);
 	if (buffer) {
 		qoo_scene_set_buffer(audience->wallpaper, buffer);
+		qoo_wallpaper_tidy();
 	}
 }
 

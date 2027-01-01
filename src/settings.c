@@ -22,7 +22,68 @@ const char *sheet_mod_name(struct qoo_server *server) {
 	return server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
 }
 
+/* The settings that are one of a few words: what is kept, what it is called on the page, and
+ * which it is if nobody has chosen. */
+static const struct word_setting {
+	const char *key, *env, *label;
+	const char *words[CHOICES], *names[CHOICES + 1];
+	int usual;
+} word_settings[] = {
+	{"title_bars", "QOO_TITLE_BARS", "Title bars", {"compact", "regular", "large"},
+		{"Compact", "Regular", "Large"}, 1},
+	{"title_buttons", "QOO_TITLE_BUTTONS", "Buttons in them", {"left", "right"},
+		{"Left", "Right"}, 1},
+	{"corners", "QOO_CORNERS", "Corners", {"square", "slight", "round"},
+		{"Square", "Slight", "Round"}, 2},
+	{"accent", "QOO_ACCENT", "Line in your colour", {"subtle", "regular", "strong"},
+		{"Subtle", "Regular", "Strong"}, 1},
+	{"animations", "QOO_ANIMATIONS", "Speed", {"off", "fast", "on", "relaxed"},
+		{"Off", "Fast", "Normal", "Relaxed"}, 2},
+	{"clock", "QOO_CLOCK", "Hours", {"24", "12"}, {"0 to 23", "am and pm"}, 0},
+	{"cursor_size", "XCURSOR_SIZE", "Size", {"24", "32", "48", "64"},
+		{"Ordinary", "Large", "Larger", "Huge"}, 0},
+	{"minimap", "QOO_MINIMAP", "Map", {"off", "auto", "on"},
+		{"Never", "Moving", "Always"}, 1},
+};
+
+static const struct word_setting *word_setting(const char *key) {
+	for (size_t i = 0; i < sizeof(word_settings) / sizeof(word_settings[0]); i++) {
+		if (!strcmp(word_settings[i].key, key)) {
+			return &word_settings[i];
+		}
+	}
+	return NULL;
+}
+
+/* A row for one of them: with `label`, or as it is called there (NULL). */
+static struct sheet_row *add_words(struct qoo_sheet *sheet, struct qoo_server *server,
+		const char *key, const char *label) {
+	const struct word_setting *of = word_setting(key);
+	struct sheet_row *row = sheet_add_choice(sheet, key, label ? label : of->label,
+		ACT_SET_WORD, of->names);
+	const char *now = sheet_setting_or_env(server, key, of->env);
+	snprintf(row->ref, sizeof(row->ref), "%s", key);
+	row->pick = of->usual;
+	for (int i = 0; i < row->nchoices; i++) {
+		if (!strcmp(now, of->words[i])) {
+			row->pick = i;
+		}
+	}
+	return row;
+}
+
+/* And for one that is on or off. */
+static struct sheet_row *add_switch(struct qoo_sheet *sheet, const char *key, const char *label,
+		bool on, const char *word_on, const char *word_off) {
+	struct sheet_row *row = sheet_add_item(sheet, key, label, ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "%s", key);
+	row->check = on;
+	snprintf(row->hint, sizeof(row->hint), "%s", on ? word_off : word_on);
+	return row;
+}
+
 static const int sleep_steps[] = {0, 5, 10, 30};
+static const int lock_steps[] = {0, 1, 5, 10, 30, 60};
 
 /* What the keyboard of whoever reads this has: that is theirs to say. */
 static void add_shortcut_style(struct qoo_sheet *sheet, struct qoo_server *server, struct qoo_person *who) {
@@ -59,17 +120,13 @@ static void build_starters(struct qoo_sheet *sheet, struct qoo_server *server) {
 	qoo_starters_free(starters, n);
 }
 
-static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
-	struct qoo_person *who = sheet->launcher->cursor->who;
-	add_shortcut_style(sheet, server, who);
-	struct sheet_row *row = sheet_add_item(sheet, "mod", "Shortcut key", ACT_SET_MOD);
-	snprintf(row->value, sizeof(row->value), "%s%s", sheet_mod_name(server),
-		qoo_person_mac(server, who) ? ", for qoo shortcuts" : "");
+static void add_terminal(struct qoo_sheet *sheet, struct qoo_server *server) {
 	/* The terminals there are, to pick one; and any command, for whoever wants another or
 	 * has something to say to it. */
 	const char *chosen = sheet_setting_or_env(server, "terminal", "QOO_TERMINAL");
 	const struct qoo_terminal *all[CHOICES], *now = qoo_terminal_kind(qoo_terminal_now(server));
 	const char *names[CHOICES + 1] = {NULL};
+	struct sheet_row *row;
 	int nterminals = qoo_terminals(all, CHOICES);
 	for (int i = 0; i < nterminals; i++) {
 		names[i] = all[i]->name;
@@ -92,20 +149,28 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		chosen, nterminals > 1 ? "Optional: a command of your own" : now ? now->program :
 		"None is installed", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
-	row = sheet_add_field(sheet, "screenshot", "Screenshot",
-		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
-		"qoo's own, or a command to run instead", ACT_SET_KEY);
-	snprintf(row->ref, sizeof(row->ref), "screenshot");
-	row = sheet_add_item(sheet, "lock_after", "Lock when nobody is here", ACT_SET_LOCK);
+}
+
+/* What happens when nobody has touched anything for a while. */
+static void add_away(struct qoo_sheet *sheet, struct qoo_server *server) {
+	struct sheet_row *row;
 	double minutes = atof(sheet_setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
 	if (!qoo_lock_available(server)) {
+		row = sheet_add_item(sheet, "lock_after", "Lock the screen", ACT_NONE);
 		row->disabled = true;
 		snprintf(row->value, sizeof(row->value), "no way to check a password");
-	} else if (minutes > 0) {
-		snprintf(row->value, sizeof(row->value), "After %g minute%s", minutes,
-			minutes == 1 ? "" : "s");
 	} else {
-		snprintf(row->value, sizeof(row->value), "Never");
+		static const char *const lock_choices[] = {"Never", "1 min", "5 min", "10 min", "30 min",
+			"1 hour", NULL};
+		row = sheet_add_choice(sheet, "lock_after", "Lock the screen", ACT_SET_LOCK, lock_choices);
+		row->pick = minutes > 0 ? -1 : 0;
+		for (int i = 0; i < row->nchoices; i++) {
+			row->pick = lock_steps[i] == minutes ? i : row->pick;
+		}
+		if (row->pick < 0) {
+			snprintf(row->value, sizeof(row->value), "After %g minute%s", minutes,
+				minutes == 1 ? "" : "s");
+		}
 	}
 	static const char *const sleep_choices[] = {"Off", "5 min", "10 min", "30 min", NULL};
 	row = sheet_add_choice(sheet, "sleep_after", "Monitor sleep", ACT_SET_SLEEP, sleep_choices);
@@ -116,6 +181,22 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		}
 	}
 	snprintf(row->value, sizeof(row->value), "After the last local input");
+}
+
+static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
+	struct qoo_person *who = sheet->launcher->cursor->who;
+	struct sheet_row *row;
+	add_shortcut_style(sheet, server, who);
+	static const char *const mods[] = {"Super", "Alt", NULL};
+	row = sheet_add_choice(sheet, "mod", "Shortcut key", ACT_SET_MOD, mods);
+	row->pick = server->mod == WLR_MODIFIER_ALT;
+	snprintf(row->value, sizeof(row->value), "%s", qoo_person_mac(server, who) ?
+		"For whoever has qoo's shortcuts" : "Held with another key, for what is qoo's");
+
+	sheet_add_header(sheet, "Apps");
+	add_terminal(sheet, server);
+	add_switch(sheet, "often", "Often used apps first",
+		strcmp(sheet_setting_or_env(server, "often", NULL), "off"), "on", "off");
 	static const char *const reopen[] = {"Ask", "In Apps", "Off", NULL};
 	const char *how = sheet_setting_or_env(server, "reopen", NULL);
 	row = sheet_add_choice(sheet, "reopen", "Reopen apps", ACT_SET_REOPEN, reopen);
@@ -123,19 +204,22 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
 		"Do not save the list of open apps" : row->pick ? "Show the list in Apps after a restart" :
 		"Ask which apps to reopen after a restart");
-	row = sheet_add_item(sheet, "often", "Often used apps first", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "often");
-	row->check = strcmp(sheet_setting_or_env(server, "often", NULL), "off") != 0;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	row = sheet_add_field(sheet, "screenshot", "Screenshot",
+		sheet_setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
+		"qoo's own, or a command to run instead", ACT_SET_KEY);
+	snprintf(row->ref, sizeof(row->ref), "screenshot");
 	if (server->cliplink) {
-		row = sheet_add_item(sheet, "share_clipboard", "Share the clipboard", ACT_SET_TO);
-		snprintf(row->ref, sizeof(row->ref), "share_clipboard");
-		row->check = strcmp(sheet_setting_or_env(server, "share_clipboard", "QOO_SHARE_CLIPBOARD"),
-			"off") != 0;
-		snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+		row = add_switch(sheet, "share_clipboard", "Share the clipboard",
+			strcmp(sheet_setting_or_env(server, "share_clipboard", "QOO_SHARE_CLIPBOARD"), "off") != 0,
+			"on", "off");
 		snprintf(row->value, sizeof(row->value), "With the computer this runs on");
 	}
-	row = sheet_add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
+
+	sheet_add_header(sheet, "When nobody is here");
+	add_away(sheet, server);
+
+	sheet_add_header(sheet, "On other pages");
+	row = sheet_add_item(sheet, "look", "How windows look and move, background, clock…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	row = sheet_add_item(sheet, "size", "Resolution and scale…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_SCREENS;
@@ -213,6 +297,42 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *row;
 	char id[48];
 
+	sheet_add_header(sheet, "Windows");
+	add_words(sheet, server, "title_bars", NULL);
+	add_words(sheet, server, "title_buttons", NULL);
+	add_words(sheet, server, "corners", NULL);
+	add_words(sheet, server, "accent", NULL);
+	add_switch(sheet, "shadows", "Shadows",
+		strcmp(sheet_setting_or_env(server, "shadows", "QOO_SHADOWS"), "off"), "on", "off");
+	sheet_add_text(sheet, "The line around a window is in the colour of whoever is in it. "
+		"An app that draws its own title bar has its own buttons too.");
+
+	sheet_add_header(sheet, "Movement");
+	row = add_words(sheet, server, "animations", NULL);
+	row->pick = qoo_anim_on() ? row->pick : 0; // (there is more than one word for that)
+	add_switch(sheet, "motion", "Reduce motion",
+		!strcmp(sheet_setting_or_env(server, "motion", "QOO_MOTION"), "less"), "less", "full");
+	sheet_add_text(sheet, "How windows open, close and go somewhere else, and how desktops "
+		"change. With less motion they fade in place. When a screen cannot keep up, qoo does "
+		"that by itself for a while.");
+
+	sheet_add_header(sheet, "Pointers");
+	row = add_words(sheet, server, "cursor_size", NULL);
+	int size = atoi(sheet_setting_or_env(server, "cursor_size", "XCURSOR_SIZE"));
+	for (int i = 0; i < row->nchoices; i++) { // (another size is as good as the one below it)
+		row->pick = size >= atoi(word_setting("cursor_size")->words[i]) || !i ? i : row->pick;
+	}
+	sheet_add_text(sheet, "Every qooer's pointer changes at once. An app that draws "
+		"its own pointer takes the new size the next time it is opened. Each "
+		"qooer's colour and name are on the Qooers page, and each desktop's "
+		"colour on the Desktops page.");
+
+	sheet_add_header(sheet, "Clock");
+	add_words(sheet, server, "clock", NULL);
+	add_switch(sheet, "clock_date", "Show the date",
+		strcmp(sheet_setting_or_env(server, "clock_date", "QOO_CLOCK_DATE"), "off"), "on", "off");
+
+	/* (Last: there may be many pictures.) */
 	sheet_add_header(sheet, "Background");
 	int current = qoo_backdrop_current(server);
 	for (int i = 0; i < qoo_backdrop_count(); i++) {
@@ -220,6 +340,7 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row = sheet_add_item(sheet, id, qoo_backdrop_label(i), ACT_SET_BACKDROP);
 		snprintf(row->ref, sizeof(row->ref), "%s", qoo_backdrop_id(i));
 		row->check = !pictured && i == current;
+		row->one = true;
 		row->swatch = true;
 		qoo_backdrop_color(i, row->color);
 	}
@@ -241,50 +362,12 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row = sheet_add_item(sheet, id, name ? name + 1 : path, ACT_SET_PICTURE);
 		row->b = i;
 		row->check = pictured && !strcmp(picture, path);
+		row->one = true;
 	}
 	sheet_add_text(sheet, n ? "qoo lists pictures from ~/Pictures, ~/Pictures/Wallpapers and "
 		"/usr/share/backgrounds. Pictures fill each screen. Choose a style to replace the picture." :
 		"Put pictures in ~/Pictures or ~/Pictures/Wallpapers to see them here. "
 		"Pictures fill each screen. Choose a style to replace the picture.");
-
-	sheet_add_header(sheet, "Clock");
-	const char *hours = sheet_setting_or_env(server, "clock", "QOO_CLOCK");
-	bool twelve = !strcmp(hours, "12");
-	row = sheet_add_item(sheet, "clock", "Hours", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "clock");
-	snprintf(row->hint, sizeof(row->hint), "%s", twelve ? "24" : "12");
-	snprintf(row->value, sizeof(row->value), "%s", twelve ? "1 to 12, am and pm" :
-		"0 to 23");
-	row = sheet_add_item(sheet, "clock_date", "Show the date", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "clock_date");
-	row->check = strcmp(sheet_setting_or_env(server, "clock_date", "QOO_CLOCK_DATE"), "off") != 0;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
-
-	sheet_add_header(sheet, "Movement");
-	row = sheet_add_item(sheet, "animations", "Animations", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "animations");
-	row->check = strcmp(sheet_setting_or_env(server, "animations", "QOO_ANIMATIONS"), "off") != 0;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
-	sheet_add_text(sheet, "Turn off animations to switch desktops and open or close windows instantly.");
-
-	sheet_add_header(sheet, "Pointers");
-	static const int sizes[] = {24, 32, 48, 64};
-	static const char *const size_names[] = {"Ordinary", "Large", "Larger", "Huge"};
-	int size = atoi(sheet_setting_or_env(server, "cursor_size", "XCURSOR_SIZE"));
-	size_t at = 0, nsizes = sizeof(sizes) / sizeof(sizes[0]);
-	for (size_t i = 0; i < nsizes; i++) {
-		if (size >= sizes[i]) {
-			at = i;
-		}
-	}
-	row = sheet_add_item(sheet, "cursor_size", "Size", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "cursor_size");
-	snprintf(row->hint, sizeof(row->hint), "%d", sizes[(at + 1) % nsizes]);
-	snprintf(row->value, sizeof(row->value), "%s", size_names[at]);
-	sheet_add_text(sheet, "Every qooer's pointer changes at once. An app that draws "
-		"its own pointer takes the new size the next time it is opened. Each "
-		"qooer's colour and name are on the Qooers page, and each desktop's "
-		"colour on the Desktops page.");
 }
 
 static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
@@ -301,14 +384,8 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 		qoo_chord_mod(server, sheet->launcher->cursor), own ? "The map is on the main screen." :
 		"The map in the corner shows where everything is.");
 	sheet_add_text(sheet, how);
-	const char *map = sheet_setting_or_env(server, "minimap", "QOO_MINIMAP");
-	bool always = !strcmp(map, "on"), never = !strcmp(map, "off");
-	every = sheet_add_item(sheet, "minimap", own ? "Map on the main screen" :
-		"The map in the corner", ACT_SET_TO);
-	snprintf(every->ref, sizeof(every->ref), "minimap");
-	snprintf(every->hint, sizeof(every->hint), "%s", always ? "off" : never ? "auto" : "on");
-	snprintf(every->value, sizeof(every->value), "%s", always ? "Always" :
-		never ? "Never" : "While moving about");
+	add_words(sheet, server, "minimap", own ? "Map on the main screen" :
+		"The map in the corner");
 	wl_list_for_each(output, &server->outputs, link) {
 		char line[160], id[48];
 		snprintf(line, sizeof(line), "%s  ·  %d×%d", output->wlr_output->name,
@@ -382,10 +459,8 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	sheet_add_text(sheet, "The new desktop takes the app’s name and disappears when you leave "
 		"full screen. Turn this off to stay on the current desktop. Move the pointer "
 		"to the top edge to show the bar.");
-	row = sheet_add_item(sheet, "window_sizes", "Apps open at the size they last had", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "window_sizes");
-	row->check = strcmp(sheet_setting_or_env(server, "window_sizes", NULL), "off") != 0;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	add_switch(sheet, "window_sizes", "Apps open at the size they last had",
+		strcmp(sheet_setting_or_env(server, "window_sizes", NULL), "off"), "on", "off");
 	sheet_add_text(sheet, "That goes for windows you have made larger or smaller, or that filled "
 		"the screen, but not at Home or on a phone. An app that remembers its own size is "
 		"left alone.");
@@ -603,26 +678,15 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 	char text[300];
 	switch (action) {
 	case ACT_SET_MOD:
-		qoo_setting_set(server, "mod",
-			server->mod == WLR_MODIFIER_ALT ? "super" : "alt");
+		qoo_setting_set(server, "mod", row->cell ? "alt" : "super");
 		break;
 	case ACT_SET_SHORTCUTS:
 		qoo_person_shortcuts(sheet->launcher->cursor->who, row->cell ? QOO_SHORTCUTS_MAC : QOO_SHORTCUTS_QOO);
 		break;
-	case ACT_SET_LOCK: {
-		static const int steps[] = {0, 1, 5, 10, 30, 60};
-		double minutes = atof(sheet_setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
-		int next = steps[0];
-		for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
-			if (steps[i] > minutes) {
-				next = steps[i];
-				break;
-			}
-		}
-		snprintf(text, sizeof(text), "%d", next);
+	case ACT_SET_LOCK:
+		snprintf(text, sizeof(text), "%d", lock_steps[row->cell]);
 		qoo_setting_set(server, "lock_after", text);
 		break;
-	}
 	case ACT_SET_SLEEP:
 		snprintf(text, sizeof(text), "%d", sleep_steps[row->cell]);
 		qoo_setting_set(server, "sleep_after", text);
@@ -649,6 +713,13 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 	case ACT_SET_REOPEN: {
 		static const char *const to[] = {"ask", "apps", "off"};
 		qoo_setting_set(server, "reopen", to[row->cell]);
+		break;
+	}
+	case ACT_SET_WORD: {
+		const struct word_setting *of = word_setting(row->ref);
+		if (of && row->cell >= 0 && row->cell < row->nchoices) {
+			qoo_setting_set(server, row->ref, of->words[row->cell]);
+		}
 		break;
 	}
 	case ACT_SET_TO:

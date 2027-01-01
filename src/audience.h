@@ -130,7 +130,7 @@ struct qoo_audience {
 	struct wl_event_source *home_size; // let a resize settle before moving windows
 	struct wlr_scene_tree *over;   // all that is in front of the windows
 	struct wlr_scene_rect *side[4]; // round a desktop that ends in the picture
-	struct wlr_scene_rect *snap;   // where the window they carry would go
+	struct qoo_ring *snap;         // where the window they carry would go
 	struct banner banners[BANNER_LIMIT]; // a move first, then oldest first, only in this picture
 	int nbanners;
 	struct wl_event_source *move_timer;

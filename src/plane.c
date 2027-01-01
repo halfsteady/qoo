@@ -24,6 +24,7 @@
  * at 100% there.
  */
 #include <linux/input-event-codes.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,9 +46,9 @@
 #define EDGE_PACE 16.0  // for each step of the timer
 #define EDGE_MS 16
 
-#define WHEEL_MS 120
-#define ZOOM_MS 190
-#define GO_MS 260
+#define WHEEL_MS QOO_QUICK
+#define ZOOM_MS QOO_SHORT
+#define GO_MS QOO_MEDIUM
 
 #define MAP_W 236
 #define MAP_H 150
@@ -98,6 +99,7 @@ struct qoo_plane {
 	uint32_t map_until;
 	int map_hot;
 	bool map_held;
+	bool map_stale; // it is to be drawn, before the next picture
 	struct wl_event_source *map_timer;
 };
 
@@ -580,7 +582,8 @@ static void copies_refresh(struct qoo_plane *plane) {
 			raise = raise || k < last;
 			last = k;
 		}
-		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node, 1);
+		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node, 1,
+			QOO_COPY_ALL);
 		if (copy->mirror != was) {
 			raise = true; // (it is on top, and what goes over it is not yet)
 		} else if (raise) {
@@ -715,8 +718,17 @@ static void glyph(cairo_t *cr, const struct wlr_box *box, enum map_part part) {
 	cairo_stroke(cr);
 }
 
-static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
+/* (Once for each picture, however often the view has moved since the last.) */
+static void map_draw(struct qoo_plane *plane) {
 	struct qoo_output *output = plane->output;
+	if (!plane->map_stale || !plane->map) {
+		return;
+	}
+	plane->map_stale = false;
+	struct wlr_box usable = output->usable, *view = &usable;
+	struct qoo_map map;
+	qoo_plane_map(output, output->desktop, &map);
+	qoo_map_back(&map, view);
 	struct wlr_box *box = &plane->map_box;
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin(box->width, box->height, &buffer);
@@ -724,12 +736,7 @@ static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
 		return;
 	}
 	cairo_translate(cr, -box->x, -box->y);
-	qoo_rounded_rect(cr, box->x + 0.5, box->y + 0.5, box->width - 1, box->height - 1, 9);
-	cairo_set_source_rgba(cr, 0.07, 0.075, 0.10, 0.93);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.12);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	qoo_card(cr, box->x, box->y, box->width, box->height, QOO_CARD);
 
 	struct wlr_box *area = &plane->part[MAP_AREA];
 	cairo_save(cr);
@@ -858,11 +865,13 @@ static void map_update(struct qoo_plane *plane) {
 		plane->part[MAP_RESET] = (struct wlr_box){x + 42, y, 62, h};
 		plane->part[MAP_IN] = (struct wlr_box){x + 106, y, 40, h};
 		plane->part[MAP_FIT] = (struct wlr_box){box.x + box.width - 6 - 44, y, 44, h};
-		map_draw(plane, &view);
+		plane->map_stale = true;
+		wlr_output_schedule_frame(output->wlr_output);
 		wlr_scene_node_set_position(&plane->map->node, box.x, box.y);
 	}
 	if (fresh) {
 		qoo_fade_in(output, plane->map);
+		qoo_lift(plane->map, QOO_SHADE_LOW, QOO_CARD, INT_MIN);
 	}
 	if (state(output, output->desktop)->zoom == 1 && !plane->glide &&
 			strcmp(map_setting(), "on")) {
@@ -922,6 +931,7 @@ void qoo_plane_sync(struct qoo_output *output) {
 		} else {
 			copies_clear(plane);
 		}
+		qoo_shades_follow(plane->server); // (they end elsewhere now, and are copied as they are)
 	}
 	bool moved = false;
 	struct qoo_toplevel *toplevel;
@@ -955,6 +965,9 @@ void qoo_plane_tick(struct qoo_output *output) {
 	push_apply(output);
 	if (output->plane && output->plane->dirty) {
 		qoo_plane_sync(output);
+	}
+	if (output->plane) {
+		map_draw(output->plane);
 	}
 }
 
@@ -1057,12 +1070,8 @@ static void pad_edge(struct wlr_surface *surface) {
 		return;
 	}
 	struct wlr_texture *texture = wlr_surface_get_texture(surface);
-	if (!texture || !wlr_texture_is_pixman(texture)) {
-		return;
-	}
-	pixman_image_t *image = wlr_pixman_texture_get_image(texture);
-	if (image && pixman_image_get_format(image) == PIXMAN_x8r8g8b8) {
-		pixman_image_set_repeat(image, PIXMAN_REPEAT_PAD);
+	if (texture) {
+		qoo_texture_pad(texture);
 	}
 }
 
@@ -1071,6 +1080,7 @@ static void watched_commit(struct wl_listener *listener, void *data) {
 	if (watched->surface->current.buffer) {
 		pad_edge(watched->surface);
 	}
+	qoo_stats_since(QOO_APP);
 	uint32_t seq = watched->surface->current.seq;
 	watched->drawn[seq % DRAWN].seq = seq;
 	pixman_region32_copy(&watched->drawn[seq % DRAWN].where, &watched->surface->buffer_damage);

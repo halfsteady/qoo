@@ -128,7 +128,7 @@ static void as_it_is(struct qoo_toplevel *w, int *width, int *height) {
 	struct wlr_box box;
 	qoo_toplevel_floating_box(w, &box);
 	*width = box.width - 2 * QOO_BORDER;
-	*height = box.height - 2 * QOO_BORDER - (w->ssd ? QOO_TITLEBAR : 0);
+	*height = box.height - 2 * QOO_BORDER - (w->ssd ? qoo_look()->bar : 0);
 }
 
 /* It goes: this is how they had it. */

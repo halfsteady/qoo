@@ -80,7 +80,9 @@ from cases.apps import (
 from cases.keys import (
     test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
     test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
-    test_a_macs_shortcuts_in_apps, test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
+    test_the_key_of_a_shortcut_is_nobodys,
+    test_a_macs_shortcuts_in_apps, test_command_is_a_key_of_ctrl, test_command_is_let_go_of,
+    test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
     test_a_macs_shortcuts_for_qoo, test_a_macs_keys_for_a_picture, test_a_macs_shortcuts_and_the_mouse,
     test_a_macs_shortcuts_of_a_guest, test_a_macs_shortcuts_in_the_bar,
     test_each_with_their_own_shortcuts,
@@ -93,6 +95,7 @@ from cases.windows import (
     test_an_app_that_hangs, test_hanging_is_seen_in_copies, test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
     test_move_window_with_two_cursors, test_a_menu_stays_in_sight,
+    test_a_menu_closes_under_the_pointer,
     test_a_menu_on_a_screen_of_ones_own,
     test_a_dialog_is_on_its_window, test_a_dialog_on_an_infinite_desktop,
     test_a_question_comes_first, test_gtk_app, test_window_controls,
@@ -125,6 +128,20 @@ from cases.spice import (
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
     test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
     test_an_old_qoo_spice_says_so,
+)
+from cases.look import (
+    test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
+    test_no_line_between_a_window_and_its_shadow, test_a_low_window_with_corners_of_its_own,
+    test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
+    test_a_window_that_hangs_is_dimmed_evenly, test_title_bars_while_it_fills_the_screen,
+    test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
+    test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
+    test_the_look_from_the_start,
+)
+from cases.moves import (
+    test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
+    test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
+    test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
 )
 from cases.clipboard import (
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app, test_primary,
@@ -295,7 +312,8 @@ from cases.lock import (
 )
 from cases.monitor import (
     test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
-    test_pinching_faster_than_pictures, test_two_mice_and_one_pointer_of_the_monitors,
+    test_pinching_faster_than_pictures, test_the_next_frame_is_not_before_its_time,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_the_monitors_pointer_and_what_else_there_is,
 )
 from cases.people import (
@@ -412,6 +430,13 @@ from cases.pick import (
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
 )
+from cases.cost import (
+    test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
+    test_drawn_by_several_cores, test_a_window_whose_memory_goes, test_without_a_graphics_card,
+    test_refused_pictures_are_counted,
+    test_the_last_background_is_not_kept,
+)
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
@@ -481,6 +506,7 @@ TESTS = [
     test_a_wide_window_on_a_phone,
     test_sizes_outlast_a_restart,
     test_a_menu_stays_in_sight,
+    test_a_menu_closes_under_the_pointer,
     test_a_menu_on_a_screen_of_ones_own,
     test_a_dialog_is_on_its_window,
     test_a_dialog_on_an_infinite_desktop,
@@ -526,6 +552,16 @@ TESTS = [
     test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for, test_title_buttons,
     test_a_long_title_keeps_both_ends, test_take_hold_beside_the_frame,
     test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
+    test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
+    test_no_line_between_a_window_and_its_shadow, test_a_low_window_with_corners_of_its_own,
+    test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
+    test_a_window_that_hangs_is_dimmed_evenly, test_title_bars_while_it_fills_the_screen,
+    test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
+    test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
+    test_the_look_from_the_start,
+    test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
+    test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
+    test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
     test_full_screen,
     test_full_screen_desktop,
     test_tab_at_home,
@@ -573,7 +609,9 @@ TESTS = [
     test_shortcuts_on_other_alphabets,
     test_the_switcher, test_the_switcher_with_a_mouse, test_the_switcher_and_other_desktops,
     test_two_switchers, test_the_switcher_when_things_end, test_the_switcher_for_others,
-    test_a_macs_shortcuts_in_apps, test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
+    test_the_key_of_a_shortcut_is_nobodys,
+    test_a_macs_shortcuts_in_apps, test_command_is_a_key_of_ctrl, test_command_is_let_go_of,
+    test_a_macs_shortcuts_by_app, test_a_macs_copy_and_paste,
     test_a_macs_shortcuts_for_qoo, test_a_macs_keys_for_a_picture, test_a_macs_shortcuts_and_the_mouse,
     test_a_macs_shortcuts_of_a_guest, test_a_macs_shortcuts_in_the_bar,
     test_each_with_their_own_shortcuts,
@@ -716,7 +754,8 @@ TESTS = [
     test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor,
     test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
-    test_pinching_faster_than_pictures, test_two_mice_and_one_pointer_of_the_monitors,
+    test_pinching_faster_than_pictures, test_the_next_frame_is_not_before_its_time,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_the_monitors_pointer_and_what_else_there_is,
     test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
@@ -897,6 +936,11 @@ TESTS = [
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
     test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,
+    test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
+    test_drawn_by_several_cores, test_a_window_whose_memory_goes, test_without_a_graphics_card,
+    test_refused_pictures_are_counted,
+    test_the_last_background_is_not_kept,
 ]
 
 

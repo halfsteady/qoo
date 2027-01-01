@@ -404,10 +404,13 @@ def test_app_scale_terminal(s):
     """A phone joining does not change the terminal's grid."""
     alex = Own(s, "Alex", "1100x640", home=True)
     window = s.spawn_window(alex.cursor, "foot -w 350x590 -e cat")["id"]
-    before = s.windows()[window]["content"]
+    content = lambda: s.windows()[window]["content"]
+    # (It opens higher than there is room for, and is told so at once.)
+    wait_for(lambda: content()["y"] + content()["height"] <= 640, "it to fit on that screen")
+    before = content()
     s.cmd("audience", alex.id, "size", "1100x640@3")
     time.sleep(0.65)
-    assert s.windows()[window]["content"] == before
+    assert content() == before
 
 
 def test_hidden_desktop_app_scale(s):
@@ -2097,7 +2100,7 @@ def test_visit_clipboard(s):
     s.cmd("key", 1, "ctrl+shift+v")
     s.cmd("key", 1, "Return")
     wait_for(lambda: open(typed).read() == "brought along\n", "the paste")
-    x, y = desk.spot("notes", 20, 36)
+    x, y = desk.spot("notes", 20, 44)  # (on its first line, below the title bar)
     desk.cmd("click", x, y, "left", 2)
     s.cmd("key", 1, "ctrl+shift+c")
     # (Asked for while it is being replaced, the one from before is gone.)

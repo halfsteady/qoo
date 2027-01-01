@@ -11,6 +11,8 @@
 #include "qoo.h"
 #include "shell.h"
 
+#define KEPT 160 // pictures that many show, at most
+
 struct qoo_buffer {
 	struct wlr_buffer base;
 	cairo_surface_t *surface;
@@ -28,6 +30,12 @@ struct qoo_buffer {
 /* Everything the compositor draws itself is rendered at the scale of the
  * densest screen, so it stays sharp on HiDPI displays. */
 static double draw_scale = 1.0;
+
+struct qoo_held qoo_drawn_held;
+
+static size_t held(const struct qoo_buffer *buffer) {
+	return (size_t)cairo_image_surface_get_stride(buffer->surface) * (size_t)buffer->base.height;
+}
 
 void qoo_draw_set_scale(double scale) {
 	draw_scale = scale >= 1.0 ? scale : 1.0;
@@ -47,6 +55,8 @@ static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 			buffer->fine[i]->of = NULL;
 		}
 	}
+	qoo_drawn_held.n--;
+	qoo_drawn_held.bytes -= held(buffer);
 	wlr_buffer_finish(wlr_buffer);
 	cairo_surface_destroy(buffer->surface);
 	free(buffer->with);
@@ -95,6 +105,9 @@ static struct qoo_buffer *buffer_create(int width, int height) {
 	}
 	cairo_surface_set_device_scale(buffer->surface, draw_scale, draw_scale);
 	wlr_buffer_init(&buffer->base, &buffer_impl, pw, ph);
+	qoo_drawn_held.n++;
+	qoo_drawn_held.made++;
+	qoo_drawn_held.bytes += held(buffer);
 	return buffer;
 }
 
@@ -138,6 +151,17 @@ void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	cairo_close_path(cr);
 }
 
+/* The ground of what comes up over windows and is nobody's in particular: a notification,
+ * the volume, the map. (A menu is somebody's: qoo_popup_frame.) */
+void qoo_card(cairo_t *cr, double x, double y, double w, double h, double r) {
+	qoo_rounded_rect(cr, x + 0.5, y + 0.5, w - 1, h - 1, r - 0.5);
+	cairo_set_source_rgba(cr, 0.12, 0.13, 0.16, 0.97);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.11);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+}
+
 static void buffer_draw(struct qoo_buffer *buffer,
 		void (*draw)(cairo_t *cr, const void *with), const void *with) {
 	cairo_t *cr = cairo_create(buffer->surface);
@@ -162,6 +186,53 @@ struct wlr_buffer *qoo_draw_with(int width, int height,
 		buffer->draw = draw;
 	}
 	return &buffer->base;
+}
+
+/* As that, but whoever asks for the same gets the same picture: there is one of each for as
+ * long as somebody shows it, and a good deal longer. If there are too many, the one goes that
+ * was asked for longest ago. Whoever holds on to it has to lock it. (`with` is compared as it
+ * is in memory: there may be nothing in it by chance.) */
+struct wlr_buffer *qoo_drawn(int width, int height,
+		void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size) {
+	static struct {
+		struct qoo_buffer *buffer;
+		size_t size;
+		uint64_t asked;
+	} kept[KEPT];
+	static double scale; // of all of them
+	static uint64_t turn;
+	static int n;
+	if (scale != draw_scale) {
+		while (n > 0) {
+			wlr_buffer_unlock(&kept[--n].buffer->base);
+		}
+		scale = draw_scale;
+	}
+	int at = 0; // the place for a new one, if there is no other
+	for (int i = 0; i < n; i++) {
+		struct qoo_buffer *buffer = kept[i].buffer;
+		if (buffer->draw == draw && buffer->width == width && buffer->height == height &&
+				kept[i].size == size && !memcmp(buffer->with, with, size)) {
+			kept[i].asked = ++turn;
+			return &buffer->base;
+		}
+		at = kept[i].asked < kept[at].asked ? i : at;
+	}
+	struct wlr_buffer *made = qoo_draw_with(width, height, draw, with, size);
+	if (!made) {
+		return NULL;
+	}
+	wlr_buffer_lock(made);
+	wlr_buffer_drop(made);
+	if (n < KEPT) {
+		at = n++;
+	} else {
+		wlr_buffer_unlock(&kept[at].buffer->base); // (whoever shows it still has it)
+	}
+	kept[at].buffer = wl_container_of(made, kept[at].buffer, base);
+	kept[at].size = size;
+	kept[at].asked = ++turn;
+	return made;
 }
 
 /* The same picture with so many points to one, for a screen that has them: let go of
@@ -204,8 +275,27 @@ struct text {
 	char words[]; // the font, and after it the text
 };
 
-static PangoLayout *text_lay(cairo_t *cr, const struct text *text) {
+/* Letters in shades of one colour, not with a red and a blue side: they are on grounds of
+ * every colour, on screens of every kind, and shown larger and smaller. And each where it
+ * belongs, not at the next whole point: that is a wide gap here and none there, on a
+ * screen that has more pixels than points. */
+static PangoLayout *layout_create(cairo_t *cr) {
+	static cairo_font_options_t *options;
+	if (!options) {
+		options = cairo_font_options_create();
+		cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+		cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+	}
 	PangoLayout *layout = pango_cairo_create_layout(cr);
+	PangoContext *context = pango_layout_get_context(layout);
+	pango_cairo_context_set_font_options(context, options);
+	pango_context_set_round_glyph_positions(context, FALSE);
+	pango_layout_context_changed(layout);
+	return layout;
+}
+
+static PangoLayout *text_lay(cairo_t *cr, const struct text *text) {
+	PangoLayout *layout = layout_create(cr);
 	PangoFontDescription *desc = pango_font_description_from_string(text->words);
 	pango_layout_set_font_description(layout, desc);
 	pango_font_description_free(desc);
@@ -306,7 +396,7 @@ void qoo_canvas_end(cairo_t *cr) {
 
 static PangoLayout *text_layout(cairo_t *cr, const char *font, const char *text,
 		int max_width) {
-	PangoLayout *layout = pango_cairo_create_layout(cr);
+	PangoLayout *layout = layout_create(cr);
 	PangoFontDescription *desc = pango_font_description_from_string(font);
 	pango_layout_set_font_description(layout, desc);
 	pango_font_description_free(desc);

@@ -184,12 +184,7 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 	if (!cr) {
 		return;
 	}
-	qoo_rounded_rect(cr, 0.5, 0.5, wide - 1, height - 1, 10);
-	cairo_set_source_rgba(cr, 0.125, 0.135, 0.175, 0.97);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	qoo_card(cr, 0, 0, wide, height, QOO_CARD);
 	/* Whose it is: a bar in the sending cursor's colour. */
 	qoo_rounded_rect(cr, 6, 8, 4, height - 16, 2);
 	if (toast->has_color) {
@@ -391,8 +386,12 @@ static void notify_layout(struct qoo_notify *notify) {
 				} else if (!toast->shown) {
 					changed_at(toast, &toast->box); // replaced in place
 				}
-				wlr_scene_node_set_position(&toast->node->node, toast->box.x,
+				/* (It comes in from the side it is at, and makes room for others. If there
+				 * is a screen on that side it is not on it meanwhile.) */
+				struct qoo_output *beside = qoo_output_at(server, area.x + area.width + 1,
 					toast->box.y);
+				qoo_glide(output, toast->node, toast->box.x, toast->box.y, !was,
+					beside && beside != output ? TOAST_MARGIN : 28, 0);
 				y += toast->box.height + TOAST_GAP;
 				shown++;
 				if (!toast->shown && toast->timeout_ms > 0 && !toast->question) {
@@ -402,11 +401,9 @@ static void notify_layout(struct qoo_notify *notify) {
 			} else if (was) {
 				changed_at(toast, &toast->there);
 			}
-			if (fits && !toast->shown && !was) {
-				qoo_fade_in(output, toast->node);
-			}
 			toast->shown = toast->shown || fits;
 			wlr_scene_node_set_enabled(&toast->node->node, fits);
+			qoo_lift(toast->node, QOO_SHADE_HIGH, QOO_CARD, output->usable.y);
 		}
 	}
 }
@@ -460,6 +457,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	bool window_request = toast->window_request;
 	if (toast->node->node.enabled) {
 		changed_at(toast, &toast->there);
+		qoo_fade_out(toast_output(toast), toast->node);
 	}
 	wl_list_remove(&toast->link);
 	wl_event_source_remove(toast->timer);

@@ -290,8 +290,33 @@ static struct background {
 	int style, width, height;
 	double scale;
 	uint64_t id, used;
+	const struct qoo_output *of; // whose it was made for
 	bool failed; // the picture could not be read: a style in its place
 } backgrounds[KEPT_BACKGROUNDS];
+
+static void background_drop(struct background *background) {
+	if (background->buffer) {
+		cairo_surface_destroy(background->surface);
+		wlr_buffer_unlock(background->buffer); // (a screen may be showing it still)
+		free(background->path);
+	}
+	*background = (struct background){0};
+}
+
+/* Some screens have just been given theirs. One that a screen had before, at another size
+ * or scale, is not asked for again, and it is as large as all of the screen. */
+void qoo_wallpaper_tidy(void) {
+	for (int i = 0; i < KEPT_BACKGROUNDS; i++) {
+		struct background *old = &backgrounds[i];
+		bool newer = false;
+		for (int k = 0; k < KEPT_BACKGROUNDS; k++) {
+			newer = newer || (backgrounds[k].of == old->of && backgrounds[k].used > old->used);
+		}
+		if (old->buffer && newer && old->buffer->n_locks == 1) { // (ours: no screen shows it)
+			background_drop(old);
+		}
+	}
+}
 
 static struct background *background_for(struct qoo_server *server, struct qoo_output *output,
 		int width, int height) {
@@ -333,18 +358,15 @@ static struct background *background_for(struct qoo_server *server, struct qoo_o
 	if (!cr) {
 		return NULL;
 	}
-	if (oldest->buffer) {
-		cairo_surface_destroy(oldest->surface);
-		wlr_buffer_unlock(oldest->buffer); // (a screen may be showing it still)
-		free(oldest->path);
-	}
+	background_drop(oldest);
 	/* (Kept by the lock: it lives as long as it is here or on a screen.) */
 	wlr_buffer_lock(buffer);
 	wlr_buffer_drop(buffer);
 	cairo_surface_t *surface = cairo_surface_reference(cairo_get_target(cr));
 	*oldest = (struct background){.buffer = buffer, .surface = surface,
 		.path = strdup(path), .changed = about.st_mtim, .style = style,
-		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock};
+		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock,
+		.of = output};
 	if (!path[0] || !paint_image(cr, path, width, height)) {
 		oldest->failed = path[0] != '\0';
 		paint_generated(cr, width, height, &backdrops[style]);
@@ -368,7 +390,8 @@ struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, struct qoo_outp
 /* A small one of it, onto a drawing. */
 void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
 		double y, int width, int height) {
-	static cairo_surface_t *small, *of;
+	static cairo_surface_t *small;
+	static uint64_t of; // (its number: held on to, it would be there twice)
 	static int small_w, small_h;
 	static double small_scale;
 	struct background *background = background_for(output->server, output,
@@ -377,11 +400,10 @@ void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
 		return;
 	}
 	double scale = qoo_draw_scale();
-	if (!small || of != background->surface || small_w != width ||
+	if (!small || of != background->id || small_w != width ||
 			small_h != height || small_scale != scale) {
 		if (small) {
 			cairo_surface_destroy(small);
-			cairo_surface_destroy(of);
 		}
 		small = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
 			(int)ceil(width * scale), (int)ceil(height * scale));
@@ -393,7 +415,7 @@ void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
 		cairo_pattern_set_filter(cairo_get_source(to), CAIRO_FILTER_GOOD);
 		cairo_paint(to);
 		cairo_destroy(to);
-		of = cairo_surface_reference(background->surface);
+		of = background->id;
 		small_w = width;
 		small_h = height;
 		small_scale = scale;
@@ -434,4 +456,5 @@ void qoo_wallpaper_update(struct qoo_server *server) {
 	}
 	picture_failed = failed;
 	qoo_views_repaint(server);
+	qoo_wallpaper_tidy();
 }
