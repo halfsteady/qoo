@@ -110,6 +110,7 @@
 - Several large pictures or texts can be pasted at the same time without one being cut short.
 - When two people work in the same LibreOffice, each pastes what they copied themselves. Both used to get whatever was copied last.
 - Quit and restart always say that unsaved work will be lost when apps are open. With *Reopen apps* off, nothing was said about it.
+- Apps that show a picture while they start, such as LibreOffice and GIMP, come back after a restart, on their desktop and in their size. qoo took the picture for the app's window and forgot the real one.
 - Initials stay readable on every colour that a person can have.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
 - **A screen shared with `qoo-share` can only be opened from its own page.** Without `--door`, any page open in a browser on this machine could connect to it. `./dev demo` checks this too. With `--door`, and for `./dev host`, this was already so.
