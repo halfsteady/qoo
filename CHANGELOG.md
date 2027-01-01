@@ -44,6 +44,7 @@
 
 ### Keys, pointers and screenshots
 
+- **See what you press.** When a shortcut does nothing, open *Settings → Mouse and keyboard → Try your keys and mouse…* and press it. You see which keys reach qoo, what they are for, what is held down, and which keyboard and mouse that came from. In a virtual machine this tells you whether the computer around it has kept a shortcut. Only you see it, your keys do nothing else meanwhile, and *Escape* goes back.
 - With *Mac* shortcuts, use *Cmd+C* and *Cmd+V* even in terminals, where *Ctrl+C* still stops a program. Use *Cmd* and *Option* with arrows to move through text, *Cmd+Q* to close a window and *Cmd+Space* for Apps. Other qoo shortcuts use *Ctrl+Cmd* or the usual macOS keys.
 - With several layouts, the bar and lock screen show the active one. Click the bar indicator or press *Super+Shift+Space* (*Ctrl+Cmd+Shift+Space* with Mac shortcuts) to cycle. You can choose another switch key, make Caps Lock act as Ctrl or Escape, turn it off or assign a Compose key.
 - **Keys repeat sooner and faster.** The new default is 30 times a second after 0.4 seconds, up from 25 after 0.6. Change both in *Mouse and keyboard* and try them in the test field.
