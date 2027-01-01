@@ -1326,9 +1326,8 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 		snprintf(line, sizeof(line), windows == 1 ? "One window will close for everyone." :
 			"%d windows will close for everyone.", windows);
 		sheet_add_text(sheet, line);
-		if (reopen) {
-			sheet_add_text(sheet, "You can reopen apps, but unsaved work will be lost.");
-		}
+		sheet_add_text(sheet, reopen ? "You can reopen apps, but unsaved work will be lost." :
+			"Unsaved work will be lost.");
 	}
 	if (server->can_restart) {
 		sheet_add_text(sheet, "Restart qoo brings the screen back automatically.");

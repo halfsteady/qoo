@@ -1079,6 +1079,11 @@ def test_reopen_wrapped_app(s):
     reopen_before_activation(s, "setsid -f ")
 
 
+def test_reopen_nested_wrapper(s):
+    """A launcher may pass the token along through two waiting processes."""
+    reopen_before_activation(s, "setsid -f -w setsid -f -w ")
+
+
 def test_reopen_tags(s):
     """One launch, in reverse order. A reused number can restore a position
     for a different document, once, even when none of the titles match."""
