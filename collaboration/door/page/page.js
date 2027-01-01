@@ -1200,14 +1200,29 @@ function trackViewer(socket, mount, session) {
   // keeps the changes for us. Disabling the extension would end it for
   // good in noVNC. Leave servers without the extension alone.
   const empty = new Uint8Array([150, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-  let area, showing = true;
+  let area, showing = true, first, opening = session.own;
   session.pictures = visible => {
     if (showing === visible) return;
     showing = visible;
     if (area && socket.readyState === WebSocket.OPEN) send(visible ? area : empty);
   };
   socket.send = data => {
+    // wayvnc offers continuous updates as soon as it gets the encodings.
+    // It sends the whole first picture with the subscription. Asking for it
+    // explicitly as well sends it twice. Give the offer one round trip, with
+    // a fallback for servers that need the request to get started.
+    if (opening && data instanceof Uint8Array && data.length === 10 && data[0] === 3) {
+      opening = false;
+      if (!data[1] && !area) {
+        const request = data.slice();
+        first = setTimeout(() => {
+          if (active === session && socket.readyState === WebSocket.OPEN) send(request);
+        }, 250);
+        return;
+      }
+    }
     if (data instanceof Uint8Array && data.length === 10 && data[0] === 150) {
+      if (data[1]) clearTimeout(first);
       area = data[1] ? data.slice() : null; // noVNC reuses the send buffer
       if (area && !showing) data = empty;
     }
