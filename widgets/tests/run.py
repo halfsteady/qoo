@@ -1340,7 +1340,7 @@ def test_home_unknown():
         wait_for(lambda: not q.cmd("windows")["windows"], "that to close")
         gallery = gallery_of(q)
         press(1, *ON)
-        time.sleep(0.5)
+        gallery_shows(q, gallery, "Put it here", lambda image: image.crop((image.width - 106, 205, image.width - 45, 225)).getextrema()[0][1] > 115)
         q.shot("home-held")
         press(1, gallery["width"] - 88, 214)
         w = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"].startswith("qoo.widget.")), None), "one of them")
@@ -1816,12 +1816,27 @@ def test_gallery_twice():
         wait_for(lambda: not galleries(), "both galleries to close")
 
 
+def gallery_shows(q, w, what, ready):
+    """The window can already take input while the hub is still preparing the page."""
+    wait_for(lambda: ready(qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))), what)
+
+
+def library_shown(q, w):
+    # The coloured margin of the first card appears with the list, before its thumbnail arrives.
+    x = 22 if w["width"] < 600 else 32
+    gallery_shows(q, w, "the first library card", lambda image: image.getpixel((x, 355))[2] > 75)
+
+
 def gallery_of(q, cursor=1):
     """The window of the one they opened, with places in it: (x, y) as it draws them."""
     q.call(op="open", by=cursor)
-    w = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
-    time.sleep(0.6)
-    return next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])
+    w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and not w["minimized"] and w, "the gallery")
+    if w["output"]:
+        # On a phone it first maps at desktop size, then fits the screen.
+        width = q.s.outputs()[w["output"]]["width"]
+        w = wait_for(lambda: (n := q.s.windows()[w["id"]])["width"] <= width and n, "the gallery to fit")
+        library_shown(q, w)
+    return w
 
 
 def test_widget_sides():
@@ -2286,14 +2301,16 @@ def test_gallery_phone():
 
         def press(x, y):
             q.cmd("click", 1, w["x"] + x, w["y"] + y)
-            time.sleep(.5)
 
         press(330, 58)  # Settings
+        gallery_shows(q, w, "the selected model", lambda image: image.getpixel((46, 308))[2] > 60)
         q.shot("gallery-phone-settings")
         press(228, 382)  # second model
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
+        library_shown(q, w)
         press(337, 285)  # Numbers
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((309, 285))[2] > 75)
         q.shot("gallery-phone-numbers")
         press(230, 405)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
@@ -2887,9 +2904,15 @@ def test_history_numbers():
         wait_for(lambda: chrome(q, one) == "trial", lambda: q.run("list"), timeout=12)
         was = q.run("history")["history"][0]["n"]
         gallery = gallery_of(q)
-        press = lambda x, y: (q.cmd("move", 1, gallery["x"] + x, gallery["y"] + y), q.cmd("button", 1, "left", "click"), time.sleep(0.6))
+        def press(x, y):
+            q.cmd("click", 1, gallery["x"] + x, gallery["y"] + y)
+
         press(gallery["width"] - 190, 58) # History
+        gallery_shows(q, gallery, "Clear…", lambda image:
+                      image.crop((image.width - 86, 163, image.width - 26, 181)).getextrema()[0][1] > 115)
         press(gallery["width"] - 58, 171) # Clear…
+        gallery_shows(q, gallery, "the red confirmation", lambda image:
+                      image.crop((image.width - 120, 163, image.width - 65, 181)).getextrema()[0][1] > 180)
         q.shot("history-clear")
         press(gallery["width"] - 58, 171) # (that is where it asks: again, for yes)
         wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
@@ -3042,13 +3065,19 @@ def test_settings():
 
         # On the page: a key is put in, and is told to nobody.
         gallery = gallery_of(q)
-        press = lambda x, y, who=1: (q.cmd("move", who, gallery["x"] + x, gallery["y"] + y), q.cmd("button", who, "left", "click"), time.sleep(0.5))
-        press(gallery["width"] - 80, 58)
-        time.sleep(0.5)
+        def press(x, y, who=1):
+            q.cmd("click", who, gallery["x"] + x, gallery["y"] + y)
+
+        def open_settings():
+            press(gallery["width"] - 80, 58)
+            gallery_shows(q, gallery, "the account choices", lambda image: image.getpixel((320, 116))[0] > 40)
+
+        open_settings()
         press(700, 118) # an API key
+        gallery_shows(q, gallery, "the key field", lambda image: image.getpixel((385, 152))[0] > 35)
         press(480, 158)
         q.cmd("type", 1, text=key)
-        time.sleep(0.3)
+        gallery_shows(q, gallery, "Use it enabled", lambda image: image.getpixel((780, 156))[2] > 200)
         q.shot("settings-key")
         q.cmd("key", 1, "ctrl+a")
         q.cmd("key", 1, "ctrl+c")
@@ -3058,10 +3087,12 @@ def test_settings():
         file = f"{q.dir}/data/key"
         wait_for(lambda: os.path.exists(file), "the key")
         assert os.stat(file).st_mode & 0o777 == 0o600 and open(file).read().strip() == key
-        time.sleep(0.4)
+        gallery_shows(q, gallery, "the key accepted", lambda image: image.getpixel((780, 156))[2] < 200)
         q.shot("settings-key-in")
         press(700, 260) # Opus
+        wait_for(lambda: q.call(op="settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(418, 388) # medium
+        wait_for(lambda: q.call(op="settings")["settings"]["effort"] == "medium", "medium effort")
         q.shot("settings")
         now = q.run("settings")
         assert (now["settings"]["model"], now["settings"]["effort"], now["settings"]["account"], now["settings"]["key"]) == ("claude-opus-5-6", "medium", "key", "…WXYZ"), now
@@ -3103,20 +3134,26 @@ def test_settings():
             q.cmd("close", w["id"])
         wait_for(lambda: not any(w["app_id"] == "qoo.widgets" for w in q.cmd("windows")["windows"]), "the gallery to close")
         gallery = gallery_of(q)
-        press(gallery["width"] - 80, 58)
-        time.sleep(0.5)
+        open_settings()
         q.shot("settings-kim")
-        press(150, 58) # Add one
+        press(70, 58) # Add one
+        library_shown(q, gallery)
         q.cmd("move", kim, gallery["x"] + gallery["width"] - 80, gallery["y"] + 58)
         refused = q.s.q.cmd("button", kim, "left", "click")
         assert refused.get("code") == "denied" and q.s.cursors()[kim]["focus"] != gallery["id"], refused # (it is not theirs to press in)
         q.cmd("person", next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim), "window", gallery["id"], "all")
         press(gallery["width"] - 80, 58, kim) # (let in by name: is refused all the same, and the page stays what it was)
+        def refused_by_hub(words):
+            wait_for(lambda: any(words in n["body"] for n in q.cmd("notifications")["notifications"]), words)
+
+        refused_by_hub("not for everybody")
         time.sleep(0.4)
+        library_shown(q, gallery)
         q.shot("settings-refused")
-        press(gallery["width"] - 80, 58)
-        time.sleep(0.5)
+        open_settings()
         press(538, 339, kim) # Kim presses in the window of an admin: high
+        refused_by_hub("not yours to decide")
+        time.sleep(0.5)
         assert q.run("settings")["settings"]["effort"] == "medium", q.run("settings")
         press(538, 339)
         wait_for(lambda: q.run("settings")["settings"]["effort"] == "high", lambda: q.run("settings"))
