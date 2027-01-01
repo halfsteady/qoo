@@ -225,8 +225,8 @@ class FakeMac:
         if not clip or clip["what"] == NOTHING:
             self.pastes.append("nothing there")
         elif self.copies.get(clip["copy"]) == (clip["instance"], self.board[0]):
-            self.pastes.append("as it is")
             w.text += self.board[1]
+            self.pastes.append("as it is")
         elif clip["what"] == TEXT:
             if self.asks:
                 self.want(w.instance, clip["serial"], w)
@@ -459,9 +459,9 @@ class FakeMac:
                 self.clips[m["id"]] = m
             if name == "clip_data":
                 who = self.wanted[m["serial"]].pop()
-                self.pastes.append(m["text"] if not m["result"] else m["result"])
                 if who:
                     who.text += m["text"]
+                self.pastes.append(m["text"] if not m["result"] else m["result"])
             if w and name == "key" and m["down"] and m["held"] & 8:
                 if m["letter"] == ord("v") and self.clipboard and self.clipboard & 1:
                     self._paste(w)
