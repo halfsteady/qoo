@@ -34,6 +34,7 @@ async function renew(page, test) {
   const screen = ['admin', 'revoked'].includes(test) ? 'main' : 'own';
   const blocked = test === 'blocked storage';
   const scripts = [], sockets = [], errors = [], probes = new EventEmitter();
+  const bundle = '/novnc/0123456789abcdef/core/rfb.js', modules = [];
   let script = first, version = 1;
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error));
@@ -57,6 +58,11 @@ async function renew(page, test) {
     }
     if (at === first || at === next) {
       if (test === 'missing' && at === next) return route.fulfill({ status: 404 });
+      if (test === 'missing viewer') {
+        const source = fs.readFileSync(path.join(root, 'page.js'), 'utf8');
+        return route.fulfill({ contentType: 'text/javascript',
+          body: source.replace("const viewerBundle = ''", "const viewerBundle = '" + bundle + "'") });
+      }
       return route.fulfill({ path: path.join(root, 'page.js') });
     }
     if (at === '/api/here') {
@@ -69,6 +75,8 @@ async function renew(page, test) {
       if (test === 'changing') here.page = '/' + (version++).toString(16).repeat(16) + '/page.js';
       return route.fulfill({ json: here });
     }
+    if (at.startsWith('/novnc/')) modules.push(at);
+    if (at === bundle) return route.fulfill({ status: 404 });
     if (at === '/novnc/core/rfb.js') return route.fulfill({ contentType: 'text/javascript', body: mock });
     if (at === '/page.css') return route.fulfill({ path: path.join(root, 'page.css') });
     return route.fulfill({ status: 404 });
@@ -114,8 +122,16 @@ async function renew(page, test) {
   };
 
   await page.goto('https://qoo.invalid/');
+  if (test === 'missing viewer') {
+    await page.locator('#join button').waitFor();
+    assert.deepEqual(modules, []);
+  }
   if (test === 'account') await page.fill('#account', 'Unsent name');
   await check(() => page.click(named ? '#yours button' : screen === 'main' ? '#main' : '#join button'), 1);
+  if (test === 'missing viewer') {
+    assert.deepEqual(modules, [bundle, '/novnc/core/rfb.js']);
+    return;
+  }
   if (test === 'typing') {
     await page.focus('#typing');
     await page.locator('#typing').evaluate(input => { input.value = 'Unsent composition'; });
@@ -297,7 +313,7 @@ async function chooser(browser) {
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
     await chooser(browser);
-    for (const test of ['named', 'changing', 'old gateway', 'same', 'wake', 'missing', 'blocked storage',
+    for (const test of ['named', 'changing', 'old gateway', 'same', 'wake', 'missing', 'missing viewer', 'blocked storage',
       'typing', 'clipboard', 'account', 'fullscreen', 'changed reader', 'removed', 'revoked',
       'admin', 'expired', 'stale HTML', 'hidden during update']) {
       const page = await browser.newPage(test === 'account' ?

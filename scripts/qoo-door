@@ -928,14 +928,14 @@ def page_files(options):
     entry = versions["/novnc/core/rfb.js"]
     if viewer.hexdigest() == BUNDLE_VIEWER:
         bundle = viewer_bundle(files)
-        entry = "/novnc/" + hashlib.sha256(bundle).hexdigest()[:16] + "/core/rfb.js"
-        files[entry] = bundle
-        versions[entry] = entry
-        modules = []
-    else:
-        # Only hint at relative imports we actually serve. Start the larger transfers first.
-        modules = viewer_imports(files, versions)
+        url = "/novnc/" + hashlib.sha256(bundle).hexdigest()[:16] + "/core/rfb.js"
+        files[url] = bundle
+        versions[url] = url
+        files["/page.js"] = files["/page.js"].replace(b"const viewerBundle = ''",
+                                                     f"const viewerBundle = '{url}'".encode())
     files["/page.js"] = files["/page.js"].replace(b"/novnc/core/rfb.js", entry.encode())
+    # Inert until the page needs individual modules, including after a failed bundle fetch.
+    modules = viewer_imports(files, versions)
     hints = "".join(f'<link rel="modulepreload" href="{versions[key]}">' for key in modules)
     html = files["/index.html"].replace(b"<!-- viewer modules -->", hints.encode())
     for path in ("/page.css", "/page.js"):

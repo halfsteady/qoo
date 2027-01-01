@@ -32,6 +32,7 @@ from support import (
 
 def check_page_script(page):
     # Only the location of noVNC changes when the door serves the script.
+    page = re.sub(rb"const viewerBundle = '/novnc/[0-9a-f]{16}/core/rfb\.js'", b"const viewerBundle = ''", page)
     original, count = re.subn(rb"/novnc/[0-9a-f]{16}/core/rfb\.js", b"/novnc/core/rfb.js", page)
     with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
         assert count == 1 and original == file.read()
@@ -110,30 +111,27 @@ def test_door_page_files(s):
             assert body == current, path
 
     # Walk the installed files independently. Every reachable file must occur
-    # exactly once, whether inside the entry point or as a separate preload.
+    # exactly once in the preload graph and in any generated bundle.
     door.terminate()
     door.wait(timeout=10)
     door, port = the_door(s)
-    entry = re.search(r"/novnc/[0-9a-f]{16}/core/rfb\.js", get("/page.js")[0].decode())[0]
+    page = get("/page.js")[0].decode()
+    entry = re.search(r"import\('(/novnc/[0-9a-f]{16}/core/rfb\.js)'\)", page)[1]
     prefix = entry.removesuffix("core/rfb.js")
-    body, headers = get(entry, "gzip")
-    assert headers["Cache-Control"] == "private, max-age=31536000, immutable"
-    source = gzip.decompress(body).decode()
     hints = re.findall(r'<link rel="modulepreload" href="([^"]+)">', get("/")[0].decode())
-    included = re.findall(r"^// /novnc/(\S+\.js)$", source, re.M)
-    # A page left open on the unbundled 1.6.0-2 release still gets the
-    # original entry. A new page on that same release must get the bundle.
-    raw = "/novnc/29bb9ee821374b4f/core/rfb.js"
-    original, cache = get(raw)
-    assert original == get("/novnc/core/rfb.js")[0]
-    if "immutable" in cache["Cache-Control"]:
-        assert included and entry != raw
-    if included:
-        assert not hints and not re.search(r"^(?:import |export (?!default \$m))", source, re.M)
+    assert all(path.startswith(prefix) for path in hints)
+    included = ["core/rfb.js"] + [path.removeprefix(prefix) for path in hints]
+    assert get(entry)[0] == get("/novnc/core/rfb.js")[0]
+    bundle = re.search(r"const viewerBundle = '([^']*)'", page)[1]
+    if prefix == "/novnc/29bb9ee821374b4f/":  # The reviewed 1.6.0-2 release
+        assert bundle
+    if bundle:
+        body, headers = get(bundle, "gzip")
+        assert headers["Cache-Control"] == "private, max-age=31536000, immutable"
+        source = gzip.decompress(body).decode()
+        assert not re.search(r"^(?:import |export (?!default \$m))", source, re.M)
         assert "Mozilla Public License 2.0" in source
-    else:
-        assert all(path.startswith(prefix) for path in hints)
-        included = ["core/rfb.js"] + [path.removeprefix(prefix) for path in hints]
+        assert sorted(re.findall(r"^// /novnc/(\S+\.js)$", source, re.M)) == sorted(included)
     seen, pending = set(), ["core/rfb.js"]
     while pending:
         path = pending.pop()
@@ -144,6 +142,24 @@ def test_door_page_files(s):
             for relative in re.findall(r"""^import .*?['"]([^'"]+)['"]""", module.read(), re.M):
                 pending.append(urllib.parse.urljoin(path, relative))
     assert sorted(included) == sorted(seen), included
+
+    # After an upgrade, never serve yesterday's bundle under its immutable name.
+    if bundle:
+        door.terminate()
+        door.wait(timeout=10)
+        changed = os.path.join(s.dir, "changed")
+        for folder in ("core", "vendor"):
+            shutil.copytree("/usr/share/novnc/" + folder, os.path.join(changed, folder))
+        with open(os.path.join(changed, "core/display.js"), "a") as file:
+            file.write("\nimport './added.js';\n")
+        with open(os.path.join(changed, "core/added.js"), "w") as file:
+            file.write("export default true;\n")
+        door, port = the_door(s, "--novnc", changed)
+        updated = get("/page.js")[0].decode()
+        assert "const viewerBundle = ''" in updated and prefix not in updated
+        assert b"/core/added.js" in get("/")[0]
+        plain, headers = get(bundle)
+        assert headers["Cache-Control"] == "no-cache" and plain == get("/novnc/core/rfb.js")[0]
     s.alive()
 
 
