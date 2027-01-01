@@ -1991,6 +1991,8 @@ refused, it was not done yet with the one before.
     src/often.c      which apps somebody starts most
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
     src/autostart.c  what starts with qoo
+    src/exit.c       asking apps to close before qoo quits or restarts, and waiting for them
+    src/exitnote.c   the note in the corner that says what it is waiting for
     src/reopen.c     remembering which apps and terminals to offer to reopen after a restart
     src/back.c       pictures of the desktops as they were before a restart
     src/notify.c     notifications (the org.freedesktop.Notifications service)
