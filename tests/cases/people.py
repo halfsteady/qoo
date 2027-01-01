@@ -981,6 +981,16 @@ def test_qooers_on_touch_tablets(s):
                 row = rows[button]
                 assert row["visible"] and row["height"] == (42 if touch else 32), (size, row)
 
+    # Without the panel, a change of input can leave the area exactly as it was.
+    for page in ("mine", "qooers"):
+        alex.cmd("sheet", page)
+        for suffix, height in (("+touch", 44), ("", 34)):
+            s.cmd("audience", alex.id, "size", "884x1104" + suffix)
+            assert sheet_row(s, "close", alex.cursor)["height"] == height
+
+
+test_qooers_on_touch_tablets.config = "panel = off\n"
+
 
 def test_qooers_initials(s):
     """The letter stands out on dark and light circles, even after somebody has left."""

@@ -135,7 +135,7 @@ static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
 		return (struct wlr_box){0};
 	}
 	int width = launcher->shortcuts ? 70 : 92;
-	int inset = qoo_touch_area(launcher->cursor, &launcher->area) ? 3 : 7;
+	int inset = launcher->touch ? 3 : 7;
 	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + inset, width,
 		LAUNCHER_SEARCH - 2 * inset};
 }
@@ -1218,6 +1218,7 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	double x, y;
 	qoo_cursor_glass(cursor, &x, &y);
 	qoo_cursor_glass_area(cursor, x, y, &launcher->area);
+	launcher->touch = qoo_touch_area(cursor, &launcher->area);
 	if (!instead && !qoo_cursor_view(cursor) && !cursor->glass) {
 		qoo_fade_in(qoo_cursor_output(cursor), launcher->node);
 	}
@@ -1351,10 +1352,12 @@ void qoo_launcher_refit(struct qoo_cursor *cursor) {
 	}
 	int middle = launcher->x + launcher->width / 2;
 	qoo_cursor_glass_area(cursor, middle, launcher->y, &area); // (its pointer may be on another)
-	if (wlr_box_equal(&area, &launcher->area)) {
+	bool touch = qoo_touch_area(cursor, &area);
+	if (touch == launcher->touch && wlr_box_equal(&area, &launcher->area)) {
 		return;
 	}
 	launcher->area = area;
+	launcher->touch = touch;
 	if (launcher->sheet) {
 		qoo_sheet_refit(launcher);
 		return;
