@@ -1196,7 +1196,7 @@ static bool build(struct qoo_qooers *app) {
 	if (area.width <= 0) {
 		area = (struct wlr_box){0, 0, 1280, 720};
 	}
-	app->touch = qoo_phone_area(&area);
+	app->touch = qoo_touch_area(by, &area);
 	app->w = area.width - 16 < MOST_W ? area.width - 16 : MOST_W;
 	app->h = area.height - 16 < MOST_H ? area.height - 16 : MOST_H;
 	app->narrow = app->w < NARROW;

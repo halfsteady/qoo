@@ -135,7 +135,7 @@ static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
 		return (struct wlr_box){0};
 	}
 	int width = launcher->shortcuts ? 70 : 92;
-	int inset = qoo_phone_area(&launcher->area) ? 4 : 7;
+	int inset = qoo_touch_area(launcher->cursor, &launcher->area) ? 3 : 7;
 	return (struct wlr_box){launcher->width - width - 14, LAUNCHER_PAD + inset, width,
 		LAUNCHER_SEARCH - 2 * inset};
 }
@@ -152,7 +152,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 		does = qoo_switcher_does(launcher);
 	} else {
 		struct wlr_box button = shortcuts_button(launcher);
-		does = mix(does, &button.width, sizeof(button.width));
+		does = mix(does, &button, sizeof(button));
 		does = mix(does, launcher->tiles, (size_t)launcher->ntiles * sizeof(launcher->tiles[0]));
 		does = mix(does, &launcher->nbeside, sizeof(launcher->nbeside));
 		does = mix(does, launcher->beside, (size_t)launcher->nbeside * sizeof(launcher->beside[0]));

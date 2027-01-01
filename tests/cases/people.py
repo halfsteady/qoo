@@ -7,7 +7,7 @@ import time
 from support import (
     qooctl, wait_for, Session, read, panel_item, sheet, sheet_row, person, press, CAN, may, pick, switch,
     row_in_view, click_row, qooers, chosen_of, desktops_of, shot_image, Reopening, one_replacement, put,
-    Guest, Wire, Image_open, lend, screen_name, usable, refused, level, shared_start, Own, ids,
+    Guest, Wire, Image_open, lend, screen_name, usable, refused, level, shared_start, Own, Told, ids,
     find_rows,
 )
 
@@ -961,6 +961,25 @@ def test_the_qooers_app(s):
     click_row(s, "confirm")
     assert "Robin" not in people() and sheet(s)["person"] != robin
     s.alive()
+
+
+def test_qooers_on_touch_tablets(s):
+    """Mine and Qooers keep their wide layout, with the same targets as on a phone."""
+    alex = Own(s, "Alex", "820x1180", home=True, touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    app = Told(s, alex.cursor)
+    app.new("Notes")
+    for size, touch in (("820x1180+touch", True), ("884x1104+touch", True), ("884x1104", False)):
+        s.cmd("audience", alex.id, "size", size)
+        for page, buttons in (("qooers", ("invite", "lend")), ("mine", ("go", "share", "close-it"))):
+            alex.cmd("sheet", page)
+            menu = sheet(s, alex.cursor)
+            rows = {r["id"]: r for r in menu["rows"]}
+            assert not menu["alone"]
+            assert rows["close"]["width"] == rows["close"]["height"] == (44 if touch else 34), size
+            for button in buttons:
+                row = rows[button]
+                assert row["visible"] and row["height"] == (42 if touch else 32), (size, row)
 
 
 def test_qooers_table_explains_the_order(s):

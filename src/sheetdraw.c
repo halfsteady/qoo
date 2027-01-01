@@ -255,7 +255,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 	int w, h = 0;
 	bool phone = qoo_phone_area(&area);
 	sheet->own_touch = qoo_own_touch(cursor);
-	sheet->touch = phone || sheet->own_touch;
+	sheet->touch = qoo_touch_area(cursor, &area);
 	if (sheet->kind == SHEET_SETTINGS) {
 		w = area.width - 16 < SETTINGS_W ? area.width - 16 : SETTINGS_W;
 		h = area.height - 16 < SETTINGS_H ? area.height - 16 : SETTINGS_H;

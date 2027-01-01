@@ -12,6 +12,11 @@ static inline bool qoo_phone_area(const struct wlr_box *area) {
 	return area->width < 636 || area->height <= 400;
 }
 
+/* A viewer tells us about touch even when its screen is as wide as a monitor. */
+static inline bool qoo_touch_area(struct qoo_cursor *cursor, const struct wlr_box *area) {
+	return cursor->own ? qoo_own_touch(cursor) : qoo_phone_area(area);
+}
+
 /* Offer Fit and open in Fit on the same screens, also on a phone turned sideways. */
 static inline bool qoo_compact_bar(struct qoo_cursor *own, int width) {
 	if (width < QOO_PANEL_NARROW) return true;
