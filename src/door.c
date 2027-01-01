@@ -18,8 +18,9 @@
  * script beside qoo.
  *
  * When the share ends nobody else comes in. The windows that are open stay
- * for the people at the desk, still behind that door; when the last of them
- * has closed, everything the share started is ended.
+ * for the people at the desk, still behind that door. When the last one
+ * closes, qoo disconnects the remaining clients. If the share had a
+ * container, qoo stops it and everything in it.
  */
 #include <stdio.h>
 #include <stdlib.h>

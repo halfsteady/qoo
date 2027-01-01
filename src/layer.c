@@ -118,8 +118,6 @@ void qoo_layer_arrange(struct qoo_output *output) {
 	}
 }
 
-/* Bars above the windows are put away while a full-screen window is on top
- * of their screen. */
 /* A picture shows it where it was, in front of what it was. */
 static void layer_counts(struct qoo_layer *layer) {
 	struct wlr_box now = {0};
@@ -138,6 +136,8 @@ static void layer_counts(struct qoo_layer *layer) {
 	}
 }
 
+/* Bars above the windows are put away while a full-screen window is on top
+ * of their screen. */
 void qoo_layer_covered(struct qoo_output *output) {
 	struct qoo_layer *layer;
 	wl_list_for_each(layer, &output->server->layers, link) {
