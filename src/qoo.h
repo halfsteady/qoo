@@ -2691,7 +2691,8 @@ void qoo_repeat_chosen(int *rate, int *delay);
 void qoo_repeat_own(const struct wlr_keyboard *kb, int *delay, int *every);
 const char *qoo_layouts_of_person(struct qoo_person *who, const char *words);
 void qoo_person_layouts_save(struct qoo_server *server);
-void qoo_person_layouts_load(struct qoo_server *server);
+void qoo_shortcut_styles_save(struct qoo_server *server);
+void qoo_person_keyboards_load(struct qoo_server *server);
 void qoo_layouts_write(struct qoo_device *device, FILE *out);
 
 /* inputs.c: their page in Settings */
@@ -2735,8 +2736,6 @@ const char *qoo_chord_desktop(struct qoo_server *server, struct qoo_cursor *curs
 const char *qoo_chord_send(struct qoo_server *server, struct qoo_cursor *cursor, bool make);
 const char *qoo_shortcut_style_name(enum qoo_shortcut_style style);
 int qoo_shortcut_style_by_name(const char *name);
-void qoo_shortcut_styles_save(struct qoo_server *server);
-void qoo_shortcut_styles_load(struct qoo_server *server);
 void qoo_person_shortcuts(struct qoo_person *who, enum qoo_shortcut_style style);
 struct qoo_app_key qoo_mac_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb, uint32_t keycode);
 uint32_t qoo_command_as(struct qoo_cursor *cursor);

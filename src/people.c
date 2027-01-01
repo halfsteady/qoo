@@ -783,6 +783,5 @@ void qoo_people_init(struct qoo_server *server) {
 	people_load(server);
 	qoo_kept_load(server);
 	qoo_gives_load(server);
-	qoo_shortcut_styles_load(server);
-	qoo_person_layouts_load(server);
+	qoo_person_keyboards_load(server);
 }

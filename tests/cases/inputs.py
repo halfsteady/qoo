@@ -640,6 +640,16 @@ def test_who_sets_the_keyboard(s):
     assert refused(s, "person", alex.who, "layouts", "nowhere")
     # For the next time, too.
     assert "=de,gr" in kept(s).get("person_layouts", ""), kept(s)
+    s.cmd("person", alex.who, "shortcuts", "mac")
+    settings = "".join(f"{k} = {v}\n" for k, v in kept(s).items())
+    again = Session("own-keyboard-again", settings=settings)
+    try:
+        saved = next(p for p in again.cmd("people")["people"] if p["name"] == "Alex")
+        assert (saved["layouts"], saved["shortcuts"]) == ("de,gr", "mac"), saved
+    finally:
+        again.close()
+    s.cmd("person", alex.who, "shortcuts", "default")
+    assert "shortcut_styles" not in kept(s) and "=de,gr" in kept(s)["person_layouts"]
     # As their viewer has it, again.
     s.cmd("person", alex.who, "layouts", "default")
     typist.tap("y")

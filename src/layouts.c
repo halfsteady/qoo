@@ -656,47 +656,73 @@ const char *qoo_layouts_of_person(struct qoo_person *who, const char *words) {
 	return NULL;
 }
 
-/* Of those who are known for longer than they are here: "c:1=us,gr|n:Alex=de". */
-void qoo_person_layouts_save(struct qoo_server *server) {
+/* The two lists of keyboard choices use the same names for people:
+ * "c:1=us,gr|n:Alex=de" and "c:1=mac|n:Alex=qoo". */
+enum keyboard_list { PERSON_LAYOUTS, SHORTCUT_STYLES };
+static const char *const list_keys[] = {
+	[PERSON_LAYOUTS] = "person_layouts", [SHORTCUT_STYLES] = "shortcut_styles",
+};
+
+static void save_list(struct qoo_server *server, enum keyboard_list list) {
 	char *text = NULL;
 	size_t size;
 	FILE *out = open_memstream(&text, &size);
-	if (!out) {
-		return;
-	}
+	if (!out) return;
 	bool any = false;
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
-		if ((who->seat || who->stays) && who->layouts[0]) {
-			fputs(any ? "|" : "", out);
-			qoo_person_key(out, who);
-			fprintf(out, "=%s", who->layouts);
-			any = true;
+		if (!who->seat && !who->stays) continue;
+		const char *value = who->layouts;
+		if (list == SHORTCUT_STYLES) {
+			if (!who->shortcuts) continue;
+			value = qoo_shortcut_style_name(who->shortcuts);
 		}
+		if (!value[0]) continue;
+		if (any) fputc('|', out);
+		qoo_person_key(out, who);
+		fprintf(out, "=%s", value);
+		any = true;
 	}
-	const char *saved = qoo_setting_get(server, "person_layouts");
+	const char *saved = qoo_setting_get(server, list_keys[list]);
 	if (fclose(out) == 0 && text && strcmp(saved ? saved : "", text)) {
-		qoo_setting_set(server, "person_layouts", any ? text : NULL);
+		qoo_setting_set(server, list_keys[list], any ? text : NULL);
 	}
 	free(text);
 }
 
-void qoo_person_layouts_load(struct qoo_server *server) {
-	const char *saved = qoo_setting_get(server, "person_layouts");
+static void load_list(struct qoo_server *server, enum keyboard_list list) {
+	const char *saved = qoo_setting_get(server, list_keys[list]);
 	char *copy = saved ? strdup(saved) : NULL, *rest = copy, *of;
 	while ((of = strsep(&rest, "|"))) {
-		char *words = strchr(of, '=');
-		if (!words) {
-			continue;
-		}
-		*words++ = '\0';
+		char *value = strchr(of, '=');
+		if (!value) continue;
+		*value++ = '\0';
 		struct qoo_person *who = qoo_person_of_key(server, of);
-		struct qoo_layouts layouts;
-		if (who && words[0] && qoo_layouts_read(words, NULL, &layouts)) {
-			qoo_layouts_words(&layouts, who->layouts, sizeof(who->layouts));
+		if (!who || !value[0]) continue;
+		if (list == SHORTCUT_STYLES) {
+			int style = qoo_shortcut_style_by_name(value);
+			if (style >= 0) who->shortcuts = (enum qoo_shortcut_style)style;
+		} else {
+			struct qoo_layouts layouts;
+			if (qoo_layouts_read(value, NULL, &layouts)) {
+				qoo_layouts_words(&layouts, who->layouts, sizeof(who->layouts));
+			}
 		}
 	}
 	free(copy);
+}
+
+void qoo_person_layouts_save(struct qoo_server *server) {
+	save_list(server, PERSON_LAYOUTS);
+}
+
+void qoo_shortcut_styles_save(struct qoo_server *server) {
+	save_list(server, SHORTCUT_STYLES);
+}
+
+void qoo_person_keyboards_load(struct qoo_server *server) {
+	load_list(server, SHORTCUT_STYLES);
+	load_list(server, PERSON_LAYOUTS);
 }
 
 /* ---- for the control socket ------------------------------------------------------------------ */

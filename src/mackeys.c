@@ -99,49 +99,6 @@ int qoo_shortcut_style_by_name(const char *name) {
 	return -1;
 }
 
-/* Of those who are known for longer than they are here: "c:1=mac|n:Alex=qoo". */
-void qoo_shortcut_styles_save(struct qoo_server *server) {
-	char *text = NULL;
-	size_t size;
-	FILE *out = open_memstream(&text, &size);
-	if (!out) {
-		return;
-	}
-	bool any = false;
-	struct qoo_person *who;
-	wl_list_for_each(who, &server->people, link) {
-		if ((who->seat || who->stays) && who->shortcuts) {
-			fputs(any ? "|" : "", out);
-			qoo_person_key(out, who);
-			fprintf(out, "=%s", styles[who->shortcuts]);
-			any = true;
-		}
-	}
-	const char *saved = qoo_setting_get(server, "shortcut_styles");
-	if (fclose(out) == 0 && text && strcmp(saved ? saved : "", text)) {
-		qoo_setting_set(server, "shortcut_styles", any ? text : NULL);
-	}
-	free(text);
-}
-
-void qoo_shortcut_styles_load(struct qoo_server *server) {
-	const char *saved = qoo_setting_get(server, "shortcut_styles");
-	char *copy = saved ? strdup(saved) : NULL, *rest = copy, *of;
-	while ((of = strsep(&rest, "|"))) {
-		char *name = strchr(of, '=');
-		if (!name) {
-			continue;
-		}
-		*name++ = '\0';
-		struct qoo_person *who = qoo_person_of_key(server, of);
-		int style = qoo_shortcut_style_by_name(name);
-		if (who && style >= 0) {
-			who->shortcuts = (enum qoo_shortcut_style)style;
-		}
-	}
-	free(copy);
-}
-
 void qoo_person_shortcuts(struct qoo_person *who, enum qoo_shortcut_style style) {
 	who->shortcuts = style;
 	qoo_shortcut_styles_save(who->server);
