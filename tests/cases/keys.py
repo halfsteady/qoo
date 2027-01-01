@@ -253,6 +253,20 @@ def test_the_switcher_when_things_end(s):
         time.sleep(0.3)
         assert not s.cmd("launcher", 1)["launcher"] and s.cursors()[1]["focus"] == two
         me = Typist(s, 60, 800)
+    # Also when they have typed on another keyboard since.
+    other = Typist(s, 60, 800)
+    s.cmd("attach", next(d["id"] for d in s.cmd("devices")["devices"] if d["kind"] == "keyboard" and
+                         d["cursor"] == other.cursor), me.cursor)
+    s.cmd("focus", 1, two)
+    me.down("alt")
+    me.tap("tab")
+    switcher(s)
+    other.tap("shift")
+    assert other.sync()
+    me.line.close()
+    wait_for(lambda: not s.cmd("launcher", 1)["launcher"], "the switcher to go with its keyboard")
+    assert s.cursors()[1]["focus"] == two
+    me = other
     # Another popup that comes up first stays, and what is held goes nowhere.
     me.down("alt")
     me.tap("tab")
