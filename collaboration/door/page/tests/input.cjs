@@ -477,12 +477,19 @@ async function run(page, main, phone = false) {
       modules.add(pathname);
       return route.fulfill({ path: path.join(novnc, pathname.slice(7)), contentType: 'text/javascript' });
     }
+    if (phone === 'keyboard' && pathname === '/page.js') {
+      // A new page and an older door. This server still waits after each message.
+      const source = require('node:fs').readFileSync(path.join(__dirname, '..', 'page.js'), 'utf8');
+      return route.fulfill({ contentType: 'text/javascript',
+        body: source.replace("const viewerBundle = ''", "const viewerBundle = '/novnc/core/rfb.js'") });
+    }
     assert(['/', '/page.css', '/page.js'].includes(pathname));
     return route.fulfill({ path: path.join(__dirname, '..', pathname === '/' ? 'index.html' : pathname) });
   });
   await page.routeWebSocket('**/*', ws => {
     assert.equal(new URL(ws.url()).searchParams.get('screen'), main ? 'main' : 'own');
     if (main || phone === 'wide') assert(!new URL(ws.url()).searchParams.has('touch'));
+    if (phone === 'keyboard') assert.equal(new URL(ws.url()).searchParams.get('rfb'), '3.8');
     lines.push(ws);
     screen(ws, input, probes, sizes, areas, requests, phone === 'keyboard');
   });

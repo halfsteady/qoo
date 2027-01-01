@@ -238,6 +238,8 @@ class Web:
         self.personal = {}  # opening details for this viewer, even when joining a screen
         self.asked = None   # ... and what they asked before that
         self.shown = False  # has anything of it come to them
+        self.quick = False  # the page knows the shared RFB 3.8 greeting
+        self.expected = b""  # replies already given to our local wayvnc
         self.key = os.urandom(12).hex()
         self.over = asyncio.Event()  # somebody else has their place
         self.back = False   # ... or is coming in to have it
@@ -1301,6 +1303,7 @@ class Door:
                         "client_no_context_takeover")
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n")
         web, said = Web(reader, writer, deflate, direct=visitor is None), Said()
+        web.quick = asked.get("rfb") == "3.8" and self.options.wayvnc == "wayvnc"
         # (From here on what is wrong is said over the WebSocket: a page is not
         # told what else a server says.)
         # (Whoever comes back takes the place they had: their old line is dead, and
@@ -1586,6 +1589,23 @@ class Door:
 
     # ---- a viewer
 
+    @staticmethod
+    async def greet(web, reader, writer):
+        """Exchange the fixed part of the greeting beside our own wayvnc.
+        Stop at the first difference. Relay all the server's bytes as they
+        came, and expect only the replies we actually sent on this line."""
+        replies = b""
+        version = b"RFB 003.008\n"
+        for offer, reply in ((version, version), (b"\x01\x01", b"\x01"), (bytes(4), b"\x01")):
+            data = await reader.readexactly(len(offer))
+            # noVNC stops reading after the version until another message arrives.
+            await web.send(Web.BINARY, data)
+            if data != offer:
+                break
+            writer.write(reply)
+            replies += reply
+        return replies
+
     async def show(self, web, said, display, words, screen, owner=False):
         """A VNC server for this one browser, until either of them goes."""
         self.count += 1
@@ -1624,6 +1644,11 @@ class Door:
                 web.at = {"screen": "own", "visit": screen.visit, "key": web.key, "touchSizes": True, **web.personal}
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
+            if web.quick:
+                try:
+                    web.expected = await self.soon(web, self.greet(web, reader, writer))
+                except asyncio.IncompleteReadError:
+                    return
             tasks += [asyncio.ensure_future(one) for one in (
                 self.do(web, said, writer, screen, whose), self.to_browser(web, reader, screen))]
             # (It may be there, and send nothing: that is no picture either.)
@@ -1703,6 +1728,17 @@ class Door:
             while True:
                 kind, data = await said.get()
                 if kind == Web.BINARY:
+                    if web.expected:
+                        n = min(len(data), len(web.expected))
+                        if data[:n] != web.expected[:n]:
+                            raise Refused("Unexpected reply to the screen greeting.")
+                        web.expected, data = web.expected[n:], data[n:]
+                        if not web.expected:
+                            web.shown = True
+                            if screen:
+                                screen.seen = True
+                        if not data:
+                            continue
                     try:
                         writer.write(data)
                         await asyncio.wait_for(writer.drain(), self.options.stuck)
@@ -1779,7 +1815,7 @@ class Door:
             except asyncio.TimeoutError:
                 return  # (they go on talking, and hear nothing)
             sent += len(data)
-            if sent > GREETING and not web.shown:
+            if sent > GREETING and not web.expected and not web.shown:
                 web.shown = True
                 if screen:
                     screen.seen = True

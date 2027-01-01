@@ -134,6 +134,42 @@ async function renew(page, test) {
     assert.deepEqual(modules, [bundle, '/novnc/core/rfb.js']);
     await page.locator('#join button').waitFor();
   }
+  if (test === 'slow viewer' || test === 'leave while loading') {
+    // Hold the download until the greeting actually reaches the browser.
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    await page.route('**/novnc/core/rfb.js', async route => {
+      await wait;
+      await route.fallback();
+    });
+    await page.evaluate(() => {
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', () => { window.greeted = true; }, { once: true });
+          this.addEventListener('close', () => { window.left = true; });
+        }
+      };
+    });
+    await page.click('#join button');
+    await page.waitForFunction(() => window.greeted);
+    const waiting = () => page.locator('#display').evaluate(el => getComputedStyle(el, '::after').content);
+    assert.match(await waiting(), /Opening screen/);
+    assert(!await page.evaluate(() => window.viewer));
+    if (test === 'leave while loading') {
+      await page.click('#leave');
+      await page.locator('#join button').waitFor();
+      release();
+      await page.waitForFunction(() => window.left);
+      await page.evaluate(() => import('/novnc/core/rfb.js').then(() => {}));
+      assert(!await page.evaluate(() => window.viewer));
+      assert.deepEqual(errors, []);
+    } else {
+      await check(release, 1);
+      assert.equal(await waiting(), 'none');
+    }
+    return;
+  }
   if (test === 'account') await page.fill('#account', 'Unsent name');
   await check(() => page.click(named ? '#yours button' : screen === 'main' ? '#main' : '#join button'), 1);
   if (test === 'missing viewer') {
@@ -326,6 +362,7 @@ async function chooser(browser) {
   try {
     await chooser(browser);
     for (const test of ['named', 'changing', 'old gateway', 'same', 'wake', 'missing', 'missing viewer', 'viewer again', 'blocked storage',
+      'slow viewer', 'leave while loading',
       'typing', 'clipboard', 'account', 'fullscreen', 'changed reader', 'removed', 'revoked',
       'admin', 'expired', 'stale HTML', 'hidden during update']) {
       const page = await browser.newPage(test === 'account' ?

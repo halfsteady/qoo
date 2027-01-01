@@ -7,11 +7,13 @@
   <meta name="referrer" content="no-referrer">
   <title>qoo · Choose a screen</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./page.css">
+  <script type="module" fetchpriority="high" src="./page.js"></script>
   <template id="viewer-files"><!-- viewer modules --></template>
-  <script type="module" src="./page.js"></script>
 </head>
 <body>
+  <!-- The browser can paint this line while it waits for the stylesheet. -->
+  <p id="opening" style="margin:12vh 0;text-align:center;font:600 18px system-ui">Opening qoo…</p>
+  <link rel="stylesheet" fetchpriority="low" href="./page.css">
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="pointer" viewBox="0 0 24 24">
       <path d="M3 3 21 10.5 13.3 13.3 10.5 21Z" stroke="currentColor" stroke-linejoin="round" stroke-width="2.5" fill="currentColor"/>

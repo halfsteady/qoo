@@ -596,6 +596,80 @@ def test_picture_size_at_the_door(s):
     s.alive()
 
 
+def test_local_greeting_at_the_door(s):
+    """Read through ServerInit before replying. Then split and join the client's replies."""
+    _, port = the_door(s)
+    version = b"RFB 003.008\n"
+    query = "screen=main&rfb=3.8"
+    # An old page has no rfb preference. It still gets just the version until it replies.
+    with contextlib.closing(Browser(port, "screen=main")) as old:
+        assert old.message() == (2, version)
+        old.settimeout(0.2)
+        try:
+            raise AssertionError(old.message())
+        except TimeoutError:
+            pass
+        old.settimeout(4)
+        old.sendall(version)
+        assert old.recv(2) == b"\x01\x01"
+    with contextlib.closing(Browser(port, query)) as line:
+        line.settimeout(4)
+        # noVNC needs a separate message after the version.
+        assert line.message() == (2, version)
+        def take(n):
+            data = b""
+            while len(data) < n:
+                part = line.recv(n - len(data))
+                assert part, line.why
+                data += part
+            return data
+
+        assert take(2) == b"\x01\x01"
+        assert take(4) == bytes(4)
+        header = take(24)
+        take(struct.unpack("!I", header[20:])[0])
+        time.sleep(0.2)
+        for byte in version[:9]:
+            line.sendall(bytes([byte]))
+        # SetEncodings and a small raw picture request share one message with the last replies.
+        line.sendall(version[9:] + b"\x01\x01" + struct.pack("!BxHi", 2, 1, 0) +
+                     struct.pack("!BBHHHH", 3, 0, 0, 0, 16, 16))
+        assert take(1) == b"\x00"
+        assert take(3) == b"\x00\x00\x01"
+        x, y, w, h, encoding = struct.unpack("!HHHHi", take(12))
+        assert (x, y, encoding) == (0, 0, 0) and w >= 16 and h >= 16, (x, y, w, h, encoding)
+
+    for wrong in (b"RFB 003.007\n", version + b"\x02", version + b"\x01\x00"):
+        with contextlib.closing(Browser(port, query)) as line:
+            line.sendall(wrong)
+            assert "Unexpected reply" in line.reason() and line.code == 1008
+
+    door = script("qoo-door")
+
+    async def check(data, expected):
+        reader = asyncio.StreamReader()
+        sent, received = bytearray(), bytearray()
+
+        async def send(kind, chunk):
+            assert kind == door.Web.BINARY
+            received.extend(chunk)
+
+        web, writer = types.SimpleNamespace(send=send), types.SimpleNamespace(write=sent.extend)
+        greeting = asyncio.create_task(door.Door.greet(web, reader, writer))
+        for byte in data:
+            reader.feed_data(bytes([byte]))
+            await asyncio.sleep(0)
+        reader.feed_eof()
+        assert await greeting == expected == sent
+        assert received + await reader.read() == data
+
+    # A different server version, a choice of kinds or a refusal belongs to the viewer.
+    asyncio.run(check(b"RFB 003.007\n", b""))
+    asyncio.run(check(version + b"\x02\x01\x02", version))
+    asyncio.run(check(version + b"\x01\x01\x00\x00\x00\x01", version + b"\x01"))
+    s.alive()
+
+
 def test_a_slow_greeting_at_the_door(s):
     """A viewer whose first picture is answered faster than anything in the
     greeting was gets the pictures after that one too."""
