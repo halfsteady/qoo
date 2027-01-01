@@ -63,7 +63,7 @@ case "$suite" in
     widgets)
         image=qoo-widgets-dev
         check widgets "$image" sh -ec 'meson setup --werror widgets/build widgets && ninja -C widgets/build -j4'
-        check trials -e JOBS=3 -e OUT=/src/$out/widgets "$image" python3 -Bu widgets/tests/run.py
+        check trials -e JOBS=2 -e PART="$part" -e PARTS="$count" -e OUT=/src/$out/widgets "$image" python3 -Bu widgets/tests/run.py
         exit 0 ;;
     *) exit 2 ;;
 esac

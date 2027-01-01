@@ -1283,6 +1283,7 @@ def test_mac_round_corners(s):
     for at in ((200, 2), (2, 150), (200, 150), (12, 12)):
         colour(s, "corner", x + at[0], y + at[1], RED)
     mac.change(under, color=BLUE)  # (behind it, something goes on)
+    colour(s, "behind", x + 430, y + 330, BLUE)
     mac.change(w, corner=0)
     round_frame(s, "corner-0", w, RED, BLUE)
     for corner in 10, 16, 20, 26:

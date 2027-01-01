@@ -22,7 +22,8 @@ jobs:
           - {suite: qoo, part: 2, count: 4}
           - {suite: qoo, part: 3, count: 4}
           - {suite: qoo, part: 4, count: 4}
-          - {suite: widgets, part: 1, count: 1}
+          - {suite: widgets, part: 1, count: 2}
+          - {suite: widgets, part: 2, count: 2}
           - {suite: viewer, part: 1, count: 1}
           - {suite: page, part: 1, count: 1}
     env:

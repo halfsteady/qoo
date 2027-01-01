@@ -2830,8 +2830,12 @@ def test_gallery_without_maker():
         q.cmd("type", 1, text='export default () => <Text>Ready</Text>')
         click = lambda x, y: q.cmd("click", 1, g["x"] + x, g["y"] + y)
         click(g["width"] - 80, BAR + 80)
-        time.sleep(0.6)
-        q.shot("without-maker-import")
+
+        def preview():
+            """The blue of "Add it". Until then there is a card of the library in that place."""
+            r, _, b = q.s.pixel("without-maker-import", g["x"] + 460, g["y"] + BAR + 405)
+            return b > 200 and b - r > 80
+        wait_for(preview, "what was pasted to be shown")
         click(420, BAR + 405)  # Add it
         w = wait_for(lambda: q.run("list")["widgets"], "the pasted widget")[0]
         assert "Ready" in q.call(op="source", id=w["id"])["source"]
@@ -4541,7 +4545,8 @@ def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
     tests = {n[5:]: f for n, f in globals().items() if n.startswith("test_")}
-    wanted = sys.argv[1:] or list(tests)
+    part, parts = int(os.environ.get("PART", 1)), int(os.environ.get("PARTS", 1)) # (on several machines, a share each)
+    wanted = sys.argv[1:] or list(tests)[part - 1::parts]
     if len(wanted) == 1:
         try:
             tests[wanted[0]]()
