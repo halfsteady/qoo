@@ -555,26 +555,34 @@ static void mac_setting(struct qoo_sheet *sheet, struct qoo_server *server) {
 
 /* Coming in from a browser (joining.c): the one switch for it, and how it goes. */
 static void joining_setting(struct qoo_sheet *sheet, struct qoo_server *server, struct qoo_cursor *by) {
-	if (!qoo_joining_offered(server)) {
+	bool on = qoo_joining_on(server);
+	char leaving[160];
+	bool here = on && qoo_joining_guests(server, leaving, sizeof(leaving));
+	if (sheet->launcher->ending_sharing && here && qoo_joining_may(by)) {
+		sheet_add_header(sheet, "End sharing for everyone?");
+		sheet_add_text(sheet, leaving);
+		sheet_add_item(sheet, "cancel", "Keep sharing", ACT_KEEP_SHARING)->button = true;
+		sheet_add_item(sheet, "confirm", "End sharing", ACT_END_SHARING)->danger = true;
+		sheet_add_sep(sheet);
 		return;
 	}
-	bool on = qoo_joining_on(server);
+	sheet->launcher->ending_sharing = false;
+	if (!qoo_joining_offered(server)) return;
 	const char *trouble = qoo_joining_trouble(server);
 	struct sheet_row *row = add_switch(sheet, "joining", "People can join from a browser", on, "on", "off");
 	row->disabled = !qoo_joining_may(by);
-	snprintf(row->value, sizeof(row->value), "%s", row->disabled ? "Only at the machine itself" :
+	snprintf(row->value, sizeof(row->value), "%s", row->disabled ? "Change this at the machine" :
 		trouble ? server->address[0] ? "Not now" : "Not yet" : on ? "On" : "Off");
 	if (trouble) {
 		sheet_add_text(sheet, trouble);
 	} else if (on) {
 		char line[400];
-		snprintf(line, sizeof(line), "At %s. Turning it off ends all sharing of this session, also what "
-			"was begun by hand, and whoever came by it has to leave.", server->address);
+		snprintf(line, sizeof(line), "At %s. To send it, choose Invite… in Qooers.", server->address);
 		sheet_add_text(sheet, line);
 	} else {
-		sheet_add_text(sheet, "They sign in with Tailscale, and you let them in. Each has a pointer "
-			"and a keyboard of their own.");
+		sheet_add_text(sheet, "People sign in with Tailscale, and you let them in. It stays on after a restart.");
 	}
+	if (on && (!trouble || here)) sheet_add_text(sheet, "Turning it off ends sharing for everyone here.");
 	sheet_add_sep(sheet);
 }
 
@@ -584,8 +592,7 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	if (qoo_cursor_admin(by)) {
 		struct sheet_row *row = sheet_add_item(sheet, "qooers", "Open Qooers", ACT_OPEN_QOOERS);
 		row->button = true;
-		sheet_add_text(sheet, "See who’s here, invite people and choose which desktops they can use. "
-			"Open Qooers from Apps or from Admin in the bar on the main screen.");
+		sheet_add_text(sheet, "See who’s here, invite people and choose what they can use.");
 		sheet_add_sep(sheet);
 		joining_setting(sheet, server, by);
 		sheet_add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
@@ -752,10 +759,11 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 	}
 	case ACT_SET_TO:
 		/* (The row carries what a click turns the setting to.) */
-		if (!strcmp(row->ref, "joining") && !qoo_joining_may(sheet->launcher->cursor)) {
-			break; // (made for somebody else at the same cursor)
+		if (!strcmp(row->ref, "joining")) {
+			qoo_joining_press(sheet->launcher, row->check, false);
+		} else {
+			qoo_setting_set(server, row->ref, row->hint);
 		}
-		qoo_setting_set(server, row->ref, row->hint);
 		break;
 	case ACT_SET_BACKDROP:
 		qoo_setting_set(server, "backdrop", row->ref);
@@ -790,6 +798,7 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->permissions = 0;
+	sheet->launcher->ending_sharing = false;
 	sheet->changes = 0;
 	sheet->sizes[0] = sheet->typed[0] = sheet->inner[0] = sheet->find[0] = '\0';
 	sheet_screens_left(launcher->cursor);

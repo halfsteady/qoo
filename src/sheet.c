@@ -109,6 +109,7 @@ bool sheet_rebuild(struct qoo_launcher *launcher) {
 	bool ok = true;
 	if (sheet->kind == SHEET_SETTINGS) {
 		sheet_build_settings(sheet, cursor);
+		if (launcher->ending_sharing && !strcmp(keep, "joining")) strcpy(keep, "cancel");
 	} else {
 		ok = sheet_build_menu(sheet, cursor);
 	}

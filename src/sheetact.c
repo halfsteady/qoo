@@ -644,6 +644,11 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_INSTALL_SUGGEST:
 		if (!sheet_run_lend(sheet, action, &row)) return false;
 		break;
+	case ACT_KEEP_SHARING:
+	case ACT_END_SHARING:
+		if (action == ACT_END_SHARING) qoo_joining_press(launcher, true, true);
+		else launcher->ending_sharing = false;
+		break;
 	case ACT_SET_MOD:
 	case ACT_SET_SHORTCUTS:
 	case ACT_SET_LOCK:
@@ -701,6 +706,10 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	}
 	if (action == ACT_Q_FORGET) {
 		sheet->selected = 0; // Cancel
+	} else if (action == ACT_SET_TO && launcher->ending_sharing) {
+		int w, h;
+		sheet_layout(launcher, &w, &h);
+		sheet_show(launcher, sheet->selected); // Keep sharing, even on a short screen
 	}
 	if (action >= ACT_SCREEN_SIZES && action <= ACT_SCREEN_KEEP) {
 		sheet_screen_ran(launcher, action, &row);

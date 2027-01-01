@@ -247,6 +247,7 @@ struct qoo_launcher {
 	int rows; // of apps, that there is room for
 	struct wlr_box area; // what it was fitted into
 	bool touch; // the targets it was fitted with
+	bool ending_sharing; // waiting for an answer in Settings or Invite
 	struct qoo_sheet *sheet;
 	struct qoo_qooers *qooers;
 	struct qoo_switcher *switcher;
@@ -367,6 +368,9 @@ void qoo_notice_icon(cairo_t *cr, struct qoo_cursor *by, uint64_t version, doubl
 	double size);
 void qoo_quiet_set(struct qoo_cursor *by, bool on);
 void qoo_notices_renumber(struct qoo_output *output, int index, int by);
+
+/* joining.c */
+bool qoo_joining_press(struct qoo_launcher *launcher, bool off, bool confirmed);
 
 /* sheet.c */
 int qoo_battery(bool *charging);

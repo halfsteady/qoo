@@ -352,6 +352,7 @@ def switched(box, runtime, env, changes):
                                    stdout=console, stderr=console, start_new_session=True)
     try:
         wait(lambda: "sudo tailscale up" in told().get("why", ""), "what is missing is not said", 8)
+        assert told()["why"].endswith("The address appears here once that is done.")
         assert told()["address"] == "" and not page()
         # What else is in the way is said as it is.
         write(box / "ip", "192.0.2.1\n")

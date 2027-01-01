@@ -858,18 +858,29 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	const char *address = server->address;
 	/* (Not with a link that somebody may have from elsewhere, and nothing here knows of.) */
 	const char *trouble = qoo_joining_trouble(server);
-	if ((!address[0] || trouble) && qoo_joining_offered(server)) {
+	bool offered = qoo_joining_offered(server);
+	if (!offered && !qoo_joining_guests(server, NULL, 0)) {
+		qoo_page_text(app, PANE_PAGE, "This computer does not share its screen yet. Sharing is explained "
+			"in the README under “Everybody with a screen of their own”.", x, y, w);
+		return;
+	}
+	if ((!address[0] || trouble) && offered) {
 		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "closed", address[0] ?
 			"Nobody can come in just now" : "Nobody can come in yet", x, y, w, 24);
 		y = qoo_page_text(app, PANE_PAGE, trouble ? trouble : "Turn this on, and people can join from a "
 			"browser, each with a pointer and a keyboard of their own. They sign in with Tailscale, and "
 			"you let them in.", x, y + 26, w) + 14;
+		if (trouble && qoo_joining_guests(server, NULL, 0)) {
+			y = qoo_page_text(app, PANE_PAGE, "Turning it off ends sharing for everyone here.", x, y, w) + 14;
+		}
 		if (!qoo_joining_may(app->launcher->cursor)) {
-			qoo_page_text(app, PANE_PAGE, "An admin at the machine itself can change that.", x, y, w);
+			qoo_page_text(app, PANE_PAGE, "Change this at the machine", x, y, w);
 			return;
 		}
-		p = qoo_page_button(app, PANE_PAGE, DO_JOINING, "joining", trouble ? "Turn it off" : "Turn it on",
-			trouble ? PLAIN : STRONG, x, y, qoo_page_button_width(app, trouble ? "Turn it off" : "Turn it on"));
+		const char *label = trouble ? "Turn it off" : "Turn on joining from a browser";
+		if (!trouble && qoo_page_button_width(app, label) > w) label = "Turn it on";
+		p = qoo_page_button(app, PANE_PAGE, DO_JOINING, "joining", label,
+			trouble ? PLAIN : STRONG, x, y, qoo_page_button_width(app, label));
 		qoo_text_copy(p->note, sizeof(p->note), trouble ? "off" : "on");
 		return;
 	}
@@ -1129,8 +1140,12 @@ static void build_pick(struct qoo_qooers *app) {
 	for (int i = 0; i < app->n; i++) {
 		from = !strcmp(app->pieces[i].id, of->id) ? &app->pieces[i] : from;
 	}
+	bool ending = of->does == DO_JOINING;
+	char leaving[160];
 	/* (What it was about may have gone.) */
 	if (!from || from->off || from->does != of->does || (of->who && !who) ||
+			(ending && (!app->launcher->ending_sharing || strcmp(from->note, "off") ||
+				!qoo_joining_guests(server, leaving, sizeof(leaving)))) ||
 			(of->does == DO_FORGET && (!who || from->who != of->who || strcmp(who->name, of->note))) ||
 			(of->does == DO_ASK_DESK && (!output ||
 			of->desktop >= output->ndesktops || output->desktop_owner[of->desktop])) ||
@@ -1147,7 +1162,7 @@ static void build_pick(struct qoo_qooers *app) {
 		of->does == DO_ASK_LEVEL ? ", in general" : of->does == DO_ASK_WINDOW ? " and " : " on ",
 		of->does == DO_ASK_WINDOW ? qoo_toplevel_title(window) : name);
 	/* What follows, if nothing is said of this alone. */
-	bool confirm = of->does == DO_FORGET || of->does == DO_GIVE_NOW;
+	bool confirm = ending || of->does == DO_FORGET || of->does == DO_GIVE_NOW;
 	bool can_undo = !confirm && of->does != DO_ASK_LEVEL;
 	if (confirm) {
 		qoo_text_copy(title, sizeof(title), app->question);
@@ -1165,16 +1180,20 @@ static void build_pick(struct qoo_qooers *app) {
 	}
 	int w = 330, row = app->touch ? 50 : 44, y = 8;
 	w = w > app->w - 16 ? app->w - 16 : w;
+	/* On a short screen leave room beside the button. A second tap there must not end sharing. */
+	int right = app->view[at.pane].x + at.box.x + at.box.width + 4;
+	if (ending && app->h < 400) w = MIN(w, MAX(150, app->w - right - 8));
 	qoo_page_add(app, PANE_PICK, LOOK_PLATE, DO_NOTHING, "plate", "", 0, 0, w, 10);
 	int plate = app->n - 1;
 	int heading = heading_height(title, w - 28);
 	qoo_page_add(app, PANE_PICK, LOOK_HEAD, DO_NOTHING, "pick-title", title, 14, y, w - 28, heading);
 	y += heading + 4;
 	if (confirm) {
-		qoo_page_button(app, PANE_PICK, DO_CANCEL, "cancel", "Cancel", PLAIN, 10, y, w - 20);
+		if (ending) y = qoo_page_text(app, PANE_PICK, leaving, 14, y, w - 28) + 8;
+		qoo_page_button(app, PANE_PICK, DO_CANCEL, "cancel", ending ? "Keep sharing" : "Cancel", PLAIN, 10, y, w - 20);
 		y += qoo_page_button_height(app) + GAP;
 		qoo_page_button(app, PANE_PICK, DO_CONFIRM, "confirm", app->yes,
-			of->does == DO_FORGET ? DANGER : STRONG, 10, y, w - 20);
+			ending || of->does == DO_FORGET ? DANGER : STRONG, 10, y, w - 20);
 		y += qoo_page_button_height(app);
 	} else if (can_undo) {
 		int h = app->touch ? 40 : 34;
@@ -1200,6 +1219,7 @@ static void build_pick(struct qoo_qooers *app) {
 	int below = py + at.box.height + 4;
 	int h = y > app->h - 16 ? app->h - 16 : y;
 	int top = below + h <= app->h - 8 ? below : py - 4 - h >= 8 ? py - 4 - h : app->h - 8 - h;
+	if (ending && top < below && top + h > py) px = app->w - w - 8;
 	app->view[PANE_PICK] = (struct wlr_box){px < 8 ? 8 : px, top, w, h};
 }
 
@@ -2144,8 +2164,8 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		snprintf(app->copied, sizeof(app->copied), "%.199s", p.note);
 		break;
 	case DO_JOINING:
-		if (qoo_joining_may(by)) {
-			qoo_setting_set(server, "joining", p.note);
+		if (qoo_joining_press(launcher, !strcmp(p.note, "off"), false)) {
+			qoo_page_confirm(app, &p, "End sharing for everyone?", "End sharing");
 		}
 		break;
 	case DO_ALONE: {
@@ -2207,7 +2227,9 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		if (p.does == DO_CANCEL) {
 			break;
 		}
-		if (of.does == DO_FORGET) {
+		if (of.does == DO_JOINING) {
+			qoo_joining_press(launcher, true, true);
+		} else if (of.does == DO_FORGET) {
 			who = qoo_person_by_id(server, of.who);
 			if (who && can_change(app, who) && !strcmp(who->name, of.note)) {
 				qoo_person_forget(who);

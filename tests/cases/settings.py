@@ -1309,13 +1309,15 @@ def test_joining_from_a_browser(s):
         q.cmd("sheet", 1, "settings", "qooers")
         row = sheet_row(q, "joining")
         assert row["enabled"] and not row["on"] and row["value"] == "Off" and "sign in with Tailscale" in lines(q)
+        assert "It stays on after a restart." in lines(q)
         time.sleep(0.3)
         assert ran() == [] and "why" not in q.cmd("address")
         click_row(q, "joining")
         wait_for(lambda: ran() == ["qoo-at-login share"], "it to be started")
         assert sheet_row(q, "joining")["on"] and sheet_row(q, "joining")["value"] == "Not yet" and "Starting" in lines(q)
         # Why not, and then where: by whoever was started.
-        why = "Tailscale is not signed in on this machine. In a terminal: sudo tailscale up"
+        why = ("Tailscale is not signed in on this machine. Run 'sudo tailscale up' in a terminal. "
+               "The address appears here once that is done.")
         assert q.cmd("address", "failed", why) == {"ok": True, "address": "", "signin": False, "why": why}
         wait_for(lambda: why in lines(q), "the reason")
         q.screenshot("not-yet")
@@ -1328,6 +1330,7 @@ def test_joining_from_a_browser(s):
         assert {"step-1", "step-2", "step-3"} <= set(rows(q)) and "closed" not in rows(q)
         q.cmd("sheet", 1, "settings", "qooers")
         assert sheet_row(q, "joining")["value"] == "On" and url in lines(q)
+        assert "To send it, choose Invite… in Qooers." in lines(q)
         q.screenshot("on")
         # It may be out of reach for a while. What was said of it counts again after that.
         gone = "Tailscale is not connected just now."
@@ -1347,7 +1350,7 @@ def test_joining_from_a_browser(s):
         q.cmd("person", alex.who, "admin", "on")
         alex.cmd("sheet", "settings", "qooers")
         box = sheet_row(q, "joining", alex.cursor)
-        assert not box["enabled"] and box["value"] == "Only at the machine itself" and box["height"] >= 40, box
+        assert not box["enabled"] and box["value"] == "Change this at the machine" and box["height"] >= 40, box
         alex.cmd("click", *middle(box))
         alex.picture().save(q.screenshot("phone"))
         alex.cmd("sheet", "qooers")
@@ -1366,7 +1369,7 @@ def test_joining_from_a_browser(s):
         theirs = (wait_for(lambda: set(q.cursors()) - before, "a cursor of their own")).pop()
         q.cmd("sheet", theirs, "settings", "qooers")
         box = sheet_row(q, "joining", theirs)
-        assert not box["enabled"] and box["value"] == "Only at the machine itself", box
+        assert not box["enabled"] and box["value"] == "Change this at the machine", box
         afar.click(*middle(box))
         q.cmd("sheet", theirs, "qooers")
         click_row(q, "invite", theirs)
@@ -1380,6 +1383,7 @@ def test_joining_from_a_browser(s):
         assert ran() == ["qoo-at-login share"]
         # Off. What was said of it before is not said any more.
         click_row(q, "joining")
+        click_row(q, "confirm")
         wait_for(lambda: ran()[1:] == ["qoo-share stop"], "it to be stopped")
         q.cmd("address", "none")
         assert "joining = off\n" in read(env["QOO_SETTINGS"]) and "why" not in q.cmd("address")
@@ -1387,7 +1391,7 @@ def test_joining_from_a_browser(s):
         # The other way to it: where somebody is invited.
         q.cmd("sheet", 1, "qooers")
         click_row(q, "invite")
-        assert rows(q)["joining"]["label"] == "Turn it on" and "step-1" not in rows(q)
+        assert rows(q)["joining"]["label"] == "Turn on joining from a browser" and "step-1" not in rows(q)
         q.screenshot("invite")
         q.cmd("sheet", alex.cursor, "close")
         q.cmd("person", alex.who, "admin", "on")
@@ -1419,11 +1423,91 @@ def test_joining_from_a_browser(s):
     s.alive()
 
 
+def test_ending_sharing(s):
+    """Only an explicit second choice sends people away, in Settings as in Invite."""
+    _, env, ran = joining_programs(s)
+    starts, stops = "qoo-at-login share", "qoo-share stop"
+    for invite in (False, True):
+        # On a short screen the question can fit neither above nor below the button.
+        size = "844x245" if invite else "1440x900"
+        with contextlib.closing(Session(f"ending_sharing-{invite}", env={**env, "QOO_HEADLESS_SIZE": size})) as q:
+            def page(cursor=1):
+                if invite:
+                    q.cmd("sheet", cursor, "qooers")
+                    click_row(q, "invite", cursor)
+                else:
+                    q.cmd("sheet", cursor, "settings", "qooers")
+
+            def start():
+                before = len(ran())
+                q.cmd("set", "joining", "on")
+                wait_for(lambda: ran()[before:] == [starts], "joining to start")
+                q.cmd("address", "failed", "Tailscale is not connected just now.")
+                page()
+                return ran()
+
+            def says():
+                now = sheet(q)
+                return now["title"] + " " + " ".join(r["label"] + r["value"] for r in now["rows"])
+
+            def asking():
+                return any(r["id"] == "confirm" for r in (sheet(q) or {}).get("rows", []))
+
+            before = start()
+            click_row(q, "joining")
+            wait_for(lambda: ran() == before + [stops], "stop without asking when nobody is here")
+            alex, kim = [Own(q, name, "390x844", home=True) for name in ("Alex", "Kim")]
+            before = start()
+            q.cmd("person", alex.who, "admin", "on")
+            page(alex.cursor)
+            assert not any(r["id"] == "joining" and r["enabled"] for r in sheet(q, alex.cursor)["rows"])
+            warning = says()
+            for how in ("Return", "cancel", "again"):
+                point = middle(row_in_view(q, "joining"))
+                click_row(q, "joining")
+                assert asking() and "End sharing for everyone?" in says() and "Alex and Kim have to leave." in says(), says()
+                now = sheet(q)
+                assert (now["at"] if invite else now["rows"][now["selected"]]["id"]) == "cancel"
+                assert sheet_row(q, "cancel")["label"] == "Keep sharing"
+                assert sheet_row(q, "confirm")["label"] == "End sharing"
+                if how == "Return":
+                    q.cmd("key", 1, "Return")
+                elif how == "cancel":
+                    click_row(q, "cancel")
+                else:
+                    q.cmd("click", 1, *point)
+                    page()
+                assert not asking() and ran() == before and "joining = on\n" in read(env["QOO_SETTINGS"])
+
+            assert "Turning it off ends sharing for everyone here." in warning
+            click_row(q, "joining")
+            for guest in (alex, kim):
+                q.cmd("audience", guest.id, "end")
+            wait_for(lambda: not asking(), "the last one to leave")
+            assert ran() == before
+            for name in ("Alex", "Kim", "Jo", "Bo"):
+                Own(q, name, "390x844", home=True)
+            # The address may still be there until the sharing program finishes stopping.
+            q.cmd("address", "http://desk.example:6082/", "signin")
+            q.cmd("address", "failed", "Tailscale is not connected just now.")
+            page()
+            click_row(q, "joining")
+            assert "Alex, Kim and 2 others have to leave." in says(), says()
+            q.cmd("set", "joining", "off")
+            wait_for(lambda: not asking() and ran() == before + [stops], "stop elsewhere while asking")
+
+            q.cmd("address", "none")
+            before = start()
+            click_row(q, "joining")
+            click_row(q, "confirm")
+            wait_for(lambda: not asking() and ran() == before + [stops], "stop after confirmation")
+
+
 def test_who_turns_joining_off_at_a_shared_cursor(s):
     """Somebody at the machine and somebody who looks at its screen from elsewhere can have the
     same cursor. Then it is for whoever acts, each time, by the mouse as by the keys."""
     _, env, _ = joining_programs(s)
-    afar_only = "Only at the machine itself"
+    afar_only = "Change this at the machine"
     def press(keys, *codes):
         for code in codes:
             keys.key(code, 1), keys.key(code, 0)
@@ -1494,6 +1578,19 @@ def test_who_turns_joining_off_at_a_shared_cursor(s):
             else:
                 choose()
                 press(keys, 28)
+            # The viewer shares this cursor, too. Only the hand at the machine may confirm.
+            confirm = sheet_row(q, "confirm")
+            assert on()
+            if how == "mouse":
+                afar.click(*middle(confirm))
+                turned_away("the viewer's confirmation")
+                mouse.move(*middle(row()))
+                wait_for(lambda: row()["enabled"], "the switch to be there again")
+                mouse.button(1), mouse.button(0)
+                mouse.move(*middle(sheet_row(q, "confirm")))
+                mouse.button(1), mouse.button(0)
+            else:
+                press(keys, 108, 28)
             wait_for(lambda: not on(), f"whoever is at the machine to turn it off ({how})")
             q.alive()
 
