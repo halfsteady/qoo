@@ -135,12 +135,14 @@ struct qoo_app {
 	char *name;
 	char *detail;
 	char *exec;
+	char *command;  // the same as its file has it, with the place for an address
 	char *icon;
 	char *id;       // desktop file name without ".desktop"
 	char *wm_class; // StartupWMClass, if the app declares one
 	char *new_window; // how to ask it for another window while it runs, if known
 	bool terminal; // runs in a terminal
 	bool emulator; // is a terminal
+	bool web;      // says that it opens web addresses
 	enum qoo_category category;
 	bool aside; // part of another app, or there already: only for who searches for it
 	enum qoo_app_builtin builtin;
@@ -166,7 +168,8 @@ int qoo_apps_browse(const struct qoo_app_list *list, int category, int *out, int
 const char *qoo_app_key(const struct qoo_app *app);
 bool qoo_program_exists(const char *name);
 const char *qoo_desktop_id(GHashTable *seen, const char *file);
-char *qoo_desktop_exec(const char *exec, const char *name);
+char *qoo_desktop_exec(const char *exec, const char *name, const char *url);
+#define QOO_WEB "x-scheme-handler/https"
 
 /* autostart.c: what is to start with the desktop, from ~/.config/autostart and
  * /etc/xdg/autostart */
