@@ -61,6 +61,10 @@ from cases.fields import (
     test_field_paste_while_another_cursor_edits,
     test_field_paste_after_reopening_apps, test_field_paste_after_typing,
 )
+from cases.sites import (
+    test_what_is_the_address_of_a_site, test_a_site_comes_after_what_matches, test_a_site_opens_in_the_browser,
+    test_which_browser_opens_a_site, test_how_to_add_a_site, test_who_may_open_a_site,
+)
 from cases.field_sheets import (
     test_field_settings,
     test_field_install,
@@ -424,7 +428,8 @@ from cases.agents import (
     test_an_agent_may_use_every_window, test_the_menus_open_windows_to_agents,
     test_an_agents_dialogs_are_its_own, test_an_agents_programs_have_a_door_of_their_own, APART_TOOLS,
     play_docker, test_windowless_job_outlives_loan, test_an_agents_container,
-    test_an_agents_container_is_ended_once, test_an_agents_full_screen_turns_no_screen,
+    test_an_agents_container_has_its_own_browser, test_an_agents_container_is_ended_once,
+    test_an_agents_full_screen_turns_no_screen,
     test_an_agent_inherits_nothing_of_a_cursors, test_what_came_of_what_an_agent_started,
     test_what_is_different_afterwards, test_what_came_of_what_an_agent_picked,
     test_an_agent_is_put_out_of_a_panel, test_a_share_ends_with_a_key_down, test_an_agent_asks_for_a_window,
@@ -564,6 +569,8 @@ TESTS = [
     test_field_find_people_on_a_phone,
     test_field_account_name_and_rename,
     test_field_find_in_mine,
+    test_what_is_the_address_of_a_site, test_a_site_comes_after_what_matches, test_a_site_opens_in_the_browser,
+    test_which_browser_opens_a_site, test_how_to_add_a_site, test_who_may_open_a_site,
     test_field_settings,
     test_field_install,
     test_field_rename,
@@ -875,7 +882,7 @@ TESTS = [
     test_a_person_pastes_into_an_agents_program,
     test_windowless_job_outlives_loan,
     test_an_agents_container,
-    test_an_agents_container_is_ended_once,
+    test_an_agents_container_has_its_own_browser, test_an_agents_container_is_ended_once,
     test_an_agents_full_screen_turns_no_screen,
     test_window_geometry_keeps_the_title_clear,
     test_closing_window_keeps_its_clip,
