@@ -4547,7 +4547,7 @@ def test_goes_on():
 
 
 def test_busy_widget():
-    """A widget sharing a processor can still answer. One that cannot gets three intervals."""
+    """A busy widget gets time on the processor to answer, even under heavy load."""
     import asyncio
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -4574,10 +4574,25 @@ def test_busy_widget():
             sample()
             await w.reported({"op": "pong"})
             w.send.reset_mock()
-        for _ in range(4):
-            sample()
+        for _ in range(10):
+            sample(spent=0.05)
         w.send.assert_called_once_with("P")
         w.process.kill.assert_not_called()
+        await w.reported({"op": "pong"})
+        w.send.reset_mock()
+
+        # Going to sleep cancels even a nearly expired ping.
+        for _ in range(4):
+            sample(spent=1)
+        sample(False)
+        w.send.assert_called_once_with("P")
+        w.send.reset_mock()
+        sample()
+        sample()
+        w.send.assert_called_once_with("P")
+        for _ in range(9):
+            sample()
+        w.process.kill.assert_not_called()  # 2.25 processor seconds since the ping
         sample()
         w.process.kill.assert_called_once_with()
         assert w.resting and "end" in w.resting

@@ -1081,13 +1081,18 @@ class Widget(Runner):
         # Under load it can spend much less than a core and still be
         # ready to run at every sample. It must also have made progress.
         used, self.spent = spent - self.spent, spent
-        if used <= 0 or (not runnable and used < 0.8 * every):
+        if not runnable and used < 0.8 * every:
             self.hot = 0
+            return
+        if used <= 0:
             return
         self.hot += 1
         if self.hot == 2:
+            self.pinged = spent
             self.send("P")
-        elif self.hot >= 5:
+        # Allow three busy intervals of processor time after the ping,
+        # however long the scheduler takes to give them to this widget.
+        elif self.hot > 2 and spent >= self.pinged + 2.4 * every:
             log(f"{self}: does not come to an end")
             self.resting = "It never came to an end with what it was doing"
             self.process.kill()
