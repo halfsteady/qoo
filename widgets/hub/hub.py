@@ -880,8 +880,7 @@ class Widget(Runner):
 
     touch = False
 
-    async def requested_by(self, by):
-        who = await self.hub.requester(by)
+    def requested_by(self, who):
         self.for_admin = who.get("admin", False)
         self.touch = who.get("touch", False)
 
@@ -945,7 +944,7 @@ class Widget(Runner):
             if not await self.hub.may_have_made(by):
                 self.show({"state": "said", "text": "Only an admin can have that made here", "bad": True, "below": 52, "wide": 300})
                 return self.chrome["text"]
-            await self.requested_by(by)
+            self.requested_by(await self.hub.requester(by))
             if await self.hub.maker.look() and op != "change" and not self.busy: # (nobody is to wait for what cannot be)
                 if op == "ask":
                     self.asking(str(m.get("text", "")).strip()[:2000])
@@ -995,7 +994,7 @@ class Widget(Runner):
             self.hub.soon(self.hub.maker.warm())
             self.asking()
         elif op == "check": # (they say that it is set up now)
-            await self.requested_by(by)
+            self.requested_by(await self.hub.requester(by))
             await self.hub.maker.look(fresh=True, patience=9)
             self.look_again(again=True)
         elif op == "set-up" and await self.hub.is_admin(by):
@@ -1964,8 +1963,9 @@ class Hub:
     async def ask(self, text, by, place=None):
         self.room()
         kept = library.Kept.new({"name": "New widget", "kept": await self.at(place, by), "trial": {"base": None}})
+        who = await self.requester(by)
         w = self.run(kept)
-        await w.requested_by(by)
+        w.requested_by(who)
         self.soon(w.make(text, await self.name_of(by) if by else None))
         return w
 
@@ -2023,10 +2023,13 @@ class Hub:
             kept.data = store
             kept.save_data()
         kept.add_version(source)
+        # No await between scheduling the window and setting trial chrome. The
+        # first frame needs the requester's button sizes and the above flag.
+        who = await self.requester(by) if trial else None
         w = self.run(kept)
         self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "by an agent" if kept.about.get("agent") else "to try" if trial else None)
         if trial:
-            await w.requested_by(by)
+            w.requested_by(who)
             w.trial()
         return w
 
@@ -2128,9 +2131,9 @@ class Hub:
             if report["error"]:
                 return {"ok": False, "error": report["error"], "report": report}
             if w:
+                w.requested_by(await self.requester(m.get("by")))
                 w.about["trial"], w.about["changed"] = w.about.get("trial") or {"base": w.about["version"]}, True
                 w.kept.add_version(m["source"], m.get("text"), m.get("name"))
-                await w.requested_by(m.get("by"))
                 w.load(m["source"])
                 w.trial()
             else:
