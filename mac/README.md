@@ -57,11 +57,12 @@ It finds the Mac by the name `_gateway`: in UTM's *Shared Network* and *Emulated
 is the Mac, whatever its address is today. With *Bridged*, say where the Mac is:
 `this-mac.sh USER@ADDRESS`.
 
-The real windows stay open on the Mac. Leave them on its screen, behind the virtual
-machine's window: of a window that is minimized there macOS makes no picture. Do not put the
-virtual machine into macOS's own full screen: all other windows are on another Space then,
-where the host passes on no clicks or keys. Pictures of windows on another Space have not been
-tried. Browsers and apps made like them may stop drawing while their window is covered.
+The real windows stay open on the Mac. Do not minimize them there: of a minimized window
+macOS makes no picture. Do not put the virtual machine into macOS's own full screen: all
+other windows are on another Space then, where the host passes on no clicks or keys. Whether
+there are new pictures of a window while the virtual machine's window covers it, or while it
+is on another Space, has not been measured yet. Browsers and apps made like them are known to
+stop drawing when they are covered.
 
 ### Connecting a Mac from the browser's page (a trial)
 
