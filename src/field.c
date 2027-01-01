@@ -212,3 +212,15 @@ bool qoo_field_point(struct qoo_launcher *launcher, double x, double y, bool ext
 	if (!extend) f->anchor = f->caret;
 	return true;
 }
+
+bool qoo_field_find(struct qoo_launcher *launcher, char *find, size_t size, bool field,
+		xkb_keysym_t sym, const char *text) {
+	if (sym == XKB_KEY_Escape && find[0]) {
+		find[0] = '\0';
+		return true;
+	}
+	if (!field && !((sym == XKB_KEY_BackSpace && find[0]) ||
+			(text && *text && sym != XKB_KEY_space) ||
+			(sym == XKB_KEY_v && (launcher->mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_LOGO))))) return false;
+	return qoo_field_key(launcher, "find", find, size, sym, text);
+}

@@ -255,6 +255,8 @@ struct _PangoLayout *qoo_text_layout(cairo_t *cr, const char *font, const char *
 void qoo_field_clear(struct qoo_launcher *launcher);
 bool qoo_field_key(struct qoo_launcher *launcher, const char *id, char *value, size_t size,
 	xkb_keysym_t sym, const char *text);
+bool qoo_field_find(struct qoo_launcher *launcher, char *find, size_t size, bool field,
+	xkb_keysym_t sym, const char *text);
 bool qoo_field_point(struct qoo_launcher *launcher, double x, double y, bool extend);
 void qoo_field_draw(struct qoo_launcher *launcher, cairo_t *cr, const char *id, const char *font,
 	const char *value, double x, double y, int width, int height, const float *ink);

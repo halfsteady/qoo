@@ -52,7 +52,7 @@ struct sheet_row *sheet_add_item(struct qoo_sheet *sheet, const char *id,
 struct sheet_row *sheet_add_field(struct qoo_sheet *sheet, const char *id,
 		const char *label, const char *value, const char *hint, int action) {
 	struct sheet_row *row = sheet_add_row(sheet, ROW_FIELD, id, label);
-	snprintf(row->value, sizeof(row->value), "%s", value ? value : "");
+	qoo_text_copy(row->value, sizeof(row->value), value);
 	snprintf(row->hint, sizeof(row->hint), "%s", hint ? hint : "");
 	row->action = action;
 	return row;
@@ -238,11 +238,14 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	struct sheet_row *row = sheet->selected >= 0 && sheet->selected < sheet->nrows ?
 		&sheet->rows[sheet->selected] : NULL;
 	bool field = row && row->kind == ROW_FIELD;
-	size_t len = field ? strlen(row->value) : 0;
-	/* Right goes to Remove. Only Enter there takes something away.
+	struct qoo_field *edit = &launcher->field;
+	/* Right at the end goes to Remove. Only Enter there takes something away.
 	 * Return to the text on Left, Escape or when typing resumes. */
 	if (field && row->tail_action && !row->plain_tail) {
-		if (sym == XKB_KEY_Right || (row->cell == 0 &&
+		bool end = !edit->id[0] || (edit->caret == edit->anchor && edit->caret == (int)strlen(row->value));
+		if ((sym == XKB_KEY_Right && end && !(launcher->mods &
+				(WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) ||
+				(row->cell == 0 &&
 				(sym == XKB_KEY_Left || sym == XKB_KEY_Escape))) {
 			row->cell = sym == XKB_KEY_Right ? 0 : -1;
 			sheet_show(launcher, sheet->selected);
@@ -261,7 +264,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			return sheet->nrows < 2 || sheet->rows[1].action != ACT_DESK_GO ||
 				sheet_run(launcher, ACT_DESK_GO, &sheet->rows[1]);
 		}
-		if (qoo_find_key(sheet->find, sizeof(sheet->find), field, sym, text)) {
+		if (qoo_field_find(launcher, sheet->find, sizeof(sheet->find), field, sym, text)) {
 			return sheet_find_homes(launcher);
 		}
 	}
@@ -289,6 +292,13 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 				(!row || row->kind != ROW_CHOICE))) {
 			return sheet_run(launcher, ACT_INPUT_BACK, &sheet->rows[0]);
 		}
+	}
+	if (field && qoo_field_key(launcher, row->id, row->value, sizeof(row->value), sym, text)) {
+		row->cell = -1;
+		row->dirty |= edit->changed;
+		sheet_show(launcher, sheet->selected);
+		qoo_sheet_render(launcher);
+		return true;
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:
@@ -355,34 +365,11 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			return sheet_run(launcher, row->tail_action, row);
 		}
 		return true;
-	case XKB_KEY_BackSpace:
-		if (!field) {
-			return true;
-		}
-		while (len > 0 && ((unsigned char)row->value[len - 1] & 0xc0) == 0x80) {
-			len--; // step back over a multi-byte character
-		}
-		if (len > 0) {
-			len--;
-		}
-		row->value[len] = '\0';
-		row->dirty = true;
-		break;
 	default:
-		if (!text || !text[0] || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) {
-			return true;
+		if (!field && text && text[0] == ' ' && row && !qoo_sheet_settles(launcher->cursor)) {
+			return sheet_run(launcher, row->action, row);
 		}
-		if (!field) {
-			if (text[0] == ' ' && row && !qoo_sheet_settles(launcher->cursor)) {
-				return sheet_run(launcher, row->action, row);
-			}
-			return true;
-		}
-		if (len + strlen(text) < sizeof(row->value)) {
-			strcat(row->value, text);
-			row->dirty = true;
-		}
-		break;
+		return true;
 	}
 	qoo_sheet_render(launcher);
 	return true;
@@ -403,8 +390,8 @@ bool qoo_sheet_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym) {
 	case XKB_KEY_Left:
 	case XKB_KEY_Right:
 		return sheet->selected >= 0 && sheet->selected < sheet->nrows &&
-			sheet->rows[sheet->selected].kind == ROW_SLIDER;
-	case XKB_KEY_Delete:
+			(sheet->rows[sheet->selected].kind == ROW_SLIDER ||
+				sheet->rows[sheet->selected].kind == ROW_FIELD);
 	case XKB_KEY_KP_Enter:
 		return false;
 	default:
@@ -506,6 +493,18 @@ bool qoo_sheet_slide(struct qoo_launcher *launcher, double lx, double ly, bool b
 		int index = fabs(lx - px) < fabs(ly - py) ? -1 :
 			sheet_row_at(launcher, px - launcher->x, py - launcher->y);
 		sheet->sliding[0] = '\0';
+		if (index >= 0 && sheet->rows[index].kind == ROW_FIELD &&
+				!tail_at(sheet, &sheet->rows[index], px - launcher->x, py - launcher->y)) {
+			struct qoo_cursor *cursor = launcher->cursor;
+			qoo_sheet_click(launcher, px, py);
+			if (cursor->launcher != launcher) return true;
+			if (qoo_field_point(launcher, px, py, false)) {
+				launcher->field.dragging = true;
+				qoo_field_point(launcher, lx, ly, true);
+				qoo_sheet_render(launcher);
+				return true;
+			}
+		}
 		if (index >= 0 && slider_at(sheet, &sheet->rows[index], px - launcher->x)) {
 			snprintf(sheet->sliding, sizeof(sheet->sliding), "%s", sheet->rows[index].id);
 			sheet->selected = index;
@@ -589,6 +588,7 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	} else if (row->kind == ROW_FIELD) {
 		sheet_show(launcher, index);
 		qoo_sheet_render(launcher); // typing goes here now
+		if (qoo_field_point(launcher, lx, ly, false)) qoo_sheet_render(launcher);
 	} else {
 		sheet_run(launcher, row->action, row);
 	}
@@ -1352,6 +1352,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 			(row->foot ? 0 : sheet_foot_height(sheet));
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", rows[row->kind]);
 		qoo_json_string(out, row->id);
+		if (row->kind == ROW_FIELD) qoo_field_describe(launcher, out, row->id);
 		fputs(",\"label\":", out);
 		qoo_json_string(out, row->notice ? sheet_notice_label(sheet, row) : sheet_label(row));
 		fputs(",\"value\":", out);

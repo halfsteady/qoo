@@ -60,6 +60,14 @@ from cases.fields import (
     test_field_paste_while_another_cursor_edits,
     test_field_paste_after_reopening_apps, test_field_paste_after_typing,
 )
+from cases.field_sheets import (
+    test_field_settings,
+    test_field_install,
+    test_field_rename,
+    test_field_homes,
+    test_field_layout,
+    test_field_paste_one_line_in_settings, test_field_try_layout,
+)
 from cases.readme import test_readme_commands, test_readme_layout
 from cases.input import (
     test_starts, test_two_cursors_two_focuses, test_click_does_not_steal_focus,
@@ -545,6 +553,12 @@ OUT = os.path.join(ROOT, "tests", "out")
 TESTS = [
     test_readme_layout,
     test_readme_commands,
+    test_field_settings,
+    test_field_install,
+    test_field_rename,
+    test_field_homes,
+    test_field_layout,
+    test_field_paste_one_line_in_settings, test_field_try_layout,
     test_field_in_apps,
     test_field_whole_letters,
     test_field_mac,
