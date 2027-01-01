@@ -35,6 +35,13 @@ def script(name, folder="scripts"):
 qooctl = script("qooctl", "tools")
 
 
+def until_the_clock_rests(seconds):
+    """The one in the bar is something new to show, just after each minute: not within that time."""
+    left = 60 - time.time() % 60
+    if left < seconds:
+        time.sleep(left + 0.3)
+
+
 def wait_for(predicate, what, timeout=10.0, *, interval=0.05):
     deadline = time.time() + timeout
     while time.time() < deadline:

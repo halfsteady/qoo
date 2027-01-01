@@ -417,6 +417,8 @@ def test_waking_a_monitor(s):
             send(1)
             send(0)
             assert wire.sync() and not sleeping()
+            if i:
+                wait_for(lambda: len(app.heard(kind)) >= 2, f"the second {kind} to reach the app")
             time.sleep(0.1)
             assert app.heard(kind) == [f"{kind} paper down", f"{kind} paper up"] * i
     wait_for(sleeping, "the monitor to sleep again")
@@ -501,7 +503,7 @@ def test_an_own_screen_while_the_monitor_sleeps(s):
     app.do("frames", "paper", "993366", 60)
     wait_for(lambda: len(app.heard("painted")) == 60, "60 frames on the same desktop")
     assert alex.pixel(*alex.spot("paper", 60, 60)) == (0x99, 0x33, 0x66)
-    app.do("spot", "paper", 40, 40, 40, 40, "abcdef")
+    app.do("spot", "paper", 40, 40, 40, 40, "abcdef", "frame")
     assert shot_image(s.cmd("shot", "window", w)).getpixel((60, 60)) == (0xab, 0xcd, 0xef)
     assert s.outputs()[out]["sleeping"]
 

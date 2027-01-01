@@ -5,7 +5,7 @@ import time
 
 from pulse import Pulse
 from support import (
-    wait_for, Image_open, Session, Told, Typist, read, near, shot_image, card, look, middle, press, stopped,
+    wait_for, until_the_clock_rests, Image_open, Session, Told, Typist, read, near, shot_image, card, look, middle, press, stopped,
 )
 
 
@@ -20,13 +20,6 @@ def after(q, do, what="the monitor to show it"):
     before = len(shown(q))
     do()
     return wait_for(lambda: shown(q)[before:], what)
-
-
-def until_the_clock_rests(seconds):
-    """The one in the bar is something new to show, just after each minute: not within that time."""
-    left = 60 - time.time() % 60
-    if left < seconds:
-        time.sleep(left + 0.3)
 
 
 def hand(q, *words):
@@ -64,6 +57,7 @@ def test_only_what_is_new_goes_to_the_card(s):
             after(q, lambda: q.type(1, "abc"))
             q.cmd("move", 1, 1200, 700)
             time.sleep(0.8)  # (a window it came from lights up no more)
+            until_the_clock_rests(2)
             small = after(q, lambda: q.cmd("move", 1, 1210, 705))
             assert all(w < 200 and h < 100 for _, w, h in small), small
             for what in ("launcher", "overview"):

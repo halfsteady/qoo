@@ -829,6 +829,7 @@ def test_a_list_changes_where_nobody_sees_it(s):
         for n in range(3):
             frame = look()
             app.do("call", r["label"], f"{r['label']}_{n}")  # (that is what it is called to us)
+            titled(s, f"{r['label']} {n}")
             told = agent.raw(f"guard frame={frame} scroll-at {cid} {point(seen[0])[0]} {point(seen[0])[1]} 0")
             assert told["ok"], (row, n, told)
     # Nor when one goes that is out of sight in the list, and everywhere else.
@@ -846,6 +847,7 @@ def test_a_list_changes_where_nobody_sees_it(s):
     # The one that was in the picture is the one there is.
     frame, target = look(), next(r for r in rows() if r["visible"])
     app.do("call", target["label"].split(" ")[0], "at_last")
+    titled(s, "at last")
     told = agent.raw(f"guard frame={frame} click {cid} {point(target)[0]} {point(target)[1]}")
     assert told["ok"] and s.cursors()[cid]["focus"] == int(target["id"].split("-")[1]), (told, target)
     s.alive()

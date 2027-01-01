@@ -543,23 +543,26 @@ def test_a_question_comes_first(s):
     focus = lambda cursor=1: s.cursors()[cursor]["focus"]
     heard = lambda: app.heard("button")
 
-    def click(cursor=1, window=letter):
+    def click(cursor=1, window=letter, *, blocked=False):
         s.cmd("focus", 1, letter)
         app.listen()
         s.cmd("move", cursor, *inside(s, window, 20, 60))
         s.cmd("button", cursor, "left")
-        time.sleep(0.2)
+        if blocked:
+            time.sleep(0.2)
+        else:
+            wait_for(lambda: len(heard()) >= 2, "the click to reach the window")
     click()
     assert focus() == letter and heard() == ["button SSD-letter down", "button SSD-letter up"], heard()
     app.do("modal", "SSD-asks")
     b = s.spawn_window(1, "foot -T over -w 700x600 sh -c 'sleep 1000'")["id"]
     put(s, b, 700, 100)
-    click()
+    click(blocked=True)
     assert focus() == asks and not heard(), (focus(), heard())
     front = [w["id"] for w in s.cmd("windows")["windows"]]
     assert abs(front.index(asks) - front.index(letter)) < 3 > abs(front.index(sure) - front.index(letter)), front
     app.do("modal", "SSD-sure")
-    click()
+    click(blocked=True)
     assert focus() == sure and not heard()
 
     # By its title bar the window is moved all the same.
@@ -579,7 +582,7 @@ def test_a_question_comes_first(s):
     click(two)
     assert focus(two) == letter and len(heard()) == 2
     level(s, two, "window", asks, "use")
-    click(two)
+    click(two, blocked=True)
     assert focus(two) == sure and not heard() and focus() == letter
     app.do("modal", "SSD-asks", "off")
     click()

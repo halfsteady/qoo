@@ -10,7 +10,7 @@ import time
 from support import (
     ROOT, wait_for, Vnc, Session, expect_file, panel_item, sheet_row, desktops_of, near, shot_pixel,
     shot_image, put, Guest, settled, look, RED, red_terminal, at_once, lend, screen_name, Told, titled,
-    refused, level, Browser, Own, in_picture, watched,
+    refused, level, Browser, Own, in_picture, watched, until_the_clock_rests,
 )
 
 
@@ -174,6 +174,7 @@ def test_names_in_somebody_elses_picture(s):
     called("NONO")
     s.cmd("move", 1, 700, 500)
     settled(s)
+    until_the_clock_rests(2)
     theirs, all_of_it = shot_image(agent.cmd("shot", "cursor", c)), whole()
     bell = next(i for i in s.cmd("panel")["items"] if i["kind"] == "bell")
     at = (bell["x"], bell["y"], bell["x"] + bell["width"], bell["y"] + bell["height"])
@@ -410,7 +411,7 @@ def test_a_desktop_paints_between_pictures(s):
     picture = lambda: shot_image(agent.cmd("shot", "window", w))
     assert picture().getpixel((60, 60)) == (0x99, 0x33, 0x66)
     app.do("spot", "film", 40, 40, 40, 40, "abcdef")
-    app.do("spot", "film", 120, 40, 40, 40, "102030")
+    app.do("spot", "film", 120, 40, 40, 40, "102030", "frame")
     now = picture()
     assert now.getpixel((60, 60)) == (0xab, 0xcd, 0xef)
     assert now.getpixel((140, 60)) == (0x10, 0x20, 0x30)

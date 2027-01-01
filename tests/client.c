@@ -1453,6 +1453,12 @@ static void obey(struct wl_display *display, char *line) {
 		say("cannot %s", word[0]);
 		return;
 	}
+	/* Another client may paste or click the resized panel as soon as
+	 * this is acknowledged. Wait until qoo has received the change. */
+	if (!strcmp(word[0], "select") || !strcmp(word[0], "later") ||
+			(!strcmp(word[0], "size") && it->layer)) {
+		wl_display_roundtrip(display);
+	}
 	say("did %s", word[0]);
 }
 
