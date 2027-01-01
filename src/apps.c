@@ -27,23 +27,23 @@ static char *trimmed(const char *s) {
 	return strndup(s, len);
 }
 
-/* Exec lines carry placeholders (%f, %U, ...) for files to open; drop them. */
-static char *clean_exec(const char *exec) {
-	char *out = malloc(strlen(exec) + 1), *w = out;
+/* Drop file placeholders. Autostart substitutes the quoted name for %c.
+ * The launcher drops %c and keeps a lone % at the end. */
+char *qoo_desktop_exec(const char *exec, const char *name) {
+	g_autoptr(GString) cmd = g_string_new(NULL);
 	for (const char *p = exec; *p; p++) {
-		if (*p == '%' && p[1]) {
-			p++;
-			if (*p == '%') {
-				*w++ = '%';
-			}
-			continue;
+		if (*p != '%' || (!name && !p[1])) {
+			g_string_append_c(cmd, *p);
+		} else if (*++p == '%') {
+			g_string_append_c(cmd, '%');
+		} else if (*p == 'c' && name) {
+			g_autofree char *quoted = g_shell_quote(name);
+			g_string_append(cmd, quoted);
+		} else if (!*p) {
+			break;
 		}
-		*w++ = *p;
 	}
-	*w = '\0';
-	char *result = trimmed(out);
-	free(out);
-	return result;
+	return name ? g_strdup(g_strstrip(cmd->str)) : trimmed(cmd->str);
 }
 
 /*
@@ -96,16 +96,12 @@ static bool list_has(struct qoo_app_list *list, const char *name, const char *ex
 
 /* A desktop file in the person's own directory stands in for the one of the
  * same name in the system's, also where all it says is "do not show this".
- * True if this name has not come by before. */
-static bool list_first_sight(struct qoo_app_list *list, const char *id) {
-	for (int i = 0; i < list->nseen; i++) {
-		if (!strcmp(list->seen[i], id)) {
-			return false;
-		}
-	}
-	list->seen = realloc(list->seen, (list->nseen + 1) * sizeof(*list->seen));
-	list->seen[list->nseen++] = strdup(id);
-	return true;
+ * The ID belongs to seen. Record it before reading the file. */
+const char *qoo_desktop_id(GHashTable *seen, const char *file) {
+	size_t len = strlen(file);
+	if (len < 9 || strcmp(file + len - 8, ".desktop")) return NULL;
+	char *id = g_strndup(file, len - 8);
+	return g_hash_table_add(seen, id) ? id : NULL;
 }
 
 /* Is there a program of this name (or at this path) to run? */
@@ -262,7 +258,7 @@ static struct qoo_app *list_add(struct qoo_app_list *list) {
 	return app;
 }
 
-static void load_desktop_file(struct qoo_app_list *list, const char *path) {
+static void load_desktop_file(struct qoo_app_list *list, const char *path, const char *id) {
 	FILE *f = fopen(path, "r");
 	if (!f) {
 		return;
@@ -291,7 +287,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 		if (in_action) {
 			if (!strcmp(key, "Exec") && in_action > action && value[0]) {
 				free(new_window);
-				new_window = clean_exec(value);
+				new_window = qoo_desktop_exec(value, NULL);
 				action = in_action;
 			}
 		} else if (!strcmp(key, "Name") && !name) {
@@ -301,7 +297,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 		} else if (!strcmp(key, "Comment") && !comment) {
 			comment = strdup(value);
 		} else if (!strcmp(key, "Exec") && !exec) {
-			exec = clean_exec(value);
+			exec = qoo_desktop_exec(value, NULL);
 		} else if (!strcmp(key, "Icon") && !icon) {
 			icon = strdup(value);
 		} else if (!strcmp(key, "StartupWMClass") && !wm_class) {
@@ -344,9 +340,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 		app->exec = exec;
 		app->icon = icon;
 		app->wm_class = wm_class;
-		const char *base = strrchr(path, '/');
-		base = base ? base + 1 : path;
-		app->id = strndup(base, strlen(base) - strlen(".desktop"));
+		app->id = strdup(id);
 		app->terminal = terminal;
 		app->category = category;
 		for (size_t i = 0; !new_window && i < sizeof(new_window_arguments) /
@@ -380,31 +374,26 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 	free(icon);
 }
 
-static void load_dir(struct qoo_app_list *list, const char *data_dir) {
+struct app_scan {
+	struct qoo_app_list *list;
+	GHashTable *seen;
+};
+
+static bool load_dir(const char *data_dir, void *data) {
+	struct app_scan *scan = data;
 	char dir[1024];
 	snprintf(dir, sizeof(dir), "%s/applications", data_dir);
 	DIR *d = opendir(dir);
-	if (!d) {
-		return;
-	}
+	if (!d) return false;
 	struct dirent *entry;
 	while ((entry = readdir(d))) {
-		size_t len = strlen(entry->d_name);
-		if (len < 9 || strcmp(entry->d_name + len - 8, ".desktop")) {
-			continue;
-		}
-		if (!list_first_sight(list, entry->d_name)) {
-			continue;
-		}
+		const char *id = qoo_desktop_id(scan->seen, entry->d_name);
+		if (!id) continue;
 		char path[2048];
 		snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
-		load_desktop_file(list, path);
+		load_desktop_file(scan->list, path, id);
 	}
 	closedir(d);
-}
-
-static bool load_dir_cb(const char *dir, void *data) {
-	load_dir(data, dir);
 	return false; // keep going: every directory contributes
 }
 
@@ -444,7 +433,9 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 	free(named);
 
 	list->contained = contained;
-	each_data_dir(load_dir_cb, list);
+	struct app_scan scan = {list, g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL)};
+	each_data_dir(load_dir, &scan);
+	g_hash_table_destroy(scan.seen);
 	set_aside(list, terminal);
 
 	/* The keyboard reference is also for those who may open no apps. */
@@ -622,10 +613,6 @@ void qoo_apps_free(struct qoo_app_list *list) {
 		free(app->wm_class);
 		free(app->new_window);
 	}
-	for (int i = 0; i < list->nseen; i++) {
-		free(list->seen[i]);
-	}
-	free(list->seen);
 	free(list->apps);
 	free(list);
 }

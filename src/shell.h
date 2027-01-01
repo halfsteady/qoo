@@ -3,6 +3,7 @@
 #define QOO_SHELL_H
 
 #include <cairo.h>
+#include <glib.h>
 
 #include "qoo.h"
 
@@ -143,8 +144,6 @@ struct qoo_app {
 struct qoo_app_list {
 	struct qoo_app *apps;
 	int count;
-	char **seen; // the desktop files that have been read, by name
-	int nseen;
 	bool contained; // only what runs from the container
 };
 
@@ -158,6 +157,8 @@ int qoo_apps_filter(struct qoo_app_list *list, const char *query, bool find_only
 int qoo_apps_browse(const struct qoo_app_list *list, int category, int *out, int max);
 const char *qoo_app_key(const struct qoo_app *app);
 bool qoo_program_exists(const char *name);
+const char *qoo_desktop_id(GHashTable *seen, const char *file);
+char *qoo_desktop_exec(const char *exec, const char *name);
 
 /* autostart.c: what is to start with the desktop, from ~/.config/autostart and
  * /etc/xdg/autostart */

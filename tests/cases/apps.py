@@ -244,11 +244,12 @@ test_pages_of_settings_in_apps.env = ONLY_OURS
 
 def test_apps_that_are_not_for_here(s):
     """What belongs to another desktop is not in Apps. Parts of an app are, for who looks for them by name."""
-    for id, more in (("gnomes", "OnlyShowIn=GNOME;XFCE;\n"), ("ours", "OnlyShowIn=GNOME;qoo;\n"),
+    for id, more in (("gnomes", "OnlyShowIn=GNOME;XFCE;\n"), ("ours", "OnlyShowIn=GNOME;QOO;\n"),
                      ("family", "OnlyShowIn=wlroots;\n"), ("not-ours", "NotShowIn=KDE;qoo;\n"),
                      ("not-theirs", "NotShowIn=GNOME;\n"), ("hidden", "Hidden=true\n"),
                      ("nodisplay", "NoDisplay=true\n"), ("missing", "TryExec=/nowhere/missing\n")):
         entry(s, id, more=more)
+    entry(s, "", "No desktop ID")
     entry(s, "org.example.thunar", "File Manager", "System;FileManager;")
     for id, name in (("thunar-bulk-rename", "Bulk Rename"), ("thunar-settings", "File Manager Settings"),
                      ("footclient", "Foot Client"), ("foot-server", "Foot Server"), ("foot", "Foot"),
