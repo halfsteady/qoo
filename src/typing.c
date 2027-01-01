@@ -2,11 +2,14 @@
  * strip of it above its keyboard, and that is the strip to show.
  *
  * No app says where its caret is. But they press where they want to type, and as they
- * type the app draws there: something small, a line high at most. */
+ * type the app draws there. How much it says it has drawn differs: a letter, all from
+ * there on down, or the whole page. So look which rows of points are not as they were. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <drm_fourcc.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/region.h>
@@ -18,18 +21,129 @@
 #include "shell.h"
 
 #define DRAWS_MS 700 // what an app draws for a key comes within this
+#define SAME_MS 300  // keys that are typed at a stretch
 #define LINE 56      // the highest line of text, in points of the window
 #define NEAR 90      // and as far as the next one may be from the last
+#define LEAST 6      // less than a caret: a line in a small map of the text, say
+#define BANDS 64     // more places than that have changed: what is below those is left out
 #define ASKS_MS 4000 // a page that shows that part only asks more often than this
 
 static struct qoo_typing *typing_of(struct qoo_cursor *cursor) {
 	struct qoo_typing *t = &cursor->typing;
 	uint32_t window = cursor->focus ? cursor->focus->id : 0;
 	if (t->window != window) {
+		qoo_typing_forget(cursor);
 		*t = (struct qoo_typing){.window = window, .asked = t->asked};
 	}
 	return t;
 }
+
+/* ---- the rows of a window --------------------------------------------------------- */
+
+void qoo_typing_forget(struct qoo_cursor *cursor) {
+	for (int i = 0; i < QOO_TYPING_PARTS; i++) {
+		free(cursor->typing.rows[i].sum);
+		cursor->typing.rows[i] = (struct qoo_rows){0};
+	}
+}
+
+static uint64_t sum_of(const uint32_t *point, int n) {
+	uint64_t sum = 0xcbf29ce484222325u, two;
+	for (; n > 1; n -= 2, point += 2) {
+		memcpy(&two, point, sizeof(two));
+		sum = (sum ^ two) * 0x100000001b3u;
+	}
+	return n ? (sum ^ *point) * 0x100000001b3u : sum;
+}
+
+/* What the rows of its picture `from` up to `to` are like, each as one number. */
+static bool look_at(struct wlr_surface *surface, int from, int to, uint64_t *sum) {
+	static uint32_t points[1 << 15];
+	struct wlr_texture *texture = surface->buffer ? surface->buffer->texture : NULL;
+	int width = texture ? (int)texture->width : 0;
+	int most = width ? (int)(sizeof(points) / sizeof(points[0])) / width : 0;
+	if (!most || from < 0 || to > (int)texture->height) {
+		return false;
+	}
+	for (int y = from, n; y < to; y += n) {
+		n = to - y < most ? to - y : most;
+		if (!wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+				.data = points, .format = DRM_FORMAT_ARGB8888, .stride = (uint32_t)width * 4,
+				.src_box = {0, y, width, n}})) {
+			return false;
+		}
+		for (int i = 0; i < n; i++) {
+			sum[y - from + i] = sum_of(points + i * width, width);
+		}
+	}
+	return true;
+}
+
+static void remember(struct wlr_surface *surface, int sx, int sy, void *data) {
+	struct qoo_typing *t = data;
+	struct wlr_texture *texture = surface->buffer ? surface->buffer->texture : NULL;
+	struct qoo_rows *rows = t->rows;
+	while (rows < t->rows + QOO_TYPING_PARTS && rows->surface) {
+		rows++;
+	}
+	if (!texture || rows == t->rows + QOO_TYPING_PARTS) {
+		return;
+	}
+	if (rows->count != (int)texture->height) {
+		free(rows->sum);
+		rows->sum = calloc(texture->height, sizeof(*rows->sum));
+	}
+	rows->surface = surface;
+	rows->count = rows->sum && look_at(surface, 0, (int)texture->height, rows->sum) ?
+		(int)texture->height : 0;
+}
+
+/* Which of its rows are not as they were, of those that it says it has drawn: from and up
+ * to where, from the top. What is in between two of them is part of a letter. */
+struct band {
+	double from, to;
+};
+
+static int changed(struct qoo_typing *t, struct wlr_surface *surface, struct band *band) {
+	struct qoo_rows *rows = t->rows;
+	while (rows < t->rows + QOO_TYPING_PARTS && rows->surface != surface) {
+		rows++;
+	}
+	struct wlr_fbox src;
+	wlr_surface_get_buffer_source_box(surface, &src);
+	double by = surface->current.height > 0 ? src.height / surface->current.height : 0;
+	if (rows == t->rows + QOO_TYPING_PARTS || !rows->count || by <= 0 || !surface->buffer ||
+			!surface->buffer->texture || (int)surface->buffer->texture->height != rows->count ||
+			surface->current.transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+		return 0;
+	}
+	pixman_region32_t where;
+	pixman_region32_init(&where);
+	wlr_surface_get_effective_damage(surface, &where);
+	int from = (int)fmax(floor(src.y + where.extents.y1 * by), 0);
+	int to = (int)fmin(ceil(src.y + where.extents.y2 * by), rows->count);
+	pixman_region32_fini(&where);
+	uint64_t *now = to > from ? malloc((size_t)(to - from) * sizeof(*now)) : NULL;
+	int n = 0;
+	if (now && look_at(surface, from, to, now)) {
+		for (int y = from; y < to; y++) {
+			if (rows->sum[y] == now[y - from]) {
+				continue;
+			}
+			rows->sum[y] = now[y - from];
+			double top = (y - src.y) / by, end = (y + 1 - src.y) / by;
+			if (n && top - band[n - 1].to < LEAST / 2.0) {
+				band[n - 1].to = end;
+			} else if (n < BANDS) {
+				band[n++] = (struct band){top, end};
+			}
+		}
+	}
+	free(now);
+	return n;
+}
+
+/* ---- the place ------------------------------------------------------------------- */
 
 /* Where a part of a window is in it, from the top of its frame. */
 struct part {
@@ -68,21 +182,30 @@ void qoo_typing_pressed(struct qoo_cursor *cursor, const struct qoo_hit *hit) {
 	}
 }
 
-/* A key of theirs goes to the window they are in. */
+/* A key of theirs goes to the window they are in, and only a part of that is shown. */
 void qoo_typing_key(struct qoo_cursor *cursor) {
 	struct qoo_typing *t = typing_of(cursor);
-	t->at = cursor->server->typing_at = qoo_now_msec();
+	if (!qoo_typing_shown(cursor) && qoo_own_near(cursor) != t->window) {
+		return;
+	}
+	uint32_t now = qoo_now_msec();
+	if (now - t->at > SAME_MS) { // (or it is as it was at the last one, and what came since)
+		for (int i = 0; i < QOO_TYPING_PARTS; i++) t->rows[i].surface = NULL;
+		wlr_surface_for_each_surface(cursor->focus->xdg_toplevel->base->surface, remember, t);
+	}
+	t->at = cursor->server->typing_at = now;
 	t->keys++;
 }
 
-/* What an app has drawn since: is that where they type? */
-static bool follow(struct qoo_typing *t, double y, pixman_region32_t *where) {
-	int n;
+/* These have changed: is one of them where they type? */
+static bool follow(struct qoo_typing *t, double y, const struct band *band, int n) {
 	double best = -1, last = -1;
-	const pixman_box32_t *box = pixman_region32_rectangles(where, &n);
 	for (int i = 0; i < n; i++) { // (from the top)
-		double top = y + box[i].y1, high = box[i].y2 - box[i].y1, at = top + high / 2;
-		if (high > LINE) {
+		double top = y + band[i].from, high = band[i].to - band[i].from;
+		double at = y + band[i].to - fmin(high / 2, LINE / 4.0); // (a new line is the lower one)
+		if (high < LEAST) {
+			continue;
+		} else if (high > LINE) {
 			/* All from there on down: it has become a line longer. */
 			if (!t->known || top < t->y - LINE / 2.0) {
 				continue;
@@ -132,13 +255,11 @@ void qoo_typing_drawn(struct qoo_server *server, struct wlr_surface *surface) {
 				!part_of(cursor->focus, surface, &y)) {
 			continue;
 		}
-		pixman_region32_t where;
-		pixman_region32_init(&where);
-		wlr_surface_get_effective_damage(surface, &where);
-		if (follow(t, y, &where)) {
+		struct band band[BANDS];
+		int n = changed(t, surface, band);
+		if (n && follow(t, y, band, n)) {
 			qoo_own_typed(cursor, cursor->focus, t->y);
 		}
-		pixman_region32_fini(&where);
 	}
 }
 

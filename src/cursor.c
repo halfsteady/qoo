@@ -2297,6 +2297,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 		qoo_swipe_end(cursor, true);
 	}
 	qoo_launcher_close(cursor);
+	qoo_typing_forget(cursor);
 	qoo_cursor_end_interactive(cursor);
 	qoo_frame_over(cursor, NULL, QOO_CONTROL_NONE, false);
 	cursor_clear_grab(cursor);

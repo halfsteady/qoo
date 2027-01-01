@@ -1024,7 +1024,9 @@ function pictureStrip(session, width, height) {
     move(Math.max(below, Math.min(above, top)));
   }
   function label() {
-    $('into').textContent = hint || (app ? 'Typing in ' + app : app === null ? 'Tap where you want to type' : '');
+    const brief = width < 620; // the keys leave room for a word there
+    $('into').textContent = !brief && hint || (app ? (brief ? '' : 'Typing in ') + app :
+      app === null ? brief ? 'Tap to type' : 'Tap where you want to type' : '');
   }
   function ask() {
     clearTimeout(due);

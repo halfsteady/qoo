@@ -2,7 +2,7 @@
 import os
 import time
 
-from support import Own, lend, sheet, wait_for
+from support import Own, Told, lend, sheet, wait_for
 
 # Letters are red where they are typed, and counted at the foot of the window, as an
 # editor does. Return begins a line, whose letters are the only ones in red.
@@ -86,6 +86,27 @@ def test_where_they_type(s):
         time.sleep(0.15)
         writer.type("de")
         writer.follows(f"line {n + 2}")
+
+
+def test_where_they_type_if_all_is_drawn(s):
+    """Some apps say of every letter that the whole page is new."""
+    alex = Own(s, "Alex", "844x324", home=True, touch=True)
+    app = Told(s, alex.cursor)
+    page = app.new("page", "size=820x560")
+    window = s.windows()[page]
+    bar = window["content"]["y"] - window["y"]
+    who, down = f"audience={alex.id}", lambda y: alex.spot("page", 30, bar + y)[1]
+    off = lambda y: s.cmd("typing", who)["at"] * 324 - down(y)
+    alex.cmd("click", *alex.spot("page", 400, bar + 200))
+    assert abs(off(200)) < 3, off(200)
+    for line in range(5):
+        for letter in range(3):
+            s.cmd("type", who, text="a")
+            shade = 80 + 80 * letter
+            app.do("spot", "page", 20 + 9 * letter, 20 + line * 20, 7, 12, f"{shade:02x}0000", "whole")
+            app.do("spot", "page", 300, 540, 60, 12, f"{letter:02x}{line:02x}ff")  # (how many, at the foot)
+            if line or letter:
+                wait_for(lambda: abs(off(26 + line * 20)) < 6, f"letter {letter + 1} of line {line + 1}", 2)
 
 
 def test_what_they_type_stays_in_sight(s):
