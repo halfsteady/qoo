@@ -40,7 +40,6 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -223,22 +222,12 @@ void qoo_cliplink_follow(struct qoo_server *server) {
 
 /* ---- from here to there ------------------------------------------------- */
 
-static bool secret(struct wlr_data_source *source) {
-	char **type;
-	wl_array_for_each(type, &source->mime_types) {
-		if (!strcasecmp(*type, "x-kde-passwordManagerHint")) {
-			return true;
-		}
-	}
-	return false;
-}
-
 /* That is on this cursor's clipboard now. If it is for the other computer as well, the app
  * is asked for it at once, and hands it to the program that asked for this. */
 void qoo_cliplink_copied(struct qoo_cursor *cursor) {
 	struct qoo_cliplink *link = cursor->server->cliplink;
 	if (!link || !link->shares || cursor->server->locked || from_there(cursor) ||
-			secret(cursor->clip) || !qoo_cursor_at_machine(cursor)) {
+			qoo_clip_secret(cursor->clip) || !qoo_cursor_at_machine(cursor)) {
 		return;
 	}
 	const char *type = NULL, *as = NULL;

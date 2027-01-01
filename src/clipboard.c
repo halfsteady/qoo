@@ -646,6 +646,17 @@ const char *qoo_clip_type(struct wlr_data_source *source, const char *type) {
 	return NULL;
 }
 
+/* Has a password manager marked it as secret? (What the mark itself says is never asked for.) */
+bool qoo_clip_secret(struct wlr_data_source *source) {
+	char **mime;
+	wl_array_for_each(mime, &source->mime_types) {
+		if (!strcasecmp(*mime, "x-kde-passwordManagerHint")) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* Offer that type: text under all the names there are for it. */
 bool qoo_clip_add_type(struct wlr_data_source *source, const char *type) {
 	if (!qoo_clip_is_text(type)) {
@@ -1423,18 +1434,14 @@ static void keep_start(struct qoo_cursor *cursor, bool persist) {
 		}
 		return;
 	}
-	char **type;
-	wl_array_for_each(type, &cursor->clip->mime_types) {
-		if (!strcasecmp(*type, "x-kde-passwordManagerHint")) {
-			/* Never request even the hint's value. When another person
-			 * takes the keyboard, give up the app's local copy too. */
-			struct qoo_cseat *from = cursor->clip_from;
-			if (from->keyboard_owner && owner_of(from->keyboard_owner) != cursor) {
-				qoo_clip_drop(cursor);
-				clip_tell(from);
-			}
-			return;
+	if (qoo_clip_secret(cursor->clip)) {
+		/* When another person takes the keyboard, give up the app's local copy too. */
+		struct qoo_cseat *from = cursor->clip_from;
+		if (from->keyboard_owner && owner_of(from->keyboard_owner) != cursor) {
+			qoo_clip_drop(cursor);
+			clip_tell(from);
 		}
+		return;
 	}
 	struct qoo_clip_keep *keep = calloc(1, sizeof(*keep));
 	struct text_source *into = keep_room(cursor->server);

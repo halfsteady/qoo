@@ -2991,6 +2991,7 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 void qoo_clip_read_end(struct qoo_clip_read *read);
 bool qoo_clip_is_text(const char *type);
 const char *qoo_clip_type(struct wlr_data_source *source, const char *type);
+bool qoo_clip_secret(struct wlr_data_source *source);
 bool qoo_clip_add_type(struct wlr_data_source *source, const char *type);
 void qoo_clip_put(struct qoo_cursor *cursor, struct wlr_data_source *source);
 
