@@ -47,6 +47,9 @@ And for any screen:
     copy              what is on it? (these three are answered, in JSON:
                       {"to": "copy", "ok": true, "text": "..."}, or an "error";
                       a copy may take a while, and nothing waits for it)
+    typing            what would that be typed in, and where? {"to": "typing",
+                      "ok": true, "in": "Mousepad", "at": 0.41}: so far down
+                      their picture. (Either can be null.)
     here [N]          is this line still alive? It is answered at once, whatever
                       else is going on: {"to": "here", "id": "N", "ok": true,
                       "screen": "main"}; or "own", and then "visit": "..." as well,
@@ -1761,6 +1764,8 @@ class Door:
                 elif what in ("type", "clip"):
                     async with turn:
                         await self.tell(web, what, self.text(whose, what, words))
+                elif what == "typing" and not words:
+                    await self.tell(web, what, self.typing(whose))
                 elif what == "copy" and (not copying or copying.done()):
                     # (An app may be slow over it. Their mouse is not to wait for that.)
                     copying = asyncio.ensure_future(self.tell(web, what, self.text(whose, what, "")))
@@ -1793,6 +1798,13 @@ class Door:
             if what == "clip" and told.get("ok"):
                 told = await qoo.cmd("clip", whose, "set", self.escaped(words))
         return {name: told[name] for name in ("ok", "error", "text") if name in told}
+
+    async def typing(self, whose):
+        """What they would type in, by its name, and how far down their picture
+        that is: a phone has room for a part of it above its keyboard."""
+        async with self.qoo.another() as qoo:
+            told = await qoo.cmd("typing", whose)
+        return {name: told[name] for name in ("ok", "in", "at") if name in told}
 
     @staticmethod
     def escaped(words):

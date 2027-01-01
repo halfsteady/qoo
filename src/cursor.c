@@ -1546,6 +1546,7 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 			return;
 		}
 		qoo_exit_input(hit->toplevel, cursor);
+		qoo_typing_pressed(cursor, hit);
 		cs->pressed_at = qoo_now_msec();
 		qoo_cseat_acted(cs, cursor);
 		qoo_cseat_by(cs, cursor);

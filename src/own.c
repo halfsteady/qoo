@@ -620,7 +620,7 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 		double y = audience->y + (cursor->guest_y - audience->my) / audience->zoom - frame.y;
 		if (x >= 0 && y >= 0 && x < frame.width && y < frame.height) {
 			near->at = y;
-			near->pressed = true;
+			near->pressed = !qoo_typing_shown(cursor); // (a page that slides it itself)
 		}
 	}
 	if (!near->timer) {
@@ -630,6 +630,27 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 	near->still += near->held && near->still == 0;
 	if (near->timer) {
 		wl_event_source_timer_update(near->timer, near->held ? STILL_MS + 1 : 1);
+	}
+}
+
+/* They type in it, that far down. */
+void qoo_own_typed(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, double y) {
+	struct qoo_audience *audience = own_of(cursor);
+	struct near *near = audience ? &audience->near : NULL;
+	if (!near || near->id != toplevel->id || near->zoom <= 0) {
+		return;
+	}
+	double part = 2 * half_h(audience) / near->zoom, in = (y - near->top) / part;
+	near->at = y;
+	if (in > 0.05 && in < 0.95) {
+		return;
+	}
+	near->pressed = true;
+	if (!near->timer) {
+		near->timer = wl_event_loop_add_timer(cursor->server->loop, near_settled, audience);
+	}
+	if (near->timer && !near->still) {
+		wl_event_source_timer_update(near->timer, 1); // (when all is done)
 	}
 }
 

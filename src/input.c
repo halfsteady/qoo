@@ -1262,8 +1262,10 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		if (!actor || actor == cursor || key_acts(kb, event->keycode)) {
 			qoo_cseat_acted(cs, cursor);
 		}
-		if (cursor->focus && cursor->focus->cseat == cs && !cursor->layer_focus)
+		if (cursor->focus && cursor->focus->cseat == cs && !cursor->layer_focus) {
 			qoo_exit_input(cursor->focus, cursor);
+			qoo_typing_key(cursor);
+		}
 		qoo_cseat_by(cs, cursor);
 	}
 	if (cs->keyboard_owner != cursor) {

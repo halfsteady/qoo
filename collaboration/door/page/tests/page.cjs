@@ -771,7 +771,7 @@ async function run(page, phone) {
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await visible('#cover');
-  assert.deepEqual(frames.slice(mainStart), [
+  assert.deepEqual(frames.slice(mainStart).filter(([, data]) => data !== 'typing'), [
     [4, 'clip one\n二'], [4, 'copy'], [4, 'type Hi! é 中文 🙂'], [4, 'type \b'], [4, 'type \n']
   ], 'Main accepts clipboard and committed edits without away or size');
   await page.tap('#cancel');

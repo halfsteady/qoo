@@ -561,6 +561,7 @@ struct qoo_server {
 	struct wl_event_source *sleep_timer, *sleep_frame;
 	bool sleep_pending;
 	unsigned test_sleep_ms;
+	uint32_t typing_at; // when anybody last typed in a window, or 0
 	struct qoo_away *away; // what was said of the desktops of screens that are not here
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
@@ -826,6 +827,17 @@ struct qoo_gesture {
 };
 
 /* One independent pointer + keyboard focus. */
+/* Where in a window somebody types, as far as can be seen from here (typing.c). */
+struct qoo_typing {
+	uint32_t window;
+	uint32_t at, keys; // when the last key went to it, and how many have
+	uint32_t asked; // when a page last wanted to know, to show that part
+	bool known, seen; // (they pressed there, and it has drawn there since)
+	double y;   // from the top of its frame, in points of its own
+	double far; // or there, if that is seen for the next key as well (0: nowhere)
+	uint32_t far_key;
+};
+
 struct qoo_cursor {
 	struct qoo_exit_note *exit_note;
 	struct wl_list link;
@@ -985,6 +997,7 @@ struct qoo_cursor {
 
 	struct qoo_device *last_pointer;  // most recently used devices
 	struct qoo_device *last_keyboard;
+	struct qoo_typing typing;
 	struct wlr_keyboard *synth;       // keyboard driven by the control socket
 
 	/* This cursor's clipboard (see clipboard.c). */
@@ -2245,6 +2258,15 @@ struct qoo_cursor *qoo_visit_driver(struct qoo_cursor *cursor);
 bool qoo_visit_drive(struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_visit_there(struct qoo_cursor *cursor, double *lx, double *ly);
 struct qoo_cursor *qoo_visit_typing(struct qoo_cursor *cursor);
+
+/* ---- typing.c ---- */
+
+void qoo_typing_pressed(struct qoo_cursor *cursor, const struct qoo_hit *hit);
+void qoo_typing_key(struct qoo_cursor *cursor);
+void qoo_typing_drawn(struct qoo_server *server, struct wlr_surface *surface);
+void qoo_typing_write(struct qoo_cursor *cursor, FILE *out);
+bool qoo_typing_shown(struct qoo_cursor *cursor);
+
 struct qoo_cursor *qoo_visit_under(struct qoo_cursor *cursor);
 void qoo_visit_shape(struct qoo_cursor *in);
 void qoo_visit_point(struct qoo_cursor *cursor, struct qoo_cursor *in, uint32_t time);
@@ -2338,6 +2360,7 @@ void qoo_own_spot(struct qoo_cursor *cursor, double *x, double *y);
 struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone,
 	bool *lost);
 void qoo_own_lost(struct qoo_cursor *cursor);
+void qoo_own_typed(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, double y);
 void qoo_own_meant(struct qoo_cursor *cursor);
 bool qoo_own_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_forget(struct qoo_output *output, int desktop);

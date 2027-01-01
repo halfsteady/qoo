@@ -272,7 +272,9 @@ up to 64 people, including named accounts, and reserves room for the owner.
 
 - Tap a text field, then *Type* to open the keyboard. It accepts text in
   any alphabet. Extra keys include *Esc*, *Tab*, arrows and *Ctrl*,
-  which applies to the next key.
+  which applies to the next key. With the phone on its side the picture
+  keeps its full width, and the line you type in slides into sight
+  above the keyboard. Move it with two fingers. *Done* goes back.
 - Tap the desktop name for desktops or the window name for windows,
   newest first. *More* beside a window or **…** for the current one opens
   its menu. The nine dots open *Apps*. Rotating the phone keeps menus
@@ -1815,6 +1817,7 @@ whether the card was still displaying the previous frame.
     src/guest.c      the pointer and keys of somebody who may use windows there
     src/joining.c    the switch for coming in from a browser
     src/own.c        a screen of somebody's own: where they look from, its bar
+    src/typing.c     where in their picture somebody types, for a phone's keyboard
     src/capture.c    copying just what changed on a viewer's screen for VNC
 
 ### Agents
