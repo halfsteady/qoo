@@ -542,6 +542,8 @@ if [ -n "$HERE" ]; then
 	# VNC port: nobody on this machine needs one.
 	UNTIL=${GATE:+$GATE/on} GATE_LOG=${LOG:-} LOG=/dev/null
 	[ -n "$SIGNIN" ] || LISTEN="--listen 127.0.0.1:$WEB"
+	# (Only what begins again by itself after a restart says which session this is.)
+	[ -n "${QOO_LOGIN_SESSION:-}" ] || unset QOO_SCREEN_SESSION QOO_RESTARTED_FROM
 	VNC='wayvnc -C /dev/null -S "$CTL" -o "$SCREEN" -f 60 127.0.0.1 "$PORT"'
 	SERVE='python3 -B "$DOOR" $LISTEN --page "$PAGE" --novnc "$NOVNC" --main "$SCREEN" $NAMES --while "$UNTIL"'
 	if [ -n "$SIGNIN" ]; then

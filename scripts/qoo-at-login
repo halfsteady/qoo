@@ -17,7 +17,6 @@ PORT=${QOO_AT_LOGIN_PORT:-5902} # (the browser's is 180 higher)
 if [ "${1:-}" = share ]; then
 	# (Settings have the last word. They say "off" only where somebody has turned it off.)
 	[ "${QOO_JOINING:-}" != off ] || exit 0
-	export QOO_SCREEN_SESSION=${2:-${QOO_SCREEN_SESSION:-}} QOO_RESTARTED_FROM=${3:-${QOO_RESTARTED_FROM:-}}
 	SHARE=$R/scripts/qoo-share
 	[ -f "$SHARE" ] || SHARE=$(dirname "$(readlink -f "$0")")/qoo-share # (in the bundle)
 	# A new session can have exactly the same display and socket names.
@@ -157,16 +156,17 @@ if [ -t 0 ]; then
 	echo
 fi
 # Only an explicit restart (exit 85) keeps the login. Give the door a
-# way to tell returning browsers which session this one replaces.
+# way to tell returning browsers which session this one replaces. (By qoo, whoever has it
+# share the screen: this one at its start, or the switch in Settings.)
 previous=
 while :; do
 	began=$SECONDS
 	read -r current </proc/sys/kernel/random/uuid || current=
 	# Start fresh, then append so qoo can trim the log while writers are active.
 	: >"$RUNTIME/qoo-console.log" || exit 1
-	QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
-		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} \
-		-s "'$(readlink -f "$0")' share '$current' '$previous'" >>"$RUNTIME/qoo-console.log" 2>&1
+	QOO_SCREEN_SESSION=$current QOO_RESTARTED_FROM=$previous \
+		QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
+		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} -s "'$(readlink -f "$0")' share" >>"$RUNTIME/qoo-console.log" 2>&1
 	status=$?
 	[ "$status" = 85 ] || break
 	previous=$current

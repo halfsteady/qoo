@@ -299,47 +299,54 @@ def restart_windows(path, home):
     q.q.sock.close()
 
 
-def switched(box, runtime, env, changes):
-    """The switch in Settings, on a machine without Docker, where ./dev hw runs qoo. Sharing
-    begins when Tailscale has an address, ends with the switch, and begins again at once."""
-    (box / "bin/docker").unlink()
-    write(box / "ip", "")
-    write(box / ".config/qoo/settings", "joining = on\n")
-    for name in ("qoo-share", "qoo-door", "qoo-gate", "qoo_log.py", "qoo-at-login"):
-        (box / "dist/bin" / name).symlink_to(box / "scripts" / name)
-        (box / "scripts" / name).chmod(0o755)
-    path = runtime / "qoo-wayland-0.sock"
+class At:
+    """What can be seen of sharing by the programs of this machine itself."""
+    def __init__(self, box, runtime):
+        self.box, self.path = box, runtime / "qoo-wayland-0.sock"
+        (box / "bin/docker").unlink()
+        for name in ("qoo-share", "qoo-door", "qoo-gate", "qoo_log.py", "qoo-at-login"):
+            (box / "dist/bin" / name).symlink_to(box / "scripts" / name)
+            (box / "scripts" / name).chmod(0o755)
 
-    def told(words="address"):
+    def told(self, words="address"):
         try:
-            return command(path, words)
+            return command(self.path, words)
         except (OSError, ValueError):
             return {}
 
-    def asked():
+    def asked(self):
         with contextlib.closing(http.client.HTTPConnection("127.0.0.2", 6082, timeout=3)) as conn:
             conn.request("GET", "/api/here", headers={"Host": "localhost:6082"})
             return json.loads(conn.getresponse().read())
 
-    def loops():
-        """Those that are at it. (Each has others of itself for a moment, as bash does for what is in $( ).)"""
-        found = {}
-        for pid in filter(str.isdigit, os.listdir("/proc")):
-            with contextlib.suppress(OSError):
-                said = (Path("/proc") / pid / "cmdline").read_bytes()
-                if str(box).encode() in said and b"qoo-at-login\0share" in said:
-                    found[pid] = (Path("/proc") / pid / "stat").read_text().rpartition(")")[2].split()[1]
-        return [pid for pid, parent in found.items() if parent not in found]
+    def there(self):
+        return page() and self.told().get("address") == "http://127.0.0.2:6082/"
 
-    def programs():
+    def programs(self):
         """Each that is at work for this machine, and its words."""
         for pid in filter(str.isdigit, os.listdir("/proc")):
             with contextlib.suppress(OSError):
                 line = (Path("/proc") / pid / "cmdline").read_bytes().decode().split("\0")
-                if len(line) > 3 and str(box) in " ".join(line):
+                if len(line) > 3 and str(self.box) in " ".join(line):
                     yield int(pid), line
 
-    there = lambda: page() and told().get("address") == "http://127.0.0.2:6082/"
+    def loops(self):
+        """Those that are at it. (Each has others of itself for a moment, as bash does for what is in $( ).)"""
+        found = {}
+        for pid, line in self.programs():
+            if line[1].endswith("qoo-at-login") and line[2] == "share":
+                with contextlib.suppress(OSError):
+                    found[str(pid)] = (Path("/proc") / str(pid) / "stat").read_text().rpartition(")")[2].split()[1]
+        return [pid for pid, parent in found.items() if parent not in found]
+
+
+def switched(box, runtime, env, changes):
+    """The switch in Settings, on a machine without Docker, where ./dev hw runs qoo. Sharing
+    begins when Tailscale has an address, ends with the switch, and begins again at once."""
+    write(box / "ip", "")
+    write(box / ".config/qoo/settings", "joining = on\n")
+    at = At(box, runtime)
+    path, told, asked, loops, programs, there = at.path, at.told, at.asked, at.loops, at.programs, at.there
     with (box / "console").open("w") as console:
         process = subprocess.Popen(["sh", "dev", "hw"], env=env, cwd=box, stdin=subprocess.DEVNULL,
                                    stdout=console, stderr=console, start_new_session=True)
@@ -422,6 +429,42 @@ def switched(box, runtime, env, changes):
             os.kill(int(pid), 15)
 
 
+def switched_at_login(box, runtime, env, login, changes):
+    """The same switch, where a login has begun to share the screen already."""
+    at = At(box, runtime)
+    told, there = at.told, at.there
+    with (box / "console").open("w") as console:
+        process = subprocess.Popen([login], env=env, cwd=box, stdin=subprocess.DEVNULL,
+                                   stdout=console, stderr=console, start_new_session=True)
+    try:
+        wait(there, "no page", 12)
+        # Whoever begins it, pages are told which session it is, and after a restart which it follows.
+        first = at.asked()["session"]
+        assert told("set joining off")["ok"]
+        wait(lambda: not page(), "sharing goes on")
+        assert told("set joining on")["ok"]
+        wait(there, "no page after switching it on", 10)
+        assert len(first) == 36 and at.asked()["session"] == first, at.asked()
+        assert told("quit restart")["ok"]
+        wait(lambda: not told(), "the end of the first")
+        wait(there, "no page after the restart", 12)
+        assert at.asked()["restartedFrom"] == first and at.asked()["session"] != first
+    except Exception:
+        for f in (box / "console", runtime / "qoo-console.log", runtime / "qoo-console-share.log"):
+            print(f.name, f.read_text()[-1500:] if f.is_file() else "", flush=True)
+        raise
+    finally:
+        told("quit")
+        try:
+            process.wait(4)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, 15)
+            process.wait(3)
+        wait(released, "the gate kept the port", 4)
+        for pid in at.loops():
+            os.kill(int(pid), 15)
+
+
 def run(case):
     with machine() as (box, runtime, env, login), contextlib.ExitStack() as stack:
         changes = os.open(box / "changes", os.O_RDWR | os.O_NONBLOCK)
@@ -435,6 +478,8 @@ def run(case):
             return reused_socket(box, runtime, env, login)
         if case == "switch":
             return switched(box, runtime, env, changes)
+        if case == "switch-login":
+            return switched_at_login(box, runtime, env, login, changes)
         if case == "late-docker":
             (box / "offline").touch()
         if case in ("leftover", "removing"):
@@ -663,7 +708,7 @@ def run(case):
 CASES = ("normal", "log", "restart-log", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
          "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "retry-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
-         "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw", "switch")
+         "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw", "switch", "switch-login")
 
 if __name__ == "__main__":
     for case in sys.argv[1:] or CASES:
