@@ -295,6 +295,7 @@ from cases.inputs import (
     test_settings_have_room_for_all_pages,
 )
 from cases.settings import (
+    test_input_hints_follow_the_viewer,
     test_touch_sheet_sizes, test_settings_remove_keys, test_settings_paging, test_settings_page, test_all_changes_in_about,
     test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
@@ -581,6 +582,7 @@ TESTS = [
     test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
     test_settings_paging, test_desktop_directions, test_settings_page, test_all_changes_in_about,
+    test_input_hints_follow_the_viewer,
     test_touch_sheet_sizes, test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,

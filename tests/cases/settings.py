@@ -1356,3 +1356,25 @@ def test_defaults_give_way_to_settings(s):
 
 test_defaults_give_way_to_settings.env = {"QOO_DEFAULT_MOD": "alt", "QOO_MOD": None}
 test_defaults_give_way_to_settings.settings = ""
+
+
+def test_input_hints_follow_the_viewer(s):
+    """A finger still pinches on a tablet. The shortcut list can be found without its button."""
+    sam = Own(s, "Sam", "820x1180", home=True)
+    s.cmd("person", sam.who, "shortcuts", "mac")
+    for size, pinch in (("820x1180", False), ("820x1180+touch", True), ("390x750+touch", True)):
+        s.cmd("audience", sam.id, "size", size)
+        sam.cmd("sheet", "settings", "screens")
+        assert any("Pinch" in r["label"] for r in sheet(s, sam.cursor)["rows"]) == pinch
+    sam.cmd("sheet", "settings", "general")
+    assert any("search" in r["label"] and "keys" in r["label"] for r in sheet(s, sam.cursor)["rows"])
+    sam.cmd("launcher", "close")
+    sam.cmd("launcher", "open")
+    s.type(sam.cursor, "keys\n")
+    assert sheet(s, sam.cursor)["kind"] == "shortcuts"
+    sam.cmd("launcher", "close")
+    s.cmd("audience", sam.id, "size", "820x1180+touch")
+    sam.cmd("launcher", "open")
+    m = sheet(s, sam.cursor)
+    sam.cmd("click", m["x"] + m["width"] - 55, m["y"] + 11)
+    assert sheet(s, sam.cursor)["kind"] == "shortcuts"

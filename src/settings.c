@@ -93,7 +93,7 @@ static void add_shortcut_style(struct qoo_sheet *sheet, struct qoo_server *serve
 	if (row->pick) {
 		snprintf(row->value, sizeof(row->value), "Cmd+C copies, Cmd+Q closes a window");
 		sheet_add_text(sheet, "In apps Cmd does what Ctrl does otherwise, also in a terminal. For windows, "
-			"hold Ctrl+Cmd and press a key. Shortcuts in Apps has them all.");
+			"hold Ctrl+Cmd and press a key. In Apps, search for ‘keys’ to see all shortcuts.");
 	} else {
 		snprintf(row->value, sizeof(row->value), "%s+Space for Apps, Ctrl+C copies", sheet_mod_name(server));
 	}

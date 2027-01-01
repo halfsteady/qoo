@@ -798,9 +798,9 @@ void sheet_build_screens(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet->sizes[0] = '\0';
 	if (by->own) {
 		char how[240];
-		snprintf(how, sizeof(how), qoo_compact_bar(by, sheet->launcher->area.width) ?
-			"It is as large as what your browser shows of it, and changes when you turn your "
-			"phone or resize the window. Pinch to see things larger or smaller." :
+		snprintf(how, sizeof(how), qoo_own_touch(by) ?
+			"It changes size with your browser window or when you turn your screen. "
+			"Pinch to see things larger or smaller." :
 			"It is as large as the window of your browser, and changes with it. Use %s and the "
 			"wheel to see things larger or smaller.", qoo_chord_mod(server, by));
 		sheet_add_header(sheet, "Your own screen");
