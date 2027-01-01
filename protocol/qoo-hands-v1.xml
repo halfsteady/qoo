@@ -11,9 +11,14 @@
 
     They say it only of what the program is told by its wl_seat, and no names. A program that
     was started by an agent does not find this.
+
+    Version 2 is for a program whose windows are those of apps on a Mac. Who has a Mac's
+    shortcuts presses Command, and qoo tells other programs of Ctrl in its place, and of Home
+    for Command and Left. One that asks for version 2 gets such a keyboard as it is, but for
+    what is a shortcut of qoo's own, and is told which keyboard is one (see command).
   </description>
 
-  <interface name="qoo_hands_manager_v1" version="1">
+  <interface name="qoo_hands_manager_v1" version="2">
     <request name="destroy" type="destructor"/>
     <request name="get_hands">
       <description summary="whose they are, from now on"/>
@@ -21,7 +26,7 @@
     </request>
   </interface>
 
-  <interface name="qoo_hands_v1" version="1">
+  <interface name="qoo_hands_v1" version="2">
     <enum name="kind">
       <entry name="unknown" value="0" summary="qoo cannot tell: not to be taken for a person"/>
       <entry name="person" value="1" summary="somebody who came by themselves"/>
@@ -45,6 +50,15 @@
       </description>
       <arg name="cursor" type="uint"/>
       <arg name="kind" type="uint" enum="kind"/>
+    </event>
+    <event name="command" since="2">
+      <description summary="whether theirs is a Mac's keyboard">
+        What comes from wl_keyboard after this is typed with a Mac's shortcuts (1): Super is
+        Command, Alt is Option and Ctrl is Control. Or not (0, and before it is said): which
+        key is to be Command is then for the program to decide. It comes before the event that
+        says who types, if both have changed.
+      </description>
+      <arg name="mac" type="uint"/>
     </event>
   </interface>
 </protocol>

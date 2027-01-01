@@ -2605,6 +2605,7 @@ void qoo_cseat_init(struct qoo_server *server);
 void qoo_hands_init(struct qoo_server *server);
 void qoo_hands_point(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_hands_type(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+bool qoo_hands_mac(const struct qoo_cseat *cs);
 void qoo_cseat_handle(struct qoo_server *server, struct wl_client *client);
 struct qoo_cseat *qoo_cseat_for_client(struct qoo_server *server,
 	struct wl_client *client);
@@ -2716,7 +2717,7 @@ struct wlr_keyboard *qoo_cursor_synth_keyboard(struct qoo_cursor *cursor);
 size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 	bool *ok, bool *aside);
 void qoo_synth_release(struct qoo_cursor *cursor);
-bool qoo_key_kept(const struct qoo_device *device, uint32_t keycode);
+bool qoo_key_kept(struct qoo_cursor *cursor, uint32_t keycode);
 bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo,
 	int action /* 0 press+release, 1 down, 2 up */, bool *unheard);
 uint32_t qoo_now_msec(void);
@@ -2828,6 +2829,7 @@ struct qoo_app_key {
 bool qoo_person_mac(struct qoo_server *server, const struct qoo_person *who);
 bool qoo_mac_keyboard(const struct qoo_device *device);
 bool qoo_mac_command(const struct qoo_device *device, uint32_t keycode);
+bool qoo_mac_as_it_is(struct qoo_cursor *cursor);
 bool qoo_mac_words(struct qoo_server *server, struct qoo_cursor *cursor);
 const char *qoo_chord_mod(struct qoo_server *server, struct qoo_cursor *cursor);
 const char *qoo_chord_desktop(struct qoo_server *server, struct qoo_cursor *cursor);

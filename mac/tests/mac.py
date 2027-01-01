@@ -551,6 +551,63 @@ def test_mac_keys(s):
     wait_for(lambda: mac.said("focus", 11, on=0), "the focus to go")
 
 
+def shortcuts(s, cursor, style):
+    who = next(p["id"] for p in s.cmd("people")["people"] if p["cursor"] == cursor)
+    s.cmd("person", who, "shortcuts", style)
+
+
+def test_mac_keys_of_a_macs_keyboard(s):
+    """Who has a Mac's shortcuts here has Command where it is on a Mac, and the Mac's app hears of
+    it as of any key: what Linux apps hear instead (Control, Home) is not for it. qoo's own stay
+    qoo's. What a program types is from no Mac's keyboard: there Command is where it was put."""
+    COMMAND, OPTION, CONTROL, SHIFT = 8, 4, 2, 1
+    mac = start(s)
+    mac.app(3, "com.google.Chrome", "Chrome")
+    w = opened(s, mac, 31, 3, title="A", w=500, h=300)
+    x, y, width, height = content(s, w)
+    me = run.Typist(s, x + width // 2, y + height // 2)
+    shortcuts(s, me.cursor, "mac")
+    s.click_window(me.cursor, w.here)
+    me.tap("o")
+    wait_for(lambda: w.text == "o", "the first letter")
+
+    def told(chord):
+        mac.heard.clear()
+        me.tap(chord)
+        me.tap("o")
+        wait_for(lambda: mac.said("key", 31, letter=ord("o"), down=0), f"what comes after {chord}")
+        keys = mac.said("key", 31)[:-2]
+        down, up = ([m["key"] for m in keys if m["down"] == d] for d in (1, 0))
+        assert sorted(down) == sorted(up), (chord, keys)
+        return [(m["key"], m["letter"], m["held"]) for m in keys if m["down"] and not 0x36 <= m["key"] <= 0x3e]
+    for chord, key, letter, held in (
+            ("super+c", 0x08, "c", COMMAND), ("super+shift+z", 0x06, "z", COMMAND | SHIFT), ("super+1", 0x12, "1", COMMAND),
+            ("super+w", 0x0d, "w", COMMAND), ("super+left", 0x7b, None, COMMAND), ("super+alt+i", 0x22, "i", COMMAND | OPTION),
+            ("alt+left", 0x7b, None, OPTION), ("alt+backspace", 0x33, None, OPTION), ("ctrl+a", 0x00, "a", CONTROL)):
+        heard = told(chord)
+        assert heard == [(key, ord(letter) if letter else 0, held)], (chord, heard)
+    me.down("super")
+    wait_for(lambda: mac.said("key", 31, key=0x37, down=1), "Command itself")
+    mac.heard.clear()
+    s.cmd("click", me.cursor, x + 50, y + 60)
+    wait_for(lambda: mac.said("button", 31, down=1, held=COMMAND), "a click with it")
+    me.up("super")
+    wait_for(lambda: mac.said("key", 31, key=0x37, down=0), "it to come up")
+    # Command and Space is Apps, and Space is nobody's.
+    mac.heard.clear()
+    me.tap("super+space")
+    wait_for(lambda: s.cmd("launcher", me.cursor)["launcher"], "Apps")
+    me.tap("esc")
+    assert not [m for m in mac.said("key", 31) if m["key"] in (0x31, 0x35)], mac.said("key", 31)
+    # And now a program, as the same cursor; then they themselves again.
+    mac.heard.clear()
+    s.cmd("key", me.cursor, "alt+c")
+    wait_for(lambda: mac.said("key", 31, letter=ord("c"), down=1, held=COMMAND), "the program's Command+C")
+    assert told("alt+left") == [(0x7b, 0, OPTION)]
+    shortcuts(s, me.cursor, "qoo")
+    assert told("ctrl+c") == [(0x08, ord("c"), CONTROL)]
+
+
 def test_mac_shows_where_one_types(s):
     """The Mac says where the next letter goes, and a line is drawn there, over
     the picture and only in the window that has the keyboard."""

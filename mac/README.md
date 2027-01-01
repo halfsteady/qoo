@@ -202,8 +202,11 @@ at the right time. One it is not sure of it does not show; it sends NOTICE, and
 that window has to be used at the Mac.
 
 **Keys** follow the keyboard layout in qoo: what you would type in a Linux app
-is what the Mac app gets. ⌘ is a setting (`--command alt | super | ctrl`),
-because qoo's own shortcuts and ⌘ want the same key on many keyboards.
+is what the Mac app gets. Who has [a Mac's shortcuts](../README.md#a-macs-shortcuts) in qoo
+has ⌘, ⌥ and ⌃ where they are on a Mac, and the app hears of them as they are. What is a
+shortcut of qoo's own (⌘Space, ⌘Tab, ⌘Q) stays that. For everybody else, and for what a
+program types, ⌘ is a setting (`--command alt | super | ctrl`), because qoo's own shortcuts
+and ⌘ want the same key on many keyboards.
 
 **Hidden windows cost next to nothing.** `qoo-mac` tells the host when a picture
 has waited a second for its window to be on some screen, and when it is again.

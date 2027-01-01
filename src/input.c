@@ -1033,7 +1033,8 @@ static bool unswallow(struct qoo_device *device, uint32_t keycode) {
 }
 
 /* Is it down without the app knowing: qoo's own, or one that it was told of as another? */
-bool qoo_key_kept(const struct qoo_device *device, uint32_t keycode) {
+bool qoo_key_kept(struct qoo_cursor *cursor, uint32_t keycode) {
+	const struct qoo_device *device = cursor->last_keyboard;
 	for (int i = 0; i < device->nswallowed; i++) {
 		if (device->swallowed[i] == keycode) {
 			return true;
@@ -1044,7 +1045,7 @@ bool qoo_key_kept(const struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 	}
-	return qoo_mac_command(device, keycode);
+	return qoo_mac_command(device, keycode) && !qoo_mac_as_it_is(cursor);
 }
 
 /* ---- a Mac's shortcuts, for the app that somebody is in (mackeys.c) ------- */
@@ -1069,7 +1070,7 @@ static bool key_for_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		const struct wlr_keyboard_key_event *event, struct qoo_app_key *key) {
 	struct wlr_keyboard *kb = device->keyboard;
 	int at = sent_of(device, event->keycode);
-	if (qoo_mac_command(device, event->keycode)) {
+	if (qoo_mac_command(device, event->keycode) && !qoo_mac_as_it_is(cursor)) {
 		return false; // (it has no such key: it hears of Ctrl, when that is held)
 	} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		if (at < 0) {
