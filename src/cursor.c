@@ -795,6 +795,37 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	cursor_update_snap(cursor);
 }
 
+/* A mouse says where it is up to a thousand times a second. What it carries goes along once for
+ * each picture, right before that is drawn, so nothing is seen any later: each time it is put
+ * somewhere, what can be seen of everything there is is worked out again. False: it is to be
+ * done now, as no picture is going to wait for it. */
+static bool cursor_follow_later(struct qoo_cursor *cursor) {
+	struct qoo_output *output = cursor->grabbed->output;
+	if (!cursor->by_mouse || cursor->guest || !output || output->home || output->sleeping ||
+			!output->wlr_output->enabled) {
+		return false;
+	}
+	cursor->trails = true;
+	wlr_output_schedule_frame(output->wlr_output);
+	return true;
+}
+
+static void cursor_catch_up(struct qoo_cursor *cursor) {
+	bool trails = cursor->trails;
+	cursor->trails = false;
+	if (trails && cursor->mode == QOO_MODE_MOVE && cursor->grabbed) {
+		cursor_process_move(cursor);
+	}
+}
+
+/* A picture is about to be drawn, or somebody goes by where things are. */
+void qoo_cursors_catch_up(struct qoo_server *server) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		cursor_catch_up(cursor);
+	}
+}
+
 static void cursor_process_resize(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *toplevel = cursor->grabbed;
 	double border_x, border_y;
@@ -1065,7 +1096,10 @@ static void update_pointer(struct qoo_cursor *cursor, uint32_t time, struct qoo_
 		}
 		return;
 	} else if (cursor->mode == QOO_MODE_MOVE) {
-		cursor_process_move(cursor);
+		if (!cursor_follow_later(cursor)) {
+			cursor->trails = false;
+			cursor_process_move(cursor);
+		}
 		return;
 	} else if (cursor->mode == QOO_MODE_RESIZE) {
 		cursor_process_resize(cursor);
@@ -1310,6 +1344,7 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 }
 
 void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
+	cursor_catch_up(cursor);
 	if (cursor->mode == QOO_MODE_RESIZE && cursor->grabbed) {
 		wlr_xdg_toplevel_set_resizing(cursor->grabbed->xdg_toplevel, false);
 	}
@@ -1998,7 +2033,9 @@ static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	wlr_cursor_move(cursor->wlr_cursor, &event->pointer->base, event->delta_x,
 		event->delta_y);
 	qoo_cursor_arrive(cursor);
+	cursor->by_mouse = true;
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	cursor->by_mouse = false;
 	qoo_reopen_ask(cursor);
 }
 
@@ -2013,7 +2050,9 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, &event->pointer->base,
 		event->x, event->y);
 	qoo_cursor_arrive(cursor);
+	cursor->by_mouse = true;
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	cursor->by_mouse = false;
 	qoo_reopen_ask(cursor);
 }
 

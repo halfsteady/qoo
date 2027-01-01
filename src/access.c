@@ -785,6 +785,7 @@ void qoo_access_sweep(struct qoo_server *server) {
 		}
 		qoo_grant_narrowed(server, cursor->id); // (a drag or a text under way ends)
 		cursor->snap = QOO_TILE_NONE; // (what it was moving stays where it is)
+		cursor->trails = false;
 		qoo_cursor_end_interactive(cursor);
 		qoo_cursor_drop_buttons(cursor);
 		if (in_layer) {

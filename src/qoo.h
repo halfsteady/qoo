@@ -957,6 +957,8 @@ struct qoo_cursor {
 	double grab_x, grab_y;
 	struct wlr_box grab_box;
 	bool grab_above; // its title was out of sight then, above what was to be seen
+	bool by_mouse;   // its mouse is moved just now
+	bool trails;     // ... and what it carries is to follow (qoo_cursors_catch_up)
 	uint32_t resize_edges;
 	/* While dragging a window against a screen edge: where it would land. */
 	enum qoo_tile snap;
@@ -2609,6 +2611,7 @@ void qoo_cursor_frame(struct qoo_cursor *cursor);
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode, uint32_t edges);
 void qoo_cursor_end_interactive(struct qoo_cursor *cursor);
+void qoo_cursors_catch_up(struct qoo_server *server);
 void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel);
 bool qoo_cursor_has_devices(struct qoo_cursor *cursor);

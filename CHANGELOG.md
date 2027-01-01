@@ -84,6 +84,8 @@
 - **Turning between desktops takes half the work in a virtual machine.** While its window drew the pointer, the end of every movement was drawn anew thousands of times a second.
 - An infinite desktop draws its map once per picture instead of with every step of your hand.
 - **Apps moves down its list with less work.** An icon that has been drawn once is kept, instead of being made from its file again with every key.
+- **Going to another window takes about a sixth less work** on a sharp screen, and a third less on others. With shadows it costs nearly the same now as it did without them. Of the bar, only the entries of the two windows are drawn again.
+- A window you carry moves once per picture, however often your mouse says where it is.
 - **Less memory after a screen changes size.** qoo kept the backgrounds of up to three earlier sizes, about 25 MB each on a sharp display.
 - `qooctl stats` shows how much there is of everything qoo keeps, what drawing costs on each screen, and how often the graphics card refused a picture. `tests/speed.py`, `tests/growth.py` and `tests/scenes.py` use it to compare versions.
 - **More fits on a tablet or a small window.** In the bar, the weekday and then the date make room before the names of windows are cut short. Menus are as wide as what they say, and a long one ends between two lines. On a low screen, *Qooers* and *Settings* always leave room for a whole row.

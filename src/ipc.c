@@ -2694,6 +2694,7 @@ static int ipc_again(void *data) {
 }
 
 static void ipc_run_line(struct ipc_client *client, char *line) {
+	qoo_cursors_catch_up(client->server);
 	client->server->ipc_current = client;
 	client->asked = false;
 	client->clip_answer = false;
