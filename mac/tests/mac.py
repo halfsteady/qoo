@@ -4209,9 +4209,10 @@ def at_the_mac(s, *options, viewer=None, features=fakemac.HANDOFF, on=True):
 
 def placed(s, mac, w):
     """The Mac knows where its window is here, and that is so."""
-    wait_for(lambda: w.place and tuple(w.place[k] for k in "xywh") == content(s, w) and
-             w.place["geometry"] == w.geometry, f"the Mac to know where {w.title} is")
-    return w.place
+    def so():
+        at = w.place  # (once: from one look to the next it can be nowhere)
+        return at and tuple(at[k] for k in "xywh") == content(s, w) and at["geometry"] == w.geometry and at
+    return wait_for(so, f"the Mac to know where {w.title} is")
 
 
 def offered(s, mac, w):
@@ -4368,7 +4369,7 @@ def test_mac_where_its_window_is(s):
     mac.change(w, most=(500, 300))
     s.cmd("tile", w.here, "left")
     wait_for(lambda: (w.w, w.h) == (500, 300), "the Mac window to do what it can")
-    wait_for(lambda: w.place and w.place["w"] == 500, "its place")
+    wait_for(lambda: (w.place or {}).get("w") == 500, "its place")
     x, y, width, height = content(s, w)
     assert [w.place[k] for k in "xywh"] == [x + (width - 500) // 2, y + (height - 300) // 2, 500, 300], w.place
     mac.handoff(w, fakemac.AVAILABLE)

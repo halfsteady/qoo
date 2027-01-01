@@ -98,7 +98,7 @@ def click(mouse, x, y, which=0):
 
 def rests(s, app, window, name="film"):
     """It is at rest, and the program knows where."""
-    wait_for(lambda: app.place(name) and app.place(name)[1:5] == content(s, window), f"{name} to be at rest")
+    wait_for(lambda: (app.place(name) or ())[1:5] == content(s, window), f"{name} to be at rest")
 
 
 def works(s, app, mouse, window, name="film", cursor=1):
@@ -173,7 +173,7 @@ def test_where_a_macs_window_is(s):
     app = Shower(s)
     assert app.there() == "on"
     film = app.film()
-    where = lambda: app.place() and app.place()[1:]
+    where = lambda: (app.place() or ())[1:]  # (once: from one look to the next it can be nowhere)
     says = lambda: (*content(s, film), 1600, 900, 120)
     s.cmd("place", film, 300, 200)
     wait_for(lambda: where() == says(), "its place")
@@ -200,7 +200,7 @@ def test_where_a_macs_window_is(s):
         wait_for(lambda: app.heard("unplaced"), "it to be nowhere")
         quiet(app, "placed")
         back()
-        wait_for(lambda: app.place() and where() == says(), "it to be back")
+        wait_for(lambda: where() == says(), "it to be back")
 
     here = lambda: s.cmd("place", film, 310, 210)
     nowhere(lambda: s.cmd("place", film, -40, 210), here)
@@ -232,7 +232,7 @@ def test_where_a_macs_window_is(s):
     tablet.button(0)
     keys.key(ALT, 0)
     hold(keys, 0)
-    wait_for(lambda: app.place() and where() == says(), "it to be let go of")
+    wait_for(lambda: where() == says(), "it to be let go of")
     # Two screens: nobody knows which of them it is that is seen there.
     app.listen()
     s.cmd("output-add", "1024x768", "two")
