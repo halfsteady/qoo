@@ -389,8 +389,7 @@ echo eof > {said}.end
     click_row(s, "add-install")
     assert "install-2" not in ids() and sheet_row(s, "new-server")["value"] == "studio, upstairs"
     click_row(s, "new-server")
-    for _ in "studio, upstairs":
-        s.cmd("key", 1, "BackSpace")
+    s.cmd("key", 1, "ctrl+a")
     s.type(1, "https://cp.example/\n")
     click_row(s, "add-install")
     second = sheet_row(s, "install-2")  # (added although nothing answers there to say who it is)
@@ -680,15 +679,13 @@ def test_appearance(s):
     assert near(s.pixel("red", 60, 600), (200, 40, 40), by=4)
     # ...and one typed, with ~ for home.
     click_row(s, "wallpaper")
-    for _ in range(80):
-        s.cmd("key", 1, "BackSpace")
+    s.cmd("key", 1, "ctrl+a")  # (the click is somewhere inside the path)
     s.type(1, "~/Pictures/blue.jpg\n")
     wait_for(lambda: near(s.pixel("typed", 60, 600), (40, 60, 200), by=12), "the typed picture")
     assert settings()["wallpaper"] == "~/Pictures/blue.jpg"
     # A file that is no picture: the style shows, and the page says why.
     click_row(s, "wallpaper")
-    for _ in range(80):
-        s.cmd("key", 1, "BackSpace")
+    s.cmd("key", 1, "ctrl+a")  # (the click is somewhere inside the path)
     s.type(1, "~/Pictures/notes.jpg\n")
     wait_for(lambda: min(s.pixel("unreadable", 60, 600)) > 120, "the style to show instead")
     assert any("could not read" in r["label"] for r in sheet(s)["rows"])
@@ -999,8 +996,7 @@ def test_settings_page_is_careful(s):
     s.cmd("sheet", 1, "settings", "agents")
     for url in ("http://127.example.com", "http://127.0.0.1.evil.example", "http://10.0.0.1"):
         click_row(s, "new-server")
-        for _ in range(40):
-            s.cmd("key", 1, "BackSpace")
+        s.cmd("key", 1, "ctrl+a")
         s.type(1, url + "\n")
         click_row(s, "add-install")
         assert "Not added" in sheet_row(s, "note")["label"], url

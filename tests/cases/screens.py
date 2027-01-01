@@ -156,8 +156,8 @@ def test_screen_sizes(s):
         said = rows[[r["id"] for r in rows].index("size-typed") + 1]
         assert "two numbers" in said["label"] and said["visible"], said
         click_row(s, "size-typed")
-        for _ in wrong:
-            key("BackSpace")
+        key("ctrl+a")
+        key("BackSpace")
     # Left half typed it does nothing either.
     typed("1444x90")
     key("Up")
