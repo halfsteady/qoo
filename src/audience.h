@@ -62,6 +62,7 @@ struct banner {
 	uint32_t window, opening, screen, mover;
 	int at;
 	bool share;
+	bool show_open;
 	const char *exposure;
 	char desktop[180]; // the last title drawn for a visit or move
 	uint32_t id;

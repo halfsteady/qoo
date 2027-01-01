@@ -157,7 +157,7 @@ static void picture_draw(cairo_t *cr, cairo_surface_t *picture, double x, double
 	cairo_restore(cr);
 }
 
-static void toast_draw(struct toast *toast, int wide, double scale) {
+static void toast_draw(struct toast *toast, int wide, double scale, bool show_open) {
 	const int pad = 12, icon = toast->picture ? QOO_SMALL_H / 2 : 32;
 	int text_x = pad + 4 + (toast->picture ? QOO_SMALL_W / 2 : icon) + 10;
 	int text_w = wide - text_x - pad - (toast->move ? 32 : 0);
@@ -166,9 +166,9 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 	/* (A question is shown whole: nothing that is being agreed to may be
 	 * behind an ellipsis.) */
 	int lines = toast->question ? QUESTION_LINES : 4;
-	int tw, app_h = 0, summary_h = 0, body_h = 0;
+	int tw, app_w = 0, app_h = 0, summary_h = 0, body_h = 0;
 	if (has_app) {
-		qoo_text_size("Sans 8", toast->app, text_w, &tw, &app_h);
+		qoo_text_size("Sans 8", toast->app, text_w, &app_w, &app_h);
 	}
 	qoo_text_size("Sans Bold 10", toast->summary, text_w, &tw, &summary_h);
 	if (has_body) {
@@ -206,7 +206,16 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 	const float soft[4] = {0.80f, 0.82f, 0.87f, 1.0f};
 	int y = pad + ((text_h < icon) ? (icon - text_h) / 2 : 0);
 	if (has_app) {
-		qoo_text_draw(cr, "Sans 8", toast->app, text_x, y, text_w, dim);
+		int room = text_w;
+		if (show_open) {
+			int w, h;
+			qoo_text_size("Sans Bold 8", "Open", 0, &w, &h);
+			if (app_w + pad + w <= room) {
+				qoo_text_draw(cr, "Sans Bold 8", "Open", text_x + room - w, y, 0, white);
+				room -= pad + w;
+			}
+		}
+		qoo_text_draw(cr, "Sans 8", toast->app, text_x, y, room, dim);
 		y += app_h + 2;
 	}
 	qoo_text_draw(cr, "Sans Bold 10", toast->summary, text_x, y, text_w, white);
@@ -241,7 +250,7 @@ static void toast_draw(struct toast *toast, int wide, double scale) {
 }
 
 static void toast_render(struct toast *toast) {
-	if (!toast->off_monitor) toast_draw(toast, toast_width(toast), 1);
+	if (!toast->off_monitor) toast_draw(toast, toast_width(toast), 1, false);
 }
 
 /* The screen a toast belongs on, if that screen is still around. */
@@ -1009,7 +1018,7 @@ static void draw_move(struct qoo_audience *a, struct banner *b, struct qoo_tople
 	struct toast card = move_card(b, w);
 	qoo_text_copy(body, sizeof(body), exposure);
 	card.body = body;
-	toast_draw(&card, width, a->dense);
+	toast_draw(&card, width, a->dense, false);
 }
 
 static int move_expire(void *data) {
@@ -1067,10 +1076,13 @@ void qoo_banners_layout(struct qoo_audience *a) {
 		}
 		char title[sizeof(b->desktop)];
 		bool visit = n && visit_title(a->cursor, n, title, sizeof(title));
+		enum qoo_notice_action action = NOTICE_NONE;
+		if (t && t->default_action) qoo_notice_read(a->cursor, b->version, &action);
+		bool show_open = action == NOTICE_CLICK;
 		if (w) {
 			if (width > 96) draw_move(a, b, w, width);
 		} else if (width > 96 && (b->node->dst_width != width || b->dense != a->dense ||
-				(visit && strcmp(b->desktop, title)))) {
+				b->show_open != show_open || (visit && strcmp(b->desktop, title)))) {
 			struct toast copy = *t;
 			if (t->signin) {
 				snprintf(title, sizeof(title), "%s wants to come in", t->about);
@@ -1082,7 +1094,8 @@ void qoo_banners_layout(struct qoo_audience *a) {
 				copy.summary = b->desktop;
 			}
 			copy.node = b->node;
-			toast_draw(&copy, width, a->dense);
+			toast_draw(&copy, width, a->dense, show_open);
+			b->show_open = show_open;
 			b->dense = a->dense;
 		}
 		int h = b->node->dst_height;
