@@ -77,7 +77,7 @@ static void usage(const char *argv0) {
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
 		"  QOO_HW_CURSOR=0|1         the monitor draws your pointer: never, or also if this is\n"
 		"                            no virtual machine (default: only in one)\n"
-		"  QOO_DESKTOPS=N            desktops on each screen, 1 to 9 (default 4)\n"
+		"  QOO_DESKTOPS=N            desktops on each screen, 1 to %d (default 4)\n"
 		"  QOO_VIRTUAL_SCREENS=LIST  screens with no monitor, e.g. \"1920x1080 1280x720\"\n"
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
 		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
@@ -88,7 +88,7 @@ static void usage(const char *argv0) {
 		"  QOO_CONFIG=FILE           read this config file instead\n"
 		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
-		argv0);
+		argv0, QOO_MAX_DESKTOPS);
 }
 
 int main(int argc, char *argv[]) {
