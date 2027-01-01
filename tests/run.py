@@ -443,6 +443,7 @@ from cases.pick import (
 )
 from cases.cost import (
     test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_what_going_to_another_window_costs,
     test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
     test_drawn_by_several_cores, test_a_window_whose_memory_goes, test_without_a_graphics_card,
     test_refused_pictures_are_counted,
@@ -963,6 +964,7 @@ TESTS = [
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
     test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,
     test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_what_going_to_another_window_costs,
     test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
     test_drawn_by_several_cores, test_a_window_whose_memory_goes, test_without_a_graphics_card,
     test_refused_pictures_are_counted,

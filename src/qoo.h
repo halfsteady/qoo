@@ -1173,6 +1173,8 @@ struct qoo_toplevel {
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
+	struct wlr_scene_tree *behind; // the frame, but for its corners and the marks
+	bool behind_waits; // (it is off while more is said of what is in it)
 	/* The frame, from outside: its shadow; a line in the colour of whoever is in it
 	 * (top and bottom in as many parts as there are people, then the sides); the
 	 * lining; and the corners, which are pictures. */
@@ -2852,7 +2854,7 @@ void qoo_ring_place(struct qoo_ring *ring, const struct wlr_box *box, int round,
 void qoo_ring_hide(struct qoo_ring *ring);
 
 /* frame.c */
-void qoo_frame_edges(struct qoo_toplevel *toplevel);
+void qoo_frame_layout(struct qoo_toplevel *toplevel, int w, int t, int b, bool anew);
 void qoo_frame_shade(struct qoo_toplevel *toplevel);
 void qoo_frame_whose(struct qoo_toplevel *toplevel);
 void qoo_frame_hide(struct qoo_toplevel *toplevel);

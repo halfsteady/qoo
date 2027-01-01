@@ -558,11 +558,14 @@ static void marks_put(struct qoo_toplevel *toplevel) {
 		y = 0;
 	}
 	bool any = way != QOO_MARKS_NONE && marks->width > 0;
+	struct wlr_scene_node *node = &toplevel->marks->node;
+	if (!any) { // (they go first, or come last: what is not there can be changed for nothing)
+		wlr_scene_node_set_enabled(node, false);
+	}
+	wlr_scene_node_set_position(node, x - QOO_BORDER, y - QOO_BORDER - toplevel->title_h);
 	show(toplevel->marks, &toplevel->held.marks, any ? qoo_draw_with(marks->width,
 		marks->height, marks_draw, marks, size) : NULL);
-	wlr_scene_node_set_enabled(&toplevel->marks->node, any);
-	wlr_scene_node_set_position(&toplevel->marks->node, x - QOO_BORDER,
-		y - QOO_BORDER - toplevel->title_h);
+	wlr_scene_node_set_enabled(node, any);
 	title_put(toplevel, said, x + (any && way == QOO_MARKS_BAR ? marks->width + 8 : 2));
 	free(marks);
 }
@@ -581,6 +584,23 @@ bool qoo_frame_tab(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 		box->height = TAB_ABOVE;
 	}
 	return true;
+}
+
+/* ---- what of it is behind the window ---------------------------------------- */
+
+/* Its shadow, its line and lining, and its bar are in a tree of their own. What is said of a
+ * part that can be seen has the scene work out again what can be seen of everything there is,
+ * and somebody who goes to another window changes some thirty things about each of the two. So
+ * that tree is off while they are, and the scene works it out twice. (Nothing of the app's is
+ * in it, and no picture is drawn meanwhile.) */
+static void behind_off(struct qoo_toplevel *toplevel) {
+	wlr_scene_node_set_enabled(&toplevel->behind->node, false);
+}
+
+static void behind_on(struct qoo_toplevel *toplevel) {
+	if (!toplevel->behind_waits) {
+		wlr_scene_node_set_enabled(&toplevel->behind->node, true);
+	}
 }
 
 /* ---- its edges -------------------------------------------------------------- */
@@ -785,7 +805,7 @@ static void line_put(struct qoo_toplevel *toplevel, int n, int side, struct wlr_
 	*is = (struct qoo_part){.kind = QOO_PART_LINE, .side = side, .lining = lining,
 		.cut = {from, to}};
 	if (!*line) {
-		*line = wlr_scene_rect_create(toplevel->tree, 0, 0, color);
+		*line = wlr_scene_rect_create(toplevel->behind, 0, 0, color);
 		if (!*line) {
 			return;
 		}
@@ -856,6 +876,14 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 			show(node, &toplevel->held.corner[i], NULL);
 			continue;
 		}
+		/* (Of one that lies over it only as much is in front as is not the app's. And
+		 * the line is as clear there as elsewhere if what is in it is dimmed.) */
+		if (corner.under && !toplevel->corner_is[i].under) {
+			wlr_scene_node_place_below(&node->node, &toplevel->content_tree->node);
+		} else if (!corner.under && toplevel->corner_is[i].under) {
+			wlr_scene_node_place_above(&node->node, toplevel->veil ? &toplevel->veil->node :
+				&toplevel->content_tree->node);
+		}
 		toplevel->corner_is[i].cut[0] = corner.round;
 		toplevel->corner_is[i].under = corner.under;
 		wlr_scene_node_set_position(&node->node,
@@ -869,14 +897,6 @@ static void corners_put(struct qoo_toplevel *toplevel, const struct qoo_edges *w
 			show_kept(node, &toplevel->held.corner[i], qoo_drawn(corner.size, corner.size,
 				corner_draw, &corner, sizeof(corner)));
 			wlr_scene_buffer_set_opacity(node, toplevel->hidden ? 0 : 1);
-			/* (Of one that lies over it only as much is in front as is not the app's. And
-			 * the line is as clear there as elsewhere if what is in it is dimmed.) */
-			if (corner.under) {
-				wlr_scene_node_place_below(&node->node, &toplevel->content_tree->node);
-			} else {
-				wlr_scene_node_place_above(&node->node, toplevel->veil ? &toplevel->veil->node :
-					&toplevel->content_tree->node);
-			}
 		}
 	}
 }
@@ -897,24 +917,45 @@ void qoo_frame_shade(struct qoo_toplevel *toplevel) {
 		copied = map.zoom != 1 || (toplevel->desktop == output->desktop && qoo_plane_copying(output));
 	}
 	toplevel->shade.opacity = toplevel->hidden ? 0 : 1;
-	qoo_shade_set(&toplevel->shade, toplevel->tree, shade, e->width, e->height, e->round,
+	qoo_shade_set(&toplevel->shade, toplevel->behind, shade, e->width, e->height, e->round,
 		!output || output->home || copied ? NULL :
 			qoo_shade_room(toplevel->server, shade, &box, &room));
 }
 
 /* Everything around it that goes by how big it is, what state it is in, and who is there. */
-void qoo_frame_edges(struct qoo_toplevel *toplevel) {
+static void edges_put(struct qoo_toplevel *toplevel) {
 	struct qoo_edges was = toplevel->edges;
 	edges_of(toplevel, &toplevel->edges);
-	qoo_frame_shade(toplevel);
 	if (!memcmp(&toplevel->edges, &was, sizeof(was))) {
+		qoo_frame_shade(toplevel);
 		return;
 	}
+	behind_off(toplevel);
+	qoo_frame_shade(toplevel);
 	lines_put(toplevel);
+	behind_on(toplevel);
 	corners_put(toplevel, &was);
 }
 
-/* Who is in it has changed: whose colours it has. */
+/* Its bar is `w` wide and `t` high, and is so far from its edges (`b`). */
+void qoo_frame_layout(struct qoo_toplevel *toplevel, int w, int t, int b, bool anew) {
+	toplevel->behind_waits = true; // (to be switched on once, after all of this)
+	edges_put(toplevel);
+	wlr_scene_node_set_enabled(&toplevel->titlebar->node, t > 0);
+	wlr_scene_node_set_enabled(&toplevel->title->node, t > 0);
+	wlr_scene_node_set_position(&toplevel->titlebar->node, b, b);
+	wlr_scene_rect_set_size(toplevel->titlebar, w, t);
+	wlr_scene_node_set_enabled(&toplevel->controls->node, qoo_frame_has_controls(toplevel));
+	wlr_scene_node_set_position(&toplevel->controls->node,
+		look.left ? b : b + w - 3 * QOO_CONTROL_WIDTH, b);
+	if (anew) {
+		qoo_frame_draw(toplevel);
+	}
+	toplevel->behind_waits = false;
+	behind_on(toplevel);
+}
+
+/* Who is in it has changed: whose colours it has, and whose marks. */
 void qoo_frame_whose(struct qoo_toplevel *toplevel) {
 	struct qoo_cursor *cursor;
 	toplevel->nring = 0;
@@ -923,12 +964,17 @@ void qoo_frame_whose(struct qoo_toplevel *toplevel) {
 			memcpy(toplevel->ring[toplevel->nring++], cursor->color, sizeof(cursor->color));
 		}
 	}
+	toplevel->behind_waits = true;
+	edges_put(toplevel);
 	part_paint(toplevel, toplevel->titlebar, toplevel->nring > 0 ? color_bar_active : color_bar);
-	qoo_frame_edges(toplevel);
+	qoo_frame_draw(toplevel);
+	toplevel->behind_waits = false;
+	behind_on(toplevel);
 }
 
 /* It is not to be seen for a while (`hidden`), or it is again. */
 void qoo_frame_hide(struct qoo_toplevel *toplevel) {
+	behind_off(toplevel);
 	for (int i = 0; i < 2 * QOO_MARKS_MOST + 2; i++) {
 		if (toplevel->line[i]) {
 			part_paint(toplevel, toplevel->line[i], toplevel->line_is[i].color);
@@ -947,6 +993,7 @@ void qoo_frame_hide(struct qoo_toplevel *toplevel) {
 	wlr_scene_buffer_set_opacity(toplevel->title, opacity);
 	wlr_scene_buffer_set_opacity(toplevel->controls, opacity);
 	qoo_shade_opacity(&toplevel->shade, opacity);
+	behind_on(toplevel);
 }
 
 /* ---- all of it ------------------------------------------------------------- */
@@ -954,21 +1001,22 @@ void qoo_frame_hide(struct qoo_toplevel *toplevel) {
 static struct wlr_scene_rect *face_make(struct qoo_toplevel *toplevel, struct qoo_part *is,
 		enum qoo_part_kind kind) {
 	*is = (struct qoo_part){.kind = kind, .color = color_bar};
-	struct wlr_scene_rect *rect = wlr_scene_rect_create(toplevel->tree, 0, 0, color_bar);
+	struct wlr_scene_rect *rect = wlr_scene_rect_create(toplevel->behind, 0, 0, color_bar);
 	rect->node.data = is;
 	return rect;
 }
 
 /* (Before what the app draws is there: it goes over this.) */
 void qoo_frame_make(struct qoo_toplevel *toplevel) {
+	toplevel->behind = wlr_scene_tree_create(toplevel->tree);
 	for (int i = 0; i < 4; i++) {
 		toplevel->lining[i] = face_make(toplevel, &toplevel->lining_is[i], QOO_PART_LINING);
 	}
 	toplevel->titlebar = face_make(toplevel, &toplevel->bar_is, QOO_PART_FACE);
 	static const struct qoo_part title = {.kind = QOO_PART_TITLE};
-	toplevel->title = wlr_scene_buffer_create(toplevel->tree, NULL);
+	toplevel->title = wlr_scene_buffer_create(toplevel->behind, NULL);
 	toplevel->title->node.data = (void *)&title;
-	toplevel->controls = wlr_scene_buffer_create(toplevel->tree, NULL);
+	toplevel->controls = wlr_scene_buffer_create(toplevel->behind, NULL);
 	wlr_scene_node_set_enabled(&toplevel->controls->node, false);
 }
 

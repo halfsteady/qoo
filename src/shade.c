@@ -256,11 +256,9 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 		}
 		wlr_scene_node_lower_to_bottom(&shade->tree->node);
 	}
-	if (shade->kind != kind || shade->scale != qoo_draw_scale()) {
-		/* (All of it changes: with each thing said of each piece, what can be seen of
-		 * everything would be worked out again. Switched off, it is once, and once more.) */
-		wlr_scene_node_set_enabled(&shade->tree->node, false);
-	}
+	/* (With each thing said of each piece, what can be seen of everything would be worked out
+	 * again. Switched off, it is once, and once more.) */
+	wlr_scene_node_set_enabled(&shade->tree->node, false);
 	shade->kind = kind;
 	shade->width = width;
 	shade->height = height;

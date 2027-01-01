@@ -510,7 +510,6 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
 	memcpy(toplevel->frame_color, latest ? latest->color : color_unfocused,
 		sizeof(toplevel->frame_color));
 	qoo_frame_whose(toplevel);
-	qoo_frame_draw(toplevel);
 	qoo_widget_focused(toplevel);
 
 	if (toplevel->xdg_toplevel->base->initialized) {
@@ -554,11 +553,6 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 		wlr_scene_subsurface_tree_set_clip(&toplevel->content_tree->node, &geo);
 	}
 
-	wlr_scene_node_set_enabled(&toplevel->titlebar->node, t > 0);
-	wlr_scene_node_set_enabled(&toplevel->title->node, t > 0);
-	wlr_scene_node_set_position(&toplevel->titlebar->node, b, b);
-	wlr_scene_rect_set_size(toplevel->titlebar, w, t);
-
 	toplevel->content_w = w;
 	toplevel->content_h = h;
 	toplevel->title_h = t;
@@ -566,13 +560,7 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	if (other) { // (with its new size: it may be over the edge of its screen now)
 		qoo_arrange_changed_of(toplevel);
 	}
-	wlr_scene_node_set_enabled(&toplevel->controls->node, qoo_frame_has_controls(toplevel));
-	wlr_scene_node_set_position(&toplevel->controls->node,
-		qoo_look()->left ? b : b + w - 3 * QOO_CONTROL_WIDTH, b);
-	qoo_frame_edges(toplevel);
-	if (resized) {
-		qoo_frame_draw(toplevel);
-	}
+	qoo_frame_layout(toplevel, w, t, b, resized);
 }
 
 /* The window it is a dialog of, or NULL. */

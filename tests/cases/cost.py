@@ -5,7 +5,7 @@ import tempfile
 import time
 
 from pulse import Pulse
-from support import Session, Told, card, lend, refused, settled, shot_pixel, titled, wait_for
+from support import Session, Told, card, lend, looks, refused, settled, shot_pixel, titled, wait_for
 
 
 def of_screen(s, name=None):
@@ -53,6 +53,53 @@ def test_the_map_is_drawn_once_for_a_picture(s):
     told = s.cmd("stats")
     made, pictures = told["drawn"]["made"] - made, told["screens"][0]["pictures"] - pictures
     assert 0 < made <= pictures + 3 < 150, (made, pictures)
+
+
+def beside(q, n):
+    """So many windows, none over another."""
+    wins = []
+    for i in range(n):
+        wins.append(q.spawn_window(1, f"foot -o cursor.blink=no -o resize-delay-ms=0 -T window-{i} "
+                                      "-w 320x240 -e cat")["id"])
+        q.cmd("place", wins[-1], 60 + i * 400, 300)
+    settled(q)
+    time.sleep(.5)
+    return wins
+
+
+def test_what_going_to_another_window_costs(s):
+    """Somebody who goes to another window changes some thirty things about the frame of each of the
+    two. What can be seen of everything there is is worked out again a few times for that, and not
+    for each."""
+    env, looked = looks(QOO_HEADLESS_SIZE="3840x1000")
+    q = Session(f"{s.name}-q", env=env)
+    try:
+        wins, n = beside(q, 6), 30
+
+        def cost(do):
+            points, before = of_screen(q)["points"], looked()
+            for i in range(n):
+                do(i)
+                time.sleep(.03)
+            time.sleep(.3)
+            return (looked() - before) / n, (of_screen(q)["points"] - points) / n
+        often, points = cost(lambda i: q.cmd("focus", 1, wins[i % 6]))
+        print(f"for a focus change: {often:.1f} times, {points / 1e3:.0f} k points")
+        step, _ = cost(lambda i: q.cmd("place", wins[2], 860 + i, 320))
+        print(f"for a step: {step:.1f} times")
+        c = q.windows()[wins[5]]["content"]
+        x, y = c["x"] + c["width"] + 1, c["y"] + c["height"] + 1
+        q.cmd("move", 1, x, y)
+        q.cmd("button", 1, "left", "down")
+        size, _ = cost(lambda i: q.cmd("move", 1, x + 4 * i, y + 3 * i))
+        q.cmd("button", 1, "left", "up")
+        assert q.windows()[wins[5]]["content"]["width"] > c["width"] + 80, (c, q.windows()[wins[5]])
+        print(f"for another size: {size:.1f} times")
+        assert often <= 12, often
+        assert step <= 1.5, step
+        assert size <= 12, size
+    finally:
+        q.close()
 
 
 def test_a_screen_that_cannot_keep_up(s):
