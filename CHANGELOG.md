@@ -114,6 +114,7 @@
 
 ### Fixes in this update
 
+- When a window can’t shrink enough to fit below the bar, drag its title up a little farther to reach the buttons at the bottom. There’s still enough of the title to pull it back down.
 - If personal desktops can’t be read, or can’t be saved for a minute, qoo says so. It keeps trying to save them by itself.
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.

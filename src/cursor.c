@@ -793,7 +793,7 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	if (cursor->grabbed->widget) {
 		qoo_widget_align(cursor->grabbed, &box);
 	}
-	/* A title bar must never slide under the panel, out of reach. (On an infinite
+	/* Keep enough of the title bar within reach. (On an infinite
 	 * desktop one may be further up already, of a window that is higher than what is
 	 * to be seen: it is not to jump.) */
 	struct wlr_box area;
@@ -804,6 +804,19 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 			qoo_output_at(cursor->server, cursor->wlr_cursor->x,
 				cursor->wlr_cursor->y) == cursor->grabbed->output);
 		int least = there && cursor->grab_box.y < area.y ? cursor->grab_box.y : area.y;
+		struct qoo_output *at;
+		int desktop = qoo_cursor_desktop(cursor, &at);
+		if (!cursor->own && at && !at->home && !qoo_plane_on(at, desktop) &&
+				!qoo_toplevel_on_plane(cursor->grabbed)) {
+			least = qoo_toplevel_move_top(cursor->grabbed, &area);
+			/* More room while held: let it come down with the hand,
+			 * or when let go. Do not push it out from under the pointer. */
+			int was = cursor->grabbed->tree->node.y;
+			if (cursor->lifted && at == cursor->grabbed->output && was < least) least = was;
+			cursor->lifted = box.y < area.y && least < area.y;
+		} else {
+			cursor->lifted = false;
+		}
 		box.y = box.y < least ? least : box.y;
 	}
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
@@ -1356,6 +1369,9 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct wlr_box area;
 		qoo_plane_area_for(cursor, toplevel, true, &area);
 		cursor->grab_above = box.y < area.y;
+		cursor->lifted = cursor->grab_above && !cursor->own && toplevel->output &&
+			!toplevel->output->home && !qoo_plane_on(toplevel->output, toplevel->desktop) &&
+			qoo_toplevel_move_top(toplevel, &area) < area.y;
 		qoo_cursor_set_shape(cursor, QOO_SHAPE_GRABBING);
 		if (late) {
 			cursor_process_move(cursor); // (catch up with the pointer now)
@@ -1424,6 +1440,8 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 			wlr_scene_node_set_position(&dropped->tree->node, box.x, box.y);
 		}
 		qoo_toplevel_set_tile(dropped, snap);
+	} else if (dropped && cursor->lifted) {
+		qoo_toplevel_refit(dropped);
 	}
 }
 

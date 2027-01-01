@@ -112,6 +112,7 @@ struct surface {
 	struct org_kde_kwin_server_decoration *kde;
 	struct xdg_popup *popup;
 	struct xdg_dialog_v1 *dialog;
+	bool fixed; // ignores requests to resize, like a dialog already at its minimum
 	bool fits; // it takes no more than it is told there is
 	int width, height;
 	uint32_t color;
@@ -446,7 +447,7 @@ static const struct xdg_surface_listener xdg_listener = {xdg_configure};
 static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
 		int32_t width, int32_t height, struct wl_array *states) {
 	struct surface *surface = data;
-	if (width > 0 && height > 0) {
+	if (!surface->fixed && width > 0 && height > 0) {
 		surface->width = width;
 		surface->height = height;
 	}
@@ -582,6 +583,7 @@ static void window_new(const char *name, const char *parent, const char *token,
 	if (first && !strcmp(first, "max")) {
 		xdg_toplevel_set_maximized(surface->toplevel);
 	} else if (first && !strcmp(first, "fixed")) {
+		surface->fixed = true;
 		xdg_toplevel_set_min_size(surface->toplevel, width, height);
 		xdg_toplevel_set_max_size(surface->toplevel, width, height);
 	} else if (first && !strcmp(first, "min")) {

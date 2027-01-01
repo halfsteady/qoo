@@ -979,6 +979,7 @@ struct qoo_cursor {
 	struct qoo_toplevel *grabbed;
 	double grab_x, grab_y;
 	struct wlr_box grab_box;
+	bool lifted; // held partly under the panel to get at the bottom
 	bool grab_above; // its title was out of sight then, above what was to be seen
 	bool by_mouse;   // its mouse is moved just now
 	bool trails;     // ... and what it carries is to follow (qoo_cursors_catch_up)
@@ -2856,6 +2857,7 @@ int qoo_toplevels_in_order(struct qoo_server *server, struct qoo_toplevel **orde
 void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere);
 struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
+int qoo_toplevel_move_top(struct qoo_toplevel *toplevel, const struct wlr_box *area);
 void qoo_toplevel_floating_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 /* Recover the position before a smaller home moved this window into
  * reach. Leaves x and y alone off a home, on a home that hasn't shrunk,

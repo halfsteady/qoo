@@ -441,6 +441,80 @@ def on_it(dialog, parent):
     return abs(ax - bx) <= 1 and abs(ay - by) <= 1
 
 
+def test_reach_the_bottom_of_a_tall_window(s):
+    """A Print dialog whose minimum is higher than the room below the bar.
+    Pull it up to reach the buttons, and back by the part of the title left."""
+    out = screen_name(s)
+    s.cmd("output", out, "scale", 1.5)
+    area = s.outputs()[out]["usable"]
+    assert (area["y"], area["height"]) == (34, 566), area
+    app = Told(s, 1)
+    app.new("SSD-letter")
+    win = app.new("SSD-print", "SSD-letter", "size=868x551", "first=fixed")
+    box = lambda: s.windows()[win]
+    assert (box()["y"], box()["height"]) == (34, 585), box()
+
+    def lift():
+        x = box()["x"] + 125
+        s.cmd("move", 1, x, 56)
+        s.cmd("button", 1, "left", "down")
+        s.cmd("move", 1, x, 35)
+        assert box()["y"] == 15, box()
+
+    lift()
+    s.cmd("button", 1, "left", "up")
+    assert box()["y"] + box()["height"] == 600
+    app.listen()
+    s.cmd("click", 1, box()["x"] + 240, 592)
+    wait_for(lambda: "button SSD-print down" in app.heard("button"), "the button at the foot")
+    s.cmd("drag", 1, box()["x"] + 210, 41, box()["x"] + 210, 60)
+    assert box()["y"] == 34
+    lift()
+    s.cmd("button", 1, "left", "up")
+    s.cmd("set", "title_bars", "compact")
+    assert box()["y"] == 19, box()
+    s.cmd("set", "title_bars", "regular")
+    s.cmd("output", out, "scale", 1)
+    assert box()["y"] == 34, box()
+
+
+test_reach_the_bottom_of_a_tall_window.env = {"QOO_HEADLESS_SIZE": "1440x900"}
+
+
+def test_how_far_a_window_can_be_pulled_up(s):
+    """A point to spare, a point short, and one much taller than the screen."""
+    out = screen_name(s)
+    s.cmd("output", out, "scale", 1.5)
+    app = Told(s, 1)
+    for height, top in ((531, 34), (533, 33), (724, 15)):
+        name = f"SSD-{height}"
+        win = app.new(name, f"size=450x{height}", "first=fixed")
+        x = s.windows()[win]["x"] + 110
+        s.cmd("move", 1, x, 57)
+        s.cmd("button", 1, "left", "down")
+        s.cmd("move", 1, x, 35)
+        assert s.windows()[win]["y"] == top, s.windows()[win]
+        if height == 724:
+            # Changing scale with the button held waits until the drop.
+            s.cmd("output", out, "scale", 1)
+            assert s.windows()[win]["y"] == top
+        s.cmd("button", 1, "left", "up")
+        assert s.windows()[win]["y"] == (34 if height == 724 else top)
+        if height == 533:
+            # The same if picked up again but not yet moved.
+            s.cmd("move", 1, x + 75, 50)
+            s.cmd("button", 1, "left", "down")
+            s.cmd("output", out, "scale", 1)
+            assert s.windows()[win]["y"] == top
+            s.cmd("button", 1, "left", "up")
+            assert s.windows()[win]["y"] == 34
+            s.cmd("output", out, "scale", 1.5)
+        app.do("hide", name)
+
+
+test_how_far_a_window_can_be_pulled_up.env = {"QOO_HEADLESS_SIZE": "1440x900"}
+
+
 def test_a_dialog_is_on_its_window(s):
     """What a window asks is in the middle of that window, on its screen and desktop,
     wherever the pointer is by then. Its keys are for who works in that window: who has
