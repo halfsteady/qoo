@@ -618,8 +618,15 @@ function tip(message, once) {
     seenTips.add(once);
     save(once, '1');
   }
-  feedback(message, true);
+  feedback(message, once || true);
 }
+
+// Menus in the remote picture can open without taking focus from Type.
+function hideTypeTip() {
+  if (showingTip === 'seenTypeTip') feedback('');
+}
+$('screen').addEventListener('pointerdown', hideTypeTip, true);
+$('screen').addEventListener('keydown', hideTypeTip, true);
 
 function windowTip(width) {
   // Match QOO_PANEL_NARROW in src/qoo.h.
@@ -883,6 +890,7 @@ function typingControls(session) {
   // while moving between the keys and the field, just as on a tap.
   function leaveTyping(event) {
     if (event.relatedTarget === input || keys.contains(event.relatedTarget)) return;
+    hideTypeTip();
     arm(false);
     keys.hidden = true;
     fitControls();
@@ -906,6 +914,7 @@ function typingControls(session) {
   };
   input.addEventListener('compositionend', event => {
     if (!ready()) return;
+    hideTypeTip();
     text(event.data);
     // Some keyboards follow compositionend with an insert for the same text.
     committed = event.data;
@@ -913,6 +922,7 @@ function typingControls(session) {
     reset();
   });
   input.oninput = event => {
+    hideTypeTip();
     if (event.isComposing || !ready()) return;
     if (event.inputType === 'insertFromPaste') rejectPaste(event);
     else if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
