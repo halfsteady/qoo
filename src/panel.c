@@ -83,6 +83,7 @@ struct panel_item {
 	uint32_t serial; // whose it is, of a cursor (a number is given to the next one)
 	struct qoo_output *output; // what a desktop is one of (none, or off: NULL)
 	struct wlr_box box; // layout coordinates
+	uint64_t who; // who was in that window when it was drawn
 };
 
 struct qoo_panel {
@@ -95,6 +96,9 @@ struct qoo_panel {
 	struct wlr_box box;
 	struct panel_item items[PANEL_MAX_ITEMS];
 	int nitems;
+	double ty;  // how far down its words are
+	char clock[64]; // what the time was when all of it was drawn
+	uint64_t rest;  // and what else there was to tell (rest_of)
 	bool again; // it is to be drawn again
 };
 
@@ -854,6 +858,158 @@ static bool homes_for_admins(struct qoo_server *server) {
 	return false;
 }
 
+static uint64_t with(uint64_t all, uint64_t one) {
+	return (all ^ one) * 0x100000001b3u + 1;
+}
+
+/* What a bar tells without being asked to: on which desktop each of them is, and that all
+ * desktops are to be seen. (No bar is drawn for a pointer that goes to another screen, nor when
+ * those are opened: it tells of that when it is drawn for something else.) */
+static uint64_t rest_of(struct qoo_panel *panel) {
+	uint64_t rest = panel->output && panel->output->overview;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &panel->server->cursors, link) {
+		struct qoo_output *at = NULL;
+		int on = qoo_cursor_desktop(cursor, &at);
+		rest = with(with(with(rest, cursor->serial), at ? at->serial : 0), (uint64_t)on);
+	}
+	return rest;
+}
+
+/* Who is in that window, as its entry in the bar tells it: each of them, and the last who came
+ * (`latest`), whose colour it has. 0: nobody. */
+static uint64_t who_in(struct qoo_server *server, struct qoo_toplevel *toplevel,
+		struct qoo_cursor **latest, int *count) {
+	uint64_t who = 0;
+	struct qoo_cursor *cursor;
+	*latest = NULL;
+	*count = 0;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->focus != toplevel) {
+			continue;
+		}
+		who = with(who, cursor->serial);
+		++*count;
+		if (!*latest || cursor->focus_seq > (*latest)->focus_seq) {
+			*latest = cursor;
+		}
+	}
+	return *latest ? with(who, (*latest)->serial) : 0;
+}
+
+/* The entry of a window, `bw` wide. Returns who it says is in there. */
+static uint64_t window_entry(cairo_t *cr, struct qoo_panel *panel, struct qoo_toplevel *toplevel,
+		int x, int bw, double ty) {
+	struct qoo_server *server = panel->server;
+	struct qoo_cursor *latest, *cursor;
+	int h = panel->box.height, by = PANEL_INSET, bh = h - 2 * by, focused;
+	uint64_t who = who_in(server, toplevel, &latest, &focused);
+	qoo_rounded_rect(cr, x, by, bw, bh, 7);
+	if (latest) {
+		cairo_set_source_rgba(cr, latest->color[0], latest->color[1],
+			latest->color[2], 0.24);
+	} else {
+		cairo_set_source_rgba(cr, 1, 1, 1,
+			toplevel->minimized ? 0.025 : 0.065);
+	}
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1,
+		panel_hot(panel, PANEL_WINDOW, toplevel->id) ? 0.08 : 0);
+	cairo_fill(cr);
+
+	bool seen = toplevel->seen_by[0] && bw > 60;
+	int mark = toplevel->minimized ? 16 : 0;
+	int end = bw - (seen ? 30 : 8);
+	int room = end - 30 - mark;
+	bool label = room >= 34; // enough for a few letters and the ellipsis
+	/* Where the name would not fit, centre the icon and mark together. */
+	int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18 - mark) / 2;
+	cairo_save(cr);
+	if (mark) cairo_push_group(cr);
+	qoo_window_icon(cr, toplevel, x + icon, h / 2.0 - 9, 18);
+	if (mark) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.45);
+	}
+	cairo_restore(cr);
+	if (label) {
+		qoo_text_name(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room,
+			mark ? color_dim : color_text);
+	}
+	if (mark) {
+		draw_minimized(cr, x + (label ? end : icon + 18 + mark) - 6, h / 2.0);
+	}
+	if (seen) { // somebody else is shown it: an eye
+		double ex = x + bw - 16, ey = h / 2.0;
+		cairo_new_path(cr);
+		cairo_move_to(cr, ex - 8, ey);
+		cairo_curve_to(cr, ex - 4, ey - 6, ex + 4, ey - 6, ex + 8, ey);
+		cairo_curve_to(cr, ex + 4, ey + 6, ex - 4, ey + 6, ex - 8, ey);
+		cairo_close_path(cr);
+		cairo_set_source_rgba(cr, color_text[0], color_text[1],
+			color_text[2], 0.9);
+		cairo_set_line_width(cr, 1.4);
+		cairo_stroke(cr);
+		cairo_arc(cr, ex, ey, 2.4, 0, 2 * M_PI);
+		cairo_fill(cr);
+	}
+
+	/* One underline segment per cursor focused here. */
+	if (focused > 0) {
+		double seg = (bw - 16.0) / focused, sx = x + 8;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			if (cursor->focus != toplevel) {
+				continue;
+			}
+			underline(cr, cursor, sx, by + bh, seg);
+			sx += seg;
+		}
+	}
+	return who;
+}
+
+/* The list stands in for the windows that have no entry: the last who came to one of those. */
+static struct qoo_cursor *latest_listed(struct qoo_panel *panel, struct qoo_toplevel **windows,
+		int from, int n) {
+	struct qoo_cursor *latest = NULL, *cursor;
+	wl_list_for_each(cursor, &panel->server->cursors, link) {
+		if ((panel->own && cursor != panel->own) || !cursor->focus ||
+				(latest && latest->focus_seq >= cursor->focus_seq)) {
+			continue;
+		}
+		for (int i = from; i < n; i++) {
+			if (cursor->focus == windows[i]) {
+				latest = cursor;
+				break;
+			}
+		}
+	}
+	return latest;
+}
+
+/* The button of that list, for all but the first `shown` of them. Returns who it says is in
+ * there. */
+static uint64_t rest_entry(cairo_t *cr, struct qoo_panel *panel, struct qoo_toplevel **windows,
+		int shown, int n, int x, double ty) {
+	char more[16];
+	snprintf(more, sizeof(more), shown && n - shown < 100 ? "+%d" : "%d", n - shown);
+	list_button(cr, panel, NULL, more, x, PANEL_LIST_W, ty);
+	struct qoo_cursor *latest = latest_listed(panel, windows, shown, n);
+	if (latest) {
+		underline(cr, latest, x + 8, panel->box.height - PANEL_INSET, PANEL_LIST_W - 16);
+	}
+	return latest ? latest->serial : 0;
+}
+
+/* What is under all of it. */
+static void bar_ground(cairo_t *cr, int w, int h) {
+	cairo_set_source_rgba(cr, 0.075, 0.080, 0.105, 0.95);
+	cairo_paint(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+	cairo_rectangle(cr, 0, h - 1, w, 1);
+	cairo_fill(cr);
+}
+
 static void panel_render(struct qoo_panel *panel) {
 	struct qoo_server *server = panel->server;
 	if (panel->own) {
@@ -876,17 +1032,14 @@ static void panel_render(struct qoo_panel *panel) {
 		return;
 	}
 	panel->nitems = 0;
-
-	cairo_set_source_rgba(cr, 0.075, 0.080, 0.105, 0.95);
-	cairo_paint(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
-	cairo_rectangle(cr, 0, h - 1, w, 1);
-	cairo_fill(cr);
+	clock_text(server, panel->clock, sizeof(panel->clock), false);
+	panel->rest = rest_of(panel);
+	bar_ground(cr, w, h);
 
 	int by = PANEL_INSET, bh = h - 2 * by;
 	int th, tw;
 	qoo_text_size(PANEL_FONT, "Ag", 0, &tw, &th);
-	double ty = (h - th) / 2.0;
+	double ty = panel->ty = (h - th) / 2.0;
 	bool narrow = qoo_compact_bar(panel->own, w);
 	bool touch = h > QOO_PANEL_HEIGHT;
 
@@ -1244,102 +1397,15 @@ zoom:
 		}
 		if (bw > PANEL_WINDOW_MAX) bw = PANEL_WINDOW_MAX;
 		for (int i = 0; i < shown; i++) {
-			struct qoo_toplevel *toplevel = windows[i];
-			struct qoo_cursor *latest = NULL;
-			int focused = 0;
-			wl_list_for_each(cursor, &server->cursors, link) {
-				if (cursor->focus != toplevel) {
-					continue;
-				}
-				focused++;
-				if (!latest || cursor->focus_seq > latest->focus_seq) {
-					latest = cursor;
-				}
-			}
-			qoo_rounded_rect(cr, x, by, bw, bh, 7);
-			if (latest) {
-				cairo_set_source_rgba(cr, latest->color[0], latest->color[1],
-					latest->color[2], 0.24);
-			} else {
-				cairo_set_source_rgba(cr, 1, 1, 1,
-					toplevel->minimized ? 0.025 : 0.065);
-			}
-			cairo_fill_preserve(cr);
-			cairo_set_source_rgba(cr, 1, 1, 1,
-				panel_hot(panel, PANEL_WINDOW, toplevel->id) ? 0.08 : 0);
-			cairo_fill(cr);
-
-			bool seen = toplevel->seen_by[0] && bw > 60;
-			int mark = toplevel->minimized ? 16 : 0;
-			int end = bw - (seen ? 30 : 8);
-			int room = end - 30 - mark;
-			bool label = room >= 34; // enough for a few letters and the ellipsis
-			/* Where the name would not fit, centre the icon and mark together. */
-			int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18 - mark) / 2;
-			cairo_save(cr);
-			if (mark) cairo_push_group(cr);
-			qoo_window_icon(cr, toplevel, x + icon, h / 2.0 - 9, 18);
-			if (mark) {
-				cairo_pop_group_to_source(cr);
-				cairo_paint_with_alpha(cr, 0.45);
-			}
-			cairo_restore(cr);
-			if (label) {
-				qoo_text_name(cr, PANEL_FONT, qoo_toplevel_title(toplevel), x + 30, ty, room,
-					mark ? color_dim : color_text);
-			}
-			if (mark) {
-				draw_minimized(cr, x + (label ? end : icon + 18 + mark) - 6, h / 2.0);
-			}
-			if (seen) { // somebody else is shown it: an eye
-				double ex = x + bw - 16, ey = h / 2.0;
-				cairo_new_path(cr);
-				cairo_move_to(cr, ex - 8, ey);
-				cairo_curve_to(cr, ex - 4, ey - 6, ex + 4, ey - 6, ex + 8, ey);
-				cairo_curve_to(cr, ex + 4, ey + 6, ex - 4, ey + 6, ex - 8, ey);
-				cairo_close_path(cr);
-				cairo_set_source_rgba(cr, color_text[0], color_text[1],
-					color_text[2], 0.9);
-				cairo_set_line_width(cr, 1.4);
-				cairo_stroke(cr);
-				cairo_arc(cr, ex, ey, 2.4, 0, 2 * M_PI);
-				cairo_fill(cr);
-			}
-
-			/* One underline segment per cursor focused here. */
-			if (focused > 0) {
-				double seg = (bw - 16.0) / focused, sx = x + 8;
-				wl_list_for_each(cursor, &server->cursors, link) {
-					if (cursor->focus != toplevel) {
-						continue;
-					}
-					underline(cr, cursor, sx, by + bh, seg);
-					sx += seg;
-				}
-			}
-			panel_add_item(panel, PANEL_WINDOW, toplevel->id, x, 0, bw, h);
+			uint64_t who = window_entry(cr, panel, windows[i], x, bw, ty);
+			panel_add_item(panel, PANEL_WINDOW, windows[i]->id, x, 0, bw, h)->who = who;
 			x += bw + gap;
 		}
 		if (shown < n) {
-			char more[16];
-			snprintf(more, sizeof(more), shown && n - shown < 100 ? "+%d" : "%d", n - shown);
-			list_button(cr, panel, NULL, more, x, PANEL_LIST_W, ty);
-			/* The list stands in for the buttons that did not fit. */
-			struct qoo_cursor *latest = NULL;
-			wl_list_for_each(cursor, &server->cursors, link) {
-				if ((panel->own && cursor != panel->own) || !cursor->focus ||
-						(latest && latest->focus_seq >= cursor->focus_seq)) {
-					continue;
-				}
-				for (int i = shown; i < n; i++) {
-					if (cursor->focus == windows[i]) {
-						latest = cursor;
-						break;
-					}
-				}
-			}
-			if (latest) {
-				underline(cr, latest, x + 8, by + bh, PANEL_LIST_W - 16);
+			int list = panel->nitems;
+			uint64_t who = rest_entry(cr, panel, windows, shown, n, x, ty);
+			if (panel->nitems > list) {
+				panel->items[list].who = who;
 			}
 		}
 	}
@@ -1399,12 +1465,98 @@ static void panel_redraw(struct qoo_panel *panel) {
 	}
 }
 
-static void panel_again(struct qoo_panel *panel, bool all) {
-	if (panel && (all || panel->again)) {
-		panel->again = false;
-		if (!wlr_box_empty(&panel->box)) { // (else its screen is off)
-			panel_redraw(panel);
+/* (QOO_CHECK_PICTURES=1.) Is that what it comes to if all of it is drawn? (But for the time, if
+ * that has gone on since all of it was.) */
+static void entries_check(struct qoo_panel *panel) {
+	char clock[sizeof(panel->clock)];
+	memcpy(clock, panel->clock, sizeof(clock));
+	struct wlr_buffer *buffer = wlr_buffer_lock(panel->node->buffer);
+	panel_render(panel);
+	if (!strcmp(clock, panel->clock) && !qoo_same_picture(buffer, panel->node->buffer)) {
+		wlr_log(WLR_ERROR, "a bar is not what it should be");
+		abort();
+	}
+	wlr_buffer_unlock(buffer);
+}
+
+/* Somebody went from one window to another. Nothing is elsewhere in the bar by that, and only
+ * the entries of those two look different: they are drawn again, on a copy of what there is,
+ * and no more of the screen than that is. False: it takes all of it. */
+static bool panel_entries(struct qoo_panel *panel) {
+	struct qoo_server *server = panel->server;
+	struct wlr_buffer *was = panel->node->buffer, *buffer = NULL;
+	struct qoo_cursor *cursor;
+	if (!was || qoo_compact_bar(panel->own, panel->box.width) || // (that one says where they are)
+			panel->rest != rest_of(panel)) {
+		return false;
+	}
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->dwell.pending) {
+			return false; // (a line lies over what is waited at)
 		}
+	}
+	int shown = 0, n = -1, nitems = panel->nitems;
+	struct qoo_toplevel *windows[QOO_LISTED_MAX];
+	cairo_t *cr = NULL;
+	pixman_region32_t fresh;
+	pixman_region32_init(&fresh);
+	bool ok = true;
+	for (int i = 0; i < nitems && ok; i++) {
+		struct panel_item *item = &panel->items[i];
+		struct qoo_toplevel *toplevel = NULL;
+		uint64_t who = item->who;
+		struct qoo_cursor *latest;
+		int count;
+		if (item->kind == PANEL_WINDOW) {
+			shown++;
+			toplevel = qoo_toplevel_by_id(server, item->id);
+			who = toplevel ? who_in(server, toplevel, &latest, &count) : who;
+		} else if (item->kind == PANEL_WINDOWS) { // (it comes after those)
+			n = panel_windows(panel, windows, QOO_LISTED_MAX, NULL);
+			latest = latest_listed(panel, windows, shown, n);
+			who = latest ? latest->serial : 0;
+		}
+		if (who == item->who) {
+			continue;
+		}
+		cr = cr ? cr : qoo_canvas_over(was, &buffer);
+		if (!cr) {
+			ok = false;
+			break;
+		}
+		int x = item->box.x - panel->box.x;
+		cairo_save(cr);
+		qoo_canvas_part(cr, x, item->box.width, &fresh);
+		bar_ground(cr, panel->box.width, panel->box.height);
+		item->who = item->kind == PANEL_WINDOW ?
+			window_entry(cr, panel, toplevel, x, item->box.width, panel->ty) :
+			rest_entry(cr, panel, windows, shown, n, x, panel->ty);
+		panel->nitems = nitems; // (it is there already)
+		cairo_restore(cr);
+	}
+	if (cr) {
+		qoo_canvas_end(cr);
+	}
+	if (cr && ok) {
+		qoo_scene_set_part(panel->node, buffer, &fresh);
+		if (qoo_pictures_checked()) {
+			entries_check(panel);
+		}
+	}
+	if (buffer) {
+		wlr_buffer_drop(buffer);
+	}
+	pixman_region32_fini(&fresh);
+	return ok;
+}
+
+static void panel_again(struct qoo_panel *panel, bool all, bool who) {
+	if (!panel || wlr_box_empty(&panel->box)) { // (its screen is off)
+		return;
+	}
+	if (all || panel->again || (who && !panel_entries(panel))) {
+		panel->again = false;
+		panel_redraw(panel);
 	}
 }
 
@@ -1412,10 +1564,10 @@ static void tip_follow(struct qoo_cursor *cursor);
 
 static void panel_idle_render(void *data) {
 	struct qoo_server *server = data;
-	bool all = server->panel_all, named = all || server->panel_named;
+	bool all = server->panel_all, who = server->panel_who, named = all || who || server->panel_named;
 	server->panel_idle = NULL;
-	server->panel_all = server->panel_named = false;
-	if (all) {
+	server->panel_all = server->panel_who = server->panel_named = false;
+	if (all || who) {
 		qoo_access_sweep(server); // (a window has moved, perhaps, to where it is not theirs)
 	}
 	if (named) {
@@ -1424,15 +1576,15 @@ static void panel_idle_render(void *data) {
 	}
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		panel_again(output->panel, all);
+		panel_again(output->panel, all, who);
 	}
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &server->shadows, link) {
-		panel_again(shadow->panel, all);
+		panel_again(shadow->panel, all, who);
 	}
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		panel_again(cursor->panel, all);
+		panel_again(cursor->panel, all, who);
 		if (named) {
 			qoo_launcher_follow(cursor); // (a list that is open is of the same things)
 		}
@@ -1457,6 +1609,12 @@ static void panel_soon(struct qoo_server *server) {
 /* Something the panel shows has changed; redraw it once things settle. */
 void qoo_panel_update(struct qoo_server *server) {
 	server->panel_all = true;
+	panel_soon(server);
+}
+
+/* Somebody is in another window than before, and that is all. */
+void qoo_panel_who(struct qoo_server *server) {
+	server->panel_who = true;
 	panel_soon(server);
 }
 

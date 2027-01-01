@@ -492,7 +492,7 @@ void qoo_toplevel_relook(struct qoo_toplevel *toplevel, int taller) {
 
 /* Colour the frame for whoever is focused on this window, and tell the app
  * whether it is active. Several cursors may be focused on one window. */
-void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
+static void refresh_focus(struct qoo_toplevel *toplevel) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_cursor *cursor, *latest = NULL;
 	int count = 0;
@@ -515,7 +515,17 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
 	if (toplevel->xdg_toplevel->base->initialized) {
 		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, count > 0);
 	}
-	qoo_panel_update(server);
+}
+
+void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
+	refresh_focus(toplevel);
+	qoo_panel_update(toplevel->server);
+}
+
+/* Somebody came to it or left it, and nothing else is new: less of the bars is. */
+void qoo_toplevel_entered(struct qoo_toplevel *toplevel) {
+	refresh_focus(toplevel);
+	qoo_panel_who(toplevel->server);
 }
 
 static void toplevel_layout(struct qoo_toplevel *toplevel) {

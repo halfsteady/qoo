@@ -1,11 +1,14 @@
 """What drawing costs, and that nothing is left behind by what comes and goes ("qooctl stats").
 tests/speed.py and tests/growth.py measure the same at length."""
 import os
+import random
 import tempfile
 import time
 
 from pulse import Pulse
-from support import Session, Told, card, lend, looks, refused, settled, shot_pixel, titled, wait_for
+from support import (
+    Own, Session, Told, card, lend, looks, overview, refused, settled, shot_pixel, titled, wait_for,
+)
 
 
 def of_screen(s, name=None):
@@ -55,6 +58,12 @@ def test_the_map_is_drawn_once_for_a_picture(s):
     assert 0 < made <= pictures + 3 < 150, (made, pictures)
 
 
+def lean(**env):
+    """(The sanitizer keeps 256 MB of what was let go of. That is a lot of memory where there are
+    many pictures, one after the other.)"""
+    return {**env, "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":quarantine_size_mb=32"}
+
+
 def beside(q, n):
     """So many windows, none over another."""
     wins = []
@@ -70,7 +79,7 @@ def beside(q, n):
 def test_what_going_to_another_window_costs(s):
     """Somebody who goes to another window changes some thirty things about the frame of each of the
     two. What can be seen of everything there is is worked out again a few times for that, and not
-    for each."""
+    for each; and of the bar no more is drawn again than the entries of those two."""
     env, looked = looks(QOO_HEADLESS_SIZE="3840x1000")
     q = Session(f"{s.name}-q", env=env)
     try:
@@ -98,6 +107,59 @@ def test_what_going_to_another_window_costs(s):
         assert often <= 12, often
         assert step <= 1.5, step
         assert size <= 12, size
+        assert points < 2 * 372 * 316, points  # (the two windows with their shadows; the bar is 138 k)
+    finally:
+        q.close()
+
+
+def test_the_bar_after_going_to_another_window(s):
+    """What is drawn again of a bar for that comes to what all of it would, drawn anew: with several
+    people, windows that are put away, more of them than have an entry, and on screens of their own,
+    one as narrow as a phone and one with a higher bar, for fingers. (qoo draws both, with
+    QOO_CHECK_PICTURES, and gives up if they are not the same.)"""
+    chance = random.Random(4)
+    for scale in (1, 1.25, 1.5, 2):
+        q = Session(f"{s.name}-q", env=lean(QOO_HEADLESS_SIZE=f"{int(1200 * scale)}x{int(700 * scale)}",
+                                            QOO_CHECK_PICTURES="1"))
+        try:
+            q.cmd("output", "HEADLESS-1", "scale", str(scale))
+            people = [1, q.new_cursor("Bea"), q.new_cursor("Mo"),
+                      Own(q, "Alex", f"1100x640@{round(scale)}").cursor, Own(q, "Robin", "390x750@2").cursor,
+                      Own(q, "Kim", "1100x700@2", touch=True).cursor]
+            wins = []
+            for many in (4, 14):
+                while len(wins) < many:
+                    wins.append(q.spawn_window(1, f"foot -T window-{len(wins)} -w 200x120 -e cat")["id"])
+                q.cmd("minimize", wins[1])
+                for i in range(25):
+                    q.cmd("focus", chance.choice(people), chance.choice(wins[:1] + wins[2:]))
+                    if i % 8 == 0:
+                        q.cmd("move", chance.choice(people), chance.randrange(1200), 10)
+                    time.sleep(.01)
+                settled(q)
+            if scale == 1:  # (who goes to another monitor is no longer on the desktop of this one)
+                q.cmd("output-add", "800x600")
+                for x in (1600, 300, 1600):
+                    q.cmd("move", 1, x, 300)
+                    for window in (wins[0], wins[2]):
+                        q.cmd("focus", 1, window)
+                        time.sleep(.05)
+            assert q.cmd("stats")["ok"]
+        finally:
+            q.close()
+    # The button for all desktops is lit as long as they are to be seen.
+    q = Session(f"{s.name}-q", env=lean(QOO_HEADLESS_SIZE="1200x700", QOO_CHECK_PICTURES="1"))
+    try:
+        bea = q.new_cursor("Bea")
+        wins = [q.spawn_window(1, "foot -w 200x120 -e cat")["id"] for _ in range(3)]
+        q.cmd("move", bea, 600, 500)
+        q.cmd("focus", bea, wins[1])
+        overview(q, 1, "on")
+        settled(q)
+        time.sleep(.3)
+        q.cmd("focus", bea, wins[0])
+        time.sleep(.2)
+        assert overview(q)["open"]
     finally:
         q.close()
 

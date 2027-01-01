@@ -395,7 +395,7 @@ static void cursor_lift(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 	}
 }
 
-void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
+static void focus_put(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_toplevel *old = cursor->focus;
@@ -413,12 +413,12 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	}
 	qoo_own_focused(cursor);
 	if (old) {
-		qoo_toplevel_refresh_focus(old);
+		qoo_toplevel_entered(old);
 		qoo_cseat_drop_keys(old->cseat, cursor);
 		qoo_cseat_sync_keyboard(old->cseat, -1);
 	}
 	if (toplevel) {
-		qoo_toplevel_refresh_focus(toplevel);
+		qoo_toplevel_entered(toplevel);
 		if (!old || old->cseat != toplevel->cseat) {
 			qoo_cseat_sync_keyboard(toplevel->cseat, -1);
 		}
@@ -426,10 +426,19 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	}
 }
 
+/* (For who changes more than that: all of the bars is drawn again.) */
+void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
+		struct qoo_toplevel *toplevel) {
+	if (cursor->focus != toplevel) {
+		focus_put(cursor, toplevel);
+		qoo_panel_update(cursor->server);
+	}
+}
+
 /* Focus a window on purpose: it also comes to the front. */
 static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	if (cursor->guest && !cursor->own) {
-		qoo_cursor_set_focus_quiet(cursor, toplevel);
+		focus_put(cursor, toplevel);
 		return; // (what is in front is not theirs to say)
 	}
 	if (toplevel && qoo_cursor_kept_from(cursor, toplevel)) {
@@ -469,7 +478,7 @@ static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 	if (toplevel && cursor->focus == toplevel) {
 		qoo_own_meant(cursor);
 	}
-	qoo_cursor_set_focus_quiet(cursor, toplevel);
+	focus_put(cursor, toplevel);
 }
 
 /* Go to a window (from the panel, with a binding, because it is new). On an
@@ -1491,7 +1500,7 @@ static void cursor_guest_press(struct qoo_cursor *cursor, uint32_t time,
 	if (!target || !hit.toplevel) {
 		return;
 	}
-	qoo_cursor_set_focus_quiet(cursor, hit.toplevel);
+	focus_put(cursor, hit.toplevel);
 	if (cursor->focus == hit.toplevel) {
 		cursor_forward_press(cursor, &hit, target, time, button);
 	}

@@ -592,6 +592,7 @@ struct qoo_server {
 	struct wl_event_source *panel_idle;
 	bool panel_all;   // (then: every bar, and what else says the same things)
 	bool panel_named; // (then: what a window is called, wherever that is said)
+	bool panel_who;   // (then: who is in which window)
 	struct wl_event_source *order_idle; // the windows are to be put in order
 	struct wl_event_source *clock_timer;
 
@@ -1801,6 +1802,7 @@ void qoo_panel_init(struct qoo_server *server);
 void qoo_panel_layout(struct qoo_server *server);
 void qoo_panel_update(struct qoo_server *server);
 void qoo_panel_named(struct qoo_toplevel *toplevel);
+void qoo_panel_who(struct qoo_server *server);
 void qoo_panel_output_destroy(struct qoo_output *output);
 void qoo_panel_covered(struct qoo_output *output);
 bool qoo_panel_button_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
@@ -2457,6 +2459,9 @@ void qoo_buffer_size(struct wlr_buffer *buffer, int *width, int *height);
 uint32_t qoo_buffer_number(struct wlr_buffer *buffer);
 void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 	struct wlr_buffer *buffer);
+void qoo_scene_set_part(struct wlr_scene_buffer *node, struct wlr_buffer *buffer,
+	const pixman_region32_t *fresh);
+bool qoo_same_picture(struct wlr_buffer *one, struct wlr_buffer *two);
 
 /* widget.c: windows that lie on the desktop */
 void qoo_widgets_init(struct qoo_server *server, struct wlr_compositor *compositor);
@@ -2759,6 +2764,7 @@ bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 bool qoo_hit_beside(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly, struct qoo_hit *hit);
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
+void qoo_toplevel_entered(struct qoo_toplevel *toplevel);
 void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to);
