@@ -12,6 +12,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -506,6 +507,36 @@ def test_removed():
         q.cmd("close", w["id"])
         wait_for(lambda: not q.cmd("windows")["windows"], "one that is stuck to go", timeout=6)
         os.kill(pid, 18)
+
+
+def test_removed_early():
+    """One that is taken away while it is still being started: its process does not stay."""
+    import asyncio
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+    sleeps = os.path.join(tempfile.mkdtemp(), "sleeps")
+    with open(sleeps, "w") as f:
+        f.write("#!/bin/sh\nexec sleep 20\n")
+    os.chmod(sleeps, 0o755)
+    os.environ["QOO_WIDGET_BIN"] = sleeps
+
+    class Waits:
+        lid = []
+
+        async def door(self, kept): # (qoo has been asked for the way in: that is when it goes)
+            one.gone = True
+            await one.stop()
+            return None, None
+    one = hub.Runner(Waits(), [])
+
+    async def both():
+        await one.start()
+        left = one.process.returncode is None
+        if left:
+            one.process.kill()
+        await one.process.wait()
+        assert not left, "its process is still there"
+    asyncio.run(both())
 
 
 def test_infinite():
@@ -3683,6 +3714,17 @@ def asks(q, id):
     return [a["name"] for w in q.run("list")["widgets"] if w["id"] == id for a in w["asks"]]
 
 
+READS = """
+export const widget = {name: "Reads", size: [300, 200]};
+export default function Reads() {
+  const { data, error } = useFetch("http://127.0.0.1:%d/secret", { every: 60 });
+  const [heard, setHeard] = useStore("heard", []);
+  useEffect(() => { if (data || error) setHeard([["got", data?.n ?? error]]); }, [data, error]);
+  return <Col p={16}><Text>{data ? data.n : error}</Text></Col>;
+}
+"""
+
+
 def test_from_elsewhere():
     """One that somebody shared asks before it reads anything; none reads from the network at home."""
     import http.server
@@ -3701,15 +3743,7 @@ def test_from_elsewhere():
     server = http.server.HTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with Session("elsewhere") as q:
-        id = q.source("""
-export const widget = {name: "Reads", size: [300, 200]};
-export default function Reads() {
-  const { data, error } = useFetch("http://127.0.0.1:%d/secret", { every: 60 });
-  const [heard, setHeard] = useStore("heard", []);
-  useEffect(() => { if (data || error) setHeard([["got", data?.n ?? error]]); }, [data, error]);
-  return <Col p={16}><Text>{data ? data.n : error}</Text></Col>;
-}
-""" % server.server_port)
+        id = q.source(READS % server.server_port)
         w = q.kept(id)
         wait_for(lambda: q.heard(id), "that it was refused")
         assert "not been allowed" in q.heard(id)[0][1] and not Page.asked, (q.heard(id), Page.asked)
@@ -3741,6 +3775,46 @@ export default function Reads() {
         wait_for(lambda: q.heard(id) == [["got", 7]], lambda: q.heard(id))
         wait_for(lambda: not question(q), "the question to go")
         assert Page.asked == ["/secret"] and q.about(id)["home"] == ["127.0.0.1"], (Page.asked, q.about(id))
+
+
+def test_sent_on():
+    """An address that sends one on to another. What is there is for a widget that may ask both;
+    that one has just had it is no way to it for another that may ask only the first."""
+    import http.server
+    import threading
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        asked = []
+
+        def do_GET(self):
+            Page.asked.append((self.headers["Host"].split(":")[0], self.path))
+            self.send_response(200 if self.path == "/there" else 302)
+            if self.path != "/there":
+                self.send_header("Location", f"http://localhost:{self.server.server_port}/there")
+            self.end_headers()
+            self.wfile.write(b'{"n": 7}' if self.path == "/there" else b"")
+
+        def log_message(self, *_): pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with Session("sent-on") as q:
+        def reader():
+            id = q.source(READS % server.server_port)
+            q.kept(id)
+            wait_for(lambda: asks(q, id) == ["host 127.0.0.1"] and question(q), lambda: q.about(id))
+            time.sleep(0.5)
+            answer(q, True)
+            # (Not before it has been sent on does it know of the other.)
+            wait_for(lambda: asks(q, id) == ["host localhost"], lambda: (q.heard(id), q.about(id)))
+            time.sleep(0.5)
+            return id
+        one = reader()
+        answer(q, True)
+        wait_for(lambda: q.heard(one) == [["got", 7]], lambda: q.heard(one))
+        two = reader()
+        assert ["got", 7] not in q.heard(two), q.heard(two)
+        answer(q, True)
+        wait_for(lambda: q.heard(two) == [["got", 7]], lambda: q.heard(two))
 
 
 KNOWS = """

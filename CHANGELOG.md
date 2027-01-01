@@ -103,6 +103,8 @@
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
+- When an address sends a widget on to another one, only widgets that may use both get what is there. Before, one could receive what another had just read.
+- Several large pictures or texts can be pasted at the same time without one being cut short.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
 - **A screen shared with `qoo-share` can only be opened from its own page.** Without `--door`, any page open in a browser on this machine could connect to it. `./dev demo` checks this too. With `--door`, and for `./dev host`, this was already so.
 - **In a virtual machine the pointer stays under your hand** when the screen changes size, and when a second qoo runs in a window there. Before, it could be off for up to half a second, or for as long as the other qoo ran. It also no longer waits when qoo is busy.

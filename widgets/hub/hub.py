@@ -145,7 +145,7 @@ class Runner:
         self.turns = asyncio.Semaphore(6) # (how much is fetched for it at a time)
         self.pictures = 0
         self.spent = self.hot = 0
-        self.raised = self.lifting = self.going = False
+        self.raised = self.lifting = self.going = self.gone = False
         self.notice = self.noticed = None
         self.odd = 0 # how often it asked for what is not for it to ask
 
@@ -174,6 +174,8 @@ class Runner:
             theirs.close()
         self.come, self.to = await asyncio.open_connection(sock=ours, limit=1 << 23)
         self.reading = asyncio.ensure_future(self.read())
+        if self.gone: # (taken away meanwhile: then there was no process yet to be ended)
+            await self.stop()
 
     def send(self, line, more=b""):
         if self.to and not self.to.is_closing():
@@ -1147,6 +1149,7 @@ class Widget(Runner):
         self.gone = True
         await self.look(final=True)
         if self.question:
+            self.question.gone = True
             await self.question.stop()
         if self.noticed:
             self.noticed.cancel()
@@ -1698,7 +1701,7 @@ class Hub:
         self.scratch = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets")
         os.makedirs(self.scratch, mode=0o700, exist_ok=True)
         self.tasks = set()
-        self.cache = {} # url → (when, what, how much)
+        self.cache = {} # url → (when, what, how much, where it went for it)
         self.threads = concurrent.futures.ThreadPoolExecutor(24) # (for what waits for others)
         self.fetches = {}
         self.loops = {}
@@ -1739,30 +1742,46 @@ class Hub:
             raise net.NotAllowed(host, found[1])
         key = (url, how)
         got = self.cache.get(key)
-        if got and not fresh and time.monotonic() - got[0] < max(every * 0.9, 8):
+        if got and not fresh and time.monotonic() - got[0] < max(every * 0.9, 8) and all(allowed(*place) for place in got[3]):
             return got[1]
-        if key not in self.fetches:
+        first = key not in self.fetches
+        if first:
             self.fetches[key] = asyncio.ensure_future(self.fetch_now(url, how, allowed))
             self.fetches[key].add_done_callback(lambda t: (self.fetches.pop(key, None), t.cancelled() or t.exception()))
-        what, size = await asyncio.shield(self.fetches[key])
+        try:
+            what, size, way = await asyncio.shield(self.fetches[key])
+        except net.NotAllowed:
+            if first:
+                raise
+            way = None
+        # It may have been sent on to an address that was agreed to for another widget, and not for
+        # this one (or the other way round): then this one goes by itself, as far as it may.
+        if not first and (way is None or not all(allowed(*place) for place in way)):
+            return (await self.fetch_now(url, how, allowed))[0]
         now = time.monotonic()
         self.cache.pop(key, None) # (so that the oldest is the first)
-        self.cache[key] = (now, what, size)
+        self.cache[key] = (now, what, size, way)
         while len(self.cache) > 300 or sum(c[2] for c in self.cache.values()) > 32 << 20 or now - next(iter(self.cache.values()))[0] > 7200:
             self.cache.pop(next(iter(self.cache)))
         return what
 
     async def fetch_now(self, url, how, allowed):
+        """(what came, how much that is, and the places it went to for it, as `allowed` is asked)"""
+        way = []
+
+        def asked(host, at_home):
+            way.append((host, at_home))
+            return allowed(host, at_home)
         accept = {"json": "application/json, */*;q=0.5", "feed": "application/rss+xml, application/atom+xml, application/xml, */*;q=0.5"}.get(how, "*/*")
-        data, kind = await self.in_a_thread(net.fetch, url, allowed, net.MOST, 15, accept)
+        data, kind = await self.in_a_thread(net.fetch, url, asked, net.MOST, 15, accept)
         if how == "json":
             try:
-                return json.loads(data), 4 * len(data) # (as it is kept it is larger)
+                return json.loads(data), 4 * len(data), way # (as it is kept it is larger)
             except (ValueError, RecursionError):
                 raise ValueError("what came is no JSON") from None
         if how == "feed":
-            return await self.in_a_thread(feed.parse, data, url), len(data) // 4
-        return (data if how == "bytes" else net.text_of(data, kind)), len(data)
+            return await self.in_a_thread(feed.parse, data, url), len(data) // 4, way
+        return (data if how == "bytes" else net.text_of(data, kind)), len(data), way
 
     def listen(self, runner, what):
         if what in self.latest:
