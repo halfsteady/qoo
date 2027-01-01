@@ -1913,7 +1913,7 @@ def reopen_windows(s, together):
             w = run.titled(q, f"Page {number}")
             if desk != 1:
                 q.cmd("send", w["id"], "desktop", desk)
-        q.cmd("quit", "restart")
+        q.cmd("quit", "restart", "now")
         assert q.proc.wait(timeout=5) == 85
     finally:
         q.close()

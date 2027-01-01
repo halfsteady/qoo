@@ -309,6 +309,10 @@ from cases.settings import (
 from cases.gentlemac import (
     test_quit_leaves_mac_windows_open,
 )
+from cases.gentlectl import (
+    test_qooctl_waits_for_windows, test_qooctl_cancelled, test_qooctl_quit_now,
+    test_qooctl_nothing_open,
+)
 from cases.gentle import (
     test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
@@ -736,6 +740,8 @@ TESTS = [
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
     test_launcher_runs_commands, test_shortcuts_in_apps, test_shortcuts_on_my_screen,
     test_quit_leaves_mac_windows_open,
+    test_qooctl_waits_for_windows, test_qooctl_cancelled, test_qooctl_quit_now,
+    test_qooctl_nothing_open,
     test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
     test_gentle_private,

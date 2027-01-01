@@ -80,7 +80,7 @@ class Session:
         if kind:
             print(open(self.log).read()[-3000:])
         self.stop()
-        self.s.cmd("quit")
+        self.s.cmd("quit", "now")
 
     def serve(self, *how):
         self.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "serve", *how], env=self.env, stderr=open(self.log, "a"))
@@ -94,7 +94,7 @@ class Session:
 
     def again(self):
         """qoo ends, and what runs them with it; both start anew, with what was kept."""
-        self.s.cmd("quit")
+        self.s.cmd("quit", "now")
         self.hub.wait(6)
         self.s.proc.wait(6)
         self.s = qoo_tests.Session(f"{self.name}-again", **{**self.how, "env": {**(self.how.get("env") or {}), "HOME": self.dir}})
@@ -311,7 +311,7 @@ def test_compositor_first():
         ids = [q.call(op="add", id=kind, by=1)["id"] for kind in ("clock", "note")]
         for id in ids:
             q.window(id)
-        q.cmd("quit")
+        q.cmd("quit", "now")
         assert q.s.proc.wait(3) == 0
         env = {k: v for k, v in q.env.items() if k not in ("WAYLAND_DISPLAY", "QOO_SOCKET")}
         q.s.proc = subprocess.Popen(q.s.proc.args, env=env, stdout=q.s.log, stderr=q.s.log)

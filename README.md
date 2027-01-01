@@ -106,6 +106,21 @@ screen is unlocked. With the login script, the browser page can reconnect
 after checking access again. If startup fails, the script shows the log
 and returns to the console.
 
+When you confirm, qoo saves the layout and asks local apps to close. A
+program may ask you to save a document. **Show** takes you to its window.
+Choose **Not now** to stay in qoo. It also stays open after a minute without
+a click or key in a window it is waiting for. To get back apps that already
+closed, choose **Reopen apps** in Apps if reopening is enabled. This can
+restore where an app was, but only the app can save your work. Closing a
+terminal may stop a running job. Mac windows shown through the viewer
+stay open on the Mac.
+
+`qooctl quit` and `qooctl quit restart` ask apps to close their windows.
+They return 0 when qoo ends. If qoo stays open, they return 1 and say why,
+naming only the apps you may see. To check progress from another terminal,
+run `qooctl quit status`. To close everything immediately, use
+`qooctl quit now` or `qooctl quit restart now`. **Unsaved work will be lost.**
+
 The bundle uses the host's glibc, PAM and systemd libraries. To check it
 without taking over the display, run `./dev hw --headless` and press
 Ctrl+C in that terminal to stop it.
@@ -1862,8 +1877,8 @@ Two things to know about the lock screen. It is as strong as the session
 around it: under `./dev hw` the text console qoo was started from is still
 logged in behind it, so treat it as a privacy curtain rather than a vault
 until qoo is started by a login manager. And if the password cannot be
-checked (an account with no password, say), the way out is `qooctl quit`
-from an SSH session.
+checked (an account with no password, say), the way out is `qooctl quit now`
+from an SSH session. That loses unsaved work.
 
 ## Layout
 

@@ -49,7 +49,11 @@ def boot(folder, home, phase):
     with contextlib.closing(Session("version-" + phase, env=env, dbus=True)) as s:
         yield s
         s.alive()
-        s.cmd("quit", "restart")
+        # The old bundle may predate the distinction between asking and quitting at once.
+        if s.q.cmd("quit", "status")["ok"]:
+            s.cmd("quit", "restart", "now")
+        else:
+            s.cmd("quit", "restart")
         assert s.proc.wait(timeout=10) == 85
         wait_for(lambda: not (Path(s.runtime) / "qoo-widgets/wayland-0.sock").exists(), "widgets to exit")
 
