@@ -322,13 +322,14 @@ def switched(box, runtime, env, changes):
             return json.loads(conn.getresponse().read())
 
     def loops():
-        found = []
+        """Those that are at it. (Each has others of itself for a moment, as bash does for what is in $( ).)"""
+        found = {}
         for pid in filter(str.isdigit, os.listdir("/proc")):
             with contextlib.suppress(OSError):
                 said = (Path("/proc") / pid / "cmdline").read_bytes()
                 if str(box).encode() in said and b"qoo-at-login\0share" in said:
-                    found.append(pid)
-        return found
+                    found[pid] = (Path("/proc") / pid / "stat").read_text().rpartition(")")[2].split()[1]
+        return [pid for pid, parent in found.items() if parent not in found]
 
     def programs():
         """Each that is at work for this machine, and its words."""
