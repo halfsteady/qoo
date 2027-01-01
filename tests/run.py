@@ -443,7 +443,7 @@ from cases.pictures import (
 )
 from cases.door import (
     check_page_script, test_door_page_files, test_door_connection, test_door_beside_macs,
-    test_one_address, machine, test_a_smaller_picture_by_the_door,
+    test_one_address, machine, test_a_smaller_picture_by_the_door, test_picture_size_at_the_door,
     test_the_picture_for_a_main_screen_viewer, test_who_does_not_wait_at_the_door,
     test_the_door_when_qoo_does_not_answer, test_who_waits_at_the_door_is_not_forgotten,
     test_a_picture_that_does_not_come, test_who_has_gone_from_the_main_screen,
@@ -885,7 +885,8 @@ TESTS = [
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
     test_door_page_files, test_door_connection, test_door_beside_macs,
-    test_one_address, test_a_smaller_picture_by_the_door, test_the_picture_for_a_main_screen_viewer,
+    test_one_address, test_a_smaller_picture_by_the_door, test_picture_size_at_the_door,
+    test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
     test_screenshot_icon, test_screenshot_from_apps, test_a_picture_of_an_area,
