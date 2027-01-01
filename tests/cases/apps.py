@@ -145,6 +145,8 @@ def test_pages_of_settings_in_apps(s):
              ("TRACKPAD", "Mouse and keyboard", "input"), ("touchpad", "Mouse and keyboard", "input"),
              ("natural scrolling", "Mouse and keyboard", "input"),
              ("wallpaper", "Appearance", "appearance"), ("background", "Appearance", "appearance"),
+             ("shadows", "Appearance", "appearance"), ("title bars", "Appearance", "appearance"),
+             ("reduce motion", "Appearance", "appearance"),
              ("general", "General", "general"), ("snapping", "Windows", "windows"),
              ("default terminal", "General", "general"), ("startup", "General", "general"),
              ("start with qoo", "General", "general"), ("mac", "General", "general"),
