@@ -1834,7 +1834,13 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       }
       if (active !== session) return;
     }
-    const { default: RFB } = await viewer();
+    // Give a cached viewer or a quick failure time to arrive. On a slow
+    // first download, open the signed-in visitor's own screen alongside it.
+    // Creating an account, sharing the main screen and resuming still wait.
+    const loading = viewer();
+    if (session.own && login && !choice.create && !replacement) {
+      await Promise.race([loading, new Promise(resolve => setTimeout(resolve, 250))]);
+    } else await loading;
     if (active !== session) return;
     const url = socketURL(choice.screen);
     let openingSize;
@@ -1857,6 +1863,17 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.
     const socket = session.socket = new WebSocket(url.href, 'binary');
+    // Before noVNC answers, wayvnc sends only its 12-byte RFB greeting.
+    const greeting = [];
+    let bytes = 0;
+    socket.binaryType = 'arraybuffer';
+    const receive = event => {
+      if (typeof event.data === 'string' || !event.data.byteLength) return;
+      bytes += event.data.byteLength;
+      if (bytes > 12) return lost(session, 'The screen sent an unexpected greeting.');
+      greeting.push(event);
+    };
+    socket.addEventListener('message', receive);
     // noVNC expects only binary frames. Claim gateway replies before it attaches.
     socket.addEventListener('message', event => {
       if (typeof event.data !== 'string') return;
@@ -1869,6 +1886,9 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       else if (session.paused && ['copy', 'clip'].includes(reply?.to)) session[reply.to] = null;
     });
     socket.addEventListener('close', event => lost(session, event.reason, event.code));
+    const { default: RFB } = await loading;
+    socket.removeEventListener('message', receive);
+    if (active !== session || socket.readyState >= WebSocket.CLOSING) return;
     trackViewer(socket, mount, session);
     const rfb = session.rfb = new RFB(mount, socket);
     if (replacement) rfb.viewOnly = true;
@@ -1906,6 +1926,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
     });
     rfb.addEventListener('credentialsrequired', () => lost(session, 'This screen requires credentials.'));
     rfb.addEventListener('disconnect', () => lost(session));
+    for (const event of greeting) socket.dispatchEvent(event);
   } catch {
     lost(session, 'The screen could not open. Check that qoo and its viewer are available.');
   }
