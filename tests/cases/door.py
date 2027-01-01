@@ -495,6 +495,44 @@ def test_a_smaller_picture_by_the_door(s):
     s.alive()
 
 
+def test_picture_size_at_the_door(s):
+    """For a slow viewer, each fence counts the whole picture even when
+    wayvnc could only write part of it to the door at first."""
+    _, port = the_door(s)
+    with contextlib.closing(Browser(port, "screen=main")) as line:
+        viewer = line.viewer()
+
+        def fence(received):
+            kind, flags, length = struct.unpack("!BxxxIB", viewer._read(9))
+            assert (kind, flags, length) == (248, 0x80000001, 8), (kind, flags, length)
+            # NeatVNC uses the fence payload for a timestamp and a byte count.
+            payload = viewer._read(length)
+            _, size = struct.unpack("!II", payload)
+            assert size == received, f"fence counted {size} bytes for a picture of {received}"
+            line.sendall(struct.pack("!BxxxIB", kind, flags & 0x7fffffff, length) + payload)
+
+        line.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+        line.sendall(struct.pack("!BxHii", 2, 2, 0, -312))  # raw and fence
+        fence(0)
+        for width in (viewer.width, viewer.width // 2):
+            line.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, width, viewer.height))
+            kind, count = struct.unpack("!BxH", viewer._read(4))
+            assert kind == 0, kind
+            # The rectangle headers count too, but the update header does not.
+            received = 0
+            for _ in range(count):
+                _, _, w, h, encoding = struct.unpack("!HHHHi", viewer._read(12))
+                assert encoding == 0, encoding
+                received += 12
+                pixels = w * h * 4
+                for offset in range(0, pixels, 65536):
+                    time.sleep(0.001)
+                    received += len(viewer._read(min(65536, pixels - offset)))
+            assert received > 300000, received
+            fence(received)
+    s.alive()
+
+
 def test_the_picture_for_a_main_screen_viewer(s):
     """The door gets the same partial-copy source on the main screen as on
     a screen of one's own. Ordinary clients still get the usual source."""
