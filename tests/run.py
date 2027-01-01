@@ -141,7 +141,7 @@ from cases.look import (
 from cases.moves import (
     test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
     test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
-    test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
+    test_a_picture_of_what_has_come_to_rest, test_menus_and_notes_come_and_go,
 )
 from cases.clipboard import (
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app, test_primary,
@@ -561,7 +561,7 @@ TESTS = [
     test_the_look_from_the_start,
     test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
     test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
-    test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
+    test_a_picture_of_what_has_come_to_rest, test_menus_and_notes_come_and_go,
     test_full_screen,
     test_full_screen_desktop,
     test_tab_at_home,

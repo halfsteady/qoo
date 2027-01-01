@@ -6,7 +6,7 @@ import time
 
 from support import (
     wait_for, near, settled, overview, put, Told, frame_of, sheet, sheet_row, press, click_row,
-    same, shot_image,
+    same, shot_image, right_click,
 )
 
 GREY, PINK = (128, 128, 128), (255, 0, 170)
@@ -255,10 +255,31 @@ def test_a_picture_of_what_has_come_to_rest(s):
 test_a_picture_of_what_has_come_to_rest.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "8"}
 
 
-def test_notes_come_in_from_the_side(s):
-    """A notification comes in from the side, and one that takes its place moves up. After
-    that everything is where it would be without."""
+def test_menus_and_notes_come_and_go(s):
+    """A menu fades out where it was, and is not there for whoever clicks meanwhile. A
+    notification comes in from the side, and one that takes its place moves up. After that
+    everything is where it would be without."""
     plain_desktop(s)
+    empty = picture(s, "empty")
+    right_click(s, 1, 700, 500)
+    menu = wait_for(lambda: sheet(s, 1), "the menu")
+    s.cmd("move", 1, 1590, 890)
+    settled(s)
+    full = picture(s, "menu")
+    spot = menu["x"] + menu["width"] - 6, menu["y"] + menu["height"] // 2
+    s.cmd("key", 1, "Escape")
+    assert not sheet(s, 1) and overview(s)["moving"]
+    going = picture(s, "going").getpixel(spot)
+    assert going not in (GREY, full.getpixel(spot)), going
+    # (It has gone, for a click.)
+    right_click(s, 1, *spot)
+    other = wait_for(lambda: sheet(s, 1), "a menu of the desktop")
+    assert (other["x"], other["y"]) != (menu["x"], menu["y"])
+    s.cmd("key", 1, "Escape")
+    s.cmd("move", 1, 1590, 890)
+    settled(s)
+    assert same(picture(s, "gone"), empty)
+
     notes = lambda: s.cmd("notifications")["notifications"]
     s.cmd("notify", 1, text="One")
     first = wait_for(lambda: [n for n in notes() if n["visible"]], "the first")[0]
@@ -291,4 +312,4 @@ def test_notes_come_in_from_the_side(s):
     s.alive()
 
 
-test_notes_come_in_from_the_side.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "6"}
+test_menus_and_notes_come_and_go.env = {"QOO_ANIMATIONS": "on", "QOO_TEST_SLOWER": "6"}

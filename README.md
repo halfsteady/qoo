@@ -927,7 +927,7 @@ qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
   as far and as fast as the fingers go; let go early and it slides back.
 - **Movement.** Desktops slide past, windows grow and fade in and out, one
   that fills the screen is seen to get there, and a minimized window goes
-  into its button. Menus fade in where they are, and notifications
+  into its button. Menus fade in and out where they are, and notifications
   come in from the side. It is quick, and only for show: a window is where
   it is going from the first moment, for clicks and keys and for programs,
   and a program's picture waits until things have come to rest. You can
@@ -1893,7 +1893,7 @@ refused, it was not done yet with the one before.
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/frame.c      title bars, edges and corners of windows, and who is in
                      one whose app draws its own title bar
-    src/shade.c      the shadows of windows and notifications
+    src/shade.c      the shadows of windows, menus and notifications
     src/ring.c       a line around something that is chosen, and where a window would go
     src/clipboard.c  per-cursor clipboards
     src/cliplink.c   one clipboard with the computer that shows this one in a window

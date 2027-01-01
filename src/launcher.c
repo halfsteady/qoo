@@ -926,6 +926,9 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	cursor->launcher = NULL;
 	cursor->focus_gen++;
 	popup_counts(launcher, false);
+	if (!launcher->replaced && !launcher->switcher && !qoo_cursor_view(cursor) && !cursor->glass) {
+		qoo_fade_out(qoo_cursor_output(cursor), launcher->node);
+	}
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	if (launcher->apps) {
@@ -1196,7 +1199,9 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	if (server->locked) {
 		return NULL;
 	}
-	if (cursor->launcher) {
+	bool instead = cursor->launcher != NULL; // (from one menu to the next, at once)
+	if (instead) {
+		cursor->launcher->replaced = true;
 		qoo_launcher_close(cursor);
 	}
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
@@ -1213,7 +1218,7 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	double x, y;
 	qoo_cursor_glass(cursor, &x, &y);
 	qoo_cursor_glass_area(cursor, x, y, &launcher->area);
-	if (!qoo_cursor_view(cursor) && !cursor->glass) {
+	if (!instead && !qoo_cursor_view(cursor) && !cursor->glass) {
 		qoo_fade_in(qoo_cursor_output(cursor), launcher->node);
 	}
 	/* While it is open this cursor's keys go to it, so its window must stop
@@ -1231,6 +1236,7 @@ static void launcher_place_node(struct qoo_launcher *launcher) {
 		qoo_cursor_view(launcher->cursor);
 	wlr_scene_node_set_position(&launcher->node->node,
 		launcher->x + (view ? view->dx : 0), launcher->y + (view ? view->dy : 0));
+	qoo_lift(launcher->node, QOO_SHADE_HIGH, QOO_CARD, launcher->area.y + (view ? view->dy : 0));
 }
 
 void qoo_launcher_replace(struct qoo_cursor *cursor) {

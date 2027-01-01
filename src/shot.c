@@ -327,14 +327,21 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	if (!view) {
 		qoo_notify_private(cursor, hidden);
 	}
+	/* (With its shadow: that is as high as what was found, and not all it can take.) */
+	int side = 0, top = 0, bottom = 0;
+	qoo_shade_reach(qoo_look()->shadows ? QOO_SHADE_HIGH : QOO_SHADE_NONE, &side, &top, &bottom);
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &server->cursors, link) {
 		struct qoo_launcher *launcher = other->launcher;
 		if (launcher && qoo_cursor_view(other) == view) {
 			int height = qoo_popup_private_height(launcher, cursor);
 			if (height > 0) {
-				pixman_region32_union_rect(hidden, hidden, launcher->x, launcher->y,
-					(unsigned)launcher->width, (unsigned)height);
+				int from = launcher->y - top; // (there is none of it on the bar)
+				from = from < launcher->area.y ? launcher->area.y : from;
+				from = from > launcher->y ? launcher->y : from;
+				pixman_region32_union_rect(hidden, hidden, launcher->x - side, from,
+					(unsigned)(launcher->width + 2 * side),
+					(unsigned)(launcher->y + height + bottom - from));
 			}
 		}
 	}

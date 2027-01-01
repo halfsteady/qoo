@@ -238,6 +238,7 @@ struct qoo_launcher {
 	bool pressed, sliding; // a choice is made on release, unless the list moved
 	double slide_y;
 	bool drag_list; // opened by resting a drag on the bar
+	bool replaced;  // the next one comes up in its place: it is not seen to go
 
 	char query[128];
 	bool shortcuts; // read-only list, with its own search

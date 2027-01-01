@@ -4,9 +4,9 @@
 
 ### How it looks and moves
 
-- **Windows look better.** They have round corners, a soft shadow and a finer line in your colour. A window that nobody is in has a quiet grey line. Two people in one window share its line, each with a part of it. Around an app’s own title bar, the line follows that app’s corners. Notifications, tips and the level display have a shadow too.
+- **Windows look better.** They have round corners, a soft shadow and a finer line in your colour. A window that nobody is in has a quiet grey line. Two people in one window share its line, each with a part of it. Around an app’s own title bar, the line follows that app’s corners. Menus, notifications, tips and the level display have a shadow too.
 - **Choose how windows look** in *Settings → Appearance*: the height of title bars, buttons on the left as on a Mac, the corners, the line in your colour and shadows. You see each change at once, and it counts for everybody on the machine.
-- **Movement is smoother.** Opening, closing and moving each take the same time everywhere. When you maximize or snap a window, its letters stay sharp on the way. Change your mind and it turns around where it is. Notifications come in from the side and make room for each other.
+- **Movement is smoother.** Opening, closing and moving each take the same time everywhere. When you maximize or snap a window, its letters stay sharp on the way. Change your mind and it turns around where it is. Menus fade out as well as in, and notifications come in from the side and make room for each other.
 - **Move faster, slower or less.** On the same page, choose *Fast*, *Normal*, *Relaxed* or *Off*. *Reduce motion* makes things fade in place. A screen that cannot keep up has less movement for a minute.
 - **Text is cleaner.** What qoo writes has no coloured edges any more, and its letters are evenly spaced, on sharp screens too.
 - **Rounder lines** show the window and desktop chosen in the overview, and where a window goes when you drop it at an edge of the screen.
