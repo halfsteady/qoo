@@ -16,7 +16,7 @@ import threading
 import time
 import types
 
-from support import ROOT, Session, Told, qooctl, stopped, titled, wait_for
+from support import ROOT, Session, Told, qooctl, read, stopped, titled, wait_for
 from cases.cliplink import LOCAL, copy, hands
 
 MOUSE, MONITORS, REPLY, CLIPBOARD, ANNOUNCE, GRAB, REQUEST, RELEASE, GONE, LARGEST = 1, 2, 3, 4, 6, 7, 8, 9, 13, 14
@@ -482,16 +482,24 @@ def test_the_pointer_goes_on_while_much_is_pasted(s):
             mac.about(REQUEST, struct.pack("<I", TEXT))
         if newer:
             mac.grab(TEXT)
+        # A size of zero changes nothing. Its reply follows the answers already
+        # started, even when the grab cancelled every other one. Wait for it
+        # before checking for silence so a late answer cannot enter the next batch.
+        mac.send(MONITORS, bytes(28))
         answers = 0
-        while told := mac.hear(1):
-            assert told[0] == CLIPBOARD, told[0]
+        while (told := mac.hear()) and told[0] == CLIPBOARD:
             answers += 1
+        assert told == (REPLY, struct.pack("<II", MONITORS, 1)), told and told[0]
+        mac.quiet(1)
         assert answers <= 1 if newer else 1 <= answers <= 2, answers
 
     # The other end takes only so much. What is more stays here, and what it has it keeps.
     mac.send(LARGEST, struct.pack("<i", 1 << 20))
+    mac.asks_for(0, 0)  # the limit has reached the other end
+    start = len(read(s.log.name))
     s.cmd("key", 1, "ctrl+c")
     app.do("copy", "one", str(3 << 20), "text/plain", "many")
+    wait_for(lambda: "too large for the other end" in read(s.log.name)[start:], "the large copy to be refused")
     mac.quiet(1)
     assert len(mac.board[1]) == 20 << 20
     copy(s, 1, app, "one", "small")
