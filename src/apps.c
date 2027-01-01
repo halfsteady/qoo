@@ -1213,6 +1213,12 @@ const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id) {
 	return made;
 }
 
+/* The same, as Apps lists it: the terminal that "Terminal" opens there is that and not Foot. */
+const char *qoo_app_name_in_apps(struct qoo_server *server, const char *app_id) {
+	const struct qoo_terminal *kind = qoo_terminal_kind(server->terminal_cmd);
+	return qoo_terminal_is(kind, app_id) ? "Terminal" : qoo_app_name_for_id(server, app_id);
+}
+
 void qoo_window_icon(cairo_t *cr, struct qoo_toplevel *w, double x, double y, double size) {
 	const char *id = w->xdg_toplevel->app_id;
 	const char *name = qoo_app_name_for_id(w->server, id);

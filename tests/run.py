@@ -80,6 +80,10 @@ from cases.field_people import (
     test_field_account_name_and_rename,
     test_field_find_in_mine,
 )
+from cases.window_list import (
+    test_window_list_names, test_window_list_other_terminal, test_window_list_rows,
+    test_window_list_button, test_room_for_undo_fit, test_room_for_undo_fit_in_larger_text,
+)
 from cases.readme import test_readme_commands, test_readme_layout
 from cases.input import (
     test_starts, test_two_cursors_two_focuses, test_click_does_not_steal_focus,
@@ -569,6 +573,8 @@ TESTS = [
     test_field_find_people_on_a_phone,
     test_field_account_name_and_rename,
     test_field_find_in_mine,
+    test_window_list_names, test_window_list_other_terminal, test_window_list_rows,
+    test_window_list_button, test_room_for_undo_fit, test_room_for_undo_fit_in_larger_text,
     test_field_settings,
     test_field_install,
     test_field_rename,

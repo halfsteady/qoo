@@ -832,7 +832,7 @@ def test_a_sharp_screen_of_ones_own(s):
 
 def test_fit_the_whole_window(s):
     """On a monitor or a screen of one's own, keep the whole frame below
-    the bar when it fits at three quarters or more. Back restores the view."""
+    the bar when it fits at three quarters or more. Undo fit restores the view."""
     alex = Own(s, "Alex", "3384x1440", home=True)
     wait_for_home_size(s, alex.who, 3384, 1440)
     window = s.spawn_window(alex.cursor, "foot -T notes -w 1150x840 sleep 1000")["id"]

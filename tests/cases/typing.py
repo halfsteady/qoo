@@ -48,7 +48,7 @@ class Writer:
     def at(self):
         """How far down that is, in points of their screen."""
         told = self.told()
-        assert told["in"] == "Foot", told
+        assert told["in"] == "Terminal", told
         return told["at"] * self.own.now()["height"]
 
     def red(self):
@@ -120,7 +120,7 @@ def test_what_they_type_in(s):
     s.click_window(1, window, 50, 120)
     main = told(1)
     content, high = s.windows()[window]["content"], s.cmd("outputs")["outputs"][0]["height"]
-    assert main["in"] == "Foot" and abs(main["at"] * high - content["y"] - 120) < 3, main
+    assert main["in"] == "Terminal" and abs(main["at"] * high - content["y"] - 120) < 3, main
     # What an agent has on loan does not say where anybody types.
     _, agent = lend(s, "1", "Helper")
     assert not agent.cmd("typing", 1)["ok"]

@@ -275,15 +275,16 @@ up to 64 people, including named accounts, and reserves room for the owner.
   which applies to the next key. With the phone on its side the picture
   keeps its full width, and the line you type in slides into sight
   above the keyboard. Move it with two fingers. *Done* goes back.
-- Tap the desktop name for desktops or the window name for windows,
-  newest first. *More* beside a window or **…** for the current one opens
-  its menu. The nine dots open *Apps*. Rotating the phone keeps menus
-  open and preserves what you’ve typed.
+- Tap the desktop name for desktops. *3 windows*, or the name of a single
+  window, lists the windows, newest first: the app, and under it the
+  window’s title. *Actions* beside a window or **…** for the current one
+  opens its menu. The nine dots open *Apps*. Rotating the phone keeps
+  menus open and preserves what you’ve typed.
 - In your own view, opening an app from the whole desktop brings its
   window close. *Fit* does this for the current window. Press near the
-  top or bottom of a tall window to see more. *Back* restores your view.
-  On a wider screen use *Fit to my screen* and *Restore previous view*
-  in the window menu.
+  top or bottom of a tall window to see more. *Undo fit*, in the same
+  place, restores your view. On a wider screen use *Fit to my screen* and
+  *Restore previous view* in the window menu.
 - Personal views have no overview or map. In the desktop list, choose
   *Notifications…* or *Running…*. Admins can also use *Sound…* when the
   host has audio controls.

@@ -198,7 +198,7 @@ void qoo_typing_write(struct qoo_cursor *who, FILE *out) {
 			launcher->qooers ? launcher->qooers->mine ? "Mine" : "Qooers" :
 			launcher->sheet ? launcher->sheet->kind == SHEET_SETTINGS ? "Settings" : NULL : "Apps" :
 		qoo_cursor_typing_target(cursor, NULL) && !cursor->layer_focus ?
-			qoo_app_name_for_id(server, cursor->focus->xdg_toplevel->app_id) : NULL;
+			qoo_app_name_in_apps(server, cursor->focus->xdg_toplevel->app_id) : NULL;
 	double at;
 	cursor->typing.asked = qoo_now_msec();
 	fputs("{\"ok\":true,\"in\":", out);
