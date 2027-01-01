@@ -1072,8 +1072,8 @@ def test_home():
         g = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
         assert g["home"] == alex.who, g
         note = q.call(op="add", id="note", by=alex.cursor, place={"home": f"person:{alex.who}", "x": 300, "y": 200})["id"]
+        w = h.at_home(note, alex) # (the other one makes room for it, as it is there already)
         clock = q.call(op="add", id="clock", by=alex.cursor)["id"]
-        w = h.at_home(note, alex)
         h.at_home(clock, alex)
         assert (w["x"], w["y"]) == (300, 200), w
         kept = h.kept(note)
