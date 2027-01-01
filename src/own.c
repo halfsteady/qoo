@@ -176,6 +176,7 @@ static void look(struct qoo_audience *audience, double x, double y, double zoom)
 	audience->x = within(x, fmin(low[0], audience->x), fmax(high[0], audience->x));
 	audience->y = within(y, fmin(low[1], audience->y), fmax(high[1], audience->y));
 	bool sized = zoom != audience->zoom || audience->near.id;
+	if (audience->near.id) audience->nprevious = 0;
 	audience->near.id = 0; // (they look from where they say now)
 	audience->zoom = zoom;
 	if (zoom == 1) { // (a point of theirs is a point of the desktop)
@@ -279,6 +280,53 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	}
 }
 
+/* A window may be put away or permission to use it taken back
+ * even while another window fills the phone. */
+static void check_previous(struct qoo_audience *a) {
+	int n = 0;
+	for (int i = 0; i < a->nprevious; i++) {
+		struct fitted_window w = a->previous[i];
+		if (can_be_near(a, qoo_toplevel_by_id(a->server, w.id))) a->previous[n++] = w;
+	}
+	a->nprevious = n;
+}
+
+/* A second document can take the place of one that filled the phone.
+ * Only remember windows they had up close, never a question of one. */
+static void remember_fit(struct qoo_audience *a, struct qoo_toplevel *next) {
+	struct near *near = &a->near;
+	if (near->parent || qoo_toplevel_parent(next) || !qoo_compact_bar(a->cursor, a->width) ||
+			!can_be_near(a, qoo_toplevel_by_id(a->server, near->id))) {
+		return;
+	}
+	int n = 0;
+	for (int i = 0; i < a->nprevious; i++) {
+		if (a->previous[i].id != next->id) a->previous[n++] = a->previous[i];
+	}
+	if (n == (int)(sizeof(a->previous) / sizeof(a->previous[0]))) {
+		n--;
+		memmove(a->previous, a->previous + 1, n * sizeof(a->previous[0]));
+	}
+	a->previous[n++] = (struct fitted_window){near->id, near->top, near->at};
+	a->nprevious = n;
+}
+
+/* Do not choose which window gets the keys. If it is one they saw up
+ * close, return to the same line when it is time to move the picture. */
+static struct qoo_toplevel *previous_fit(struct qoo_audience *a) {
+	struct qoo_toplevel *focus = a->cursor->focus;
+	while (a->nprevious > 0) {
+		struct fitted_window w = a->previous[--a->nprevious];
+		if (focus && w.id == focus->id) {
+			near_to(a, focus);
+			a->near.top = w.top;
+			a->near.at = w.at;
+			return focus;
+		}
+	}
+	return NULL;
+}
+
 /* Which one it is by now: the one it was, or what that belonged to when it has been
  * closed; but another when they have gone to that. NULL: none. (What they type is
  * always for a window that they see.) */
@@ -310,10 +358,15 @@ static void near_aim(struct qoo_audience *audience) {
 	bool still = near->still && (int32_t)(near->still - qoo_now_msec()) > 0;
 	still = near->zoom > 0 && (still || cursor->buttons_down > 0 ||
 		cursor->mode != QOO_MODE_PASSTHROUGH);
+	if (!audience->server->locked && audience->nprevious) check_previous(audience);
 	if (!still && !audience->server->locked) {
-		struct qoo_toplevel *toplevel = near_next(audience);
-		near->id = toplevel ? toplevel->id : 0;
-		if (toplevel && toplevel->id != was) {
+		struct qoo_toplevel *toplevel = near->then == NONE ?
+			previous_fit(audience) : near_next(audience);
+		if (!toplevel) {
+			near->id = 0;
+			audience->nprevious = 0;
+		} else if (toplevel->id != near->id) {
+			remember_fit(audience, toplevel);
 			near_to(audience, toplevel);
 		}
 		if (toplevel) {
@@ -392,6 +445,7 @@ static void aim(struct qoo_audience *audience) {
 /* Their cursor is on another desktop now, and so are they. */
 static void turn(struct qoo_audience *audience, struct qoo_output *output,
 		int desktop) {
+	audience->nprevious = 0;
 	/* The desktop parks their focus. Remember only whether the same window
 	 * should fill their phone again when that focus comes back. */
 	bool phone = !audience->visiting && qoo_compact_bar(audience->cursor, audience->width);
@@ -517,6 +571,7 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	if (toplevel && cursor->focus != toplevel) {
 		qoo_cursor_set_focus(cursor, toplevel); // (it is the one they are in)
 	}
+	audience->nprevious = 0;
 	stand_back(audience);
 	if (toplevel) {
 		near_to(audience, toplevel);
@@ -581,10 +636,12 @@ struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_topleve
 	struct qoo_toplevel *still = qoo_toplevel_by_id(cursor->server, near->id);
 	*lost = still == gone || !can_be_near(audience, still) ||
 		!qoo_toplevel_with(still, cursor);
+	if (*lost && (gone->mapped || near->parent)) audience->nprevious = 0;
 	return *lost ? NULL : still;
 }
 
-/* Then they are in whatever was there, and are to see where that is. */
+/* The ordinary fallback has chosen a focus. It only fills the phone
+ * if they already had it up close. */
 void qoo_own_lost(struct qoo_cursor *cursor) {
 	struct qoo_audience *audience = own_of(cursor);
 	if (audience) {
@@ -1466,6 +1523,7 @@ void qoo_own_end(struct qoo_audience *audience) {
 		wl_event_source_remove(audience->near.timer);
 	}
 	audience->near = (struct near){0};
+	audience->nprevious = 0;
 	while (audience->nother > 0) {
 		other_drop(&audience->other[--audience->nother]);
 	}
@@ -1511,10 +1569,15 @@ bool qoo_own_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	if (!audience) {
 		return false;
 	}
-	/* (Of what is brought up to them they go back, or it is that one next.) */
+	/* This can be a search for the next focus while the fitted window
+	 * is going away. Do not settle on a view until the search is over. */
+	double x = audience->x, y = audience->y, zoom = audience->zoom;
 	uint32_t near = stand_back(audience);
 	bool seen = in_view(audience, toplevel, &frame) > 0;
-	stand_near(audience, near);
+	audience->near.id = near;
+	audience->x = x;
+	audience->y = y;
+	audience->zoom = zoom;
 	return seen;
 }
 

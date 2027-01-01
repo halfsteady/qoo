@@ -992,6 +992,95 @@ def test_a_window_as_wide_as_a_phone(s):
     s.alive()
 
 
+def test_back_to_a_fitted_document(s):
+    """Come back to the same line, after letting go, and fit the question too."""
+    phone = Own(s, "Alex", "844x324", home=True, touch=True)
+    app = Told(s, phone.cursor)
+    near = lambda: phone.cmd("view")["near"]
+    first = app.new("SSD-letter", "size=900x720")
+    line = lambda: in_picture(phone, "SSD-letter")[1]
+    assert near() == first
+    top = line()
+    phone.cmd("click", 350, 301)
+    wait_for(lambda: line() < top - 50, "a later line")
+    where = line()
+    second = app.new("SSD-other", "size=800x560")
+    wait_for(lambda: near() == second, "the second document")
+    phone.cmd("move", 300, 150)
+    phone.cmd("button", "left", "down")
+    before = line()
+    app.do("hide", "SSD-other")
+    time.sleep(0.5)
+    assert line() == before and s.cursors()[phone.cursor]["focus"] == first
+    phone.cmd("button", "left", "up")
+    time.sleep(0.2)
+    assert line() == before
+    wait_for(lambda: near() == first, "the first document to fill the phone again")
+    assert line() == where, (line(), where)
+    question = app.new("SSD-save", "SSD-letter", "size=900x160")
+    wait_for(lambda: near() == question, "the question to come up close")
+    assert abs(in_picture(phone, "SSD-save")[2] - 844) <= 2
+
+
+def test_only_the_last_four_fitted_windows(s):
+    """Four places to return to, even with a dialog in between. No fifth."""
+    phone = Own(s, "Alex", "390x750", home=True)
+    app = Told(s, phone.cursor)
+    near = lambda: phone.cmd("view")["near"]
+    docs = []
+    for i in range(6):
+        docs.append(app.new(f"doc{i}"))
+        wait_for(lambda: near() == docs[-1], "the next document")
+    asks = app.new("question", "doc5")
+    wait_for(lambda: near() == asks, "the question")
+    app.do("hide", "question")
+    wait_for(lambda: near() == docs[-1], "what asked")
+    for i in range(5, 0, -1):
+        app.do("hide", f"doc{i}")
+        assert s.cursors()[phone.cursor]["focus"] == docs[i - 1]
+        assert near() == (docs[i - 1] if i > 1 else 0), (i, near())
+
+
+def test_forget_a_previous_fit(s):
+    """Only windows they fitted, while it is still their choice of view."""
+    phone = Own(s, "Alex", "390x750", home=True)
+    app = Told(s, phone.cursor)
+    near = lambda: phone.cmd("view")["near"]
+    first = app.new("first")
+    for action in ("return", "undo", "choose", "away", "zoom", "pan"):
+        other = app.new(action)
+        wait_for(lambda: near() == other, "the next window")
+        if action == "undo":
+            phone.cmd("view", "back")
+        elif action == "choose":
+            phone.cmd("view", "near", other)
+        elif action == "away":
+            phone.cmd("desktop", 1)
+            phone.cmd("desktop", "home")
+        elif action == "zoom":
+            s.cmd("desktop-infinite", f"home:{phone.who}", 1, "on")
+            phone.cmd("view", "zoom", 1.5)
+        elif action == "pan":
+            phone.cmd("view", "pan", 20, 30)
+        app.do("hide", action)
+        assert s.cursors()[phone.cursor]["focus"] == first
+        assert near() == (first if action == "return" else 0), (action, near())
+        phone.cmd("view", "near", first)
+
+    # On a shared desktop a permission lost and given back is a fresh start.
+    phone.cmd("desktop", 1)
+    shared = Told(s, phone.cursor)
+    notes = shared.new("notes")
+    phone.cmd("view", "near", notes)
+    other = shared.new("another")
+    wait_for(lambda: near() == other, "another document on the shared desktop")
+    s.cmd("person", phone.who, "window", notes, "see")
+    s.cmd("person", phone.who, "window", notes, "default")
+    shared.do("hide", "another")
+    assert s.cursors()[phone.cursor]["focus"] == notes
+    assert not near()
+
+
 def test_what_is_near_goes_with_them(s):
     """The picture is of the window they are in, also when that is another one; it
     does not move under their finger; and it is as before when there is none."""
@@ -1125,6 +1214,8 @@ def test_what_is_near_goes_with_them(s):
     s.cmd("focus", 1, a)
     s.cmd("focus", alex.cursor, main)
     wait_for(lambda: near() == main, "it to be that again")
+    # Choose this one afresh. Closing it must not bring an earlier Fit back.
+    alex.cmd("view", "near", main)
     # Closed, put away, on another desktop, not theirs to use, locked: it is over.
     os.kill(s.windows()[main]["pid"], signal.SIGTERM)
     wait_for(lambda: main not in s.windows(), "it to go")
