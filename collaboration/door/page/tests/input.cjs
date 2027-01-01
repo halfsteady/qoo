@@ -23,7 +23,9 @@ function screen(ws, input, probes, sizes, areas, requests, offer) {
       else if (!main && data.startsWith('size ')) sizes.push(data);
       else if (main || (data !== 'away' && !data.startsWith('size '))) input.push(data);
     } else if (replies.length) {
-      ws.send(replies.shift());
+      const reply = replies.shift();
+      if (offer && reply === init) setTimeout(() => ws.send(reply), 200);
+      else ws.send(reply);
     } else {
       // A WebSocket frame can hold several RFB messages.
       while (data.length) {
@@ -31,7 +33,7 @@ function screen(ws, input, probes, sizes, areas, requests, offer) {
         const length = type === 2 ? 4 + 4 * data.readUInt16BE(2) :
           type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6, 150: 10, 255: 12 }[type];
         assert(length && length <= data.length, 'Unexpected client message ' + type);
-        if (type === 2 && offer) ws.send(Buffer.from([150]));
+        if (type === 2 && offer) setTimeout(() => ws.send(Buffer.from([150])), 320);
         if (type === 3) requests.push([...data.subarray(0, length)]);
         if (type === 150) areas.push([...data.subarray(0, length)]);
         else if (type >= 4) input.push([...data.subarray(0, length)]);
@@ -535,6 +537,8 @@ async function run(page, main, phone = false) {
   // Even an unsolicited ServerCutText must leave the device clipboard alone.
   lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
   if (phone === 'keyboard') {
+    // The offer takes longer than 250 ms but less than three handshake trips.
+    for (let i = 0; i < 100 && !areas.some(Array.isArray); i++) await page.waitForTimeout(20);
     await hardwareKeys(page, lines.at(-1), input);
     assert.deepEqual(areas.filter(Array.isArray), [[150, 1, 0, 0, 0, 0, 3, 32, 2, 88]]);
     assert.deepEqual(requests, [], 'Asked for the first picture a second time');
