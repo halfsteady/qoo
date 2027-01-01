@@ -533,6 +533,44 @@ def test_picture_size_at_the_door(s):
     s.alive()
 
 
+def test_a_slow_greeting_at_the_door(s):
+    """A viewer whose first picture is answered faster than anything in the
+    greeting was gets the pictures after that one too."""
+    _, port = the_door(s)
+    with contextlib.closing(Browser(port, "screen=main")) as line:
+        at_once = line.sendall
+
+        def later(data):
+            time.sleep(0.3)
+            at_once(data)
+
+        line.sendall = later
+        viewer = line.viewer()
+        line.sendall = at_once
+        line.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+        line.sendall(struct.pack("!BxHii", 2, 2, 0, -312))  # raw and fence
+        for before in range(4):
+            line.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, 64, 64))
+            sent = answered = False
+            while not (sent and answered):
+                try:
+                    kind = viewer._read(1)[0]
+                except TimeoutError:
+                    raise AssertionError(f"no picture after {before}") from None
+                if kind == 248:
+                    flags, length = struct.unpack("!xxxIB", viewer._read(8))
+                    line.sendall(struct.pack("!BxxxIB", 248, flags & 0x7fffffff, length) + viewer._read(length))
+                    answered = sent
+                    continue
+                assert kind == 0, kind
+                for _ in range(struct.unpack("!xH", viewer._read(3))[0]):
+                    _, _, w, h, encoding = struct.unpack("!HHHHi", viewer._read(12))
+                    assert encoding == 0, encoding
+                    viewer._read(w * h * 4)
+                sent = True
+    s.alive()
+
+
 def test_the_picture_for_a_main_screen_viewer(s):
     """The door gets the same partial-copy source on the main screen as on
     a screen of one's own. Ordinary clients still get the usual source."""

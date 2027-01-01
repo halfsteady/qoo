@@ -109,6 +109,8 @@
 - The pointer now matches the hand in a virtual machine with another screen, including one viewed only from elsewhere.
 - With Greek, Russian or another alphabet, qoo shortcuts and Ctrl or Command shortcuts in apps now follow the corresponding key on a second layout or a US keyboard. Digit shortcuts work on French keyboards too.
 - **Opening qoo in a browser sends the picture once.** It used to arrive twice, also after each lost connection. Coming back now takes about half the data, and a slow line is free for you sooner.
+- **Typing stays quick on a slow connection** while the picture moves. Up to ten old pictures used to be sent first: at 4 Mbit/s, with a page scrolling, a letter took as long as 1.9 seconds to appear, and now takes less than half a second. On a faster line (20 Mbit/s) scrolling shows about a third more pictures per second. This is in the image that `./dev image` makes: make it again after updating.
+- A browser that was slower to connect than to show its first picture could be left with that one picture until the page was loaded again. It now gets all that follow.
 - On a slow connection, the browser skips key repeats while data is waiting to be sent. Held keys used to keep repeating after release.
 - When two Mac windows opened together, choosing *Mac windows* again could return to the wrong one. It now returns to the last one used.
 - The zoom hint in the bar now includes what the wheel does.

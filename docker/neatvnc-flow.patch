@@ -1,0 +1,78 @@
+How much neatvnc 0.9.6 sends before a viewer has answered: three corrections.
+
+1. All of a picture counts as on its way, not only what is left of it.
+   stream_send() writes what there is room for at once, and sets the size of
+   the buffer to what is left. Only after that was the size asked for, for the
+   fence that tells how much the viewer has still to read. Of every picture
+   larger than the room in the socket just the end was counted, neatvnc took a
+   slow line for an idle one, and sent ten pictures before it heard of the
+   first. What somebody typed came after those. (1.0.4 still does this.)
+
+2. What may be on its way is what the line carries in its round trip and 33 ms
+   more. The brackets were in the wrong place, and those 33 ms did nothing.
+   (As in 1.0.4.)
+
+3. How fast the line is, is not rounded to an int. When the first picture was
+   answered faster than anything before it, that came out below zero, and the
+   viewer got no other picture. (As in neatvnc's master since 2026-12-29.)
+
+diff --git a/include/bandwidth.h b/include/bandwidth.h
+index 5b4e1f1..ce9f262 100644
+--- a/include/bandwidth.h
++++ b/include/bandwidth.h
+@@ -11,4 +11,4 @@ void bwe_destroy(struct bwe* self);
+ 
+ void bwe_feed(struct bwe* self, const struct bwe_sample* sample);
+ void bwe_update_rtt_min(struct bwe* self, int rtt_min);
+-int bwe_get_estimate(const struct bwe* self);
++double bwe_get_estimate(const struct bwe* self);
+diff --git a/src/bandwidth.c b/src/bandwidth.c
+index 2786328..78c222a 100644
+--- a/src/bandwidth.c
++++ b/src/bandwidth.c
+@@ -100,7 +100,7 @@ void bwe_update_rtt_min(struct bwe* self, int rtt_min)
+ 	self->rtt_min = rtt_min;
+ }
+ 
+-int bwe_get_estimate(const struct bwe* self)
++double bwe_get_estimate(const struct bwe* self)
+ {
+-	return round(self->estimate);
++	return self->estimate;
+ }
+diff --git a/src/server.c b/src/server.c
+index 197e9b0..4474a77 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -912,11 +912,11 @@ static void process_fb_update_requests(struct nvnc_client* client)
+ 	if (!client_has_damage(client))
+ 		return;
+ 
+-	int bandwidth = bwe_get_estimate(client->bwe);
++	double bandwidth = bwe_get_estimate(client->bwe);
+ 	if (bandwidth != 0) {
+ 		double max_delay = 33.333e-3;
+-		int max_inflight = round(max_delay + 1e-6 *
+-				client->min_rtt * bandwidth);
++		double max_inflight = bandwidth *
++				(max_delay + client->min_rtt * 1e-6);
+ 
+ 		// If there is already more data inflight than the link can
+ 		// handle, let's not put more load on it:
+@@ -2473,12 +2473,15 @@ static void finish_fb_update(struct nvnc_client* client,
+ 	if (send_pts_rect(client, frame->pts) < 0)
+ 		goto complete;
+ 
++	// After a partial write, the size is that of what is left
++	size_t size = frame->buf.size;
++
+ 	encoded_frame_ref(frame);
+ 	if (stream_send(client->net_stream, &frame->buf, on_write_frame_done,
+ 				client) < 0)
+ 		goto complete;
+ 
+-	send_ping(client, frame->buf.size);
++	send_ping(client, size);
+ 
+ 	process_pending_fence(client);
+ 
