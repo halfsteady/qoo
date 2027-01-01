@@ -10,6 +10,7 @@ from support import (
     sheet, sheet_row, shot_image, titled, wait_for,
 )
 from cases.cliplink import SPICE, VM, hands, press
+from cases.sites import Computer, on_it
 
 HERE = {"QOO_TEST_LOCAL_INPUT": "1"}
 NONE, OFFERED, WAITING, AWAY = range(4)
@@ -17,8 +18,9 @@ BLUE = (40, 70, 200)
 KEY_A, SHIFT, HELD_SHIFT = 30, 42, 1
 KEY_U, RETURN, ESCAPE, ALT, HELD_ALT = 22, 28, 1, 56, 8
 CTRL, SUPER, HELD_CTRL, HELD_SUPER = 29, 125, 4, 64
-COMMA, DOWN = 51, 108
+COMMA, SPACE, DOWN, LEFT = 51, 57, 108, 105
 KEY_V, FOOT = 47, (33, 24, 24, 20)
+SITE, SETTINGS = (30, 52, 46, 30), (31, 18, 20, 20, 23, 49, 34, 31)  # "a.ca", and "settings"
 LINGER = 0.35  # longer than it takes qoo to say that something has come to rest
 
 
@@ -824,6 +826,99 @@ def test_what_was_clicked_before_the_rows_moved(s):
 
 
 test_what_was_clicked_before_the_rows_moved.env = HERE
+
+
+@on_it
+def test_from_apps_to_that(s):
+    """Apps leads to Settings, and the page about a site leads back to Apps. What counts is who opened Settings itself,
+    and what is done in there. Asking where somebody types, which a phone's page does all the time, is nothing done."""
+    at = AtTheSwitch(s)
+    it = Computer(s, "chromium")
+    no, keys, goes, returns = at.no, at.keys, at.hand_goes, at.hand_returns
+
+    def chord(held, mask, key):
+        keys.key(held, 1)
+        hold(keys, mask)
+        press(keys, key)
+        keys.key(held, 0)
+        hold(keys, 0)
+
+    def card():
+        """Apps, an address, and how to add that site."""
+        chord(ALT, HELD_ALT, SPACE)
+        for key in SITE:
+            press(keys, key)
+        assert sheet(s)["site"]["address"] == "https://a.ca", sheet(s)
+        while sheet(s)["selected"] != sheet(s)["site"]["add_row"]:
+            press(keys, DOWN)
+        press(keys, RETURN)
+        assert sheet_row(s, "answer"), sheet(s)
+
+    def back():
+        press(keys, LEFT)
+        press(keys, RETURN)
+        assert sheet(s)["query"] == "a.ca", sheet(s)
+
+    def settings():
+        """That typed in its place."""
+        chord(CTRL, HELD_CTRL, KEY_A)
+        for key in SETTINGS:
+            press(keys, key)
+        assert sheet(s)["query"] == "settings", sheet(s)
+
+    def opens():
+        press(keys, RETURN)
+        assert sheet(s).get("page") == "general", sheet(s)
+
+    card()
+    back()
+    settings()
+    opens()
+    goes()
+    assert s.cmd("typing", 1)["in"] == "Settings"
+    returns()
+    at.yes("the keyboard to do it, from Apps")
+    # A program chose Settings in there, or it puts Settings in the place of that page, or the other way round.
+    no(card, back, settings, lambda: s.cmd("key", 1, "Return"), goes, returns)
+    no(card, at.by_program, goes, returns)
+    no(at.by_hand, goes, lambda: (s.cmd("launcher", 1, "open"), s.type(1, "a.ca"), s.cmd("key", 1, "Down")), returns)
+    no(at.by_hand, goes, lambda: s.cmd("launcher", 1, "open"), at.by_program, returns)
+    it.done()
+
+
+test_from_apps_to_that.env = {**test_from_apps_to_that.env, **HERE}
+
+
+def test_that_on_a_screen_of_another_size(s):
+    """Settings is laid out anew if the screen has another size. What comes to be under a mouse that has not moved is
+    nothing that it went to."""
+    at = AtTheSwitch(s)
+    small, wide = (("mode", size, "scale", "1") for size in ("1280x800", "1600x900"))
+    screen(s, *wide)
+    at.by_hand()
+    x, y = row_at(s)
+    s.cmd("sheet", 1, "close")
+
+    def under():
+        screen(s, *wide)
+        wait_for(lambda: row_at(s) == (x, y), "it to be there")
+        assert abs(s.cursors()[1]["x"] - x) < 2 and abs(s.cursors()[1]["y"] - y) < 2, s.cursors()
+
+    def another():
+        screen(s, *small)
+        at.by_hand()
+        assert row_at(s) != (x, y)
+        s.cmd("move", 1, x, y)
+        at.tablet.nudge(-30, 0)
+        at.tablet.nudge(30, 0)
+        assert at.tablet.sync()
+
+    at.no(another, under, at.hand_clicks)
+    at.no(another, at.hand_presses, under, at.hand_lets_go)
+    s.alive()
+
+
+test_that_on_a_screen_of_another_size.env = HERE
 
 
 def test_that_is_off_whenever_qoo_starts(s):
