@@ -12,7 +12,8 @@ struct qoo_exit {
 	enum qoo_exit_action action;
 	struct wl_event_source *timer;
 	uint32_t by, serial, person, began, active, grace, timeout, generation;
-	bool script, shown, raised;
+	bool script, shown, raised, save_failed;
+	GArray *apps;
 	const char *reason;
 	GArray *stopped; // which windows were still open when it was cancelled
 };
@@ -138,6 +139,11 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 		.requester = requester(c->server) == driver, .admin = admin(c) && admin(driver),
 		.generation = e->generation * 31 + c->server->openings,
 	};
+	if (e->save_failed) {
+		info->save_failed = true;
+		info->count = 1;
+		return info->requester;
+	}
 	struct qoo_toplevel *w;
 	wl_list_for_each(w, &c->server->toplevels, link) {
 		if (!waits(w) || (!info->requester && w->opened_by != c->who->id)) continue;
@@ -162,6 +168,66 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 	return info->count != 0;
 }
 
+/* Count a launch with tagged companions just once, including when
+ * reopening is off and there is no saved copy to count. */
+struct app_at_exit {
+	uint32_t opening, group, owner;
+};
+
+static void track(struct qoo_exit *e, struct qoo_toplevel *w) {
+	struct app_at_exit app = {w->opening, w->reopen_group, w->opened_by};
+	for (guint i = 0; app.group && i < e->apps->len; i++) {
+		struct app_at_exit other = g_array_index(e->apps, struct app_at_exit, i);
+		if (app.group == other.group && app.owner == other.owner) return;
+	}
+	g_array_append_val(e->apps, app);
+}
+
+static bool still_open(struct qoo_server *server, struct app_at_exit app) {
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &server->toplevels, link) {
+		if (!w->mapped) continue;
+		if (w->opening == app.opening || (app.group && w->reopen_group == app.group &&
+				w->opened_by == app.owner)) return true;
+	}
+	return false;
+}
+
+static void explain(struct qoo_server *server, unsigned offers) {
+	struct qoo_exit *e = server->exiting;
+	struct qoo_cursor *c = requester(server);
+	bool timeout = !strcmp(e->reason, "timeout");
+	if ((!c && !e->script) || (!timeout && strcmp(e->reason, "not now"))) return;
+	unsigned closed = 0;
+	for (guint i = 0; e->apps && i < e->apps->len; i++) {
+		if (!still_open(server, g_array_index(e->apps, struct app_at_exit, i))) closed++;
+	}
+	char body[216];
+	if (closed == 1) {
+		snprintf(body, sizeof(body), "One app was closed.%s", offers ? " Reopen it from Apps." : "");
+	} else if (closed) {
+		snprintf(body, sizeof(body), "%u apps were closed.%s", closed,
+			offers == closed ? " Reopen them from Apps." : "");
+	} else if (!timeout) {
+		return;
+	} else if (e->save_failed) {
+		strcpy(body, "The session could not be saved.");
+	} else if (e->stopped->len == 1) {
+		char name[160] = "A window";
+		struct qoo_toplevel *w;
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (waits(w) && known(c, w)) label(c, w, name);
+		}
+		snprintf(body, sizeof(body), "%s was still open.", name);
+	} else {
+		snprintf(body, sizeof(body), "%u windows were still open.", e->stopped->len);
+	}
+	const char *title = e->action == QOO_EXIT_RESTART ? "Qoo was not restarted" :
+		e->action == QOO_EXIT_QUIT ? "Qoo stayed open" :
+		e->action == QOO_EXIT_OFF ? "The computer was not shut down" : "The computer was not restarted";
+	qoo_notify_show(server, e->script ? NULL : c, title, body);
+}
+
 static void cancel(struct qoo_server *server, const char *reason) {
 	struct qoo_exit *e = server->exiting;
 	e->stopped = g_array_new(false, false, sizeof(uint32_t));
@@ -173,7 +239,9 @@ static void cancel(struct qoo_server *server, const char *reason) {
 	e->reason = reason;
 	wl_event_source_timer_update(e->timer, 0);
 	qoo_exit_notes(server);
-	qoo_reopen_thaw(server);
+	unsigned offers = qoo_reopen_thaw(server);
+	explain(server, offers);
+	g_clear_pointer(&e->apps, g_array_unref);
 }
 
 void qoo_exit_locked(struct qoo_server *server) {
@@ -239,6 +307,8 @@ void qoo_exit_power_done(struct qoo_server *server, bool ok) {
 	finish(server, false);
 }
 
+static const char *close_windows(struct qoo_server *server, bool without_save);
+
 void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
 	struct qoo_server *server = c->server;
 	struct qoo_exit_waiting info;
@@ -256,8 +326,9 @@ void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
 			qoo_desktop_visit(c, front);
 		}
 	} else if (info.admin && (!anyway || info.requester)) {
-		if (anyway) commit(server, false);
-		else cancel(server, "not now");
+		if (!anyway) cancel(server, "not now");
+		else if (info.save_failed) close_windows(server, true);
+		else commit(server, false);
 	}
 }
 
@@ -287,6 +358,14 @@ static int poll_windows(void *data) {
 		return 0;
 	}
 	uint32_t now = qoo_now_msec();
+	if (e->save_failed) {
+		if (now - e->active >= e->timeout) cancel(server, "timeout");
+		else {
+			qoo_exit_notes(server);
+			wl_event_source_timer_update(e->timer, 100);
+		}
+		return 0;
+	}
 	e->shown |= now - e->began >= e->grace;
 	struct qoo_toplevel *w, *ask = NULL;
 	bool any = false;
@@ -363,16 +442,33 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		.grace = interval("QOO_EXIT_GRACE_MS", 2000),
 		.timeout = interval("QOO_EXIT_TIMEOUT_MS", 60000),
 	};
+	return close_windows(server, false);
+}
+
+/* Confirming a failed save lets us skip the write, never an app's questions. */
+static const char *close_windows(struct qoo_server *server, bool without_save) {
+	struct qoo_exit *e = server->exiting;
+	if (without_save) {
+		e->generation++;
+		e->save_failed = e->shown = false;
+		qoo_exit_notes(server);
+	}
 	struct qoo_toplevel *w;
 	terminals(server, true);
-	bool saved = false;
 	wl_list_for_each(w, &server->toplevels, link) {
 		if (!root(w)) continue;
-		if (!saved && !qoo_reopen_freeze(server)) {
-			cancel(server, "could not save the session");
-			return e->reason;
+		if (!e->apps) {
+			if (!qoo_reopen_freeze(server, without_save)) {
+				if (e->script) {
+					cancel(server, "could not save the session");
+					return e->reason;
+				}
+				e->save_failed = e->shown = true;
+				break;
+			}
+			e->apps = g_array_new(false, false, sizeof(struct app_at_exit));
 		}
-		saved = true;
+		if (!deferred(w)) track(e, w);
 		if (!deferred(w) && !qoo_toplevel_asks(w, NULL)) {
 			ask_close(w);
 			qoo_reopen_closing(w);
@@ -419,6 +515,7 @@ void qoo_exit_finish(struct qoo_server *server) {
 	if (!server->exiting) return;
 	wl_event_source_remove(server->exiting->timer);
 	g_clear_pointer(&server->exiting->stopped, g_array_unref);
+	g_clear_pointer(&server->exiting->apps, g_array_unref);
 	free(server->exiting);
 	server->exiting = NULL;
 }

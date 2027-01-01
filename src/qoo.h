@@ -1413,7 +1413,7 @@ void qoo_sizes_note(struct qoo_toplevel *w);
 enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART, QOO_EXIT_OFF, QOO_EXIT_REBOOT };
 struct qoo_exit_waiting {
 	const char *action, *after, *about;
-	bool admin, requester;
+	bool admin, requester, save_failed;
 	uint32_t generation;
 	int count;
 	struct qoo_blocker {
@@ -1444,9 +1444,9 @@ bool qoo_hands_client(struct wl_client *client);
 /* reopen.c */
 struct qoo_app;
 void qoo_reopen_init(struct qoo_server *server);
-bool qoo_reopen_freeze(struct qoo_server *server);
+bool qoo_reopen_freeze(struct qoo_server *server, bool without_save);
 void qoo_reopen_closing(struct qoo_toplevel *w);
-void qoo_reopen_thaw(struct qoo_server *server);
+unsigned qoo_reopen_thaw(struct qoo_server *server);
 bool qoo_reopen_frozen(struct qoo_server *server);
 void qoo_reopen_finish(struct qoo_server *server);
 bool qoo_reopen_key(char key[44], struct qoo_person *who);

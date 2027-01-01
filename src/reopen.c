@@ -1942,11 +1942,11 @@ bool qoo_reopen_frozen(struct qoo_server *server) {
 
 /* No close request has gone out yet. Finish the background writes and
  * save exactly what is open, alongside any still unanswered offers. */
-bool qoo_reopen_freeze(struct qoo_server *server) {
+bool qoo_reopen_freeze(struct qoo_server *server, bool without_save) {
 	struct qoo_reopen *r = server->reopen;
 	if (!r) {
 		/* Homes have their own lock, independent of reopen, views and sizes. */
-		if (!qoo_homes_save(server)) return false;
+		if (!without_save && !qoo_homes_save(server)) return false;
 		qoo_homes_freeze(server, true);
 		return true;
 	}
@@ -1954,8 +1954,8 @@ bool qoo_reopen_freeze(struct qoo_server *server) {
 	qoo_plane_flush(server);
 	unsigned previous = r->ngone;
 	r->ngone = 0;
-	if (!remember(r, true) || !remember_views(r, true) ||
-			!qoo_sizes_snapshot(server) || !qoo_homes_save(server)) {
+	if (!without_save && (!remember(r, true) || !remember_views(r, true) ||
+			!qoo_sizes_snapshot(server) || !qoo_homes_save(server))) {
 		r->ngone = previous;
 		return false;
 	}
@@ -2059,10 +2059,11 @@ static bool recover(struct qoo_reopen *r, struct gone *g) {
 	return true;
 }
 
-void qoo_reopen_thaw(struct qoo_server *server) {
+unsigned qoo_reopen_thaw(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	qoo_homes_freeze(server, false);
-	if (!r || !r->frozen) return;
+	if (!r || !r->frozen) return 0;
+	unsigned offers = 0;
 	r->frozen = false;
 	r->cancelled = qoo_now_msec();
 	r->nlate = r->ngone;
@@ -2070,10 +2071,11 @@ void qoo_reopen_thaw(struct qoo_server *server) {
 	r->ngone = 0;
 	for (unsigned i = 0; i < r->nlate; i++) {
 		struct gone *g = &r->late[i];
-		if (!g->extra && !remains(r, g)) recover(r, g);
+		if (!g->extra && !remains(r, g) && recover(r, g)) offers++;
 	}
 	remember(r, false);
 	qoo_panel_update(server);
+	return offers;
 }
 
 void qoo_reopen_finish(struct qoo_server *server) {

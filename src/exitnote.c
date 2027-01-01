@@ -65,6 +65,8 @@ static void layout(struct card *card, const struct qoo_exit_waiting *info, int r
 	snprintf(anyway, sizeof(anyway), "%s anyway%s", info->action, confirm ? "" : "…");
 	if (confirm) {
 		snprintf(title, sizeof(title), "%s?", anyway);
+	} else if (info->save_failed) {
+		strcpy(title, "Could not save the session");
 	} else if (!info->requester) {
 		snprintf(title, sizeof(title), "%s", info->about);
 	} else if (info->count == 1 && first->absent[0]) {
@@ -80,7 +82,9 @@ static void layout(struct card *card, const struct qoo_exit_waiting *info, int r
 	line(card, y, width, title);
 	y += LINE;
 	if (confirm || info->count == 1) {
-		if (confirm) {
+		if (info->save_failed) {
+			strcpy(words, "Window places won’t be remembered.");
+		} else if (confirm) {
 			snprintf(words, sizeof(words), "Unsaved changes may be lost.");
 		} else if (!info->requester) {
 			snprintf(words, sizeof(words), "%s is still open.", first->label);
@@ -129,7 +133,7 @@ static void layout(struct card *card, const struct qoo_exit_waiting *info, int r
 			int left = (rest - (show ? SHOW_W + GAP : 0)) / 2;
 			button(card, confirm ? ANYWAY : CANCEL, 0, confirm ? anyway : "Not now",
 				x, y, left, high);
-			button(card, confirm ? WAIT : ASK, 0, confirm ? "Keep waiting" : anyway,
+			button(card, confirm ? WAIT : ASK, 0, confirm ? (info->save_failed ? "Back" : "Keep waiting") : anyway,
 				x + left + GAP, y, rest - left, high);
 		}
 		y += high;
