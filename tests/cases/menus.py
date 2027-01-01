@@ -1370,6 +1370,30 @@ def test_permission_label_width(s):
             assert cells[-1]["x"] + cells[-1]["width"] <= row["x"] + row["width"]
 
 
+def test_menu_whole_rows(s):
+    """No partial command at the bottom when opening. Follow the keys to the end."""
+    sam = Own(s, "Sam", "750x390@3", home=True, touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    for panel in (False, True):
+        if panel:
+            sam.cmd("sheet", "panel", screen_name(s))
+        else:
+            tap(sam, "desktops", 1)
+        menu = sheet(s, sam.cursor)
+        bottom = menu["y"] + menu["height"] - 8
+        assert any(not r["visible"] for r in menu["rows"]), menu
+        assert all(r["visible"] or r["y"] >= bottom for r in menu["rows"]), menu
+        for key in ("Down", "Up"):
+            for _ in menu["rows"]:
+                sam.cmd("key", key)
+                now = sheet(s, sam.cursor)
+                assert now["selected"] >= 0 and now["rows"][now["selected"]]["visible"], now
+        sam.cmd("sheet", "close")
+
+
+test_menu_whole_rows.env = {"QOO_LOCK_PASSWORD": "test"}
+
+
 def test_sheets_on_a_phone(s):
     """A fingertip fits the choices on either side of a turn. Even the last one is reachable."""
     out = screen_name(s)

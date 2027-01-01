@@ -445,6 +445,18 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			if (room > 360) room = 360;
 			launcher->reserved_height = sheet->cy + room + PAD;
 		}
+		/* End a list between commands on opening. Keep its height stable
+		 * while scrolling and enough space for any one row the keys reach. */
+		if (y > room && sheet->kind == SHEET_MENU && sheet->menu != MENU_BACK &&
+				sheet->menu != MENU_NOTICES) {
+			int end = 0, tallest = 0;
+			for (int i = 0; i < sheet->nrows; i++) {
+				struct sheet_row *row = &sheet->rows[i];
+				if (row->h > tallest) tallest = row->h;
+				if (row->y + row->h <= room && row->kind != ROW_SEP) end = row->y + row->h;
+			}
+			if (end >= tallest) room = end;
+		}
 		sheet->ch = y < room ? y : room;
 		h = sheet->cy + sheet->ch + PAD;
 	}
