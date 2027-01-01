@@ -409,10 +409,13 @@ def test_not_everything_is_read_of_each_copy(s):
 
     assert asked("image/png,application/x-doc,image/svg") == ["image/png"]
     assert asked("application/x-doc,image/svg") == []
-    assert asked("text/html,image/png,application/x-doc,text/plain") == ["text/plain", "text/html"]
+    # The process ID tells LibreOffice to paste its own most recent copy.
+    # Keep the document formats, never this claim of ownership.
+    marker = "application/x-libreoffice-internal-id-123"
+    assert asked(f"text/html,image/png,{marker},application/x-doc,text/plain") == ["text/plain", "text/html"]
     app.listen()
     s.cmd("move", two, *inside(s, w, 60, 60))
-    wait_for(lambda: len(app.heard("asked-for")) == 2, "the rest of it")
+    wait_for(lambda: "asked-for application/x-doc" in app.heard("asked-for"), "the rest of it")
     assert [line.split()[1] for line in app.heard("asked-for")] == ["image/png", "application/x-doc"]
     # They type there: it is held, and the first has all of it once the app has gone.
     s.cmd("button", two, "left")
@@ -422,6 +425,8 @@ def test_not_everything_is_read_of_each_copy(s):
     other = Told(s, 1)
     b = other.new("to")
     s.click_window(1, b)
+    other.do("paste", "to", marker)
+    assert other.heard("pasted") == ["pasted nothing"]
     for kind in ("text/plain", "application/x-doc", "text/html"):
         other.do("paste", "to", kind)
         assert len(other.heard("pasted")) == 1 and "words" in other.heard("pasted")[0], (kind, other.heard("pasted"))
