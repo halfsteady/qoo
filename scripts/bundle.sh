@@ -11,6 +11,7 @@ mkdir -p "$D/bin" "$D/lib" "$D/share/fonts" "$D/etc/fonts" "$D/share/libinput"
 
 cp /src/build/qoo "$D/bin/qoo"
 cp /src/tools/qooctl "$D/bin/qooctl"
+cp /src/tools/qoo-mcp "$D/bin/qoo-mcp"
 cp /src/scripts/qoo-app "$D/bin/qoo-app"
 cp /src/scripts/qoo-share "$D/bin/qoo-share"
 cp /src/scripts/qoo-at-login "$D/bin/qoo-at-login"

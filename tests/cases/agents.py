@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -1408,6 +1409,155 @@ def test_a_picture_no_bigger_than_asked_for(s):
     for wrong in ("most=", "most=3", "most=-4", "most=x"):
         assert not agent.cmd("shot", "cursor", cid, wrong)["ok"], wrong
     assert s.cmd("shot", "screen", "HEADLESS-1", "most=320", path)["width"] == 320 and os.path.exists(path)
+    s.alive()
+
+
+class Mcp:
+    """What an agent's program does with tools/qoo-mcp."""
+
+    def __init__(self, s, called, *words, **env):
+        # (Some of them hand on next to nothing of what they were started with.)
+        env = {"PATH": os.environ["PATH"], "HOME": s.dir, "XDG_RUNTIME_DIR": s.runtime, **env}
+        self.program = subprocess.Popen([os.path.join(ROOT, "tools", "qoo-mcp"), *words], env=env, text=True,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=s.log)
+        s.helpers.append(self.program)
+        self.n = 0
+        self.about = self.ask("initialize", protocolVersion="2025-03-26", capabilities={},
+                              clientInfo={"name": called, "version": "1"})
+        self.tell("notifications/initialized")
+
+    def tell(self, method, number=None, **params):
+        said = {"jsonrpc": "2.0", "method": method, "params": params, **({"id": number} if number is not None else {})}
+        self.program.stdin.write(json.dumps(said) + "\n")
+        self.program.stdin.flush()
+
+    def begin(self, tool, **given):
+        self.n += 1
+        self.tell("tools/call", self.n, name=tool, arguments=given)
+        return self.n
+
+    def ask(self, method, **params):
+        self.n += 1
+        self.tell(method, self.n, **params)
+        return self.answer(self.n)
+
+    def answer(self, number):
+        while (told := json.loads(self.program.stdout.readline())).get("id") != number:
+            raise AssertionError(told)  # (in these tests they come one after the other)
+        return told["result"]
+
+    def use(self, tool, **given):
+        """What it says, its picture (or None), and whether it came to nothing."""
+        return self.told(self.answer(self.begin(tool, **given)))
+
+    @staticmethod
+    def told(result):
+        import base64
+        import io
+        from PIL import Image
+        words = [c["text"] for c in result["content"] if c["type"] == "text"]
+        pictures = [Image.open(io.BytesIO(base64.b64decode(c["data"]))) for c in result["content"] if c["type"] == "image"]
+        return words, pictures[0].convert("RGB") if pictures else None, result["isError"]
+
+
+def test_an_agents_tools(s):
+    """tools/qoo-mcp: an agent's program asks for a cursor the first time it uses it, works
+    with that and nobody else's, and has what every agent has here, and no more."""
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+    shares = lambda: s.cmd("shares")["shares"]
+    notes, mine = os.path.join(s.dir, "notes"), os.path.join(s.dir, "mine")
+    theirs = s.terminal(1, notes)
+    s.cmd("move", 1, 300, 700)
+    s.cmd("focus", 1, theirs["id"])
+    codex = Mcp(s, "codex-mcp-client")
+    assert codex.about["protocolVersion"] == "2025-03-26" and "picture" in codex.about["instructions"]
+    tools = codex.ask("tools/list")["tools"]
+    assert [t["name"] for t in tools] == ["look", "act", "ask_for_window", "leave"]
+    # Nothing has happened here by that. The first use asks, and it is heard meanwhile.
+    time.sleep(0.3)
+    assert not questions() and not shares()
+    number = codex.begin("look")
+    note = wait_for(questions, "the question")[0]
+    assert note["summary"] == "Lend a cursor to an agent?" and "Codex" in note["body"], note
+    assert codex.ask("ping") == {}
+    answer(s, 1, note, "refuse")
+    words, picture, bad = codex.told(codex.answer(number))
+    assert bad and "did not allow it" in words[0] and not picture and not shares()
+    words, picture, bad = codex.use("act", do="open", text="foot")
+    assert bad and "did not allow it" in words[0]
+    time.sleep(0.4)
+    assert not questions()  # (nobody is asked again and again)
+    # One that gives up takes its question with it, and so does one that ends.
+    for gives_up in (lambda one, n: one.tell("notifications/cancelled", requestId=n), lambda one, n: one.program.kill()):
+        other = Mcp(s, "other")
+        number = other.begin("look")
+        wait_for(questions, "the question")
+        gives_up(other, number)
+        wait_for(lambda: not questions(), "the question to go")
+    # Yes. (Its pictures are half as big as the screen here, and so are the places in them.)
+    claude = Mcp(s, "claude-code", "--most", "800")
+    number = claude.begin("look")
+    note = wait_for(questions, "the question")[0]
+    assert "Claude" in note["body"]
+    answer(s, 1, note)
+    words, picture, bad = claude.told(claude.answer(number))
+    told = json.loads(words[0])
+    assert not bad and picture.size == (800, 450) == (told["picture"]["width"], told["picture"]["height"]), told
+    assert [w["id"] for w in told["windows"]] == [theirs["id"]] and told["your_keys_go_to"] == "nothing", told
+    its, before = shares()[0]["cursor"], s.cursors()[1]
+    assert len(shares()) == 1 and its != 1 and before["focus"] == theirs["id"]
+    # It opens something, and types there.
+    words, picture, bad = claude.use("act", do="open", text=f"foot -e sh -c 'cat > {mine}'")
+    window = json.loads(words[0])["window"]
+    assert not bad and picture and window in s.windows(), words
+    at = next(w for w in json.loads(words[1])["windows"] if w["id"] == window)
+    box = s.windows()[window]
+    assert (at["x"], at["width"]) == (round(box["x"] / 2), round(box["width"] / 2)) and "type" in at["can"], at
+    words, picture, bad = claude.use("act", do="click", x=at["x"] + at["width"] // 2, y=at["y"] + at["height"] // 2)
+    assert not bad and json.loads(words[1])["your_keys_go_to"] == f"window {window}", words
+    c = s.cursors()[its]
+    assert abs(c["x"] - middle(box)[0]) <= 2 and abs(c["y"] - middle(box)[1]) <= 2 and c["focus"] == window, c
+    words, picture, bad = claude.use("act", do="type", text="from Claude: é\n", picture=False)
+    assert not bad and picture is None and json.loads(words[0])["typed"] == 15, words
+    expect_file(mine, "from Claude: é\n")
+    assert not claude.use("act", do="key", keys="ctrl+l")[2]
+    # The person's pointer and keys are where they were, and what is theirs is not for it.
+    assert {k: s.cursors()[1][k] for k in ("x", "y", "focus")} == {k: before[k] for k in ("x", "y", "focus")}
+    words, picture, bad = claude.use("act", do="focus", window=theirs["id"])
+    assert bad and picture and s.cursors()[its]["focus"] == window, words
+    number = claude.begin("ask_for_window", window=theirs["id"], why="To add a line")
+    note = wait_for(questions, "the question")[0]
+    assert "To add a line" in note["body"], note
+    answer(s, 1, note)
+    assert claude.told(claude.answer(number))[0] == ["The person said yes."]
+    assert not claude.use("act", do="focus", window=theirs["id"])[2]
+    # Something has moved since its last picture: nothing is done, and it gets a new one.
+    s.cmd("place", window, 20, 60, 500, 300)
+    words, picture, bad = claude.use("act", do="click", x=100, y=100)
+    assert bad and "not as you last saw it" in words[0] and picture, words
+    assert not claude.use("act", do="click", x=100, y=100)[2]
+    s.cmd("share-pause", shares()[0]["id"], "on")
+    assert "paused" in claude.use("act", do="type", text="x")[0][0]
+    s.cmd("share-pause", shares()[0]["id"], "off")
+    for wrong in ({"do": "click"}, {"do": "close"}, {"do": "dance"}, {"do": "click", "x": "a", "y": 1}, {}):
+        assert claude.use("act", **wrong)[2], wrong
+    # Taken back: that is said, and no question comes of it. Given back: it can ask again.
+    s.cmd("unshare", shares()[0]["id"])
+    words, _, bad = claude.use("look")
+    assert bad and "took your cursor back" in words[0]
+    assert "took your cursor back" in claude.use("look")[0][0] and not questions()
+    other = Mcp(s, "other", "--name", "Robin")
+    for ends in (lambda: other.use("leave"), other.program.terminate):
+        number = other.begin("look")
+        note = wait_for(questions, "the question")[0]
+        assert "Robin" in note["body"]
+        answer(s, 1, note)
+        assert not other.told(other.answer(number))[2] and len(shares()) == 1
+        ends()
+        wait_for(lambda: not shares() and set(s.cursors()) == {1}, "its cursor to go")
+    # Without a qoo that is what it says.
+    words, _, bad = Mcp(s, "other", XDG_RUNTIME_DIR=s.dir).use("look")
+    assert bad and "cannot be reached" in words[0], words
     s.alive()
 
 

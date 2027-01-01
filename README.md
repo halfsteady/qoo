@@ -370,6 +370,20 @@ screens there are. It cannot click or type. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
+**Claude Code, Codex and others that speak MCP** ask for a cursor by themselves, with
+`tools/qoo-mcp` (`qoo-mcp` in the bundle). Tell them about it once, from this checkout:
+
+    claude mcp add --scope user qoo -- "$PWD/tools/qoo-mcp"
+    codex mcp add qoo -- "$PWD/tools/qoo-mcp"
+
+Then ask for something on the desktop: *open the calculator and show me 12 × 34*. The first
+time in each session qoo asks you whether to lend it a cursor. After *Allow* the agent can
+`look` (a picture, and where the windows are), `act` (click, type, press keys, open an app and
+so on), `ask_for_window` and `leave`. It has what every agent has here, set in *Qooers →
+Somebody new*, and its cursor goes when its session ends. If you say no, it can't ask again for
+a minute. Until an agent uses one of these, nothing happens in qoo. Like anything in a terminal of
+yours, the agent's own program still runs as you: this gives it a pointer, and is no wall.
+
 A picture can be asked for in a smaller size: `shot cursor 3 most=1568` has no more pixels than
 that on its longer side, and `scale` in the answer says how many there are to a point.
 
@@ -1735,6 +1749,12 @@ The window says where your hand is in pixels of its picture. How large that pict
 another size in Settings. If the machine has several monitors, that pointer moves on the first. A
 second qoo that runs in a window in the machine has no part in this.
 
+**Somebody else, or you from the Mac's browser,** comes in as on any other machine: with
+Tailscale in the virtual machine and on the device they use, and *Settings → Qooers → People can
+join from a browser* ([more](#5-everybody-with-a-screen-of-their-own)). The address is the
+virtual machine's own in Tailscale. So it stays the same when UTM gives the machine another one,
+and it does not matter whether UTM's network is *Shared* or *Bridged*.
+
 `qoo-spice` is a user's program and not root's, and needs nothing but Python. If it stops, the
 pointer goes on as QEMU's own, and it is started again. `journalctl -u qoo-spice` has what it says.
 
@@ -2045,6 +2065,7 @@ refused, it was not done yet with the one before.
 ### Tools, tests and scripts
 
     tools/qooctl     control-socket client (also a Python module)
+    tools/qoo-mcp    a cursor for Claude Code, Codex and others that speak MCP
     tools/qoo-spice  in a virtual machine: the size, the pointer and the clipboard of its window
     tests/run.py     test list and runner, with screenshots in tests/out/
     tests/support.py shared sessions, clients and helpers
