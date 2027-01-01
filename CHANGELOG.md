@@ -117,6 +117,7 @@
 - Several large pictures or texts can be pasted at the same time without one being cut short.
 - When two people work in the same LibreOffice, each pastes what they copied themselves. Both used to get whatever was copied last.
 - Apps that show a picture while they start, such as LibreOffice and GIMP, come back after a restart, on their desktop and in their size. qoo took the picture for the app's window and forgot the real one.
+- A widget that never comes to an end with what it is doing is stopped on a very busy computer too. One that is only slow there is left alone.
 - The button in the bar for all desktops lights up as soon as they are shown, not with the next change in the bar.
 - Initials stay readable on every colour that a person can have.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
