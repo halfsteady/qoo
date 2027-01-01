@@ -62,12 +62,14 @@ if [ "${1:-}" = share ]; then
 	trap over EXIT
 	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
 	# Why nobody can come in yet, or just now ($1: the address of this machine, if it has one),
-	# for Settings and for whoever wants to invite somebody. It is said each time: qoo
-	# forgets it when that is turned off and on.
+	# for Settings and for whoever wants to invite somebody. ($2: what is known of it.) It is
+	# said each time: qoo forgets it when that is turned off and on.
 	said=
 	trouble() {
 		local why
-		if ! command -v tailscale >/dev/null; then
+		if [ -n "${2:-}" ]; then
+			why=$2
+		elif ! command -v tailscale >/dev/null; then
 			why="Tailscale is not installed on this machine."
 		elif [ -z "$1" ] && [ -n "$on" ]; then
 			why="Tailscale is not connected just now. If it stays so, in a terminal: sudo tailscale up"
@@ -112,6 +114,9 @@ if [ "${1:-}" = share ]; then
 	}
 	look=10
 	! command -v docker >/dev/null || look=60
+	# It can end again soon after each start. It is begun again all the same, and while that
+	# is so, this is said: the address alone would promise too much.
+	short=
 	# A manual stop or replacement also cancels pending address retries.
 	wanted() { here && { [ -z "$on" ] || [ "$(identity "$gate")" = "$on" ]; }; }
 	tries=0
@@ -126,6 +131,8 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 			# If sharing was stopped or replaced by hand, leave it that way.
 			on=$(identity "$gate") || exit 0
 			said= # (by the address that it has said there is)
+			since=$SECONDS
+			[ -z "$short" ] || trouble "$ip" "$short"
 			while wanted; do
 				changed "$look" && moved=1 || moved= # idle, but for a look around
 				wanted || exit 0
@@ -136,6 +143,13 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 					rm -rf "${gate%/*}"
 					timeout 5 qooctl address none >/dev/null 2>&1 || true
 					on=
+					short=
+					if ((SECONDS - since < look + 20)); then
+						log=$RUNTIME/qoo-last-door.log
+						[ -s "$log" ] || log=$RUNTIME/qoo-last-gate.log
+						short="Sharing ended soon after it started, and is tried again. What it said last is in $log"
+						trouble "$ip" "$short"
+					fi
 					break
 				fi
 				[ -n "$moved$said" ] || continue
@@ -144,7 +158,10 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 					# What is shared stays: it is often there again in a moment, and
 					# so is whoever came that way.
 					trouble ""
+				elif [ "$now" = "$ip" ] && [ -n "$short" ] && ((SECONDS - since < look)); then
+					trouble "$ip" "$short"
 				elif [ "$now" = "$ip" ]; then
+					short=
 					fine
 				else
 					# Let qoo-share check the new address before retiring the old one.

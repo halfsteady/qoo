@@ -386,6 +386,27 @@ def switched(box, runtime, env, changes):
             wait(lambda: not page(), "the page is there without " + one)
             wait(lambda: there() and next(runtime.glob("*.viewer")).read_text() != before, "no page after the end of " + one, 20)
             wait(lambda: len([line for _, line in programs() if line[0] == "python3"]) == 2, "something of before is left")
+        # One that ends by itself, soon after each start: that is said for as long as it is so,
+        # also while there is an address again.
+        door = box / "scripts/qoo-door"
+        real = door.read_text()
+        write(door, f"""import runpy, signal, sys
+signal.alarm(3)
+sys.argv[0] = {str(box / 'scripts/real-door')!r}
+runpy.run_path(sys.argv[0], run_name="__main__")
+""", True)
+        write(box / "scripts/real-door", real, True)
+        ends = lambda: "ended soon after it started" in told().get("why", "") and "qoo-last-" in told()["why"]
+        os.kill(next(pid for pid, line in programs() if line[0] == "python3" and line[2].endswith("qoo-door")), 9)
+        wait(lambda: not page(), "the page is there without the door")
+        # (Killed soon after it began, it is one such already. Once it stays, it is not said any more.)
+        wait(lambda: ends() and told()["address"], "that it ends each time is not said", 40)
+        wait(lambda: not told().get("address"), "it is not seen to have ended", 20)
+        wait(lambda: told().get("address"), "it is not begun again", 20)
+        wait(ends, "that it ends each time is not said any more", 1)
+        write(door, real, True)
+        wait(lambda: not told().get("address"), "it is not seen to have ended", 20)
+        wait(lambda: there() and "why" not in told(), "it goes on saying that it ends", 40)
         # Stopped by hand, that is how it stays, and it says so.
         share = {**env, "QOO_SOCKET": str(path), "WAYLAND_DISPLAY": "wayland-0", "PATH": f"{box}/dist/bin:{env['PATH']}"}
         subprocess.run([box / "scripts/qoo-share", "stop"], env=share, timeout=15, check=True, stdout=subprocess.DEVNULL)
