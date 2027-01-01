@@ -81,6 +81,7 @@
 - **Large screens are drawn faster.** A picture that is new all over takes a tenth less work, and two cores share the largest. On a sharp display the view of all desktops opens with a third more pictures, and a zoomed-out infinite desktop is drawn in half the time. Set `QOO_CORES` to use another number of cores.
 - **Turning between desktops takes half the work in a virtual machine.** While its window drew the pointer, the end of every movement was drawn anew thousands of times a second.
 - An infinite desktop draws its map once per picture instead of with every step of your hand.
+- **Apps moves down its list with less work.** An icon that has been drawn once is kept, instead of being made from its file again with every key.
 - **Less memory after a screen changes size.** qoo kept the backgrounds of up to three earlier sizes, about 25 MB each on a sharp display.
 - `qooctl stats` shows how much there is of everything qoo keeps, what drawing costs on each screen, and how often the graphics card refused a picture. `tests/speed.py`, `tests/growth.py` and `tests/scenes.py` use it to compare versions.
 - In *Settings → Screens*, preview how much room a scale gives before choosing it. On a screen of your own, the page explains that the size follows your browser.

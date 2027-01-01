@@ -789,6 +789,8 @@ struct icon_entry {
 static struct icon_entry *icon_cache;
 static int icon_count;
 
+static void drawn_forget(const char *name);
+
 #define ICON_CACHE_MOST 400
 #define ICON_FILE_MOST (4 * 1024 * 1024)
 #define ICON_SIDE_MOST 2048
@@ -972,6 +974,7 @@ cairo_surface_t *qoo_icon(const char *name) {
 		}
 	}
 	if (icon_count == ICON_CACHE_MOST) {
+		drawn_forget(icon_cache[0].name);
 		free(icon_cache[0].name);
 		if (icon_cache[0].surface) {
 			cairo_surface_destroy(icon_cache[0].surface);
@@ -990,6 +993,7 @@ static void known_icon(const char *name);
 void qoo_icon_arrived(const char *name) {
 	for (int i = 0; i < icon_count; i++) {
 		if (!strcmp(icon_cache[i].name, name)) {
+			drawn_forget(name);
 			free(icon_cache[i].name);
 			if (icon_cache[i].surface) {
 				cairo_surface_destroy(icon_cache[i].surface);
@@ -1368,16 +1372,13 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 	return known;
 }
 
-/* Draw an icon scaled into a square, or a lettered tile if there is none. */
-void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
-		double x, double y, double size) {
-	if (icon && draw_own_icon(cr, icon, x, y, size)) {
-		return;
+static bool draw_icon(cairo_t *cr, const char *icon, double x, double y, double size) {
+	if (draw_own_icon(cr, icon, x, y, size)) {
+		return true;
 	}
 	cairo_surface_t *surface = qoo_icon(icon);
 	if (!surface) {
-		qoo_draw_letter_tile(cr, fallback_name, x, y, size);
-		return;
+		return false;
 	}
 	int w = cairo_image_surface_get_width(surface);
 	int h = cairo_image_surface_get_height(surface);
@@ -1388,4 +1389,93 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
 	cairo_paint(cr);
 	cairo_restore(cr);
+	return true;
+}
+
+/*
+ * Icons as they were drawn, for the next time. A list draws the same ones at the same size with
+ * every key that is pressed in it, and to scale one, or to draw one of qoo's own, takes ten
+ * times as long as to copy it.
+ */
+#define DRAWN_ICONS 128
+#define DRAWN_SIDE 192 // pixels; a larger one is drawn each time
+#define DRAWN_EDGE 2   // (a line may go a little over)
+
+static struct drawn_icon {
+	char *name;
+	double side; // pixels
+	cairo_surface_t *surface;
+	uint64_t used;
+} drawn_icons[DRAWN_ICONS];
+
+static void drawn_drop(struct drawn_icon *drawn) {
+	free(drawn->name);
+	if (drawn->surface) {
+		cairo_surface_destroy(drawn->surface);
+	}
+	*drawn = (struct drawn_icon){0};
+}
+
+static void drawn_forget(const char *name) {
+	for (int i = 0; i < DRAWN_ICONS; i++) {
+		if (drawn_icons[i].name && !strcmp(drawn_icons[i].name, name)) {
+			drawn_drop(&drawn_icons[i]);
+		}
+	}
+}
+
+/* The one of that many pixels, or NULL: there is no such icon. */
+static cairo_surface_t *drawn_get(const char *name, double side) {
+	static uint64_t now;
+	struct drawn_icon *oldest = &drawn_icons[0];
+	for (int i = 0; i < DRAWN_ICONS; i++) {
+		struct drawn_icon *drawn = &drawn_icons[i];
+		if (drawn->name && drawn->side == side && !strcmp(drawn->name, name)) {
+			drawn->used = ++now;
+			return drawn->surface;
+		}
+		oldest = drawn->used < oldest->used ? drawn : oldest;
+	}
+	int all = (int)ceil(side) + 2 * DRAWN_EDGE;
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, all, all);
+	cairo_t *cr = cairo_create(surface);
+	bool good = draw_icon(cr, name, DRAWN_EDGE, DRAWN_EDGE, side) &&
+		cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	cairo_destroy(cr);
+	if (!good) {
+		cairo_surface_destroy(surface);
+		return NULL;
+	}
+	drawn_drop(oldest);
+	*oldest = (struct drawn_icon){strdup(name), side, surface, ++now};
+	return surface;
+}
+
+/* Draw an icon scaled into a square, or a lettered tile if there is none. */
+void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
+		double x, double y, double size) {
+	/* Only one that begins at a whole pixel comes out the same from a copy. */
+	cairo_matrix_t m;
+	double dx, dy, px = x, py = y;
+	cairo_get_matrix(cr, &m);
+	cairo_surface_get_device_scale(cairo_get_target(cr), &dx, &dy);
+	cairo_user_to_device(cr, &px, &py);
+	px *= dx;
+	py *= dy;
+	double side = size * m.xx * dx;
+	bool there = icon && (!strncmp(icon, "qoo-", 4) || qoo_icon(icon));
+	cairo_surface_t *drawn = there && m.xy == 0 && m.yx == 0 && m.xx == m.yy &&
+		dx == dy && side >= 1 && side <= DRAWN_SIDE && px == floor(px) && py == floor(py) ?
+		drawn_get(icon, side) : NULL;
+	if (drawn) {
+		cairo_save(cr);
+		cairo_identity_matrix(cr);
+		cairo_scale(cr, 1 / dx, 1 / dy);
+		cairo_set_source_surface(cr, drawn, px - DRAWN_EDGE, py - DRAWN_EDGE);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	} else if (!there || !draw_icon(cr, icon, x, y, size)) {
+		qoo_draw_letter_tile(cr, fallback_name, x, y, size);
+	}
 }
