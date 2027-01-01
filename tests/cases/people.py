@@ -963,6 +963,17 @@ def test_the_qooers_app(s):
     s.alive()
 
 
+def test_qooers_open_warning(s):
+    """An admin sees whose files and sign-ins are shared before allowing Open."""
+    alex = Own(s, "Alex", "390x750@2", home=True, touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    qooers(s, robin, alex.cursor)
+    row = row_in_view(s, "level-open", alex.cursor)
+    assert row["visible"] and row["enabled"], row
+    assert row["value"] == "They run as you, with your files and sign-ins", row
+
+
 def test_qooers_on_touch_tablets(s):
     """Mine and Qooers keep their wide layout, with the same targets as on a phone."""
     alex = Own(s, "Alex", "820x1180", home=True, touch=True)

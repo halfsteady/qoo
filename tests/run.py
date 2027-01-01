@@ -52,7 +52,7 @@ from support import (
     at_desk_pick, at_desk_visit, app_banner, view_of, Asked, tailscale, the_door, started_by,
     certificate, Serving, items, find_rows, in_picture, watched,
 )
-from cases.readme import test_readme_layout
+from cases.readme import test_readme_commands, test_readme_layout
 from cases.input import (
     test_starts, test_two_cursors_two_focuses, test_click_does_not_steal_focus,
     test_two_cursors_one_window, test_close_returns_focus, test_vnc_viewers_get_their_own_cursor,
@@ -368,7 +368,7 @@ from cases.people import (
     test_two_admins_check_the_same_box, test_two_admins_change_permissions,
     test_two_admins_choose_the_same_permission, test_two_admins_with_the_qooers_app,
     test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape,
-    test_qooers_on_touch_tablets, test_qooers_initials,
+    test_qooers_open_warning, test_qooers_on_touch_tablets, test_qooers_initials,
     test_qooers_table_with_the_keyboard_up, test_qooers_people_with_the_keyboard_up,
     test_inviting_somebody, test_permissions_on_a_small_screen,
     test_whoever_is_known_is_not_forgotten_for_another, test_what_somebody_is_called,
@@ -536,6 +536,7 @@ OUT = os.path.join(ROOT, "tests", "out")
 
 TESTS = [
     test_readme_layout,
+    test_readme_commands,
     test_starts,
     test_two_cursors_two_focuses,
     test_click_does_not_steal_focus,
@@ -942,7 +943,7 @@ TESTS = [
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape,
-    test_qooers_on_touch_tablets, test_qooers_initials,
+    test_qooers_open_warning, test_qooers_on_touch_tablets, test_qooers_initials,
     test_qooers_table_with_the_keyboard_up, test_qooers_people_with_the_keyboard_up,
     test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
