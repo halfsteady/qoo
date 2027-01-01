@@ -473,6 +473,8 @@ class Macs:
         self.version = hashlib.sha256(b"\0".join(body for _, body in self.pages.values())).hexdigest()[:16]
         kind, html = self.pages["/mac"]
         self.pages["/mac"] = kind, html.replace(b"MAC_PAGE_VERSION", self.version.encode())
+        self.packed = {path: gzip.compress(body, compresslevel=5, mtime=0)
+                       for path, (_, body) in self.pages.items()}
         # The app for the Mac, where it was packed beside the viewer (see mac/bundle.sh).
         self.app = os.path.join(os.path.dirname(options.macs), "..", "share", "qoo-mac", "Qoo-Mac-Host")
         self.pending = None
@@ -846,6 +848,61 @@ def viewer_imports(files, versions):
     return sorted(seen - {entry}, key=lambda key: (-len(files[key]), key))
 
 
+# This is a linker for the specific imports and exports in Ubuntu's noVNC
+# 1.6.0-2. A different set of files gets normal ES modules and preload hints.
+BUNDLE_VIEWER = "29bb9ee821374b4f25b320e0b1d6d4b4cfd8526db2c1cd8d408351dea1d37455"
+
+
+def viewer_bundle(files):
+    """Join the acyclic graph in dependency order, keeping each file's scope and notices."""
+    parts = ["// noVNC 1.6.0 (Mozilla Public License 2.0), including pako\n"]
+    names = {}
+
+    def emit(path):
+        if path in names:
+            return names[path]
+        exports = {}
+
+        def dependency(match):
+            binding, relative = match.groups()
+            source = emit(urljoin(path, relative))
+            if binding.startswith("* as "):
+                binding = binding[5:]
+            elif not binding.startswith("{"):
+                source += ".default"
+            return f"const {binding} = {source};"
+
+        def declaration(match):
+            default, statement, name = match.groups()
+            exports["default" if default else name] = name
+            return statement
+
+        def listed(match):
+            for name in match[1].split(","):
+                exports[name.strip()] = name.strip()
+            return ""
+
+        body = files[path].decode()
+        body = re.sub(r"""(?m)^import (.+?) from ['"]([^'"]+)['"];""", dependency, body)
+        body = re.sub(r"(?m)^export (default )?((?:async )?(?:class|function|let|const|var) (\w+))",
+                      declaration, body)
+        body = re.sub(r"(?m)^export \{ (.+) \};", listed, body)
+        if re.search(r"(?m)^export default ", body):
+            exports["default"] = "$default"
+            body = re.sub(r"(?m)^export default ", "const $default = ", body)
+        # Namespace imports (notably logging) need live bindings. browser.js
+        # awaits a codec check before its consumers can read the result.
+        getters = ", ".join(f"get {key}() {{return {value}}}" for key, value in exports.items())
+        module = names[path] = f"$m{len(names)}"
+        parts.append(f"\n// {path}\nconst {module} = await (async () => {{\n{body}\n"
+                     f"return {{{getters}}};\n}})();\n")
+        return module
+
+    entry = emit("/novnc/core/rfb.js")
+    parts.append(f"export default {entry}.default;\n")
+    return "".join(parts).encode()
+
+
 def page_files(options):
     """Only the public page and viewer code. Never pack an answer about a person."""
     files, versions = {}, {}
@@ -868,10 +925,17 @@ def page_files(options):
         if path.startswith("/novnc/"):
             versions[path] = prefix + path[len("/novnc"):]
 
-    files["/page.js"] = files["/page.js"].replace(b"/novnc/core/rfb.js", prefix.encode() + b"/core/rfb.js")
-    # Only hint at relative imports we actually serve. An import we miss
-    # still loads normally. Start the larger transfers first.
-    modules = viewer_imports(files, versions)
+    entry = versions["/novnc/core/rfb.js"]
+    if viewer.hexdigest() == BUNDLE_VIEWER:
+        bundle = viewer_bundle(files)
+        entry = "/novnc/" + hashlib.sha256(bundle).hexdigest()[:16] + "/core/rfb.js"
+        files[entry] = bundle
+        versions[entry] = entry
+        modules = []
+    else:
+        # Only hint at relative imports we actually serve. Start the larger transfers first.
+        modules = viewer_imports(files, versions)
+    files["/page.js"] = files["/page.js"].replace(b"/novnc/core/rfb.js", entry.encode())
     hints = "".join(f'<link rel="modulepreload" href="{versions[key]}">' for key in modules)
     html = files["/index.html"].replace(b"<!-- viewer modules -->", hints.encode())
     for path in ("/page.css", "/page.js"):
@@ -911,6 +975,12 @@ def accepts_gzip(headers):
             q = re.fullmatch(r"\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*", weight)
             return bool(q and float(q[1]) > 0)
     return False
+
+
+def representation(headers, plain, packed):
+    if accepts_gzip(headers):
+        return packed, ("Vary: Accept-Encoding", "Content-Encoding: gzip")
+    return plain, ("Vary: Accept-Encoding",)
 
 
 class Door:
@@ -1057,7 +1127,10 @@ class Door:
             await start(Web(reader, writer), head, account, headers)
         else:
             kind, body = await self.macs.page(reader, account, method, path, headers)
-            await self.reply(writer, 200, kind, body, method, private=True)
+            extra = ()
+            if path in self.macs.packed:
+                body, extra = representation(headers, body, self.macs.packed[path])
+            await self.reply(writer, 200, kind, body, method, private=True, extra=extra)
 
     async def answer(self, reader, writer, visitor, method, target, headers, keep, later):
         if target in MAC_TARGETS and (self.macs or (later and visitor and self.options.macs_beside)):
@@ -1100,14 +1173,13 @@ class Door:
             key = re.sub(r"^(/novnc)?/[0-9a-f]{16}/", r"\1/", path)
             if key not in self.page:
                 raise Refused("there is no such thing here", 404)
-            kind, plain, packed, version = self.page[key]
+            # Only an exact match gets the bundle. Old imports of rfb.js
+            # still need the original file and its relative imports.
+            kind, plain, packed, version = self.page.get(path, self.page[key])
             if key == "/page.js" and path not in (key, version):
                 return await self.reply(writer, 200, kind, earlier_page(version), method, keep=keep)
-            extra = ["Vary: Accept-Encoding"]
-            if accepts_gzip(headers):
-                extra.append("Content-Encoding: gzip")
-                plain = packed
-            return await self.reply(writer, 200, kind, plain, method, extra=extra, immutable=path == version, keep=keep)
+            body, extra = representation(headers, plain, packed)
+            return await self.reply(writer, 200, kind, body, method, extra=extra, immutable=path == version, keep=keep)
 
     async def reply(self, writer, code, kind, body, method="GET", to=None, *,
                     private=False, extra=(), immutable=False, keep=False):
