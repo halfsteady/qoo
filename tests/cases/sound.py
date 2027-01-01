@@ -630,7 +630,7 @@ def test_what_plays_is_theirs(s):
         two = q.new_cursor("Robin")
         no_admin(q, two)
         Player(q, "film", title="A secret film", status="Playing")
-        wait_for(lambda: players(q), "it to play")
+        wait_for(lambda: players(q) == [("film", "A secret film", True)], "it to play")
         q.cmd("sheet", two, "sound")
         text = json.dumps(sheet(q, two))
         assert "secret" not in text and "Something" in text and "Pause" in text, text

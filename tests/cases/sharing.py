@@ -1985,8 +1985,11 @@ def test_a_log_that_grows(s):
     s.cmd("spawn", 1, text="n=0; while sleep 0.05; do n=$((n+1)); echo tick $n.; done")
     wait_for(lambda: "tick 3." in said(), "it to say something")
     begin = said()[:200]
-    s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 6000000")
-    wait_for(lambda: "is left out" in said() and os.path.getsize(path) < 100000, "it to be cut")
+    done = os.path.join(s.dir, "written")
+    s.cmd("spawn", 1, text=f"yes 'all is as it was' | head -c 6000000 && touch {done}")
+    # It may have been cut once while the program was still writing.
+    wait_for(lambda: os.path.exists(done) and "is left out" in said() and os.path.getsize(path) < 100000,
+             "the program to finish and the log to be cut")
     s.cmd("spawn", 1, text="echo that is all")  # (what is said just while it is cut may be lost)
     text = wait_for(lambda: "that is all" in said() and said(), "what is said after that")
     assert text.startswith(begin) and "qoo running: WAYLAND_DISPLAY=wayland-0" in text and "\0" not in text
