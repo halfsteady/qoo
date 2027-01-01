@@ -1407,14 +1407,15 @@ def test_the_first_line_on_a_phone(s):
             alex.cmd("view", "near", a)
         frame = lambda: in_picture(alex, title)
 
-        def top():
+        def top(bar=44):
             x, y, w, h = frame()
-            assert abs(y - 44) <= 1 and abs(w - 844) <= 2 and h > 324, (desk, frame())
+            assert alex.cmd("panel")["height"] == bar
+            assert abs(y - bar) <= 1 and abs(w - 844) <= 2 and h > 324, (desk, frame())
 
         wait_for(lambda: alex.cmd("view")["near"] == a, "the new terminal to fill the phone")
         top()
         size("844x240")
-        top()
+        top(34)  # (the bar is lower while there is this little room)
         size("844x324")
         top()
         # Even when Type opens before a second tap, move just enough for this line.
@@ -1423,7 +1424,7 @@ def test_the_first_line_on_a_phone(s):
         y = frame()[1]
         assert 236 <= y + (302 - 44) < 240, frame()
         size("844x324")
-        assert frame()[1] == y, frame()
+        assert frame()[1] == y + 10, frame()  # (it stays where it is below the bar)
         size("390x778")
         x, y, w, h = frame()
         assert abs(w - 390) <= 2 and abs(2 * y + h - 778 - 44) <= 2, frame()

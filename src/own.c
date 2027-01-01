@@ -51,9 +51,11 @@ static bool touch_view(struct qoo_audience *a) {
 	return a->coarse || qoo_phone_area(&area);
 }
 
+/* Higher for a finger. But with the keyboard of a phone up there is hardly room for one thing
+ * below it, and that is what they are typing for. */
 static int bar_height(struct qoo_audience *a) {
 	int normal = a->server->panel_height;
-	return normal && touch_view(a) ? 44 : normal;
+	return normal && touch_view(a) && a->height >= 300 ? 44 : normal;
 }
 
 bool qoo_own_touch(struct qoo_cursor *cursor) {

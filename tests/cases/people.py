@@ -1801,7 +1801,7 @@ def test_the_table_of_qooers_keeps_its_headings(s):
         s.cmd("sheet", c, "qooers", "table")
         ids = lambda: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
         was = ids()
-        for _ in range(12):
+        for _ in range(17):  # (on a low screen a page is hardly more than one of them)
             alex.cmd("key", "Page_Down")
         now = ids()
         page = sheet(s, c)
