@@ -1269,10 +1269,15 @@ def test_words_by_the_door(s):
     app.do("rest", "app", "-whole")
     assert json.loads(alex.message()[1]) == {"to": "copy", "ok": True, "text": "half-whole"}
     before = len(wait_for(lambda: read(typed).endswith("there\n") and read(typed), "what was typed"))
-    for _ in range(8):
-        alex.send(1, b"type " + (b"y" * 99 + b"\n") * 20)
-    alex.send(8, b"\x03\xe8")  # (goodbye)
-    time.sleep(1.5)
+    # Have the goodbye waiting with the words, even if we take our time sending them.
+    os.kill(door.pid, signal.SIGSTOP)
+    try:
+        for _ in range(8):
+            alex.send(1, b"type " + (b"y" * 99 + b"\n") * 20)
+        alex.send(8, b"\x03\xe8")  # (goodbye)
+    finally:
+        os.kill(door.pid, signal.SIGCONT)
+    wait_for(lambda: not any(a["name"] == "Alex" for a in s.cmd("audiences")["audiences"]), "Alex to go")
     assert len(read(typed)) - before < 8000, len(read(typed)) - before
     assert tell(robin, "copy")["text"] == "other"
     s.alive()

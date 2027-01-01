@@ -408,7 +408,8 @@ def test_hub_killed():
     with Session("hub_killed") as q:
         ids = [q.call(op="add", id=kind, by=1)["id"] for kind in ("clock", "note")]
         before = {id: q.window(id)["pid"] for id in ids}
-        shown = lambda: sorted(w["app_id"] for w in q.cmd("windows")["windows"] if w["widget"])
+        widgets = lambda: [w for w in q.cmd("windows")["windows"] if w["widget"]]
+        shown = lambda: sorted(w["app_id"] for w in widgets())
         q.hub.kill()
         q.hub.wait()
         wait_for(lambda: not shown(), lambda: f"them to go: {shown()}")
@@ -417,24 +418,26 @@ def test_hub_killed():
         q.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "start", "--kept"], env=q.env, stderr=open(q.log, "a"))
         its = lambda: [int(p) for p in open(f"/proc/{q.hub.pid}/task/{q.hub.pid}/children").read().split()]
         both = sorted(f"qoo.widget.{id}" for id in ids)
-        wait_for(lambda: shown() == both, "both to be there")
-        first = {q.window(id)["pid"] for id in ids}
-        os.kill(its()[0], 9)
-        wait_for(lambda: shown() == both and not first & {q.window(id)["pid"] for id in ids}, "both to be there again")
+
+        def kill_hub():
+            wait_for(lambda: shown() == both, "both to be there")
+            old = {w["pid"] for w in widgets()}
+            os.kill(its()[0], 9)
+            # Their replacements may be there already when we look again.
+            wait_for(lambda: not any(w["pid"] in old for w in widgets()), "the old widgets to go")
+
+        kill_hub()
+        wait_for(lambda: shown() == both, "both to be there again")
         time.sleep(0.5)
         assert shown() == both, shown()
         for _ in range(2): # (the third time in a row is the last)
-            wait_for(lambda: shown() == both, "both to be there")
-            os.kill(its()[0], 9)
-            wait_for(lambda: not shown(), "them to go")
+            kill_hub()
         assert q.hub.wait(4) == 137
         assert not shown()
         # After a time that went well that begins anew.
         q.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "start", "--kept"], env={**q.env, "QOO_WIDGETS_STEADY": "0"}, stderr=open(q.log, "a"))
         for _ in range(4):
-            wait_for(lambda: shown() == both, "both to be there")
-            os.kill(its()[0], 9)
-            wait_for(lambda: not shown(), "them to go")
+            kill_hub()
         wait_for(lambda: shown() == both, "both to be there")
 
 

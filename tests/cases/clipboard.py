@@ -754,7 +754,7 @@ def test_a_person_pastes_into_an_agents_program(s):
     clicking on its window, only by their pasting there."""
     s.cmd("move", 1, 300, 200)
     s.spawn_window(1, "foot -T mine")
-    subprocess.run(["wl-copy", "secret"], env=s.env, check=True, timeout=10)
+    subprocess.run(["wl-copy", "first"], env=s.env, check=True, timeout=10)
     typed, told = os.path.join(s.dir, "typed"), os.path.join(s.dir, "told")
     s.cmd("key", 1, "ctrl+shift+v")
     s.cmd("spawn", 1, text="wl-copy secret")

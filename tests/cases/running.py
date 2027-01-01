@@ -190,9 +190,13 @@ def test_running_is_for_who_asks(s):
     s.cmd("person", person(s, share["cursor"]), "window", b, "nothing")
     names = lambda told: {p: [x.get("title") or x["name"] for x in told[p]] for p in
                           ("windows", "agents", "people", "background")}
-    everything = wait_for(lambda: (lambda t: len(t["background"]) == 2 and t)(names(s.cmd("running", 1))), "all of it")
-    assert everything["windows"] == ["letter", "salaries", "mine", "work"] and \
-        sorted(everything["background"]) == ["sleep", "tail"], everything
+
+    def all_of_it():
+        t = names(s.cmd("running", 1))
+        return sorted(t["background"]) == ["sleep", "tail"] and t
+
+    everything = wait_for(all_of_it, "sleep and tail to be running")
+    assert everything["windows"] == ["letter", "salaries", "mine", "work"], everything
 
     alex.cmd("click", *alex.item("running"))
     text = json.dumps(sheet(s, alex.cursor))
