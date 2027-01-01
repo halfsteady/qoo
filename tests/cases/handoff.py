@@ -795,6 +795,37 @@ def test_typing_in_settings_before_that(s):
 test_typing_in_settings_before_that.env = HERE
 
 
+def test_what_was_clicked_before_the_rows_moved(s):
+    """A click in Settings keeps what was being typed. That can take a row away, and the others go up, under a pointer
+    that was at another one: it is that one that was clicked."""
+    at = AtTheSwitch(s)
+    at.by_hand()
+    x, y = row_at(s)
+    s.cmd("sheet", 1, "close")
+    s.cmd("set", "terminal", "there-is-no-such-one")
+    at.by_hand()
+    over = [r for r in sheet(s)["rows"] if r["y"] <= y < r["y"] + r["height"]]
+    assert row_at(s)[1] > y and [r["id"] for r in over] == ["screenshot"], over
+    go_to_switch(s, at.keys, "terminal")
+    at.keys.key(CTRL, 1)
+    hold(at.keys, HELD_CTRL)
+    press(at.keys, KEY_A)
+    at.keys.key(CTRL, 0)
+    hold(at.keys, 0)
+    press(at.keys, *FOOT)
+    at.app.listen()
+    click(at.tablet, x, y)
+    wait_for(lambda: s.cmd("settings")["settings"]["terminal"] == "foot", "the command to be kept")
+    assert row_at(s) == (x, y), "that is where it is now"
+    at.linger()
+    assert not at.app.heard("handoffs") and not sheet_row(s, "mac_handoff")["on"]
+    told = sheet(s)
+    assert told["rows"][told["selected"]]["id"] == "screenshot", told
+
+
+test_what_was_clicked_before_the_rows_moved.env = HERE
+
+
 def test_that_is_off_whenever_qoo_starts(s):
     """It is for as long as this qoo runs. Nothing is written of it; and what a program may have written somewhere, in
     the file of what was chosen, in the config file or in the environment, does not have it on. The log says so, once."""
