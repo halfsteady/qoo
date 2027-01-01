@@ -5,7 +5,7 @@
 
 #include "shell.h"
 
-enum phase { IDLE, CLOSING, LEAVING, CANCELLED };
+enum phase { IDLE, CLOSING, POWER, LEAVING, CANCELLED };
 
 struct qoo_exit {
 	enum phase phase;
@@ -93,7 +93,8 @@ bool qoo_exit_waiting(struct qoo_cursor *c, struct qoo_exit_waiting *info) {
 	if (!e || e->phase != CLOSING || !e->shown || !c->who || c->server->locked ||
 			qoo_cursor_program(c) || qoo_lent(c)) return false;
 	*info = (struct qoo_exit_waiting){
-		.action = e->action == QOO_EXIT_QUIT ? "Quit" : "Restart",
+		.action = e->action == QOO_EXIT_QUIT ? "Quit" :
+			e->action == QOO_EXIT_OFF ? "Shut down" : "Restart",
 		.requester = requester(c->server) == c, .admin = admin(c),
 		.generation = e->generation * 31 + c->server->openings,
 	};
@@ -139,7 +140,32 @@ static void commit(struct qoo_server *server) {
 	e->phase = LEAVING;
 	e->reason = NULL;
 	if (e->shown) qoo_exit_notes(server);
+	if (e->action == QOO_EXIT_OFF || e->action == QOO_EXIT_REBOOT) {
+		struct qoo_cursor *c = requester(server);
+		enum qoo_power what = e->action == QOO_EXIT_OFF ? QOO_POWER_OFF : QOO_REBOOT;
+		if (!c || !qoo_power_can(server, what)) {
+			cancel(server, "power unavailable");
+			return;
+		}
+		e->phase = POWER;
+		/* The bus can stop answering without closing its socket. */
+		wl_event_source_timer_update(e->timer, 30000);
+		qoo_power_do(c, what);
+		return;
+	}
 	server->restart = e->action == QOO_EXIT_RESTART;
+	wl_display_terminate(server->display);
+}
+
+void qoo_exit_power_done(struct qoo_server *server, bool ok) {
+	struct qoo_exit *e = server->exiting;
+	if (!e || e->phase != POWER) return;
+	wl_event_source_timer_update(e->timer, 0);
+	if (!ok) {
+		cancel(server, "power request failed");
+		return;
+	}
+	e->phase = LEAVING;
 	wl_display_terminate(server->display);
 }
 
@@ -169,6 +195,10 @@ void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *c) {
 static int poll_windows(void *data) {
 	struct qoo_server *server = data;
 	struct qoo_exit *e = server->exiting;
+	if (e->phase == POWER) {
+		qoo_power_finish(); // drop the pending call, including a late reply
+		return 0;
+	}
 	if (e->phase != CLOSING) return 0;
 	struct qoo_cursor *c = requester(server);
 	if (server->locked || (!c && !e->script)) {
@@ -211,6 +241,8 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		enum qoo_exit_action action, bool now) {
 	if ((!by && server->ipc_cursor) || (by && !admin(by))) return "not allowed";
 	if (server->locked && !(action == QOO_EXIT_QUIT && now)) return "the screen is locked";
+	if ((action == QOO_EXIT_OFF && !qoo_power_can(server, QOO_POWER_OFF)) ||
+			(action == QOO_EXIT_REBOOT && !qoo_power_can(server, QOO_REBOOT))) return "power unavailable";
 	if (action == QOO_EXIT_RESTART && !server->can_restart)
 		return "restart is available at console login and with ./dev hw";
 	struct qoo_exit *e = server->exiting;
@@ -225,6 +257,7 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		server->exiting = e;
 	}
 	if (e->phase == LEAVING) return NULL;
+	if (e->phase == POWER) return "waiting for the computer";
 	if (now) {
 		e->action = action;
 		commit(server);

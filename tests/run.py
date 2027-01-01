@@ -75,7 +75,7 @@ from cases.apps import (
     test_pages_of_settings_in_apps,
     test_often_used_apps, test_the_terminal_there_is, test_what_starts_in_a_terminal, test_no_terminal_at_all,
     test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
-    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
+    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused, test_gentle_power,
     test_who_may_shut_down, test_no_switch_without_logind,
 )
 from cases.keys import (
@@ -730,7 +730,7 @@ TESTS = [
     test_pages_of_settings_in_apps,
     test_often_used_apps, test_the_terminal_there_is, test_what_starts_in_a_terminal, test_no_terminal_at_all,
     test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
-    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
+    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused, test_gentle_power,
     test_who_may_shut_down, test_no_switch_without_logind,
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,

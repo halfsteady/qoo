@@ -1409,7 +1409,7 @@ bool qoo_sizes_find(struct qoo_toplevel *w, bool first, int *width, int *height,
 void qoo_sizes_note(struct qoo_toplevel *w);
 
 /* exit.c and exitnote.c */
-enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART };
+enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART, QOO_EXIT_OFF, QOO_EXIT_REBOOT };
 struct qoo_exit_waiting {
 	const char *action;
 	bool admin, requester;
@@ -1436,6 +1436,7 @@ void qoo_exit_status(struct qoo_server *server, FILE *out);
 void qoo_exit_finish(struct qoo_server *server);
 void qoo_exit_locked(struct qoo_server *server);
 void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *cursor);
+void qoo_exit_power_done(struct qoo_server *server, bool ok);
 bool qoo_hands_client(struct wl_client *client);
 
 /* reopen.c */
