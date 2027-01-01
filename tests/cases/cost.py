@@ -21,10 +21,11 @@ def test_no_picture_when_nothing_changes(s):
     settled(s)
     time.sleep(1)
     for _ in range(3):
-        before, minute = of_screen(s), time.localtime().tm_min
+        time.sleep(max(0, 1 - time.time() % 60))  # (that of this minute is drawn just after it began)
+        minute, before = time.time() // 60, of_screen(s)
         time.sleep(1.5)
         after = of_screen(s)
-        if minute == time.localtime().tm_min:
+        if minute == time.time() // 60:
             break
     assert after["pictures"] == before["pictures"], (before, after)
     s.type(1, "a")

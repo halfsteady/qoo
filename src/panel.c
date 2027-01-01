@@ -2790,9 +2790,10 @@ static int clock_tick(void *data) {
 	struct qoo_server *server = data;
 	battery = qoo_battery(&charging);
 	qoo_panel_update(server);
-	time_t now = time(NULL);
-	wl_event_source_timer_update(server->clock_timer,
-		(int)(60 - now % 60) * 1000 + 50);
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	wl_event_source_timer_update(server->clock_timer, // just after the minute
+		60050 - (int)(now.tv_sec % 60 * 1000 + now.tv_nsec / 1000000));
 	return 0;
 }
 
