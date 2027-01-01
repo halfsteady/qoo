@@ -2485,6 +2485,102 @@ def test_mac_entry_in_the_launcher(s):
     assert "cannot be reached" in wait_for(lambda: s.cmd("notifications")["notifications"], "a word")[0]["body"]
 
 
+SETUP_SSH = r"""#!/bin/sh
+# An ssh to a pretend Mac, whose user has $THERE as home. With a password (no key) it does what
+# it is asked to there. With the key it does what the line for that key says, as sshd does.
+key=yes
+for word; do [ "$word" != PubkeyAuthentication=no ] || key=; last=$word; done
+export HOME="$THERE"
+cd
+if [ -z "$key" ]; then
+	[ ! -e wrong-password ] || { echo "Permission denied" >&2; exit 255; }
+	exec sh -c "$last"
+fi
+line=$(grep -F "$(cat "$KEY.pub")" .ssh/authorized_keys | head -n 1)
+[ -n "$line" ] || { echo "Permission denied (publickey)" >&2; exit 255; }
+line=${line#restrict,command=\"} line=${line%\" ssh-ed25519 *}
+exec sh -c "$(printf '%s' "$line" | sed 's/\\"/"/g')"
+"""
+
+
+def test_mac_setup(s):
+    """For a qoo in a virtual machine on a Mac: one question, a look at the Mac's key and its
+    password, and then the Mac's windows are an entry in Apps. What was in the Mac's own files
+    stays, and once more puts nothing there twice."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    mac.app(1, "com.example.Notes", "Notes")
+    here, there, tools = (os.path.join(s.runtime, name) for name in ("here", "there", "tools"))
+    for folder in here, there, tools:
+        os.mkdir(folder)
+    def tool(path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+    key = "AAAAC3NzaC1lZDI1NTE5AAAAIJyZ0pp8FMWUmyxfmfXLkZlAmtWDWeEQ4trm1YJKwBCJ"
+    tool(f"{tools}/ssh", SETUP_SSH)
+    tool(f"{tools}/ssh-keyscan", f'#!/bin/sh\n[ ! -e "$THERE/off" ] || exit 0\nfor a; do :; done\necho "$a ssh-ed25519 {key}"\n')
+    tool(f"{tools}/ssh-keygen", """#!/bin/sh
+if [ "$1" = -lf ]; then echo "256 SHA256:pretend no comment (ED25519)"; exit; fi
+for a; do :; done
+echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
+""")
+    data, config = f"{here}/.local/share", f"{here}/.config/qoo"
+    env = {**s.env, "HOME": here, "THERE": there, "KEY": f"{here}/.ssh/qoo-mac-window", "QOO_MAC": BIN,
+           "PATH": f"{tools}:{os.environ['PATH']}", "XDG_CONFIG_HOME": f"{here}/.config", "XDG_DATA_HOME": data}
+    def setup(answers, *argv):
+        done = subprocess.run(["sh", "mac/this-mac.sh", *argv], env=env, cwd=run.ROOT, input=answers,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        return done.returncode, done.stdout
+    entry = lambda: [run.read(os.path.join(data, "applications", f)) for f in os.listdir(f"{data}/applications")
+                     if "Name=Mac windows" in run.read(os.path.join(data, "applications", f))]
+    keys = f"{there}/.ssh/authorized_keys"
+
+    # Nobody there, no name given, or not that Mac: nothing comes of it.
+    open(f"{there}/off", "w").close()
+    code, text = setup("alex\n")
+    assert code == 1 and "_gateway does not answer" in text and "Remote Login" in text, text
+    os.unlink(f"{there}/off")
+    assert setup("\n")[0] == 1 and setup("alex\nno\n")[0] == 1
+    assert not os.path.exists(data) and not os.path.exists(f"{there}/.ssh") and not os.path.exists(f"{config}/mac.ssh")
+    # The password was wrong: it says what to do by hand.
+    os.mkdir(f"{there}/.ssh")
+    with open(keys, "w") as f:
+        f.write("ssh-ed25519 AAAAother somebody")  # (and no end of line)
+    open(f"{there}/wrong-password", "w").close()
+    code, text = setup("alex\nyes\n")
+    line = ('restrict,command="exec \\"$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host\\" --stdio" '
+            "ssh-ed25519 AAAAmine qoo Mac windows")
+    assert code == 1 and line in text and run.read(keys) == "ssh-ed25519 AAAAother somebody", text
+    os.unlink(f"{there}/wrong-password")
+
+    # The app is not there yet. What there was of keys is as it was, and ours once.
+    for _ in range(2):
+        code, text = setup("alex\nyes\n")
+        assert code == 0 and "SHA256:pretend" in text and "add apps and switch them on" in text, text
+        assert run.read(keys).splitlines() == ["ssh-ed25519 AAAAother somebody", line], run.read(keys)
+    # Nobody's files but ours are for others to read or not; and how to get there is as it should be.
+    ssh = run.read(f"{config}/mac.ssh")
+    assert "HostName _gateway" in ssh and "User alex" in ssh and ssh.count("Host mac\n") == 1, ssh
+    assert "StrictHostKeyChecking yes" in ssh and key in run.read(f"{config}/mac.known_hosts")
+    assert len(entry()) == 1 and '"--command=super"' in entry()[0] and '"mac"' in entry()[0], entry()
+
+    # And now it is, and shares something.
+    host = "Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host"
+    tool(f"{there}/{host}", PRETEND_SSH.format(said=f"{there}/said", mac=mac.path, status=1))
+    assert setup("", "alex@mac.example")[0] == 1, "nobody compared the key"
+    code, text = setup("yes\n", "alex@mac.example")
+    assert code == 0 and "It works" in text and "  Notes\n" in text, text
+    assert run.read(f"{there}/said") == "--stdio\n", run.read(f"{there}/said")
+    assert "HostName mac.example" in run.read(f"{config}/mac.ssh")
+    mac.windows[11] = fakemac.Window(mac, 11, 1, "Page", w=300, h=200, color=GREEN)
+    command = re.search("^Exec=(.*)$", entry()[0], re.M)[1]
+    with open(os.path.join(run.OUT, f"{s.name}-qoo-mac.log"), "w") as log:
+        s.viewer = subprocess.Popen(["sh", "-c", "exec " + command], env=env, stdout=log, stderr=log)
+    s.helpers.append(s.viewer)
+    wait_for(lambda: [w["title"] for w in s.windows().values()] == ["Page"], "the Mac's window", 15)
+
+
 def test_mac_says_it_in_qoo(s):
     """Started where nobody sees a terminal, what goes wrong is said in a
     notification; and a Mac that never stops complaining is not heard for ever."""

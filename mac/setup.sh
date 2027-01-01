@@ -11,12 +11,15 @@
 #   QOO_MAC      the qoo-mac to start (dist-mac/bin/qoo-mac here, ./dev mac bundle)
 #   HOST_PROGRAM where qoo-mac-host is on the Mac, from / or from $HOME there, for the
 #                line that is printed (make -C mac/host install puts it in the usual place)
+#   COMMAND      which key is Command: alt (if not said), super or ctrl
+#   PLACE=1      put that line there at once: your password for the Mac is asked for, by ssh
+# For the Mac that this machine runs on, as a virtual one: mac/this-mac.sh asks for all of it.
 # To undo it: qoo-mac --no-launcher NAME, and delete ~/.config/qoo/mac.*
 set -eu
 WAS=$(umask)
 umask 077 # (for what is about the way there)
 die() { echo "mac/setup.sh: $*" >&2; exit 1; }
-[ $# = 2 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# = 2 ] || { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 NAME=$1 USER_THERE=${2%@*} ADDRESS=${2##*@}
 case "$NAME" in ''|-*|*[!A-Za-z0-9_-]*) die "NAME: letters, digits, - and _ only" ;; esac
 case "$2" in *@*) ;; *) die "say who logs in there: USER@ADDRESS" ;; esac
@@ -26,9 +29,14 @@ KEY=${KEY:-$HOME/.ssh/qoo-mac-window}
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/qoo
 QOO_MAC=${QOO_MAC:-$(cd "$(dirname "$0")/.." && pwd)/dist-mac/bin/qoo-mac}
 [ -x "$QOO_MAC" ] || die "there is no $QOO_MAC: ./dev mac bundle makes it"
+COMMAND=${COMMAND:-alt}
+case "$COMMAND" in alt|super|ctrl) ;; *) die "COMMAND: alt, super or ctrl" ;; esac
 case "$KEY$CONFIG" in *[\"\\%]*|*'
 '*) die "a folder with such a name cannot be written down for ssh" ;; esac
-HOST_PROGRAM=${HOST_PROGRAM:-'$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host'}
+APP='/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host'
+ELSE=$APP # (where it may be as well, for all users of the Mac)
+[ -z "${HOST_PROGRAM:-}" ] || ELSE=
+HOST_PROGRAM=${HOST_PROGRAM:-'$HOME'$APP}
 case "$HOST_PROGRAM" in *[\"\\\`]*|*'
 '*) die "HOST_PROGRAM: no quotes, backslashes or backticks" ;; '$HOME/'*|/*) ;; *) die "HOST_PROGRAM: from / or from \$HOME" ;; esac
 case "${HOST_PROGRAM#\$HOME}" in *'$'*) die "HOST_PROGRAM: \$HOME at the start, and no other \$" ;; esac
@@ -82,11 +90,29 @@ Host $NAME
 	ForwardAgent no
 EOF
 } | put "$CONFIG/mac.ssh"
-(umask "$WAS"; exec "$QOO_MAC" --menu "$NAME")
+(umask "$WAS"; exec "$QOO_MAC" --command "$COMMAND" --menu "$NAME")
+line() { printf '%s\n' "restrict,command=\"exec \\\"$1\\\" --stdio\" $(cat "$KEY.pub")"; }
+if [ -n "${PLACE:-}" ]; then
+	echo
+	echo "Now ssh asks for the password of $USER_THERE on the Mac: once, and it is not kept."
+	# Of the two lines the one for where the app is, unless it is there already. (A login shell
+	# need not be one that reads this. And what has no end of line yet gets one.)
+	{ line "$HOST_PROGRAM"; line "${ELSE:-$HOST_PROGRAM}"; } |
+	ssh -F "$CONFIG/mac.ssh" -o BatchMode=no -o PubkeyAuthentication=no -- "$NAME" "exec sh -c '
+		umask 077
+		IFS= read -r line && IFS= read -r other && cd && mkdir -p .ssh || exit 1
+		[ -x \"\$HOME$APP\" ] || [ ! -x \"$APP\" ] || line=\$other
+		f=.ssh/authorized_keys
+		[ ! -s \$f ] || [ -z \"\$(tail -c 1 \$f)\" ] || echo >>\$f
+		grep -qxF -e \"\$line\" \$f 2>/dev/null || printf \"%s\\n\" \"\$line\" >>\$f'" ||
+		die "the line for ~/.ssh/authorized_keys is not at the Mac. Once more, or put it there yourself:
+$(line "$HOST_PROGRAM")"
+	exit 0
+fi
 [ "${QUIET:-}" ] || cat <<EOF
 
 At the Mac, this one line in ~/.ssh/authorized_keys lets this key start the host
 and nothing else:
 
-restrict,command="exec \\"$HOST_PROGRAM\\" --stdio" $(cat "$KEY.pub")
+$(line "$HOST_PROGRAM")
 EOF

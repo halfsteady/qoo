@@ -37,6 +37,27 @@ things down, with the key of the Mac beside it. ssh reads that in place of
 `~/.ssh/config`, which stays as it is. `qoo-mac --no-launcher NAME` takes everything
 out of the menu again.
 
+### The Mac that this machine runs on
+
+For a qoo in a virtual machine (UTM) that is to show the windows of the Mac around it. At
+the Mac, install and open **Qoo Mac Host** and enable *Remote Login*. Then, in a terminal
+in qoo:
+
+    sh ~/qoo/mac/this-mac.sh
+
+It asks for your user name at the Mac, shows the Mac's key for you to compare, and has ssh
+ask for your password there once, to put the line of step 2 in its place. If there is no
+`qoo-mac` yet it is built on this machine (`mac/build-here.sh`, with three more packages of
+Ubuntu's). Steps 3 and 4 are as above. It can be run again at any time.
+
+It finds the Mac by the name `_gateway`: in UTM's *Shared Network* and *Emulated VLAN* that
+is the Mac, whatever its address is today. With *Bridged*, say where the Mac is:
+`this-mac.sh USER@ADDRESS`.
+
+The real windows stay open on the Mac. Leave them on its screen, behind the virtual
+machine's window: of a window that is minimized there macOS makes no picture. Windows on
+another Space have not been tried.
+
 ### Connecting a Mac from the browser's page (a trial)
 
 The Mac connects to qoo over HTTPS without SSH. Enabling this publishes
