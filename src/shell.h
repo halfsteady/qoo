@@ -239,7 +239,35 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out);
 struct qoo_sheet;
 struct qoo_qooers;
 struct qoo_switcher;
+/* field.c: the active single-line editor. No pointers into a list of results. */
+struct qoo_field {
+	char id[48], value[256];
+	int caret, anchor; // UTF-8 byte offsets
+	bool changed, seen, dragging;
+	struct qoo_clip_read *paste;
+	uint64_t generation;
+	uint32_t loan, revision;
+	struct _PangoLayout *layout;
+	struct wlr_box box;
+	double scroll, origin, click_x, click_y;
+	uint32_t clicked;
+};
+struct _PangoLayout *qoo_text_layout(cairo_t *cr, const char *font, const char *text, int max_width);
+void qoo_field_clear(struct qoo_launcher *launcher);
+bool qoo_field_key(struct qoo_launcher *launcher, const char *id, char *value, size_t size,
+	xkb_keysym_t sym, const char *text);
+bool qoo_field_find(struct qoo_launcher *launcher, char *find, size_t size, bool field,
+	xkb_keysym_t sym, const char *text);
+bool qoo_field_point(struct qoo_launcher *launcher, double x, double y, bool extend);
+void qoo_field_draw(struct qoo_launcher *launcher, cairo_t *cr, const char *id, const char *font,
+	const char *value, double x, double y, int width, int height, const float *ink);
+void qoo_field_describe(struct qoo_launcher *launcher, FILE *out, const char *id);
+void qoo_launcher_insert(struct qoo_launcher *launcher, const char *text);
+
 struct qoo_launcher {
+	struct qoo_field field;
+	uint32_t mods;
+	bool mac;
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
 	int x, y, width, height;
@@ -412,7 +440,7 @@ void qoo_loan_drop(struct qoo_server *server, uint32_t install, pid_t pid);
 
 /* qooers.c: the same, of the Qooers app */
 bool qoo_name_matches(const char *find, const char *text);
-bool qoo_find_key(char *find, size_t size, bool field, xkb_keysym_t sym, const char *text);
+bool qoo_qooers_find_at(struct qoo_launcher *launcher, double lx, double ly);
 void qoo_qooers_render(struct qoo_launcher *launcher);
 uint64_t qoo_qooers_does(const struct qoo_qooers *app);
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text);

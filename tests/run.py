@@ -52,6 +52,29 @@ from support import (
     at_desk_pick, at_desk_visit, app_banner, view_of, Asked, tailscale, the_door, started_by,
     certificate, Serving, items, find_rows, in_picture, watched,
 )
+from cases.fields import (
+    test_field_in_apps,
+    test_field_clicks,
+    test_field_whole_letters,
+    test_field_mac,
+    test_field_on_a_lent_cursor,
+    test_field_paste_while_another_cursor_edits,
+    test_field_paste_after_reopening_apps, test_field_paste_after_typing,
+)
+from cases.field_sheets import (
+    test_field_settings,
+    test_field_install,
+    test_field_rename,
+    test_field_homes,
+    test_field_bad_values,
+    test_field_layout,
+    test_field_paste_one_line_in_settings, test_field_try_layout,
+)
+from cases.field_people import (
+    test_field_find_people_on_a_phone,
+    test_field_account_name_and_rename,
+    test_field_find_in_mine,
+)
 from cases.readme import test_readme_commands, test_readme_layout
 from cases.input import (
     test_starts, test_two_cursors_two_focuses, test_click_does_not_steal_focus,
@@ -537,6 +560,23 @@ OUT = os.path.join(ROOT, "tests", "out")
 TESTS = [
     test_readme_layout,
     test_readme_commands,
+    test_field_find_people_on_a_phone,
+    test_field_account_name_and_rename,
+    test_field_find_in_mine,
+    test_field_settings,
+    test_field_install,
+    test_field_rename,
+    test_field_homes,
+    test_field_bad_values,
+    test_field_layout,
+    test_field_paste_one_line_in_settings, test_field_try_layout,
+    test_field_in_apps,
+    test_field_clicks,
+    test_field_whole_letters,
+    test_field_mac,
+    test_field_on_a_lent_cursor,
+    test_field_paste_while_another_cursor_edits,
+    test_field_paste_after_reopening_apps, test_field_paste_after_typing,
     test_starts,
     test_two_cursors_two_focuses,
     test_click_does_not_steal_focus,

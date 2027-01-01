@@ -3042,6 +3042,7 @@ void qoo_clip_turn(struct qoo_cursor *cursor);
 uint64_t qoo_clip_generation(struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
 void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here);
+void qoo_clip_record(struct qoo_server *server, struct qoo_grant *grant, bool read);
 bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant);
 bool qoo_clip_readable(struct qoo_cursor *cursor, struct qoo_grant *grant);
 #define QOO_CLIP_MOST (1024 * 1024) // of text, to or from outside

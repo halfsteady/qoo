@@ -452,7 +452,7 @@ void qoo_canvas_end(cairo_t *cr) {
 	cairo_surface_flush(surface);
 }
 
-static PangoLayout *text_layout(cairo_t *cr, const char *font, const char *text,
+PangoLayout *qoo_text_layout(cairo_t *cr, const char *font, const char *text,
 		int max_width) {
 	PangoLayout *layout = layout_create(cr);
 	PangoFontDescription *desc = pango_font_description_from_string(font);
@@ -473,7 +473,7 @@ void qoo_text_size(const char *font, const char *text, int max_width,
 		probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	}
 	cairo_t *cr = cairo_create(probe);
-	PangoLayout *layout = text_layout(cr, font, text, max_width);
+	PangoLayout *layout = qoo_text_layout(cr, font, text, max_width);
 	pango_layout_get_pixel_size(layout, width, height);
 	g_object_unref(layout);
 	cairo_destroy(cr);
@@ -513,7 +513,7 @@ static void shorten_name(PangoLayout *layout) {
 /* Draw one line of text with its top-left at (x, y). Returns its width. */
 static int draw_line(cairo_t *cr, const char *font, const char *text, double x,
 		double y, int max_width, const float rgba[4], bool keep_end) {
-	PangoLayout *layout = text_layout(cr, font, text, max_width);
+	PangoLayout *layout = qoo_text_layout(cr, font, text, max_width);
 	if (keep_end && max_width > 0) shorten_name(layout);
 	int width = 0, height = 0;
 	pango_layout_get_pixel_size(layout, &width, &height);
@@ -549,7 +549,7 @@ static int text_block(cairo_t *cr, const char *font, const char *text, double x,
 		}
 		use = cairo_create(probe);
 	}
-	PangoLayout *layout = text_layout(use, font, text, width);
+	PangoLayout *layout = qoo_text_layout(use, font, text, width);
 	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
 	pango_layout_set_height(layout, -max_lines);
 	if (keep_end) pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);

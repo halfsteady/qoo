@@ -474,13 +474,17 @@ bool sheet_inputs_key(struct qoo_launcher *launcher, bool field, xkb_keysym_t sy
 		const char *text) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	if (sheet->nrows < 3 || sheet->rows[2].action != ACT_KEYS_TYPED ||
-			!qoo_find_key(sheet->find, sizeof(sheet->find), field, sym, text)) {
+			!qoo_field_find(launcher, sheet->find, sizeof(sheet->find), field, sym, text)) {
 		return false;
 	}
 	sheet->selected = 2;
-	sheet->scroll = 0;
-	sheet_rebuild(launcher);
-	sheet->selected = 2;
+	if (launcher->field.changed) {
+		sheet->scroll = 0;
+		sheet_rebuild(launcher);
+		sheet->selected = 2;
+	} else {
+		sheet_show(launcher, 2);
+	}
 	qoo_sheet_render(launcher);
 	return true;
 }

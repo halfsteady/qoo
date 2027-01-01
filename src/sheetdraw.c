@@ -1081,25 +1081,21 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
 		double tx = x + fx + 10;
-		if (row->value[0]) {
-			/* A long value shows its end, where the typing is. */
-			qoo_text_size(FONT, row->value, 0, &tw, &th);
-			int room = fw - 24;
-			cairo_save(cr);
-			cairo_rectangle(cr, tx, y, room, fh);
-			cairo_clip(cr);
-			double shift = tw > room ? tw - room : 0;
-			qoo_text_draw(cr, FONT, row->value, tx - shift, ty, 0, text_color);
-			cairo_restore(cr);
-			tx += tw - shift;
-		} else if (row->hint[0]) {
-			qoo_text_draw(cr, FONT, row->hint, tx + (selected ? 6 : 0), ty,
-				fw - 30, faint_color);
-		}
 		if (selected) {
-			cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 1.0);
-			cairo_rectangle(cr, tx + 1, ty + 1, 2, th - 2); // caret
-			cairo_fill(cr);
+			qoo_field_draw(launcher, cr, row->id, FONT, row->value, tx, y + 4, fw - 24, fh - 8, text_color);
+			launcher->field.box.y = MAX(y, sheet->cy);
+			launcher->field.box.height = MIN(y + fh, sheet->cy + sheet->ch) - launcher->field.box.y;
+		} else if (row->value[0]) {
+			/* Match the initial (end) position when clicked. */
+			qoo_text_size(FONT, row->value, 0, &tw, NULL);
+			cairo_save(cr);
+			cairo_rectangle(cr, tx, y, fw - 24, fh);
+			cairo_clip(cr);
+			qoo_text_draw(cr, FONT, row->value, tx - MAX(0, tw - fw + 24), ty, 0, text_color);
+			cairo_restore(cr);
+		}
+		if (!row->value[0] && row->hint[0]) {
+			qoo_text_draw(cr, FONT, row->hint, tx + (selected ? 6 : 0), ty, fw - 30, faint_color);
 		}
 		return;
 	}
@@ -1310,6 +1306,12 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		struct sheet_row *row = &sheet->rows[i];
 		int y = sheet->cy + row->y - sheet->scroll;
 		if (y + row->h <= sheet->cy || y >= sheet->cy + sheet->ch) {
+			/* A wheel can take the field out of sight without leaving it. */
+			if (i == sheet->selected && row->kind == ROW_FIELD &&
+					!strcmp(row->id, launcher->field.id) && !strcmp(row->value, launcher->field.value)) {
+				launcher->field.seen = true;
+				launcher->field.box = (struct wlr_box){0};
+			}
 			continue;
 		}
 		draw_row(cr, launcher, i, sheet->cx, y);

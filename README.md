@@ -977,6 +977,20 @@ What is plugged into the machine is for admins to set, like its screens.
 A shortcut acts for the cursor whose keyboard pressed it. While that writes another
 alphabet, its letters are where the keyboard's other layout has them, or an American one. With a Mac in your hands, choose [a Mac's shortcuts](#a-macs-shortcuts).
 
+**Editing text.** In Apps, Settings, Qooers and Mine, click to place the
+caret. Double-click a word to select it, or drag to select any part of
+the line. Hold Shift with the arrows to select from the keyboard. Home
+and End go to either end. Ctrl with Left or Right moves by words. Use
+Ctrl+A to select all and Ctrl+X, C or V to cut, copy or paste on your
+own cursor. With Mac shortcuts use Command for those letters, Option
+with the arrows for words and Command with the arrows for the ends.
+
+Pasting drops line breaks at the start and end and replaces those in
+between with spaces. Press Enter to run a command or confirm a name.
+In an empty Apps search the arrows still move through the menu.
+In Settings, Right at the end of an address or desktop name can reach
+*Remove*. The lock screen keeps its own password entry.
+
 **Finding a window.** Type part of its title or app name into *Apps*.
 Up to five matching windows appear with their apps and desktops. A command
 or the beginning of a word in an app name keeps launch results first.
@@ -1178,8 +1192,7 @@ The service runs as your user. Check `journalctl -u qoo-spice` for its log.
 - **Settings** reads the pointer theme and whether the panel is on from the
   config file at startup only. A picture background is a PNG or JPEG (no
   WebP or SVG), one for every screen and desktop. Screen mirroring is
-  unavailable. In a Settings text box, type, use Backspace and press Enter.
-  Cursor keys and paste are unavailable.
+  unavailable.
 - **Desktops**: no dragging a window onto a desktop in the panel (in the view
   of all desktops, yes), no reordering, and third-party bars cannot show or
   switch them (they can list the windows on the desktop that is showing).
@@ -1253,6 +1266,10 @@ The picture is in `look.png` in this checkout. `./dev ctl help` shows examples.
 Outside the demo, use `tools/qooctl` from the checkout or `qooctl` from
 the bundle. It uses `$QOO_SOCKET` if set. Otherwise it looks for a single
 live `qoo-*.sock` in `$XDG_RUNTIME_DIR` (or `/tmp` if unset).
+
+In `qooctl launcher CURSOR`, the active text field reports `caret` and
+`anchor` as UTF-8 byte offsets. The text between them is selected.
+Look beside `query` in Apps or on the field’s row in a sheet.
 
 ### Scripting people, Homes and permissions
 
@@ -1749,6 +1766,7 @@ whether the card was still displaying the previous frame.
 
     src/shell.h      what the panel and launcher share
     src/panel.c      the panel
+    src/field.c      the shared text field, selection and clipboard
     src/launcher.c   per-cursor launchers
     src/apps.c       installed apps (.desktop files), categories, search, icons
     src/svg.c        icons that are drawings, made into pictures by another program

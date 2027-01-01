@@ -61,6 +61,7 @@ def test_settings_remove_keys(s):
     assert sheet_row(s, "install-2")["tail"]["at"]
     click_row(s, "install-2")
     assert not sheet_row(s, "install-2")["tail"]["at"]
+    key("End")  # the click put the caret inside the address
     key("Right")
     path = s.env["QOO_SETTINGS"]
     with one_replacement(path):
