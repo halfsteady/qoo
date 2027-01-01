@@ -327,7 +327,12 @@ echo eof > {said}.end
     wait_for(lambda: tasks() == ["demo/main", "other/side"], "the tasks once more")
     assert "control windows, and open its own apps" in sheet_row(s, "lend-summary")["label"]
     assert settings() == before
-    click_row(s, "lend-keep")
+    config = s.env.get("XDG_CONFIG_HOME") or os.path.join(s.dir, ".config")
+    path = os.path.join(config, "qoo", "settings")
+    with one_replacement(path):
+        click_row(s, "lend-keep")
+    kept = read(path).splitlines()
+    assert "agent.control = on" in kept and "agent.windows = all" in kept, kept
     assert settings()["agent.control"] == "on" and settings()["agent.windows"] == "all"
     assert not sheet_row(s, "lend-keep")["enabled"] and "Saved" in sheet_row(s, "lend-keep")["label"]
     s.cmd("set", "agent.windows")
@@ -466,8 +471,7 @@ echo eof > {said}.end
 
     # All of it is in one file, to be read next time.
     assert not subprocess.run(["pgrep", "-f", adapter], capture_output=True).stdout
-    kept = read(os.path.join(os.environ.get("XDG_CONFIG_HOME") or
-                             os.path.join(s.dir, ".config"), "qoo", "settings"))
+    kept = read(path)
     assert "terminal = foot -T from-settings\n" in kept and "qooer.1 = Ann|" in kept and \
         "desktops.HEADLESS-1 = |Work||\n" in kept, kept
     s.alive()

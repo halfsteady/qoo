@@ -12,7 +12,7 @@ from support import (
     Typist,
     ROOT, qooctl, wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, may, pick,
     switch, reset, click_row, qooers, chosen_of, desktops, near, shot_image, middle, lend, screen_name,
-    Told, titled, usable, refused, level, Own,
+    Told, titled, usable, refused, level, Own, one_replacement,
 )
 
 
@@ -475,7 +475,10 @@ def test_the_menus_open_windows_to_agents(s):
     switch(s, "agents-", "see")
     assert sheet_row(s, "agents-open")["enabled"]
     assert now()["agent.control"] == "off"
-    click_row(s, "agents-see")
+    with one_replacement(s.env["QOO_SETTINGS"]):
+        click_row(s, "agents-see")
+    kept = read(s.env["QOO_SETTINGS"]).splitlines()
+    assert "agent.control = on" in kept and "agent.windows = nothing+open" in kept, kept
     assert chosen_of(s, "agents-") == {"open"} and now()["agent.control"] == "on"
     switch(s, "agents-", "own")
     assert (now()["agent.windows"], now()["agent.control"]) == ("own", "on")
@@ -484,6 +487,9 @@ def test_the_menus_open_windows_to_agents(s):
         assert set(s.cmd("person", "new", text=f"New {kept}")["person"]["can"]) == may(kept), kept
     assert now()["people.level"] == "see+type+close"
     s.alive()
+
+
+test_the_menus_open_windows_to_agents.settings = ""
 
 
 def test_an_agents_dialogs_are_its_own(s):

@@ -597,11 +597,11 @@ static bool terms_are_usual(struct qoo_server *server, const struct qoo_terms *t
 		(terms->desktop >= 0 || !strcmp(terms->screen, usual.screen));
 }
 
-/* From now on that is what is lent, if nobody says anything else. */
-static void may_keep(struct qoo_server *server, const struct qoo_terms *terms) {
-	qoo_setting_set(server, "agent.control", terms->view ? "off" : "on");
+/* The caller saves these permissions together with any other choices. */
+static void put_permissions(struct qoo_server *server, const struct qoo_terms *terms) {
+	qoo_setting_put(server, "agent.control", terms->view ? "off" : "on");
 	if (!terms->view) {
-		qoo_setting_set(server, "agent.windows", terms->level == (QOO_SEE | QOO_OPEN) ? "own" :
+		qoo_setting_put(server, "agent.windows", terms->level == (QOO_SEE | QOO_OPEN) ? "own" :
 			qoo_level_name(terms->level));
 	}
 }
@@ -617,20 +617,22 @@ void qoo_agents_switch(struct qoo_server *server, enum qoo_can can) {
 	struct qoo_terms usual;
 	terms_usual(server, &usual);
 	terms_switch(&usual, can);
-	may_keep(server, &usual);
+	put_permissions(server, &usual);
+	qoo_settings_save(server);
 }
 
 static void terms_keep(struct qoo_server *server, const struct qoo_terms *terms) {
-	may_keep(server, terms);
-	qoo_setting_set(server, "agent.desktop", terms->desktop >= 0 ? "on" : NULL);
+	put_permissions(server, terms);
+	qoo_setting_put(server, "agent.desktop", terms->desktop >= 0 ? "on" : NULL);
 	if (terms->desktop < 0) {
-		qoo_setting_set(server, "agent.screen", terms->screen[0] ? terms->screen : NULL);
+		qoo_setting_put(server, "agent.screen", terms->screen[0] ? terms->screen : NULL);
 	}
 	if (!terms->view) {
-		qoo_setting_set(server, "agent.apart",
+		qoo_setting_put(server, "agent.apart",
 			terms->apart == QOO_APART_BOX ? "on" : "door");
 	}
-	qoo_setting_set(server, "agent.name", terms->name[0] ? terms->name : NULL);
+	qoo_setting_put(server, "agent.name", terms->name[0] ? terms->name : NULL);
+	qoo_settings_save(server);
 }
 
 /* The adapter checks the screen in the answer against -screen. Even a
