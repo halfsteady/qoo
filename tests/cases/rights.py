@@ -974,11 +974,12 @@ def test_a_window_that_is_only_to_move(s):
     assert box()["tile"] == "none" and box()["width"] == where["width"]
     # Nor is once on the title and once just under it. (Where one ends and the other begins
     # is found by what is told: the title is theirs to click.)
-    for under in range(22, 34):
+    bar = box()["content"]["y"] - box()["y"]
+    for under in range(bar - 6, bar + 6):
         for dy in (under, under + 3):
             click(*alex.spot("paper", 200, dy))
         time.sleep(0.45)
-        assert (box()["tile"] == "none") or under + 3 <= 28, under
+        assert (box()["tile"] == "none") or under + 3 <= bar + 1, (under, bar)
         if box()["tile"] != "none":
             s.cmd("tile", paper, "none")
             wait_for(lambda: box()["width"] == where["width"], "it to be as it was")

@@ -43,6 +43,7 @@ static bool picture(struct qoo_output *output, struct wlr_output_mode *mode,
 	if (mode) {
 		wlr_output_state_set_mode(&state, mode);
 	}
+	qoo_shades_follow(output->server);
 	wlr_damage_ring_add_whole(&scene->damage_ring);
 	bool ok = wlr_scene_output_build_state(scene, &state, NULL) && state.buffer;
 	if (ok && wake) {

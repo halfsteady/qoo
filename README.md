@@ -925,12 +925,17 @@ qoo saves Home settings in `~/.config/qoo/settings.homes`. The same
   in view, and what is not.*
 - **Swiping.** Three fingers sideways on a touchpad pull the next desktop in,
   as far and as fast as the fingers go; let go early and it slides back.
-- **Movement.** Desktops slide past, windows grow and fade in and out, and a
-  minimized window goes down into its button. It is quick, and only for
-  show: a window is where it is going from the first moment, for clicks and
-  keys and for programs, and a program's picture waits until things have
-  come to rest. *Animations* in Settings → Appearance switches it off
-  (`animations = off`).
+- **Movement.** Desktops slide past, windows grow and fade in and out, one
+  that fills the screen is seen to get there, and a minimized window goes
+  into its button. Menus fade in where they are, and notifications
+  come in from the side. It is quick, and only for show: a window is where
+  it is going from the first moment, for clicks and keys and for programs,
+  and a program's picture waits until things have come to rest. You can
+  change your mind half-way: it turns around where it is. *Speed* in
+  Settings → Appearance makes it faster or slower, or switches it off
+  (`animations = off`). With *Reduce motion* (`motion = less`) things fade
+  in place instead of moving. A screen that cannot keep up gets that by
+  itself for a minute, and no movement at all if that is too much as well.
 - **A qooer is on one desktop.** Whoever turns the screen to another
   desktop goes there, with anyone holding a window or typing in one that
   goes too; everybody else stays on the desktop they were on, out of sight,
@@ -1300,13 +1305,15 @@ start some programs by themselves, and takes it back when qoo ends.
 the cursor that opened it.
 
 - *General* has *Your shortcuts* (qoo's or a [Mac's](#a-macs-shortcuts)), the
-  *Shortcut key*, *Terminal*, *Screenshot*, *Lock when nobody is here*,
-  *Monitor sleep*, *Reopen apps*, *Often used apps first* and, where
-  available, *Start with qoo*. *Your shortcuts* is for your own keyboard alone; who is no admin has it
-  on the page with who is here.
-- *Appearance*: the background (a style or a picture), the clock (12 or 24
-  hours, with or without the date), animations, and the size of the
-  pointers.
+  *Shortcut key*, *Terminal*, *Reopen apps*, *Often used apps first*,
+  *Screenshot*, *Lock the screen* when nobody is here, *Monitor sleep* and,
+  where available, *Share the clipboard* and *Start with qoo*. *Your
+  shortcuts* is for your own keyboard alone; who is no admin has it on the
+  page with who is here.
+- *Appearance*: how windows look (see [below](#how-windows-look)), how fast
+  things move and whether they move at all, the size of the pointers, the
+  clock (12 or 24 hours, with or without the date), and the background (a
+  style or a picture). All of it is seen at once.
 - *Screens* has each display's resolution, scale, rotation and refresh rate.
   Type `resolution` in Apps to go straight there. On a screen of your own, the
   page says that its size follows your browser.
@@ -1326,9 +1333,7 @@ the cursor that opened it.
   `what's new` in Apps to get here. The same notes are in
   [CHANGELOG.md](CHANGELOG.md).
 
-![The Appearance page in an earlier build](docs/appearance.png)
-
-*For agent settings, use Qooers. The separate Agents page shown here is gone.*
+![The Appearance page: how windows look, and how they move](docs/appearance.png)
 
 What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
@@ -1384,7 +1389,15 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
     clock = 24                   # or 12
     clock_date = on              # or off: the time alone
-    animations = on              # or off: nothing slides, grows or fades
+    animations = on              # or fast, or relaxed; or off: nothing
+                                 # slides, grows or fades
+    motion = full                # or less: things fade in place instead
+    title_bars = regular         # or compact, or large
+    title_buttons = right        # or left, the one that closes it first
+    corners = round              # or slight, or square
+    accent = regular             # the line in your colour around a window:
+                                 # or subtle, or strong
+    shadows = on                 # or off
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
     hardware_pointer = auto      # the monitor draws your pointer itself: in a
@@ -1436,6 +1449,27 @@ Debian's `x-terminal-emulator`, in that order. Where the terminal
 has an option for it (Ghostty, WezTerm, Ptyxis, Xfce Terminal), every window
 qoo opens is a process of its own: one process has one keyboard, so two people could not type
 in two windows of it at once.
+
+## How windows look
+
+Around a window is a line in the colour of whoever is in it. If two people are
+in it, each has a part of that line. A window nobody is in has a fine grey
+one. Its corners are round, except where it fills a part of the screen, and it
+has a soft shadow, a darker one if somebody is in it. An app that draws its own
+title bar has its own corners, and the line goes around those.
+
+*Settings → Appearance* has what somebody may want otherwise:
+
+| | | in the config file |
+|---|---|---|
+| *Title bars* | *Compact*, *Regular*, *Large* | `title_bars` |
+| *Buttons in them* | *Left*, as on a Mac, or *Right* | `title_buttons` |
+| *Corners* | *Square*, *Slight*, *Round* | `corners` |
+| *Line in your colour* | *Subtle*, *Regular*, *Strong* | `accent` |
+| *Shadows* | on or off | `shadows` |
+
+They count for everybody on the machine. What is in a window stays as large as
+it was when title bars get higher or lower.
 
 ## Mouse and keyboard
 
@@ -1831,7 +1865,10 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/mackeys.c    a Mac's shortcuts, for whoever has chosen them
     src/switcher.c   from window to window with Tab
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
-    src/frame.c      title bars, and who is in a window whose app draws its own
+    src/frame.c      title bars, edges and corners of windows, and who is in
+                     one whose app draws its own title bar
+    src/shade.c      the shadows of windows and notifications
+    src/ring.c       a line around something that is chosen, and where a window would go
     src/clipboard.c  per-cursor clipboards
     src/cliplink.c   one clipboard with the computer that shows this one in a window
     src/pointer.c    the pointer images, and the theme written from them

@@ -21,7 +21,7 @@ static const float color_unfocused[4] = {0.27f, 0.28f, 0.32f, 1.0f};
 
 /* A full-screen window has no frame at all, and a widget neither. */
 static int titlebar_height(struct qoo_toplevel *toplevel) {
-	return toplevel->ssd && !toplevel->fullscreen && !toplevel->widget ? QOO_TITLEBAR : 0;
+	return toplevel->ssd && !toplevel->fullscreen && !toplevel->widget ? qoo_look()->bar : 0;
 }
 
 static int border_width(struct qoo_toplevel *toplevel) {
@@ -112,7 +112,9 @@ bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel) {
 	}
 	if (toplevel->controls && toplevel->controls_plane != plane) {
 		toplevel->controls_plane = plane;
-		qoo_frame_controls(toplevel);
+		if (toplevel->mapped) {
+			qoo_frame_draw(toplevel); // (there is one more or less, and all else moves up)
+		}
 		tell_buttons(toplevel);
 	}
 	if (plane) {
@@ -128,15 +130,6 @@ bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel) {
 	return moved;
 }
 
-/* A part of the frame. It remembers its colour, for a copy that is drawn of
- * it while it is hidden itself. */
-static void part_color(struct qoo_toplevel *toplevel, struct wlr_scene_rect *part,
-		const float *color) {
-	static const float none[4] = {0};
-	part->node.data = (void *)color;
-	wlr_scene_rect_set_color(part, toplevel->hidden ? none : color);
-}
-
 static void part_opacity(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
 	wlr_scene_buffer_set_opacity(buffer, *(float *)data);
 }
@@ -150,11 +143,7 @@ void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden) {
 	toplevel->hidden = hidden;
 	float opacity = hidden ? 0 : 1;
 	wlr_scene_node_for_each_buffer(&toplevel->tree->node, part_opacity, &opacity);
-	qoo_frame_opacity(toplevel, opacity);
-	for (int i = 0; i < 4; i++) {
-		part_color(toplevel, toplevel->border[i], toplevel->border[i]->node.data);
-	}
-	part_color(toplevel, toplevel->titlebar, toplevel->titlebar->node.data);
+	qoo_frame_hide(toplevel);
 }
 
 /* Windows that changed places are stacked as the list has them again. */
@@ -317,15 +306,7 @@ void qoo_frame_hit(struct qoo_toplevel *toplevel, double lx, double ly,
 	if (title > 0 && ly >= box.y + b && ly < box.y + b + title &&
 			lx >= box.x + b && lx < box.x + box.width - b) {
 		hit->part = QOO_HIT_TITLEBAR;
-		int from_right = box.x + box.width - b - 1 - (int)floor(lx);
-		if (qoo_frame_has_controls(hit->toplevel) && from_right < 3 * QOO_CONTROL_WIDTH) {
-			static const enum qoo_control order[] = {QOO_CONTROL_CLOSE,
-				QOO_CONTROL_MAXIMIZE, QOO_CONTROL_MINIMIZE};
-			static const enum qoo_control plane[] = {QOO_CONTROL_CLOSE,
-				QOO_CONTROL_MINIMIZE, QOO_CONTROL_NONE};
-			hit->control = (hit->toplevel->controls_plane ? plane : order)
-				[from_right / QOO_CONTROL_WIDTH];
-		}
+		hit->control = qoo_frame_control_at(toplevel, lx - box.x - b);
 		return;
 	}
 	hit->part = QOO_HIT_BORDER;
@@ -475,6 +456,39 @@ void qoo_toplevel_redraw(struct qoo_toplevel *toplevel) {
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
+static void toplevel_layout(struct qoo_toplevel *toplevel);
+
+/* What frames look like is another now, and a title bar is so much taller: what is in it stays
+ * as large as it was, unless it fills a part of the screen. Then it is once it floats again,
+ * also where it goes when the screen it had is back. */
+void qoo_toplevel_relook(struct qoo_toplevel *toplevel, int taller) {
+	if (!toplevel->mapped) {
+		return;
+	}
+	if (toplevel->ssd && !toplevel->widget) {
+		/* (Full screen and tiled, it goes back to its tile first, which is as large as ever.) */
+		if (toplevel->tile != QOO_TILE_NONE) {
+			toplevel->saved.height += taller;
+		} else if (toplevel->fullscreen) {
+			toplevel->unfull.height += taller;
+		}
+		if (toplevel->home.tile != QOO_TILE_NONE) {
+			toplevel->home.saved.height += taller;
+		} else if (toplevel->home.fullscreen) {
+			toplevel->home.unfull.height += taller;
+		}
+	}
+	if (toplevel->ssd && toplevel->title_h != titlebar_height(toplevel) &&
+			toplevel->tile != QOO_TILE_NONE) {
+		struct wlr_box frame;
+		qoo_toplevel_frame_box(toplevel, &frame);
+		frame.height -= titlebar_height(toplevel) - toplevel->title_h;
+		qoo_toplevel_set_frame_box(toplevel, &frame);
+	}
+	toplevel_layout(toplevel);
+	qoo_toplevel_refresh_focus(toplevel);
+}
+
 /* Colour the frame for whoever is focused on this window, and tell the app
  * whether it is active. Several cursors may be focused on one window. */
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
@@ -494,10 +508,7 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
 
 	memcpy(toplevel->frame_color, latest ? latest->color : color_unfocused,
 		sizeof(toplevel->frame_color));
-	for (int i = 0; i < 4; i++) {
-		part_color(toplevel, toplevel->border[i], toplevel->frame_color);
-	}
-	part_color(toplevel, toplevel->titlebar, qoo_frame_bar(toplevel));
+	qoo_frame_whose(toplevel);
 	qoo_frame_draw(toplevel);
 	qoo_widget_focused(toplevel);
 
@@ -542,15 +553,6 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 		wlr_scene_subsurface_tree_set_clip(&toplevel->content_tree->node, &geo);
 	}
 
-	wlr_scene_node_set_position(&toplevel->border[0]->node, 0, 0);
-	wlr_scene_rect_set_size(toplevel->border[0], outer_w, b);
-	wlr_scene_node_set_position(&toplevel->border[1]->node, 0, outer_h - b);
-	wlr_scene_rect_set_size(toplevel->border[1], outer_w, b);
-	wlr_scene_node_set_position(&toplevel->border[2]->node, 0, b);
-	wlr_scene_rect_set_size(toplevel->border[2], b, outer_h - 2 * b);
-	wlr_scene_node_set_position(&toplevel->border[3]->node, outer_w - b, b);
-	wlr_scene_rect_set_size(toplevel->border[3], b, outer_h - 2 * b);
-
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, t > 0);
 	wlr_scene_node_set_enabled(&toplevel->title->node, t > 0);
 	wlr_scene_node_set_position(&toplevel->titlebar->node, b, b);
@@ -565,8 +567,9 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	}
 	wlr_scene_node_set_enabled(&toplevel->controls->node, qoo_frame_has_controls(toplevel));
 	wlr_scene_node_set_position(&toplevel->controls->node,
-		b + w - 3 * QOO_CONTROL_WIDTH, b);
-	if (resized || (other && !toplevel->ssd)) {
+		qoo_look()->left ? b : b + w - 3 * QOO_CONTROL_WIDTH, b);
+	qoo_frame_edges(toplevel);
+	if (resized) {
 		qoo_frame_draw(toplevel);
 	}
 }
@@ -1078,7 +1081,7 @@ static void most_on(struct qoo_output *output, int desktop, struct qoo_cursor *o
  * time, it draws the window anew.) */
 static void tell_most(struct qoo_toplevel *toplevel, int width, int height) {
 	width -= 2 * QOO_BORDER;
-	height -= 2 * QOO_BORDER + (toplevel->ssd ? QOO_TITLEBAR : 0);
+	height -= 2 * QOO_BORDER + (toplevel->ssd ? qoo_look()->bar : 0);
 	if (!toplevel->widget && width > 0 && height > 0 &&
 			(width != toplevel->most_w || height != toplevel->most_h)) {
 		toplevel->most_w = width;
@@ -1115,7 +1118,7 @@ static void fit_at_home(struct qoo_toplevel *w, struct wlr_box *box) {
 	/* Leave even a partly visible window where it was if its top can
 	 * still be reached. A widget has no title bar to pull it by. */
 	if (box->x + box->width >= 80 && box->x <= area->width - 80 &&
-			box->y >= area->y && box->y <= area->y + area->height - QOO_TITLEBAR - QOO_BORDER &&
+			box->y >= area->y && box->y <= area->y + area->height - qoo_look()->bar - QOO_BORDER &&
 			(!w->widget || wlr_box_contains_point(area, box->x + box->width - 1,
 				box->y + box->height - 1))) return;
 	w->fitted.from_x = box->x;
@@ -1173,8 +1176,8 @@ void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
 		if (next.x > area.x + area.width - reach) {
 			next.x = area.x + area.width - reach;
 		}
-		if (next.y > area.y + area.height - QOO_TITLEBAR - QOO_BORDER) {
-			next.y = area.y + area.height - QOO_TITLEBAR - QOO_BORDER;
+		if (next.y > area.y + area.height - qoo_look()->bar - QOO_BORDER) {
+			next.y = area.y + area.height - qoo_look()->bar - QOO_BORDER;
 		}
 		if (next.y < area.y) {
 			next.y = area.y;
@@ -2526,16 +2529,12 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->tree = wlr_scene_tree_create(server->layer_windows);
 	toplevel->tree->node.data = toplevel;
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
-	for (int i = 0; i < 4; i++) {
-		toplevel->border[i] =
-			wlr_scene_rect_create(toplevel->tree, 0, 0, color_unfocused);
-	}
-	toplevel->titlebar = wlr_scene_rect_create(toplevel->tree, 0, 0, color_unfocused);
 	qoo_frame_make(toplevel);
 	toplevel->surface_tree = wlr_scene_tree_create(toplevel->tree);
 	toplevel->content_tree =
 		wlr_scene_xdg_surface_create(toplevel->surface_tree, xdg_toplevel->base);
 	toplevel->surface_tree->node.data = toplevel;
+	qoo_frame_make_over(toplevel);
 	xdg_toplevel->base->data = toplevel->surface_tree;
 
 	toplevel->map.notify = toplevel_handle_map;

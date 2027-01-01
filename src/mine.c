@@ -840,7 +840,8 @@ void qoo_mine_live(struct qoo_qooers *app, bool again) {
 		}
 		uint64_t sum = qoo_mirror_sum(&window->tree->node, 0xcbf29ce484222325u);
 		if (!live->mirror || sum != live->sum) {
-			live->mirror = qoo_mirror_keep(live->mirror, app->live_tree, &window->tree->node, 1);
+			live->mirror = qoo_mirror_keep(live->mirror, app->live_tree, &window->tree->node, 1,
+				QOO_COPY_NEAR);
 			live->sum = sum;
 		} else if (again) {
 			continue; // (the card can only have moved when the page was drawn)

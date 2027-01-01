@@ -185,6 +185,7 @@ class Session:
             # (What moves has tests of its own; QOO_TEST_ANIMATIONS=on runs
             # all the others with it too.)
             "QOO_ANIMATIONS": os.environ.get("QOO_TEST_ANIMATIONS", "off"),
+            "QOO_LATE_MS": "0",  # (how fast this machine is changes nothing about it)
             # An agent has only the windows it opens, unless a test says
             # otherwise. (As it comes, everybody may use everything.)
             "QOO_AGENT_WINDOWS": "own",
@@ -957,6 +958,14 @@ def overview(s, *words):
 def settled(s):
     """Wait until nothing is moving any more."""
     wait_for(lambda: not overview(s)["moving"], "everything to come to rest")
+
+
+def same(one, other):
+    """Is it the same picture? (But for the clock in the bar.) If not, it says where not."""
+    from PIL import ImageChops
+    where = ImageChops.difference(one, other).crop((0, 34, *one.size)).getbbox()
+    assert not where, ("not the same, below the bar", where)
+    return True
 
 
 def running(pid):

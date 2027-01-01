@@ -233,6 +233,10 @@ static void part_add(struct parts *parts, struct wlr_box box, int grow) {
 
 static void part_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
 	struct parts *parts = data;
+	const struct qoo_part *is = buffer->node.data;
+	if (is && is->kind == QOO_PART_SHADE) {
+		return; // (it says no more than that there is a window)
+	}
 	struct wlr_box box = {x, y, buffer->dst_width, buffer->dst_height};
 	if (box.width <= 0 && buffer->buffer) {
 		box.width = buffer->buffer->width;
@@ -523,6 +527,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 		/* (A pointer that the monitor draws itself is painted in as it is now.) */
 		return (output->hw && !qoo_output_changed(output)) || qoo_output_draw(output);
 	}
+	qoo_shades_follow(server);
 	return wlr_scene_output_commit(scene_output, NULL);
 }
 
@@ -557,6 +562,7 @@ static struct wlr_buffer *drawn_apart(struct qoo_server *server,
 	if (!swapchain) {
 		return NULL;
 	}
+	qoo_shades_follow(server);
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	struct wlr_buffer *drawn = NULL;
@@ -596,6 +602,9 @@ struct qoo_shot_job *qoo_shot_clean(struct qoo_cursor *cursor, struct qoo_output
 		qoo_audience_refresh(audience);
 	} else {
 		all = output->box;
+		if (qoo_anim_busy(output)) { // (what is on its way out may not be for them)
+			qoo_anim_settle(server, output);
+		}
 		qoo_panel_flush(server);
 		qoo_plane_tick(output);
 	}

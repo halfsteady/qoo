@@ -25,12 +25,17 @@ cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer);
 #define QOO_FINEST 4 // points to one, each way, at most
 struct wlr_buffer *qoo_draw_with(int width, int height,
 	void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size);
+struct wlr_buffer *qoo_drawn(int width, int height,
+	void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size);
 struct wlr_buffer *qoo_buffer_fine(struct wlr_buffer *buffer, double scale);
 cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
 	struct wlr_buffer **buffer);
 void qoo_canvas_end(cairo_t *cr);
 void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	double r);
+enum { QOO_CARD = 12 }; // how round is what comes up over windows
+enum { QOO_SNAP_IN = 6 }; // so far within the place a window would go to is the line that shows it
+void qoo_card(cairo_t *cr, double x, double y, double w, double h, double r);
 void qoo_text_size(const char *font, const char *text, int max_width,
 	int *width, int *height);
 void qoo_draw_shield(cairo_t *cr, double x, double y);
@@ -57,10 +62,16 @@ void qoo_piece_set(struct qoo_piece *piece, struct wlr_scene_tree *parent,
 void qoo_piece_place(struct qoo_piece *piece, double x, double y, double scale,
 	float alpha, const struct wlr_box *clip);
 void qoo_piece_drop(struct qoo_piece *piece);
+/* How much of a window's frame a copy has. */
+enum qoo_copy {
+	QOO_COPY_ALL,
+	QOO_COPY_NEAR, // not its shadow
+	QOO_COPY_APP,  // nor anything that says who is in it: only what the app has drawn
+};
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
-	struct wlr_scene_node *of);
+	struct wlr_scene_node *of, enum qoo_copy what);
 struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
-	struct wlr_scene_node *of, double scale);
+	struct wlr_scene_node *of, double scale, enum qoo_copy what);
 void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 	double sy, float alpha, const struct wlr_box *clip);
 void qoo_mirror_raise(struct qoo_mirror *mirror);

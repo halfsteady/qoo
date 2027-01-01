@@ -397,7 +397,8 @@ static void live(struct qoo_switcher *sw, bool again) {
 		}
 		uint64_t sum = qoo_mirror_sum(&w->tree->node, 0xcbf29ce484222325u);
 		if (!choice->mirror || sum != choice->sum) {
-			choice->mirror = qoo_mirror_keep(choice->mirror, sw->live, &w->tree->node, 1);
+			choice->mirror = qoo_mirror_keep(choice->mirror, sw->live, &w->tree->node, 1,
+				QOO_COPY_NEAR);
 			choice->sum = sum;
 		} else if (again) {
 			continue;

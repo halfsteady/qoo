@@ -654,6 +654,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_SET_KEY:
 	case ACT_SET_REOPEN:
 	case ACT_SET_TO:
+	case ACT_SET_WORD:
 	case ACT_SET_TERMINAL:
 	case ACT_SET_BACKDROP:
 	case ACT_SET_PICTURE:

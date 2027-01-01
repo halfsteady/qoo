@@ -44,6 +44,7 @@ bool qoo_output_draw(struct qoo_output *output) {
 	if (!scene_output || !wlr_scene_output_needs_frame(scene_output)) {
 		return true;
 	}
+	qoo_shades_follow(output->server);
 	qoo_hw_settle(output);
 	bool still = output->hw && output->shown && !qoo_output_changed(output);
 	if (still && qoo_hw_move(output)) {
@@ -77,7 +78,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (!scene_output || output->sleeping) {
 		return; // switched off
 	}
-	qoo_anim_tick(output->server);
+	qoo_anim_frame(output);
 	qoo_plane_tick(output);
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
 	 * is not lost, but nothing else asks for a frame until something changes again. Not

@@ -24,6 +24,7 @@
  * at 100% there.
  */
 #include <linux/input-event-codes.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,9 +46,9 @@
 #define EDGE_PACE 16.0  // for each step of the timer
 #define EDGE_MS 16
 
-#define WHEEL_MS 120
-#define ZOOM_MS 190
-#define GO_MS 260
+#define WHEEL_MS QOO_QUICK
+#define ZOOM_MS QOO_SHORT
+#define GO_MS QOO_MEDIUM
 
 #define MAP_W 236
 #define MAP_H 150
@@ -580,7 +581,8 @@ static void copies_refresh(struct qoo_plane *plane) {
 			raise = raise || k < last;
 			last = k;
 		}
-		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node, 1);
+		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node, 1,
+			QOO_COPY_ALL);
 		if (copy->mirror != was) {
 			raise = true; // (it is on top, and what goes over it is not yet)
 		} else if (raise) {
@@ -724,12 +726,7 @@ static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
 		return;
 	}
 	cairo_translate(cr, -box->x, -box->y);
-	qoo_rounded_rect(cr, box->x + 0.5, box->y + 0.5, box->width - 1, box->height - 1, 9);
-	cairo_set_source_rgba(cr, 0.07, 0.075, 0.10, 0.93);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.12);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	qoo_card(cr, box->x, box->y, box->width, box->height, QOO_CARD);
 
 	struct wlr_box *area = &plane->part[MAP_AREA];
 	cairo_save(cr);
@@ -863,6 +860,7 @@ static void map_update(struct qoo_plane *plane) {
 	}
 	if (fresh) {
 		qoo_fade_in(output, plane->map);
+		qoo_lift(plane->map, QOO_SHADE_LOW, QOO_CARD, INT_MIN);
 	}
 	if (state(output, output->desktop)->zoom == 1 && !plane->glide &&
 			strcmp(map_setting(), "on")) {
@@ -922,6 +920,7 @@ void qoo_plane_sync(struct qoo_output *output) {
 		} else {
 			copies_clear(plane);
 		}
+		qoo_shades_follow(plane->server); // (they end elsewhere now, and are copied as they are)
 	}
 	bool moved = false;
 	struct qoo_toplevel *toplevel;

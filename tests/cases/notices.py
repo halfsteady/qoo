@@ -8,7 +8,7 @@ import time
 from support import (
     wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, click_row, right_click,
     recent_dot, near, shot_pixel, shot_image, Wire, middle, lend, screen_name, Told, refused, level, Own,
-    tap, where, app_banner,
+    tap, where, app_banner, settled,
 )
 
 
@@ -1067,6 +1067,7 @@ def test_notify_self(s):
     [s.cmd("dismiss", n["id"]) for n in s.notifications()]
 
     alex = Own(s, "Alex", home=True)
+    settled(s)
     before = s.pixel("before", 1500, 70)
     program = Told(s, alex.cursor)
     program.new("Diary")

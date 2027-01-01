@@ -126,6 +126,20 @@ from cases.spice import (
     test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
     test_an_old_qoo_spice_says_so,
 )
+from cases.look import (
+    test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
+    test_no_line_between_a_window_and_its_shadow, test_a_low_window_with_corners_of_its_own,
+    test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
+    test_a_window_that_hangs_is_dimmed_evenly, test_title_bars_while_it_fills_the_screen,
+    test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
+    test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
+    test_the_look_from_the_start,
+)
+from cases.moves import (
+    test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
+    test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
+    test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
+)
 from cases.clipboard import (
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app, test_primary,
     test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals,
@@ -526,6 +540,16 @@ TESTS = [
     test_marks_are_not_shown_to_a_guest, test_the_menu_an_app_asks_for, test_title_buttons,
     test_a_long_title_keeps_both_ends, test_take_hold_beside_the_frame,
     test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
+    test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
+    test_no_line_between_a_window_and_its_shadow, test_a_low_window_with_corners_of_its_own,
+    test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
+    test_a_window_that_hangs_is_dimmed_evenly, test_title_bars_while_it_fills_the_screen,
+    test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
+    test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
+    test_the_look_from_the_start,
+    test_how_fast_things_move, test_a_window_on_its_way, test_less_motion,
+    test_what_is_said_of_a_window_comes_last, test_a_screen_that_does_not_keep_up,
+    test_a_picture_of_what_has_come_to_rest, test_notes_come_in_from_the_side,
     test_full_screen,
     test_full_screen_desktop,
     test_tab_at_home,

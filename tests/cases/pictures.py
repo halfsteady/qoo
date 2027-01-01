@@ -701,6 +701,7 @@ def test_titles_are_as_sharp_as_the_screen(s):
     from PIL import Image, ImageChops
 
     def main():
+        settled(s)
         with Image.open(s.screenshot("titles")) as image:
             return image.convert("RGB").crop((0, 34, *image.size))  # (without the clock)
     before = main()

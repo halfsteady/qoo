@@ -46,7 +46,7 @@ def test_who_draws_the_title_bar(s):
                        ("KDE-OWN-bar", "own")):
         window = app.new(title)
         assert app.heard("bar")[-1] == f"bar {title} {who}", (title, app.heard("bar"))
-        assert bar_of(s, window) == (29 if who == "qoo" else 3), (title, s.windows()[window])
+        assert bar_of(s, window) == (31 if who == "qoo" else 3), (title, s.windows()[window])
     # One that never spoke of it draws its own.
     assert bar_of(s, app.new("silent")) == 3
     s.screenshot("all")
@@ -55,7 +55,7 @@ def test_who_draws_the_title_bar(s):
     for title in ("SSD-any", "KDE-any"):
         window = next(i for i, w in s.windows().items() if w["title"] == title)
         size = s.windows()[window]["content"]
-        for who, height in (("own", 3), ("qoo", 29)):
+        for who, height in (("own", 3), ("qoo", 31)):
             app.do("decorate", title, who)
             wait_for(lambda: bar_of(s, window) == height, f"{title}: {who}")
             assert app.heard("bar") == [f"bar {title} {who}"], app.heard("bar")
@@ -65,7 +65,7 @@ def test_who_draws_the_title_bar(s):
         s.cmd("tile", window, "max")
         full = wait_for(lambda: s.windows()[window]["width"] == 1600 and frame_of(s.windows()[window]),
                         "it to fill the screen")
-        for who, height in (("own", 3), ("qoo", 29)):
+        for who, height in (("own", 3), ("qoo", 31)):
             app.do("decorate", title, who)
             wait_for(lambda: bar_of(s, window) == height, f"{title}, over the whole screen: {who}")
             assert frame_of(s.windows()[window]) == full, (who, full, s.windows()[window])
@@ -350,7 +350,7 @@ def test_an_apps_own_bar_on_a_screen_of_ones_own(s):
     color = s.cursors()[alex.cursor]["color"]
     color = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     alex.cmd("move", 900, 600)
-    wait_for(lambda: near(alex.pixel(round(x + 6 * z), round(y - 5 * z)), color), "the mark above it")
+    wait_for(lambda: near(alex.pixel(round(x + 14 * z), round(y - 5 * z)), color), "the mark above it")
     about = lambda got, want: all(abs(a - b) <= 2 for a, b in zip(got, want))
     alex.cmd("drag", x + round(12 * z), y - round(8 * z), x + round(12 * z) + 60, y - round(8 * z) + 40)
     wait_for(lambda: about(in_picture(alex, "SSD-OWN-bar"), (x + 60, y + 40, width, height)),
@@ -368,7 +368,7 @@ def test_gtk_apps_and_the_title_bar(s):
     its own it keeps that, and its menu there is qoo's."""
     s.cmd("move", 1, 600, 400)
     plain = s.spawn_window(1, "mousepad --disable-server")["id"]
-    wait_for(lambda: bar_of(s, plain) == 29, "qoo's bar on it")
+    wait_for(lambda: bar_of(s, plain) == 31, "qoo's bar on it")
     s.cmd("close", plain)
     own = s.spawn_window(1, own_bar(s))["id"]
     time.sleep(1)
