@@ -2214,10 +2214,14 @@ def test_what_is_open_stays_when_the_screen_turns(s):
     assert rows == 3 and told["selected"] == 3, told
     alex.cmd("move", told["x"] + 60, told["first_row_y"] + 10)
     assert now()["selected"] == 1, now()  # (it goes on from the second)
+    # (With something typed, End is for the text. Down a page at a time leads to the last.)
     s.cmd("key", alex.cursor, "End")
+    assert now()["selected"] == 1 and now()["caret"] == 1, now()
+    for _ in range(3):
+        s.cmd("key", alex.cursor, "Next")
     assert now()["selected"] == len(told["results"]) - 1 or len(told["results"]) > 20
-    s.cmd("key", alex.cursor, "Home")
-    s.cmd("key", alex.cursor, "Next")
+    for key in ("Prior", "Prior", "Prior", "Next"):
+        s.cmd("key", alex.cursor, key)
     assert now()["selected"] == 3, now()
     s.cmd("launcher", alex.cursor, "close")
     # A name that is being typed.
