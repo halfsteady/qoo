@@ -195,6 +195,7 @@ from cases.menus import (
     test_shortcuts_on_my_screen, test_launcher_runs_commands, test_a_launcher_comes_into_sight,
     test_a_list_changes_where_nobody_sees_it, test_a_bar_under_a_pointer_that_rests,
     test_a_bar_where_another_screen_was, test_touch_bar, test_a_bar_that_is_drawn_again,
+    test_permission_label_width,
     test_minimized_window_in_the_bar, test_panel_app_letters, test_panel_after_an_app_arrives,
     test_large_icons, test_back_where_there_is_no_room, test_sliding_a_list, test_sheets_on_a_phone,
     test_question_buttons_on_a_phone, test_the_bar_says_if_there_are_apps, test_a_full_window_list,
@@ -295,7 +296,7 @@ from cases.inputs import (
     test_settings_have_room_for_all_pages,
 )
 from cases.settings import (
-    test_setting_label_stays_with_control, test_input_hints_follow_the_viewer,
+    test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
     test_touch_sheet_sizes, test_settings_remove_keys, test_settings_paging, test_settings_page, test_all_changes_in_about,
     test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
@@ -583,7 +584,7 @@ TESTS = [
     test_an_app_is_forced_to_quit,
     test_an_app_that_cannot_be_stopped_is_let_go, test_who_may_force_an_app_to_quit,
     test_settings_paging, test_desktop_directions, test_settings_page, test_all_changes_in_about,
-    test_setting_label_stays_with_control, test_input_hints_follow_the_viewer,
+    test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
     test_touch_sheet_sizes, test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
@@ -729,6 +730,7 @@ TESTS = [
     test_large_icons, test_back_where_there_is_no_room,
     test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_launcher_comes_into_sight, test_in_front_over_the_edge, test_a_list_changes_where_nobody_sees_it,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_touch_bar, test_a_bar_that_is_drawn_again,
+    test_permission_label_width,
     test_a_bar_under_a_pointer_that_rests, test_a_bar_where_another_screen_was,
     test_who_is_shown_a_pointer,
     test_overview,

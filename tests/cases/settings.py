@@ -73,6 +73,23 @@ test_settings_remove_keys.settings = (
     "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
 
 
+def test_compose_label_width(s):
+    """The right modifier names need their ends, especially Cmd beside Ctrl."""
+    sam = Own(s, "Sam", "820x1180", touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    for keys, width in (("mac", 820), ("qoo", 884)):
+        s.cmd("person", sam.who, "shortcuts", keys)
+        s.cmd("audience", sam.id, "size", f"{width}x1104+touch")
+        sam.cmd("sheet", "settings", "input")
+        row = sheet_row(s, "compose", sam.cursor)
+        cells = {c["name"]: c for c in row["cells"]}
+        assert all(min(c["height"], c["width"]) >= 40 for c in cells.values())
+        for label, need in (("Right Option", 82), ("Right Cmd", 70)) if keys == "mac" else (("Right Super", 78),):
+            assert cells[label]["width"] >= need, cells
+        assert cells["Off"]["x"] >= row["x"] + 150  # leave room for the label and example
+        sam.cmd("sheet", "close")
+
+
 def test_touch_sheet_sizes(s):
     """A tablet keeps the wide Settings page and leaves room to tap, even after a resize."""
     sam = Own(s, "Sam", "820x1114@2", home=True, touch=True)

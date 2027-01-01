@@ -1332,6 +1332,24 @@ def test_sliding_a_list(s):
     s.alive()
 
 
+def test_permission_label_width(s):
+    """All six labels fit the buttons, even on a 320-point screen."""
+    sam = Own(s, "Sam", "390x750", touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    for width in (390, 320):
+        s.cmd("audience", sam.id, "size", f"{width}x750+touch")
+        for menu, row_id in ((("person", robin), "desk-1"),
+                             (("desktop", screen_name(s), 1), "who-everyone")):
+            sam.cmd("sheet", *menu)
+            row = sheet_row(s, row_id, sam.cursor)
+            cells = row["cells"]
+            assert tuple(c["name"] for c in cells) == CAN
+            assert all(min(c["width"], c["height"]) >= 40 for c in cells)
+            assert cells[-1]["width"] >= 60, cells  # Grey box with room on both sides
+            assert cells[-1]["x"] + cells[-1]["width"] <= row["x"] + row["width"]
+
+
 def test_sheets_on_a_phone(s):
     """A fingertip fits the choices on either side of a turn. Even the last one is reachable."""
     out = screen_name(s)

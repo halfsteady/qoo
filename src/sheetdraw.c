@@ -142,29 +142,38 @@ static bool beside(const struct qoo_sheet *sheet) {
 	return sheet->kind == SHEET_SETTINGS && !sheet->stacked;
 }
 
-/* Where each of the things to choose from begins: they are as wide as they need
- * to be, and share what is left. */
+/* Measure at the font used to draw the label, before any ellipsis. */
+static int label_width(const char *font, const char *label) {
+	int width;
+	qoo_text_size(font, label, 0, &width, NULL);
+	return width;
+}
+
+/* Give every word its full width and every finger a target, then share
+ * what is left. The space needed for "See" must not squeeze "Grey box". */
 static void lay_choices(const struct qoo_sheet *sheet, struct sheet_row *row) {
-	int width[CHOICES], all = 0, shortest = ITEM_TALL;
+	int width[CHOICES], all = 0, least = sheet->touch ? ITEM_TALL : 0;
 	for (int cell = 0; cell < row->nchoices; cell++) {
-		qoo_text_size(sheet->touch ? FONT_SMALL : "Sans 9", row->choice[cell], 0, &width[cell], NULL);
+		int need = label_width(sheet->touch ? FONT_SMALL : "Sans 9", row->choice[cell]) + 8;
+		width[cell] = need > least ? need : least;
 		all += width[cell];
-		if (width[cell] < shortest) shortest = width[cell];
 	}
 	int room = beside(sheet) ? CHOICE_ROOM : sheet->cw - 24;
-	/* Equal space round each label wherever that leaves a full touch
-	 * target. A long screen name must still leave room to press "Any". */
-	if (sheet->touch && all && all + row->nchoices * (ITEM_TALL - shortest) > room) {
-		int spare = room - row->nchoices * ITEM_TALL;
-		for (int cell = 0, before = 0; cell < row->nchoices; cell++) {
-			before += width[cell];
-			row->edge[cell + 1] = ITEM_TALL * (cell + 1) + spare * before / all;
-		}
-		return;
-	}
+	/* Widen into unused label space, or borrow from the side insets on a phone. */
+	int limit = sheet->cw - (beside(sheet) ? LABEL_ROOM + (row->tail[0] ? TAIL_W + 8 : 0) : 8);
+	if (all > room && limit > room) room = all < limit ? all : limit;
+	/* A monitor scaled down past the smallest phone may not even fit
+	 * the touch targets. Divide that much in proportion to their widths. */
+	if (room < row->nchoices * least) least = 0;
+	int minimum = row->nchoices * least;
 	for (int cell = 0, before = 0; cell < row->nchoices; cell++) {
 		before += width[cell];
-		row->edge[cell + 1] = before + (room - all) * (cell + 1) / row->nchoices;
+		/* When even that is too small (a long screen name), divide only
+		 * what is left after reserving the minimum for each button. */
+		int base = (cell + 1) * least;
+		row->edge[cell + 1] = all <= room ?
+			before + (room - all) * (cell + 1) / row->nchoices :
+			base + (room - minimum) * (before - base) / (all - minimum);
 	}
 }
 
@@ -484,7 +493,8 @@ void sheet_choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row
 		return;
 	}
 	bool wide = beside(sheet);
-	int left = wide ? sheet->cw - 12 - CHOICE_ROOM - (row->tail[0] ? TAIL_W + 8 : 0) : 12;
+	int free_w = sheet->cw - row->edge[row->nchoices];
+	int left = wide ? free_w - 12 - (row->tail[0] ? TAIL_W + 8 : 0) : free_w / 2;
 	int h = sheet->touch ? ITEM_TALL : CHOICE_CELL_H;
 	*box = (struct wlr_box){left + row->edge[cell], wide ? (row->h - h) / 2 :
 		row->h - h - (sheet->touch ? 4 : 7), row->edge[cell + 1] - row->edge[cell], h};
