@@ -100,7 +100,8 @@ static bool output_only_pointer(struct qoo_output *output, uint64_t now) {
 	}
 	qoo_hw_settle(output);
 	uint64_t moves = output->cost.pointers;
-	if (!output->hw || qoo_output_changed(output) || !qoo_hw_move(output)) {
+	if (!output->hw || qoo_output_changed(output) || qoo_plane_waits(output) ||
+			!qoo_hw_move(output)) {
 		return false;
 	}
 	bool moved = output->cost.pointers != moves;

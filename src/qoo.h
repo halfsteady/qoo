@@ -1727,6 +1727,7 @@ void qoo_plane_touch(struct qoo_output *output);
 void qoo_plane_sync(struct qoo_output *output);
 void qoo_plane_touch_all(struct qoo_server *server);
 void qoo_plane_tick(struct qoo_output *output);
+bool qoo_plane_waits(struct qoo_output *output);
 void qoo_plane_flush(struct qoo_server *server);
 void qoo_plane_frame_done(struct qoo_output *output, struct timespec *now);
 void qoo_plane_settle(struct qoo_output *output);

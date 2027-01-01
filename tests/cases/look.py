@@ -523,6 +523,35 @@ def test_where_a_window_would_go(s):
     s.alive()
 
 
+def test_background_of_a_turned_phone(s):
+    """A phone that is turned and turned back has its background at once: the picture is
+    not read again. (A file that is new as well, but says it is not, would show if it was.)"""
+    from PIL import Image
+    path = os.path.join(s.dir, "held.png")
+
+    def paint(colour):
+        was = os.stat(path).st_mtime_ns if os.path.exists(path) else None
+        Image.new("RGB", (640, 640), colour).save(path)
+        if was:
+            os.utime(path, ns=(was, was))
+
+    paint((200, 30, 30))
+    s.cmd("set", "wallpaper", text=path)
+    Told(s, 1).new("SSD-one") # (alone, the background would be the whole picture, and held on to as that)
+    phone = Own(s, "Ann", "600x600")
+    seen = lambda: phone.pixel(5, 470)
+    s.cmd("audience", phone.id, "size", "480x800")
+    wait_for(lambda: near(seen(), (200, 30, 30)), "the picture on it")
+    paint((30, 30, 200))
+    s.cmd("audience", phone.id, "size", "800x480")
+    wait_for(lambda: near(seen(), (30, 30, 200)), "a size there was not yet: that is read")
+    s.cmd("audience", phone.id, "size", "480x800")
+    wait_for(lambda: phone.picture().size == (480, 800) and near(seen(), (200, 30, 30)),
+             "the one it had that way round")
+    s.cmd("audience", phone.id, "size", "800x480")
+    wait_for(lambda: phone.picture().size == (800, 480) and near(seen(), (30, 30, 200)), "and the other one")
+
+
 def test_no_shadow_on_the_bar(s):
     """What comes up right under the bar hangs from that: its shadow is on the windows and the
     desktop, and the bar is as it would be without any."""

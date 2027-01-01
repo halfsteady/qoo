@@ -290,7 +290,7 @@ static struct background {
 	int style, width, height;
 	double scale;
 	uint64_t id, used;
-	const struct qoo_output *of; // whose it was made for
+	const struct qoo_output *of; // the monitor it was made for, and for all of that; or NULL
 	bool failed; // the picture could not be read: a style in its place
 } backgrounds[KEPT_BACKGROUNDS];
 
@@ -303,14 +303,15 @@ static void background_drop(struct background *background) {
 	*background = (struct background){0};
 }
 
-/* Some screens have just been given theirs. One that a screen had before, at another size
- * or scale, is not asked for again, and it is as large as all of the screen. */
+/* Some screens have just been given theirs. One that a monitor had before, at another size
+ * or scale, is not asked for again, and it is as large as all of the monitor. (Somebody's own
+ * screen is: a phone is turned, and turned back.) */
 void qoo_wallpaper_tidy(void) {
 	for (int i = 0; i < KEPT_BACKGROUNDS; i++) {
 		struct background *old = &backgrounds[i];
 		bool newer = false;
 		for (int k = 0; k < KEPT_BACKGROUNDS; k++) {
-			newer = newer || (backgrounds[k].of == old->of && backgrounds[k].used > old->used);
+			newer = newer || (old->of && backgrounds[k].of == old->of && backgrounds[k].used > old->used);
 		}
 		if (old->buffer && newer && old->buffer->n_locks == 1) { // (ours: no screen shows it)
 			background_drop(old);
@@ -366,7 +367,8 @@ static struct background *background_for(struct qoo_server *server, struct qoo_o
 	*oldest = (struct background){.buffer = buffer, .surface = surface,
 		.path = strdup(path), .changed = about.st_mtim, .style = style,
 		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock,
-		.of = output};
+		.of = output && !output->home && width == output->box.width &&
+			height == output->box.height ? output : NULL};
 	if (!path[0] || !paint_image(cr, path, width, height)) {
 		oldest->failed = path[0] != '\0';
 		paint_generated(cr, width, height, &backdrops[style]);

@@ -597,7 +597,9 @@ static struct wlr_texture *texture_from(struct wlr_renderer *base, struct wlr_bu
 		return NULL;
 	}
 	wlr_buffer_end_data_ptr_access(buffer);
-	struct texture *texture = pixman_format(format) ? calloc(1, sizeof(*texture)) : NULL;
+	/* (pixman goes by whole words: of anything else it makes no image, and nothing would be drawn.) */
+	struct texture *texture = pixman_format(format) && stride % sizeof(uint32_t) == 0 ?
+		calloc(1, sizeof(*texture)) : NULL;
 	if (!texture) {
 		return NULL;
 	}
@@ -687,9 +689,10 @@ bool qoo_paints(const struct wlr_renderer *renderer) {
 struct wlr_renderer *qoo_renderer_create(struct wlr_backend *backend) {
 	struct wlr_renderer *renderer = wlr_renderer_autocreate(backend), *own = NULL;
 	const char *asked = getenv("WLR_RENDERER"), *said = getenv("QOO_PAINT");
-	if (!renderer && asked && strcmp(asked, "pixman")) {
+	if (!renderer && !(asked && !strcmp(asked, "pixman"))) {
 		/* (Whoever asked for the graphics card is better off with a slower screen than none.) */
-		wlr_log(WLR_ERROR, "%s does not work here: the processor draws instead", asked);
+		wlr_log(WLR_ERROR, "%s does not work here: the processor draws instead",
+			asked ? asked : "the graphics card");
 		setenv("WLR_RENDERER", "pixman", 1);
 		renderer = wlr_renderer_autocreate(backend);
 	}

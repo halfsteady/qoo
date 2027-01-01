@@ -1475,6 +1475,13 @@ static void push_apply(struct qoo_output *output) {
 	}
 }
 
+/* Is it to be somewhere else, or as big as something else, in the next picture? */
+bool qoo_plane_waits(struct qoo_output *output) {
+	struct qoo_plane *plane = output->plane;
+	return plane && (plane->dirty || plane->pinch_to != 0 || fabs(plane->push_x) > 0.5 ||
+		fabs(plane->push_y) > 0.5); // (half a point is left over, and counts next time)
+}
+
 void qoo_plane_flush(struct qoo_server *server) {
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
