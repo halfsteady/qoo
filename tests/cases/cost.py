@@ -7,7 +7,8 @@ import time
 
 from pulse import Pulse
 from support import (
-    Own, Session, Told, card, lend, looks, overview, refused, settled, shot_pixel, titled, wait_for,
+    Own, Session, Told, card, lend, looks, overview, refused, right_click, settled, shot_pixel, titled,
+    wait_for,
 )
 
 
@@ -110,6 +111,31 @@ def test_what_going_to_another_window_costs(s):
         assert points < 2 * 372 * 316, points  # (the two windows with their shadows; the bar is 138 k)
     finally:
         q.close()
+
+
+def test_what_the_shadow_of_a_menu_costs(s):
+    """It comes, fades and goes as one thing, and not piece by piece: with a shadow, what can be seen
+    of everything is worked out only a few times more for a menu than without."""
+    often = {}
+    for shadows in ("off", "on"):
+        env, looked = looks(QOO_SHADOWS=shadows, QOO_ANIMATIONS="on")
+        q = Session(f"{s.name}-q", env=env)
+        try:
+            at = next((i["x"] + 8, i["y"] + 12) for i in q.cmd("panel")["items"]
+                      if (i["kind"], i["id"]) == ("desktop", 2))
+            settled(q)
+            time.sleep(.5)
+            before, pictures = looked(), of_screen(q)["pictures"]
+            for _ in range(10):
+                right_click(q, 1, *at)
+                time.sleep(.3)
+                q.cmd("sheet", 1, "close")
+                time.sleep(.4)
+            often[shadows] = (looked() - before) / 10
+            print(f"{shadows}: {often[shadows]:.1f} times, {(of_screen(q)['pictures'] - pictures) / 10:.1f} pictures")
+        finally:
+            q.close()
+    assert often["on"] < 4 * often["off"], often  # (piece by piece it was more than six times as often)
 
 
 def test_what_a_mouse_carries_goes_along_once_for_a_picture(s):

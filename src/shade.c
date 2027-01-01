@@ -307,11 +307,19 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 	wlr_scene_node_set_enabled(&shade->tree->node, true);
 }
 
+/* (All pieces at once, as above: a menu that fades has another one in each picture.) */
 void qoo_shade_opacity(struct qoo_shade_around *shade, float opacity) {
+	if (shade->opacity == opacity || !shade->tree) {
+		shade->opacity = opacity;
+		return;
+	}
+	bool on = shade->tree->node.enabled;
+	wlr_scene_node_set_enabled(&shade->tree->node, false);
 	shade->opacity = opacity;
-	for (int i = 0; shade->tree && i < shade->n; i++) {
+	for (int i = 0; i < shade->n; i++) {
 		wlr_scene_buffer_set_opacity(shade->piece[i], opacity);
 	}
+	wlr_scene_node_set_enabled(&shade->tree->node, on);
 }
 
 /* (Its nodes go with the tree they are in.) */
