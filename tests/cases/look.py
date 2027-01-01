@@ -544,12 +544,19 @@ def test_background_of_a_turned_phone(s):
     wait_for(lambda: near(seen(), (200, 30, 30)), "the picture on it")
     paint((30, 30, 200))
     s.cmd("audience", phone.id, "size", "800x480")
-    wait_for(lambda: near(seen(), (30, 30, 200)), "a size there was not yet: that is read")
+    wait_for(lambda: phone.picture().size == (800, 480), "the new size")
+    assert near(seen(), (200, 30, 30)), "reuse the decoded picture at a new size"
     s.cmd("audience", phone.id, "size", "480x800")
     wait_for(lambda: phone.picture().size == (480, 800) and near(seen(), (200, 30, 30)),
              "the one it had that way round")
     s.cmd("audience", phone.id, "size", "800x480")
-    wait_for(lambda: phone.picture().size == (800, 480) and near(seen(), (30, 30, 200)), "and the other one")
+    wait_for(lambda: phone.picture().size == (800, 480) and near(seen(), (200, 30, 30)), "and the other one")
+    # A real change at the same path replaces both the source and scaled pictures.
+    changed = os.stat(path).st_mtime_ns + 2_000_000_000
+    os.utime(path, ns=(changed, changed))
+    for size in ("480x800", "800x480"):
+        s.cmd("audience", phone.id, "size", size)
+        wait_for(lambda: near(seen(), (30, 30, 200)), "the new file")
 
 
 def test_no_shadow_on_the_bar(s):

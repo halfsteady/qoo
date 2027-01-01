@@ -151,7 +151,7 @@ static void jpeg_give_up(j_common_ptr info) {
 
 /* A JPEG as a cairo picture. Huge photographs are read at a half, a quarter
  * or an eighth: a screen needs no more. */
-static cairo_surface_t *read_jpeg(const char *path, int want) {
+static cairo_surface_t *read_jpeg(const char *path, int want, int *limit) {
 	FILE *file = fopen(path, "rb");
 	if (!file) {
 		return NULL;
@@ -181,6 +181,11 @@ static cairo_surface_t *read_jpeg(const char *path, int want) {
 			(int)(info.image_width / (info.scale_denom * 2)) >= want &&
 			(int)(info.image_height / (info.scale_denom * 2)) >= want) {
 		info.scale_denom *= 2;
+	}
+	/* A larger screen may need the next step up. At full size there is no limit. */
+	if (info.scale_denom > 1) {
+		*limit = (info.image_width < info.image_height ? info.image_width : info.image_height) /
+			info.scale_denom;
 	}
 	jpeg_start_decompress(&info);
 	int w = (int)info.output_width, h = (int)info.output_height;
@@ -213,55 +218,72 @@ static cairo_surface_t *read_jpeg(const char *path, int want) {
 #endif
 
 /* Can qoo show this file as a background? (By what it starts with.) */
-bool qoo_wallpaper_can_read(const char *path) {
+enum picture_kind { NONE, PNG, JPEG };
+static enum picture_kind picture_kind(const char *path) {
 	unsigned char start[8] = {0};
 	struct stat about;
 	if (stat(path, &about) != 0 || !S_ISREG(about.st_mode)) {
-		return false; // (a pipe would keep everyone waiting for its other end)
+		return NONE; // (a pipe would keep everyone waiting for its other end)
 	}
 	FILE *file = fopen(path, "rb");
 	if (!file) {
-		return false;
+		return NONE;
 	}
 	size_t n = fread(start, 1, sizeof(start), file);
 	fclose(file);
 	if (n == 8 && !memcmp(start, "\x89PNG\r\n\x1a\n", 8)) {
-		return true;
+		return PNG;
 	}
 #ifdef HAVE_JPEG
-	return n >= 3 && start[0] == 0xff && start[1] == 0xd8 && start[2] == 0xff;
-#else
-	return false;
+	if (n >= 3 && start[0] == 0xff && start[1] == 0xd8 && start[2] == 0xff) return JPEG;
 #endif
+	return NONE;
 }
 
-static int read_start(const char *path) {
-	FILE *file = fopen(path, "rb");
-	int first = file ? fgetc(file) : EOF;
-	if (file) {
-		fclose(file);
-	}
-	return first;
+bool qoo_wallpaper_can_read(const char *path) {
+	return picture_kind(path) != NONE;
 }
 
-static bool paint_image(cairo_t *cr, const char *path, int w, int h) {
-	cairo_surface_t *image = NULL;
-	if (!qoo_wallpaper_can_read(path)) {
-		image = NULL;
-	} else if (read_start(path) == 0xff) {
+/* Keep one original across sizes, including those a browser passes through only
+ * once. A Home with a style of its own need not evict the shared picture. */
+static struct {
+	cairo_surface_t *image;
+	char *path;
+	struct timespec changed;
+	int limit;
+} source;
+
+static void source_drop(void) {
+	if (!source.image) return;
+	cairo_surface_destroy(source.image);
+	free(source.path);
+	source.image = NULL;
+}
+
+static bool paint_image(cairo_t *cr, const char *path, struct timespec changed, int w, int h) {
+	int want = (int)((w > h ? w : h) * qoo_draw_scale());
+	if (source.image && (strcmp(source.path, path) ||
+			source.changed.tv_sec != changed.tv_sec || source.changed.tv_nsec != changed.tv_nsec ||
+			(source.limit && want > source.limit))) source_drop();
+	if (!source.image) {
+		cairo_surface_t *image = NULL;
+		int limit = 0;
+		enum picture_kind kind = picture_kind(path);
+		if (kind == PNG) image = cairo_image_surface_create_from_png(path);
 #ifdef HAVE_JPEG
-		image = read_jpeg(path, (int)((w > h ? w : h) * qoo_draw_scale()));
+		if (kind == JPEG) image = read_jpeg(path, want, &limit);
 #endif
-	} else {
-		image = cairo_image_surface_create_from_png(path);
-	}
-	if (!image || cairo_surface_status(image) != CAIRO_STATUS_SUCCESS) {
-		wlr_log(WLR_ERROR, "wallpaper: cannot read %s (a PNG or JPEG picture)", path);
-		if (image) {
-			cairo_surface_destroy(image);
+		if (!image || cairo_surface_status(image) != CAIRO_STATUS_SUCCESS) {
+			wlr_log(WLR_ERROR, "wallpaper: cannot read %s (a PNG or JPEG picture)", path);
+			if (image) cairo_surface_destroy(image);
+			return false;
 		}
-		return false;
+		source.image = image;
+		source.path = strdup(path);
+		source.changed = changed;
+		source.limit = limit;
 	}
+	cairo_surface_t *image = source.image;
 	double iw = cairo_image_surface_get_width(image);
 	double ih = cairo_image_surface_get_height(image);
 	double scale = w / iw > h / ih ? w / iw : h / ih;
@@ -271,7 +293,6 @@ static bool paint_image(cairo_t *cr, const char *path, int w, int h) {
 	cairo_set_source_surface(cr, image, 0, 0);
 	cairo_paint(cr);
 	cairo_restore(cr);
-	cairo_surface_destroy(image);
 	return true;
 }
 
@@ -333,6 +354,7 @@ static struct background *background_for(struct qoo_server *server, struct qoo_o
 	static uint64_t clock, made;
 	const char *path = getenv("QOO_WALLPAPER");
 	path = path ? path : "";
+	if (!path[0]) source_drop();
 	int style = qoo_backdrop_current(server);
 	if (output && output->home_backdrop[0]) {
 		for (int i = 0; i < NBACKDROPS; i++) {
@@ -377,7 +399,7 @@ static struct background *background_for(struct qoo_server *server, struct qoo_o
 		.path = strdup(path), .changed = about.st_mtim, .style = style,
 		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock,
 		.of = all_of(server, output, width, height) ? output : NULL};
-	if (!path[0] || !paint_image(cr, path, width, height)) {
+	if (!path[0] || !paint_image(cr, path, about.st_mtim, width, height)) {
 		oldest->failed = path[0] != '\0';
 		paint_generated(cr, width, height, &backdrops[style]);
 		dither(surface);
