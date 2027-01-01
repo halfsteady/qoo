@@ -33,6 +33,11 @@ struct other { // somebody else's pointer, with their name
 	struct qoo_mirror *carried;
 };
 
+struct fitted_window { // one that filled their phone, and where in it they were (struct near)
+	uint32_t id;
+	double top, at;
+};
+
 /* A window they have brought up to themselves (own.c): as wide as their screen,
  * for as long as they are in it. Only they see it like that; and where they
  * looked from before is kept beside it, to go back to. */
@@ -143,6 +148,8 @@ struct qoo_audience {
 	struct other *other;           // the pointers of others who are there
 	int nother;
 	struct near near;
+	struct fitted_window previous[4]; // what filled their phone before this one
+	int nprevious;
 	uint32_t home_near; // the window fitted on their phone when they left Home
 	bool moved;
 };
