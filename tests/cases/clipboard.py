@@ -84,19 +84,19 @@ def test_two_people_copy_in_one_app(s):
         except AssertionError:
             raise AssertionError(f"{open(path).read()!r}, not {words!r}")
 
-    for theirs in ("bravo", ""):
+    for mine, theirs in (("alpha", "bravo"), ("gamma", "")):  # (new words, so that we wait for these)
         s.cmd("clip", two, "set", text=theirs)
         write(1, "ctrl+a")
-        s.type(1, "alpha")
+        s.type(1, mine)
         write(1, "ctrl+a", "ctrl+c")
-        wait_for(lambda: s.q.cmd("clip", 1).get("text") == "alpha", "it to be copied")
+        wait_for(lambda: s.q.cmd("clip", 1).get("text") == mine, "it to be copied")
         s.cmd("move", two, *inside(s, w, 200, 150))
         write(two, "ctrl+End", "ctrl+v")
-        text("alpha" + theirs)
-        has(1, "alpha")
+        text(mine + theirs)
+        has(1, mine)
         has(two, theirs)
         write(1, "ctrl+End", "ctrl+v")  # and back: the first one's own again
-        text("alpha" + theirs + "alpha")
+        text(mine + theirs + mine)
         s.cmd("move", two, 1150, 620)
     s.alive()
 

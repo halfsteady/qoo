@@ -1685,7 +1685,9 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
 
     @staticmethod
     def free(port):
+        """Nobody listens there. (Lines that have ended are kept for a minute, and are no matter.)"""
         with socket.socket() as one:
+            one.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 one.bind(("0.0.0.0", port))
                 return True
