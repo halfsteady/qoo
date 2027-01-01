@@ -241,9 +241,9 @@ if [ -n "$HERE" ]; then
 	[ -z "$TAILNET" ] || [ -n "$SIGNIN" ] ||
 		fail "without Docker nobody comes by the tailnet who does not sign in (--door --tailnet)"
 	GETS="(sudo apt install --no-install-recommends wayvnc novnc)"
-	command -v wayvnc >/dev/null 2>&1 || fail "there is no Docker here, and no wayvnc $GETS"
-	[ -f "$NOVNC/core/rfb.js" ] || fail "there is no Docker here, and no noVNC $GETS"
-	[ -n "$DOOR" ] || command -v websockify >/dev/null 2>&1 || fail "there is no Docker here, and no websockify $GETS"
+	command -v wayvnc >/dev/null 2>&1 || fail "wayvnc is not installed here $GETS"
+	[ -f "$NOVNC/core/rfb.js" ] || fail "noVNC is not installed here $GETS"
+	[ -n "$DOOR" ] || command -v websockify >/dev/null 2>&1 || fail "websockify is not installed here $GETS"
 elif ! VIEWER=$(docker image inspect -f '{{index .Config.Labels "qoo.viewer"}}' "$IMAGE" 2>/dev/null); then
 	docker info >/dev/null 2>&1 || fail "Docker does not answer: is it running, and may you use it?"
 	fail "there is no image $IMAGE on this machine (./dev image makes it)"

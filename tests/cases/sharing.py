@@ -1751,7 +1751,7 @@ def test_sharing_without_docker(s):
     for tool in ("sh", "sed", "id", "stat", "dirname", "readlink", "rm", "flock", "python3", "cat", "awk", "tr", "tail"):
         os.symlink(shutil.which(tool), f"{few}/{tool}")
     good, said = share(*port_is, "--door", "--tailnet", "HEADLESS-1", PATH=few)
-    assert not good and "no wayvnc" in said and "apt install" in said and not notes(), said
+    assert not good and "wayvnc is not installed" in said and "apt install" in said and not notes(), said
     # With a sign-in there is the gate, the door behind it, and no VNC port for anybody.
     good, said = share(*port_is, "--door", "--tailnet", "HEADLESS-1")
     assert good and f"http://127.0.0.2:{port + 180}/" in said and "VNC" not in said, said

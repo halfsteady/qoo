@@ -59,6 +59,7 @@ if [ "${1:-}" = share ]; then
 		else
 			why=$(tail -n 1 "$RUNTIME/qoo-console-share.log")
 			why=${why#qoo-share: }
+			why=${why^}
 		fi
 		[ "$why" = "$said" ] || timeout 5 qooctl address failed "$why" >/dev/null 2>&1 || true
 		said=$why

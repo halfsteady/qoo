@@ -337,6 +337,11 @@ def switched(box, runtime, env, changes):
     try:
         wait(lambda: "sudo tailscale up" in told().get("why", ""), "what is missing is not said", 8)
         assert told()["address"] == "" and not page()
+        # What else is in the way is said as it is.
+        write(box / "ip", "192.0.2.1\n")
+        os.write(changes, b"address changed\n")
+        wait(lambda: "192.0.2.1" in told().get("why", ""), "why it cannot be shared is not said", 15)
+        assert told()["why"].startswith("Nobody could be let in") and told()["address"] == ""
         write(box / "ip", "127.0.0.2\n")
         os.write(changes, b"address changed\n")
         wait(there, "no page after the sign-in", 10)
