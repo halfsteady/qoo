@@ -904,7 +904,7 @@ def test_homes_atomic_save(s):
         assert read(q.log.name).count("Could not save homes") == 1
         notes = q.notifications()
         assert [n["summary"] for n in notes] == ["Changes to Homes are not being saved"], notes
-        assert "is a directory" in notes[0]["body"].lower(), notes
+        assert notes[0]["body"].lower() == "is a directory", notes
         os.rmdir(path)
         os.rename(path + ".old", path)
         wait_for(lambda: "Fifth" in read(path), "the failed write to be retried", 9)

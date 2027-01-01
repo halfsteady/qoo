@@ -164,7 +164,11 @@ static void completed(struct qoo_server *server) {
 		const char *test = server->session ? NULL : getenv("QOO_TEST_HOMES_MS");
 		int delay = test && atoi(test) > 0 ? atoi(test) : 60000;
 		if (!s->warned && now - s->failed_at >= (uint64_t)delay * 1000) {
-			qoo_notify_show(server, NULL, "Changes to Homes are not being saved", w->error->message);
+			/* GLib may put two long paths before the reason. Keep those in the log
+			 * so the reason still fits on the card. */
+			const char *reason = g_strrstr(w->error->message, ": ");
+			qoo_notify_show(server, NULL, "Changes to Homes are not being saved",
+				reason && reason[2] ? reason + 2 : w->error->message);
 			s->warned = true;
 		}
 	} else if (s->failed_at) {
