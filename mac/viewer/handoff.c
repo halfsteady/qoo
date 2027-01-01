@@ -8,9 +8,12 @@
  * says, and to keep quiet meanwhile:
  *
  *   - Where the picture is: only while that is certain, and it is the picture of the window
- *     as the host knows it now, and somebody has seen it.
+ *     as the host knows it now, and it has been on the screen there, where it is.
  *   - From when it was asked for until the window is back nothing that is done in it here
  *     goes to the Mac. It is not kept for later either.
+ *   - What the host says counts for the one request that it names, if that is still the one.
+ *     That the Mac does not have it, it can say at any time, and nothing that is late makes
+ *     up for that.
  *
  * And the number that somebody at the Mac compares, to say which window there is this one. It
  * is there before any window of the Mac's is, so that has a line of its own to qoo.
@@ -53,12 +56,13 @@ struct handoff {
 	bool valid;          // the Mac knows where it is
 	struct place told;
 	uint32_t told_geometry, revision;
-	uint8_t state;       // enum wire_handoff, as the host says
+	uint8_t state;       // enum wire_handoff, as the host says (but never that it is pending)
 	uint8_t shown;       // and as qoo knows it
-	uint32_t asking;     // the host owes us a result for this one
-	uint32_t pending;    // and a state
-	uint32_t last;       // the last one there was
-	uint32_t serial;     // qoo's number for that
+	uint32_t open;       // the request that counts, or 0: there is none, or it was taken back
+	bool settled;        // the host has said how it is since then
+	uint32_t last, late; // the last one there was; and one before it that had no result by then
+	int result;          // of the last one: enum wire_result, or -1 as long as there is none
+	uint32_t serial;     // qoo's number for it
 	bool held;           // nothing goes to the Mac from it
 	bool again;          // and then the keys go there only once somebody types anew
 };
@@ -70,7 +74,7 @@ struct room {
 	struct qoo_handoff_manager_v1 *manager; // NULL: not for us, or an older qoo
 	struct wl_event_source *source, *late;
 	bool on, behind, failed;
-	uint32_t newest, shown; // of the numbers; 0: none
+	uint32_t newest, shown, matching; // of the numbers; 0: none (matching: also if it is not shown)
 };
 
 /* ---- what the Mac is told of a window ------------------------------------------ */
@@ -126,13 +130,85 @@ static void tell_place(struct window *window, bool sure) {
 	link_send(link);
 }
 
+/* ---- which picture is seen ------------------------------------------------------------- */
+
+static void feedback_free(struct feedback *feedback) {
+	wl_list_remove(&feedback->link);
+	wp_presentation_feedback_destroy(feedback->is);
+	free(feedback);
+}
+
+static void feedback_output(void *data, struct wp_presentation_feedback *is,
+		struct wl_output *output) {
+}
+
+static void feedback_presented(void *data, struct wp_presentation_feedback *is, uint32_t high,
+		uint32_t low, uint32_t nsec, uint32_t refresh, uint32_t count_high, uint32_t count_low,
+		uint32_t flags) {
+	struct feedback *feedback = data;
+	struct window *window = feedback->window;
+	window->handoff->seen = feedback->of;
+	feedback_free(feedback);
+	tell_place(window, false);
+}
+
+static void feedback_discarded(void *data, struct wp_presentation_feedback *is) {
+	feedback_free(data);
+}
+
+static const struct wp_presentation_feedback_listener feedback_listener = {
+	.sync_output = feedback_output,
+	.presented = feedback_presented,
+	.discarded = feedback_discarded,
+};
+
+/* Its picture is committed next. (Also once more the one from before: when nobody has seen
+ * that, this takes its place.) */
+void handoff_draws(struct window *window) {
+	struct handoff *h = window->handoff;
+	if (!h || !window->instance->viewer->handoff || !window->showing ||
+			window->showing == h->seen.number) {
+		return;
+	}
+	struct feedback *feedback = calloc(1, sizeof(*feedback));
+	if (!feedback) {
+		return;
+	}
+	feedback->window = window;
+	feedback->of = (struct picture){ window->showing, window->picture_geometry,
+		whole(window->picture_width), whole(window->picture_height) };
+	feedback->is = wp_presentation_feedback(window->instance->presentation, window->picture);
+	wp_presentation_feedback_add_listener(feedback->is, &feedback_listener, feedback);
+	wl_list_insert(&h->feedbacks, &feedback->link);
+}
+
+static void forget_pictures(struct handoff *h) {
+	struct feedback *feedback, *next;
+	wl_list_for_each_safe(feedback, next, &h->feedbacks, link) {
+		feedback_free(feedback);
+	}
+	h->seen = (struct picture){0};
+}
+
+void handoff_faded(struct window *window) {
+	if (window->handoff) {
+		forget_pictures(window->handoff);
+		handoff_follow(window);
+	}
+}
+
 /* ---- and what is so here -------------------------------------------------------- */
+
+/* (It is over once both are there: what came of it, and how it is now. Unless nothing did.) */
+static bool pending(const struct handoff *h) {
+	return h->open && (h->result < 0 || (h->result == WIRE_RESULT_PASSED_ON && !h->settled));
+}
 
 static uint8_t now(const struct window *window) {
 	const struct handoff *h = window->handoff;
 	return !on(window) ? WIRE_HANDOFF_NONE :
 		h->state == WIRE_HANDOFF_AWAY ? WIRE_HANDOFF_AWAY :
-		h->asking || h->pending ? WIRE_HANDOFF_PENDING : h->state;
+		pending(h) ? WIRE_HANDOFF_PENDING : h->state;
 }
 
 static void hold(struct window *window) {
@@ -207,37 +283,75 @@ static void explain(struct window *window, uint8_t result) {
 	}
 }
 
-/* (One that answers a request which is no longer the last is late, and says nothing of how it
- * is now.) */
-void handoff_told(struct window *window, const struct wire_handoff_state *told) {
+/* The Mac does not have it for that any more. What was asked for is not waited for either, and
+ * what still comes of it changes nothing. */
+static void revoke(struct window *window) {
 	struct handoff *h = window->handoff;
-	if (!h || !window->instance->viewer->handoff ||
-			(told->sequence && told->sequence != h->last) ||
-			(told->state == WIRE_HANDOFF_PENDING && !told->sequence)) {
+	if (h) {
+		h->open = 0;
+		h->state = WIRE_HANDOFF_NONE;
+		settle(window);
+	}
+}
+
+static void revoke_all(struct viewer *viewer) {
+	struct instance *instance;
+	wl_list_for_each(instance, &viewer->instances, link) {
+		struct window *window;
+		wl_list_for_each(window, &instance->windows, link) {
+			revoke(window);
+		}
+	}
+}
+
+/* Can the host have one for that now? Not while somebody there is still to compare the number,
+ * nor while the Mac is locked: what it says then is not for afterwards. */
+static bool can_offer(const struct viewer *viewer) {
+	return viewer->handoff && !viewer->trouble && !(viewer->room && viewer->room->matching);
+}
+
+void handoff_told(struct window *window, const struct wire_handoff_state *told) {
+	const struct viewer *viewer = window->instance->viewer;
+	struct handoff *h = window->handoff;
+	if (!h || !viewer->handoff) {
+		return;
+	} else if (!told->sequence && told->state == WIRE_HANDOFF_NONE) {
+		revoke(window);
 		return;
 	}
-	h->state = told->state;
-	if (told->state != WIRE_HANDOFF_PENDING && (told->sequence || !h->asking)) {
-		h->pending = 0;
+	bool fits = told->sequence ?
+		/* (That it was asked for we know. And from the Mac it only ever comes back.) */
+		told->sequence == h->open && told->state != WIRE_HANDOFF_PENDING &&
+			!(h->settled && told->state >= h->state) :
+		/* (If it was said before the host knew of the request it is not about now.) */
+		told->state == WIRE_HANDOFF_OFFERED && !(h->open && h->result < 0 && !h->settled);
+	if (fits && can_offer(viewer)) {
+		h->state = told->state;
+		h->settled = true;
+		settle(window);
 	}
-	settle(window);
 }
 
 bool handoff_result(struct window *window, const struct wire_outcome *outcome) {
 	struct handoff *h = window->handoff;
-	if (!h || !h->last || outcome->sequence != h->last) {
+	if (!h || (outcome->sequence != h->last && outcome->sequence != h->late)) {
 		return false;
 	}
-	if (h->asking) {
-		h->asking = 0;
-		if (outcome->result != WIRE_RESULT_PASSED_ON) {
-			h->pending = 0;
-			h->state = h->state == WIRE_HANDOFF_PENDING ? WIRE_HANDOFF_NONE : h->state;
-			explain(window, outcome->result);
-		}
+	if (outcome->sequence == h->last && h->result < 0) {
+		h->result = outcome->result;
+		explain(window, outcome->result);
 		settle(window);
 	}
 	return true;
+}
+
+/* The Mac is locked, or asleep. What it had agreed to is over, and what was on the screen until
+ * now says nothing of what will be. */
+void handoff_locked(struct window *window) {
+	if (window->handoff) {
+		forget_pictures(window->handoff);
+		revoke(window);
+	}
 }
 
 /* ---- what qoo says ----------------------------------------------------------------- */
@@ -246,9 +360,18 @@ static void qoo_placed(void *data, struct qoo_handoff_v1 *qoo, uint32_t output, 
 		int32_t y, int32_t width, int32_t height, int32_t output_width,
 		int32_t output_height, uint32_t output_scale) {
 	struct window *window = data;
-	window->handoff->placed = true;
-	window->handoff->at = (struct place){ output, x, y, width, height, output_width,
-		output_height, output_scale };
+	struct handoff *h = window->handoff;
+	h->placed = true;
+	h->at = (struct place){ output, x, y, width, height, output_width, output_height,
+		output_scale };
+	/* (What has been seen was seen elsewhere, perhaps. So once more, as it is.) */
+	forget_pictures(h);
+	if (window->mapped && window->showing) {
+		wl_surface_damage_buffer(window->picture, 0, 0, INT32_MAX, INT32_MAX);
+		handoff_draws(window);
+		wl_surface_commit(window->picture);
+		wl_surface_commit(window->surface);
+	}
 	tell_place(window, false);
 }
 
@@ -272,7 +395,11 @@ static void qoo_asked(void *data, struct qoo_handoff_v1 *qoo, uint32_t serial, u
 	}
 	hold(window);
 	tell_place(window, true);
-	h->asking = h->pending = h->last = ++window->instance->viewer->sequence;
+	h->late = h->last && h->result < 0 ? h->last : h->late;
+	h->open = h->last = ++window->instance->viewer->sequence;
+	h->result = -1;
+	h->settled = false;
+	h->state = WIRE_HANDOFF_NONE; // (until the host says how it is then)
 	struct link *link = window->instance->viewer->link;
 	struct wire_out *out = link_begin(link, WIRE_V_HANDOFF, window->id);
 	wire_put_u32(out, cursor);
@@ -311,73 +438,6 @@ void handoff_listen(struct instance *instance) {
 	}
 }
 
-/* ---- which picture is seen ------------------------------------------------------------- */
-
-static void feedback_free(struct feedback *feedback) {
-	wl_list_remove(&feedback->link);
-	wp_presentation_feedback_destroy(feedback->is);
-	free(feedback);
-}
-
-static void feedback_output(void *data, struct wp_presentation_feedback *is,
-		struct wl_output *output) {
-}
-
-static void feedback_presented(void *data, struct wp_presentation_feedback *is, uint32_t high,
-		uint32_t low, uint32_t nsec, uint32_t refresh, uint32_t count_high, uint32_t count_low,
-		uint32_t flags) {
-	struct feedback *feedback = data;
-	struct window *window = feedback->window;
-	window->handoff->seen = feedback->of;
-	feedback_free(feedback);
-	tell_place(window, false);
-}
-
-static void feedback_discarded(void *data, struct wp_presentation_feedback *is) {
-	feedback_free(data);
-}
-
-static const struct wp_presentation_feedback_listener feedback_listener = {
-	.sync_output = feedback_output,
-	.presented = feedback_presented,
-	.discarded = feedback_discarded,
-};
-
-/* Its picture is committed next. (Also once more the one from before: when nobody has seen
- * that, this takes its place.) */
-void handoff_draws(struct window *window) {
-	struct handoff *h = window->handoff;
-	if (!h || !window->instance->viewer->handoff || !window->showing ||
-			window->showing == h->seen.number) {
-		return;
-	}
-	struct feedback *feedback = calloc(1, sizeof(*feedback));
-	if (!feedback) {
-		return;
-	}
-	feedback->window = window;
-	feedback->of = (struct picture){ window->showing, window->picture_geometry,
-		whole(window->picture_width), whole(window->picture_height) };
-	feedback->is = wp_presentation_feedback(window->instance->presentation, window->picture);
-	wp_presentation_feedback_add_listener(feedback->is, &feedback_listener, feedback);
-	wl_list_insert(&h->feedbacks, &feedback->link);
-}
-
-static void forget_pictures(struct handoff *h) {
-	struct feedback *feedback, *next;
-	wl_list_for_each_safe(feedback, next, &h->feedbacks, link) {
-		feedback_free(feedback);
-	}
-	h->seen = (struct picture){0};
-}
-
-void handoff_faded(struct window *window) {
-	if (window->handoff) {
-		forget_pictures(window->handoff);
-		handoff_follow(window);
-	}
-}
-
 /* ---- one window's ---------------------------------------------------------------------------- */
 
 void handoff_open(struct window *window) {
@@ -401,9 +461,8 @@ void handoff_lost(struct window *window) {
 	if (h) {
 		forget_pictures(h);
 		h->valid = false;
-		h->revision = h->asking = h->pending = h->last = 0;
-		h->state = WIRE_HANDOFF_NONE;
-		settle(window);
+		h->revision = h->last = h->late = 0;
+		revoke(window);
 		h->again = false;
 	}
 }
@@ -423,12 +482,20 @@ static void number_drop(struct room *room) {
 	if (room->shown) {
 		room->shown = 0;
 		qoo_handoff_manager_v1_hide_number(room->manager);
+	}
+}
+
+/* Nobody is to compare it any more. */
+static void number_over(struct room *room) {
+	number_drop(room);
+	if (room->matching) {
+		room->matching = 0;
 		wl_event_source_timer_update(room->late, 0);
 	}
 }
 
 static int number_late(void *data) {
-	number_drop(data);
+	number_over(data);
 	return 0;
 }
 
@@ -441,21 +508,23 @@ void number_told(struct viewer *viewer, struct wire_match *match) {
 	}
 	if (fresh && match->show) {
 		number_drop(room);
+		revoke_all(viewer); // (that was agreed with the one before)
+		room->matching = match->generation;
+		const char *ms = getenv("QOO_MAC_NUMBER_MS"); // (for the tests)
+		wl_event_source_timer_update(room->late, ms && atoi(ms) > 0 ? atoi(ms) : NUMBER_MS);
 		if (room->on && !viewer->trouble) {
 			room->shown = match->generation;
 			qoo_handoff_manager_v1_show_number(room->manager, match->digits);
-			const char *ms = getenv("QOO_MAC_NUMBER_MS"); // (for the tests)
-			wl_event_source_timer_update(room->late, ms && atoi(ms) > 0 ? atoi(ms) : NUMBER_MS);
 		}
-	} else if (!match->show && room && match->generation == room->shown) {
-		number_drop(room);
+	} else if (!match->show && room && match->generation == room->matching) {
+		number_over(room);
 	}
 	explicit_bzero(match->digits, sizeof(match->digits));
 }
 
 void number_forget(struct viewer *viewer) {
 	if (viewer->room) {
-		number_drop(viewer->room);
+		number_over(viewer->room);
 	}
 }
 

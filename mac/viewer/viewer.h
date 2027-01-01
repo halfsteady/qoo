@@ -364,6 +364,7 @@ void handoff_lost(struct window *window);
 void handoff_close(struct window *window);
 void handoff_draws(struct window *window); // its picture is about to be committed
 void handoff_faded(struct window *window); // and that is not the Mac's any more
+void handoff_locked(struct window *window); // nor is anything else, until it says so anew
 void handoff_follow(struct window *window); // something about it has changed
 void handoff_told(struct window *window, const struct wire_handoff_state *told);
 /* False: that is not about this. */

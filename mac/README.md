@@ -343,7 +343,8 @@ Every message is a 12-byte head and a body:
 - An unknown kind with the top bit (`0x8000`) set is skipped. Any other unknown
   kind, a body that is too short, or a number out of range ends the connection
   with BYE. Bytes left over at the end of a known body are ignored, so a later
-  minor version can add fields there.
+  minor version can add fields there. (Not so for the four messages of
+  [going over to the Mac](#going-over-to-the-mac).)
 - Kinds below `0x100` come from the host, the others from the viewer.
 - Ids are never 0, belong to one connection, and are not used twice in it. If a
   host can give a window the number it had in an earlier connection, it should:
@@ -541,6 +542,11 @@ either does not, none of these messages is sent, and everything is as without th
 viewer leaves the bit out when its qoo has nothing of the kind. All four kinds have the top
 bit set, and a side looks for the ones it knows before it skips those it does not.
 
+These four are **exactly as long as the table says**, unlike all others: bytes left over at
+the end, also after a MATCH that clears, are as wrong as missing ones, and end the
+connection. Nothing of such a message is done, nor does it count as input. To make one of
+them longer takes another bit in `features`.
+
 | Kind | id | Body |
 |---|---|---|
 | `0x8126` PLACE | window | `u32 revision`, `u8 valid`; if that is 1 also `u32 output`, `u32 geometry`, `f32 x, y, width, height`, `f32` width and height of the output, `f32 scale` of the output: 41 bytes, or 5 |
@@ -552,12 +558,15 @@ bit set, and a side looks for the ones it knows before it skips those it does no
   logical points from its top left corner. It is the picture that is displayed, with the title
   bar the Mac drew, and nothing of what qoo draws around it. `revision` is counted
   for each window, from 1. It is valid only while qoo is certain: one screen, not turned or zoomed, and
-  all of the picture on it, at rest. That another window of qoo lies over it does not make it invalid. It is
+  all of the picture on it, at rest. And it has been displayed there since it came to rest, or
+  since the Mac was unlocked. That another window of qoo lies over it later does not make
+  it invalid: it says where the picture is, not what can be seen of it. It is
   said again when something about it changes, and once more just before a HANDOFF, never
   for each picture. PLACE moves and raises nothing.
 - **HANDOFF** is a completed press of the button by whoever is at that Mac. `number` is the
   last picture of it that was displayed, not one that was only decoded. `x, y` are as in
-  BUTTON; for the keyboard they are the middle of the button. The click is not sent as
+  BUTTON; for the keyboard they are the middle of the button, which can be half a point. They
+  are inside of the picture, and say nothing about the Mac's own pointer. The click is not sent as
   BUTTON as well, nor the key as KEY. `who` proves nothing; qoo has seen to it that it is so.
 - It gets **one RESULT**: 0 the window is in front at the Mac, 1 no turn for it, 2 the
   picture or the place was old, 3 this window cannot, 4 called off. The viewer waits as
@@ -565,14 +574,23 @@ bit set, and a side looks for the ones it knows before it skips those it does no
 - **HANDOFF_STATE** 1 does not depend on whether the window takes input from qoo. From its
   HANDOFF on, and while the state is 2 or 3, the viewer sends no input for that window: it has let go of
   all that was held, and throws away what comes. Nothing is sent later. When the state is
-  0 or 1 again, input begins with the next fresh key or press. A state for a
-  sequence that is not the last one is old and ignored, and so is a 2 without a sequence.
+  0 or 1 again, input begins with the next fresh key or press.
+- A state with a sequence counts only for **the one request there is**. It and the RESULT may
+  come in either order. After a 3 that request can still get 1 or 0, after a 1 only 0. A state
+  for any other sequence is ignored, and so are a 2 and a 3 without one. A 0 without a sequence
+  counts at any time: nothing is waited for then, and no state or RESULT that comes later for
+  that request changes anything. A 1 without a sequence is ignored while a request has had no
+  answer at all: it was said before the host knew of that.
 - **MATCH** has the viewer show six digits on that screen, also while no window is open. The
   Mac shows the same, and somebody there compares them. Generations go up from 1. One that was cleared, replaced or is
   older than 60 seconds is not shown again, and clearing an old one leaves a newer one. There is no answer. The viewer shows them only
   where nobody else can see them, and keeps them nowhere.
-- When the Mac is locked or the connection ends, all of this is over: states are 0, places and the
-  digits are gone, and revisions and generations start anew.
+- From a MATCH with digits until it is cleared, or its time is over, states are 0: a new number
+  ends all that was offered or asked for before, and a 1 that comes meanwhile is ignored.
+- When the Mac is locked or the connection ends, all of this is over: states are 0, and places
+  and the digits are gone. After a lock the host says 1 anew, and the viewer a place, once it has
+  displayed a picture that is of after it. With a new connection revisions and generations
+  start anew, too.
 
 qoo tells the viewer where its windows are and who pressed the button by `qoo_handoff_manager_v1`
 in `protocol/qoo-hands-v1.xml`. qoo gives that to `qoo-mac` and to no other program.

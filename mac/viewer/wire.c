@@ -229,10 +229,12 @@ bool wire_get_caret(struct wire_in in, struct wire_caret *out) {
 	return !in.bad && extent(out->height); // (outside of the window is not wrong)
 }
 
+/* (These two are as long as they are: what decides whether a Mac is gone over to is not to have
+ * a part that one side does not know about. Everything else may get longer.) */
 bool wire_get_handoff_state(struct wire_in in, struct wire_handoff_state *out) {
 	out->state = wire_u8(&in);
 	out->sequence = wire_u32(&in);
-	return !in.bad && out->state < WIRE_HANDOFF_COUNT;
+	return !in.bad && in.at == in.end && out->state < WIRE_HANDOFF_COUNT;
 }
 
 bool wire_get_match(struct wire_in in, struct wire_match *out) {
@@ -244,7 +246,7 @@ bool wire_get_match(struct wire_in in, struct wire_match *out) {
 		out->digits[i] = (char)wire_u8(&in);
 		digits = digits && out->digits[i] >= '0' && out->digits[i] <= '9';
 	}
-	return !in.bad && out->generation && show <= 1 && digits;
+	return !in.bad && in.at == in.end && out->generation && show <= 1 && digits;
 }
 
 /* ---- writing ------------------------------------------------------------- */

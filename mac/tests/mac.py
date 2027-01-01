@@ -1033,6 +1033,13 @@ def test_mac_examples(s):
         finally:
             viewer.kill()
             mac.close()
+    for who, name, data, _ in examples():  # (the pretend one is as strict, as far as it goes)
+        if who == "bad-viewer" and name.startswith(("place-", "handoff-")):
+            size, kind, _, id = struct.unpack("!IHHI", data[:12])
+            try:
+                assert not fakemac.parse(kind, id, data[12:]), name
+            except (AssertionError, struct.error) as e:
+                assert str(e) != name, f"it took {name}"
     bad = [(name, data) for who, name, data, _ in examples() if who == "bad-host"]
     assert len(bad) > 20
     for name, data in bad:
@@ -4387,6 +4394,7 @@ def test_mac_says_no_to_that(s):
     offered(s, mac, w)
     first = use_it(s, mac, w, tablet)
     mac.result(w, first["sequence"], fakemac.UNSUPPORTED)
+    mac.handoff(w, fakemac.AVAILABLE, first["sequence"])
     time.sleep(0.3)
     second = use_it(s, mac, w, tablet)
     for state in fakemac.IN_USE, fakemac.UNAVAILABLE:
@@ -4415,6 +4423,243 @@ def test_mac_says_no_to_that(s):
 
 
 test_mac_says_no_to_that.env = AT_THE_MAC
+
+
+def says(mac, w, state, sequence=0):
+    """The Mac says so, whatever the pretend one thinks of it."""
+    mac._send(fakemac.HANDOFF_STATE, w.id, struct.pack("!BI", state, sequence))
+
+
+def how_is(s, mac, w):
+    """Is it used there, does it wait, or is it here as any other window?"""
+    time.sleep(0.25)
+    if s.windows()[w.here].get("on_mac"):
+        return "there"
+    had = len(mac.said("key", w.id))
+    s.type(1, "k")
+    time.sleep(0.25)
+    return "here" if len(mac.said("key", w.id)) > had else "waits"
+
+
+def not_offered(s, mac, w, tablet):
+    """A press there is for the app, if for anybody."""
+    time.sleep(0.25)
+    x, y, width, _ = content(s, w)
+    had = len(mac.said("handoff"))
+    tablet.move(x + width // 2, y + 11)
+    tablet.button(1)
+    tablet.button(0)
+    assert tablet.sync()
+    time.sleep(0.4)
+    return len(mac.said("handoff")) == had
+
+
+def test_mac_what_it_says_is_about_one_request(s):
+    """What the Mac says counts for the request it names, if that is the one there is. That it does not have the
+    window for that counts at any time: nothing is waited for then, and what still comes of it changes nothing."""
+    mac, tablet, keys = at_the_mac(s)
+    w = opened(s, mac, 11, 1, title="Shopping", w=600, h=400, color=BLUE)
+    s.cmd("focus", 1, w.here)
+    NONE, OFFERED, PENDING, AWAY = range(4)
+    mac.takes = None
+    result = lambda m, of: mac._send(fakemac.RESULT, w.id, struct.pack("!IB", m["sequence"], of))
+    # Nobody has asked: so it cannot be in use there, nor be waited for.
+    for state, sequence in (PENDING, 0), (AWAY, 0), (PENDING, 77), (AWAY, 77), (OFFERED, 77):
+        says(mac, w, state, sequence)
+        assert how_is(s, mac, w) == "here", (state, sequence)
+    assert not_offered(s, mac, w, tablet)
+
+    # It was asked for. What the Mac said before it knew of that is no answer.
+    offered(s, mac, w)
+    first = use_it(s, mac, w, tablet)
+    says(mac, w, OFFERED)
+    says(mac, w, AWAY)
+    says(mac, w, OFFERED, first["sequence"] - 1)
+    says(mac, w, AWAY, first["sequence"] + 1)
+    assert how_is(s, mac, w) == "waits"
+    # The Mac takes it back.
+    mac.handoff(w, NONE)
+    assert how_is(s, mac, w) == "here"
+    for state in PENDING, AWAY, OFFERED:
+        says(mac, w, state, first["sequence"])
+        assert how_is(s, mac, w) == "here", state
+    assert not_offered(s, mac, w, tablet)
+
+    # It has it again, and is asked again. Only now comes what became of the first one.
+    offered(s, mac, w)
+    second = use_it(s, mac, w, tablet)
+    for state in AWAY, NONE, OFFERED:
+        says(mac, w, state, first["sequence"])
+    result(first, fakemac.NO_TURN)
+    assert how_is(s, mac, w) == "waits" and "Notes" not in run.read(s.mac_log), run.read(s.mac_log)
+    # First how it is, and then what came of it.
+    mac.handoff(w, AWAY, second["sequence"])
+    assert how_is(s, mac, w) == "there"
+    says(mac, w, OFFERED, first["sequence"])
+    result(second, fakemac.PASSED_ON)
+    assert how_is(s, mac, w) == "there"
+    mac.handoff(w, OFFERED, second["sequence"])
+    w.asked = 0
+    assert how_is(s, mac, w) == "here"
+    says(mac, w, AWAY, second["sequence"])  # (it does not go there by itself)
+    assert how_is(s, mac, w) == "here"
+
+    # And the other way round.
+    third = use_it(s, mac, w, tablet)
+    mac.result(w, third["sequence"], fakemac.PASSED_ON)
+    assert how_is(s, mac, w) == "waits"
+    mac.handoff(w, AWAY, third["sequence"])
+    assert how_is(s, mac, w) == "there"
+    mac.handoff(w, NONE)
+    assert how_is(s, mac, w) == "here"
+    says(mac, w, AWAY, third["sequence"])
+    assert how_is(s, mac, w) == "here" and not_offered(s, mac, w, tablet)
+
+    # It comes to nothing. Whether it can be asked for again is for the Mac to say.
+    offered(s, mac, w)
+    fourth = use_it(s, mac, w, tablet)
+    mac.result(w, fourth["sequence"], fakemac.DROPPED)
+    wait_for(lambda: "was called off" in run.read(s.mac_log), "a word about that")
+    result(fourth, fakemac.NO_TURN)  # (there is one of those)
+    assert how_is(s, mac, w) == "here" and not_offered(s, mac, w, tablet)
+    mac.handoff(w, OFFERED, fourth["sequence"])
+    time.sleep(0.3)
+    use_it(s, mac, w, tablet)
+    assert run.read(s.mac_log).count("Notes") == 1, run.read(s.mac_log)
+    assert not mac.wrong, mac.wrong
+
+
+test_mac_what_it_says_is_about_one_request.env = AT_THE_MAC
+
+
+def test_mac_locked_while_it_was_asked(s):
+    """The Mac is locked, or sleeps: then nothing of that is left. It has to have the window for that anew, and to
+    be told anew where that is, with a picture that is of after that."""
+    mac, tablet, keys = at_the_mac(s)
+    w = opened(s, mac, 11, 1, title="Shopping", w=600, h=400, color=BLUE)
+    for session in 1, 2:
+        mac.takes = None
+        offered(s, mac, w)
+        m = use_it(s, mac, w, tablet)
+        before = w.revision
+        mac.status(session)
+        wait_for(lambda: w.revision == before + 1 and not w.place, "it to be taken back")
+        mac.handoff(w, fakemac.UNAVAILABLE)
+        says(mac, w, fakemac.AVAILABLE)  # (from before, or for nobody)
+        mac.status(0)
+        time.sleep(0.4)
+        assert w.revision == before + 1, mac.said("place", 11)[-2:]  # (what it shows is grey)
+        for state in fakemac.PENDING, fakemac.IN_USE, fakemac.AVAILABLE:
+            says(mac, w, state, m["sequence"])
+        mac._send(fakemac.RESULT, w.id, struct.pack("!IB", m["sequence"], fakemac.PASSED_ON))
+        mac.draw(w)
+        placed(s, mac, w)
+        assert w.revision == before + 2 and how_is(s, mac, w) == "here"
+        assert not_offered(s, mac, w, tablet)
+        # And from then on as ever.
+        offered(s, mac, w)
+        assert use_it(s, mac, w, tablet)["revision"] == before + 3
+        mac.handoff(w, fakemac.UNAVAILABLE)
+    assert not mac.wrong, mac.wrong
+
+
+test_mac_locked_while_it_was_asked.env = AT_THE_MAC
+
+
+def test_mac_nothing_goes_there_while_a_number_is_compared(s):
+    """Somebody at the Mac compares a number: what was agreed before that is over, and nothing is offered until they
+    have. Not even if the number is not seen here."""
+    mac, tablet, keys = at_the_mac(s)
+    w = opened(s, mac, 11, 1, title="Shopping", w=600, h=400, color=BLUE)
+    number = lambda: s.cmd("outputs")["outputs"][0].get("number")
+    mac.takes = None
+
+    def compares(ends):
+        mac.match("042317")
+        wait_for(lambda: number() == "up", "the number")
+        assert how_is(s, mac, w) == "here" and not_offered(s, mac, w, tablet)
+        says(mac, w, fakemac.AVAILABLE)
+        assert not_offered(s, mac, w, tablet)
+        ends()
+        wait_for(lambda: number() is None, "the number to go", 8)
+        assert not_offered(s, mac, w, tablet), "what it said meanwhile counts after all"
+
+    offered(s, mac, w)
+    compares(lambda: mac.match(None))
+    offered(s, mac, w)
+    m = use_it(s, mac, w, tablet)
+    compares(lambda: None)  # (nobody did, in time)
+    says(mac, w, fakemac.IN_USE, m["sequence"])
+    assert how_is(s, mac, w) == "here"
+    offered(s, mac, w)
+    use_it(s, mac, w, tablet)
+    assert not mac.wrong, mac.wrong
+
+
+test_mac_nothing_goes_there_while_a_number_is_compared.env = {**AT_THE_MAC, "QOO_MAC_NUMBER_MS": "4000"}
+
+
+def test_mac_only_what_is_seen_there(s):
+    """Where a window is the Mac is told once its picture has been on the screen there. Behind another one nobody
+    sees it, even if it was seen elsewhere before."""
+    mac, tablet, keys = at_the_mac(s)
+    w = opened(s, mac, 11, 1, title="Shopping", w=300, h=200, color=BLUE)
+    s.cmd("place", w.here, 60, 60)
+    placed(s, mac, w)
+    over = opened(s, mac, 12, 1, title="Large", w=900, h=600, color=GREEN)
+    s.cmd("place", over.here, 500, 100)
+    placed(s, mac, over)
+    before = w.revision
+    s.cmd("place", w.here, 800, 300)
+    s.cmd("focus", 1, over.here)
+    wait_for(lambda: w.revision == before + 1 and not w.place, "it to be taken back")
+    time.sleep(0.8)
+    assert w.revision == before + 1, w.place
+    s.cmd("place", over.here, 20, 300)  # (so that it shows)
+    assert placed(s, mac, w)["revision"] == before + 2
+    assert w.place["x"] == content(s, w)[0]
+    assert not mac.wrong, mac.wrong
+
+
+test_mac_only_what_is_seen_there.env = AT_THE_MAC
+
+
+def test_mac_the_pretend_one_is_strict(s):
+    """What the pretend Mac takes is what the agreement allows: no request with a place that has been taken back, and
+    none while there is one, or while it has not said that it has the window for that."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    its = {(name, says.split("revision=")[1].split()[0], says.split("sequence=")[1].split()[0] if "sequence=" in says else ""):
+           fakemac.parse(struct.unpack("!IHHI", data[:12])[1], 11, data[12:])
+           for who, name, data, says in examples() if who == "viewer" and name in ("place", "handoff")}
+    place, back, mouse, by_key = (its[key] for key in (("place", "6", ""), ("place", "7", ""), ("handoff", "6", "45"),
+                                                       ("handoff", "6", "46")))
+
+    def fresh(sequence, state=fakemac.AVAILABLE):
+        mac.agreed, mac.sequence = True, sequence - 1
+        w = mac.windows[11] = fakemac.Window(mac, 11, 1, w=500, h=320)
+        w.geometry, w.revision, w.state, w.credited = 3, 5, state, {2: 3}
+        mac._check(place)
+        return w
+
+    def no(m):
+        try:
+            mac._check(m)
+        except AssertionError:
+            return True
+    fresh(45)
+    mac._check(mouse)
+    fresh(46)
+    mac._check(by_key)  # (by itself: it does not take the other one to have been there)
+    fresh(45)
+    mac._check(back)
+    assert no(mouse), "with a place that was taken back"
+    fresh(45).asked = 44
+    assert no(mouse), "while there is one"
+    for state in fakemac.UNAVAILABLE, fakemac.PENDING, fakemac.IN_USE:
+        fresh(45, state)
+        assert no(mouse), state
+    mac.windows.clear()
 
 
 def test_mac_lost_while_a_window_is_used_there(s):
@@ -4451,7 +4696,6 @@ def test_mac_before_that_is_switched_on(s):
     it goes for the windows that are there already."""
     mac, tablet, keys = at_the_mac(s)
     w = opened(s, mac, 11, 1, title="Shopping", w=600, h=400, color=BLUE)
-    mac.handoff(w, fakemac.AVAILABLE)
     mac.match("042317")
     s.type(1, "a")
     wait_for(lambda: w.text == "a", "a letter")
@@ -4459,9 +4703,12 @@ def test_mac_before_that_is_switched_on(s):
     assert mac.agreed and not mac.said("place") and "number" not in s.cmd("outputs")["outputs"][0]
     handoff.switch_on(s)
     placed(s, mac, w)
-    time.sleep(0.3)
-    use_it(s, mac, w, tablet)
+    says(mac, w, fakemac.AVAILABLE)  # (somebody at the Mac still looks for that number)
+    assert not_offered(s, mac, w, tablet)
     assert "number" not in s.cmd("outputs")["outputs"][0], "one that is from before came after all"
+    mac.match(None)
+    offered(s, mac, w)
+    use_it(s, mac, w, tablet)
     assert not mac.wrong, mac.wrong
 
 

@@ -173,7 +173,23 @@ static void test_handoff(void) {
 	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + out.size, false }, &hello) &&
 		hello.features == 0x81);
 	CHECK(!wire_get_hello((struct wire_in){ out.data, out.data + old + 2, false }, &hello));
+	wire_put_u16(&out, 7); // (and what a newer one adds)
+	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + out.size, false }, &hello) &&
+		hello.features == 0x81);
 	wire_free(&out);
+	static const uint8_t state[6] = { WIRE_HANDOFF_AWAY, 0, 0, 0, 45 };
+	for (size_t size = 0; size <= sizeof(state); size++) { // (exactly five)
+		struct wire_handoff_state is;
+		CHECK(wire_get_handoff_state((struct wire_in){ state, state + size, false }, &is) ==
+			(size == 5));
+		CHECK(size != 5 || (is.state == WIRE_HANDOFF_AWAY && is.sequence == 45));
+	}
+	static const uint8_t result[6] = { 0, 0, 0, 45, WIRE_RESULT_DROPPED };
+	for (size_t size = 0; size <= sizeof(result); size++) { // (that one may get longer)
+		struct wire_outcome is;
+		CHECK(wire_get_result((struct wire_in){ result, result + size, false }, &is) ==
+			(size >= 5));
+	}
 	static const struct {
 		const char *bytes;
 		size_t size;
@@ -183,6 +199,8 @@ static void test_handoff(void) {
 		{ "\0\0\0\1\1" "00421", 10, false, false }, { "\0\0\0\1", 4, false, false },
 		{ "\0\0\0\0\1" "004217", 11, false, false }, { "\0\0\0\1\2" "004217", 11, false, false },
 		{ "\0\0\0\1\1" " 04217", 11, false, false }, { "\0\0\0\1\1" "0042\0007", 11, false, false },
+		{ "\0\0\0\1\1" "0042170", 12, false, false }, { "\0\0\0\1\1" "004217", 12, false, false },
+		{ "\0\0\0\1\0\0", 6, false, false }, { "\0\0\0\1\0" "004217", 11, false, false },
 	};
 	for (size_t i = 0; i < sizeof(said) / sizeof(said[0]); i++) {
 		const uint8_t *at = (const uint8_t *)said[i].bytes;

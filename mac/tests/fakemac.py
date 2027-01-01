@@ -97,6 +97,13 @@ def parse(kind, id, body):
         for field, form in _WHERE if m["valid"] else []:
             m[field] = r.take(form)
         assert m["valid"] < 2 and len(body) == (41 if m["valid"] else 5), f"{m}: {len(body)} bytes"
+        assert id and m["revision"], m
+        if m["valid"]:
+            assert m["output"] and m["geometry"], m
+            assert all(math.isfinite(m[k]) for k, form in _WHERE if form == "f"), m
+            assert 0 <= m["x"] and m["x"] + m["w"] <= m["output_w"] <= 32768, m
+            assert 0 <= m["y"] and m["y"] + m["h"] <= m["output_h"] <= 32768, m
+            assert m["w"] >= 1 and m["h"] >= 1 and 0.5 <= m["output_scale"] <= 4, m
         return m
     name, whose, fields = _VIEWER[kind]
     m = {"name": name, "id": id, "at": time.monotonic()}
@@ -105,6 +112,10 @@ def parse(kind, id, body):
     for field, form in fields:
         m[field] = r.string() if form == "str" else r.rest() if form == "rest" else r.take(form)
     assert r.at == len(body), f"{name} has {len(body) - r.at} bytes too many"
+    if name == "handoff":
+        assert id and m["cursor"] and m["who"] == 1, m
+        assert m["sequence"] and m["revision"] and m["geometry"] and m["number"], m
+        assert math.isfinite(m["x"]) and math.isfinite(m["y"]) and m["x"] >= 0 and m["y"] >= 0, m
     return m
 
 
@@ -301,9 +312,11 @@ class FakeMac:
         self._send(CARET, w.id, struct.pack("!fffI", x, y, height, geometry or w.geometry))
 
     def handoff(self, w, state, sequence=0):
-        """How it is with using this window on the Mac itself."""
+        """How it is with using this window on the Mac itself. (Off, and not as an answer: what was
+        asked for is off, too.)"""
         with self.lock:
             w.state = state
+            w.asked = 0 if (state, sequence) == (UNAVAILABLE, 0) else w.asked
             self._send(HANDOFF_STATE, w.id, struct.pack("!BI", state, sequence))
 
     def result(self, w, sequence, result):
@@ -314,8 +327,10 @@ class FakeMac:
     def match(self, digits, generation=None):
         """A number to compare; without digits, that one is taken back."""
         with self.lock:
-            if digits is not None and generation is None:
-                self.generation += 1
+            if digits is not None:
+                self.generation += generation is None
+                for w in self.windows.values():  # (until that is done it has none for that)
+                    w.state, w.asked = UNAVAILABLE, 0
             generation = self.generation if generation is None else generation
             self._send(MATCH, 0, struct.pack("!IB", generation, digits is not None) + (digits or "").encode())
             return generation
@@ -481,19 +496,12 @@ class FakeMac:
             assert m["revision"] == w.revision + 1, f"{m} after {w.revision}"
             w.revision = m["revision"]
             if m["valid"]:
-                assert m["output"] and m["geometry"], m
-                sizes = [m[k] for k in ("x", "y", "w", "h", "output_w", "output_h", "output_scale")]
-                assert all(math.isfinite(v) for v in sizes), m
-                assert 0 <= m["x"] and m["x"] + m["w"] <= m["output_w"] <= 32768, m
-                assert 0 <= m["y"] and m["y"] + m["h"] <= m["output_h"] <= 32768, m
-                assert m["w"] >= 1 and m["h"] >= 1 and 0.5 <= m["output_scale"] <= 4, m
                 assert w.live, f"{m}, though nobody sees it"
             else:
                 assert w.place, f"{m}, but there was none"
             w.place = m if m["valid"] else None
         if name == "handoff":
-            assert w and m["cursor"] and m["who"] == 1, m
-            assert w.state == AVAILABLE or w.asked == 0 and self.takes is None, f"{m} in state {w.state}"
+            assert w and w.state == AVAILABLE, f"{m} in state {w and w.state}"
             assert not w.asked, f"{m}, but {w.asked} has had no answer"
             assert w.place and m["revision"] == w.revision, f"{m}, but the place is {w.place}"
             assert m["geometry"] == w.place["geometry"], f"{m}, but the place is {w.place}"

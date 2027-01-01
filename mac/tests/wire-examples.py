@@ -67,6 +67,7 @@ place = dict(x=("f", 12.5), y=("f", 40), geometry=("I", 3), held=("B", 8))
 
 good("host", "hello", 0x001, 0, **hello)
 good("host", "hello", 0x001, 0, **hello, features=("I", 1))
+good("host", "hello", 0x001, 0, **hello, features=("I", 1), more=("bytes", b"\1\2"))
 good("host", "bye", 0x002, 0, reason=("B", 1), text=("str", "too old"))
 good("host", "status", 0x003, 0, capture=("B", 1), input=("B", 0), session=("B", 1), front=("B", 1))
 good("host", "app", 0x010, 1, bundle=("str", "com.example.Notes"), name=("str", "Notes"), running=("B", 1))
@@ -83,15 +84,21 @@ good("host", "pointer", 0x024, 7, shape=("B", 255), width=("H", 2), height=("H",
      hot_y=("H", 0), scale=("f", 2), rgba=("bytes", bytes(range(1, 9))))
 good("host", "notice", 0x025, 11, what=("B", 1), text=("str", "A dialog is open on the Mac"))
 good("host", "result", 0x026, 11, sequence=("I", 41), result=("B", 2))
+good("host", "result", 0x026, 11, sequence=("I", 41), result=("B", 2), more=("bytes", b"\1\2"))
 good("host", "pong", 0x050, 0, value=("Q", 2 ** 40 + 5))
 good("host", "caret", 0x8020, 11, x=("f", 60.5), y=("f", 40), height=("f", 17), geometry=("I", 3))
 good("host", "caret", 0x8020, 11, x=("f", 0), y=("f", 0), height=("f", 0), geometry=("I", 3))
 
+good("host", "handoff-state", 0x8021, 11, state=("B", 0), sequence=("I", 0))
 good("host", "handoff-state", 0x8021, 11, state=("B", 1), sequence=("I", 0))
 good("host", "handoff-state", 0x8021, 11, state=("B", 2), sequence=("I", 45))
 good("host", "handoff-state", 0x8021, 11, state=("B", 3), sequence=("I", 45))
+for result in range(5):
+    good("host", "result", 0x026, 11, sequence=("I", 45), result=("B", result))
 good("host", "match", 0x8022, 0, generation=("I", 1), show=("B", 1), digits=("bytes", b"004217"))
 good("host", "match", 0x8022, 0, generation=("I", 1), show=("B", 0))
+
+good("host", "unknown-optional", 0x80ff, 11, more=("bytes", b"\1\2"))
 
 good("viewer", "hello", 0x101, 0, **hello, width=("f", 1600), height=("f", 900), scale=("f", 2),
      codecs=("B", 1), codec=("B", 1))
@@ -125,6 +132,8 @@ good("viewer", "place", 0x8126, 11, revision=("I", 6), valid=("B", 1), output=("
 good("viewer", "place", 0x8126, 11, revision=("I", 7), valid=("B", 0))
 good("viewer", "handoff", 0x8136, 11, **who, sequence=("I", 45), revision=("I", 6), geometry=("I", 3),
      number=("I", 2), x=("f", 250), y=("f", 11))
+good("viewer", "handoff", 0x8136, 11, **who, sequence=("I", 46), revision=("I", 6), geometry=("I", 3),
+     number=("I", 2), x=("f", 250.5), y=("f", 11.5))
 good("viewer", "ping", 0x150, 0, value=("Q", 2 ** 40 + 5))
 
 w = lambda **c: message(0x20, 11, fields(**window(**c))[0])
@@ -160,11 +169,17 @@ bad("host", "hello-features-short", message(0x01, 0, fields(**hello)[0] + bytes(
 bad("host", "handoff-state-4", message(0x8021, 11, struct.pack("!BI", 4, 0)))
 bad("host", "handoff-state-short", message(0x8021, 11, bytes([1, 0, 0])))
 bad("host", "handoff-state-id-0", message(0x8021, 0, struct.pack("!BI", 1, 0)))
+bad("host", "handoff-state-longer", message(0x8021, 11, struct.pack("!BIB", 1, 0, 0)))
+bad("host", "handoff-state-off-longer", message(0x8021, 11, struct.pack("!BIB", 0, 0, 0)))
 bad("host", "match-generation-0", message(0x8022, 0, struct.pack("!IB", 0, 1) + b"004217"))
 bad("host", "match-show-2", message(0x8022, 0, struct.pack("!IB", 1, 2) + b"004217"))
 bad("host", "match-five-digits", message(0x8022, 0, struct.pack("!IB", 1, 1) + b"00421"))
 bad("host", "match-letter", message(0x8022, 0, struct.pack("!IB", 1, 1) + b"00421a"))
 bad("host", "match-window", message(0x8022, 11, struct.pack("!IB", 1, 1) + b"004217"))
+bad("host", "match-seven-digits", message(0x8022, 0, struct.pack("!IB", 1, 1) + b"0042170"))
+bad("host", "match-ended-by-0", message(0x8022, 0, struct.pack("!IB", 1, 1) + b"004217\0"))
+bad("host", "match-clear-longer", message(0x8022, 0, struct.pack("!IBB", 1, 0, 0)))
+bad("host", "match-clear-with-digits", message(0x8022, 0, struct.pack("!IB", 1, 0) + b"004217"))
 bad("host", "pointer-short", message(0x24, 7, struct.pack("!BHHHHf", 255, 2, 2, 0, 0, 1) + bytes(15)))
 bad("host", "pointer-hot-outside", message(0x24, 7, struct.pack("!BHHHHf", 255, 2, 1, 2, 0, 1) + bytes(8)))
 
@@ -188,12 +203,24 @@ bad("viewer", "place-valid-2", message(0x8126, 11, struct.pack("!IBII7f", 6, 2, 
 bad("viewer", "place-output-0", message(0x8126, 11, struct.pack("!IBII7f", 6, 1, 0, *where[1:])))
 bad("viewer", "place-nan", message(0x8126, 11, struct.pack("!IBII7f", 6, 1, 1, 3, nan, *where[3:])))
 bad("viewer", "place-outside", message(0x8126, 11, struct.pack("!IBII7f", 6, 1, 1, 3, 1400, *where[3:])))
+bad("viewer", "place-longer", message(0x8126, 11, struct.pack("!IBII7fB", 6, 1, *where, 0)))
+bad("viewer", "place-withdrawn-longer", message(0x8126, 11, struct.pack("!IBB", 7, 0, 0)))
+bad("viewer", "place-withdrawn-with-a-place", message(0x8126, 11, struct.pack("!IBII7f", 7, 0, *where)))
+bad("viewer", "place-revision-0", message(0x8126, 11, struct.pack("!IBII7f", 0, 1, *where)))
+bad("viewer", "place-id-0", message(0x8126, 0, struct.pack("!IBII7f", 6, 1, *where)))
 asks = lambda *v: message(0x8136, 11, struct.pack("!IBIIIIff", *v))
 bad("viewer", "handoff-short", message(0x8136, 11, struct.pack("!IBIIII", 2, 1, 45, 6, 3, 2)))
 bad("viewer", "handoff-cursor-0", asks(0, 1, 45, 6, 3, 2, 250, 11))
 bad("viewer", "handoff-who-2", asks(2, 2, 45, 6, 3, 2, 250, 11))
 bad("viewer", "handoff-sequence-0", asks(2, 1, 0, 6, 3, 2, 250, 11))
 bad("viewer", "handoff-picture-0", asks(2, 1, 45, 6, 3, 0, 250, 11))
+bad("viewer", "handoff-revision-0", asks(2, 1, 45, 0, 3, 2, 250, 11))
+bad("viewer", "handoff-geometry-0", asks(2, 1, 45, 6, 0, 2, 250, 11))
+bad("viewer", "handoff-nan", asks(2, 1, 45, 6, 3, 2, nan, 11))
+bad("viewer", "handoff-infinite", asks(2, 1, 45, 6, 3, 2, 250, inf))
+bad("viewer", "handoff-outside", asks(2, 1, 45, 6, 3, 2, -1, 11))
+bad("viewer", "handoff-longer", message(0x8136, 11, struct.pack("!IBIIIIffB", 2, 1, 45, 6, 3, 2, 250, 11, 0)))
+bad("viewer", "handoff-id-0", message(0x8136, 0, struct.pack("!IBIIIIff", 2, 1, 45, 6, 3, 2, 250, 11)))
 
 text = "\n".join(["# Made by wire-examples.py from ../README.md: do not edit.", *lines]) + "\n"
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wire.txt")

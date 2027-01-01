@@ -583,6 +583,7 @@ void apps_trouble(struct viewer *viewer, const char *trouble) {
 			window_title(window);
 			if (trouble) {
 				window_fade(window);
+				handoff_locked(window);
 			}
 			handoff_follow(window);
 		}
