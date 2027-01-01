@@ -752,6 +752,9 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 	}
 	case ACT_SET_TO:
 		/* (The row carries what a click turns the setting to.) */
+		if (!strcmp(row->ref, "joining") && !qoo_joining_may(sheet->launcher->cursor)) {
+			break; // (made for somebody else at the same cursor)
+		}
 		qoo_setting_set(server, row->ref, row->hint);
 		break;
 	case ACT_SET_BACKDROP:

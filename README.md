@@ -588,9 +588,11 @@ at the machine turns it on. The address to give to others is there, or what is m
 for it, such as `sudo tailscale up`. This does what `qoo-share --door --tailnet` does, with the
 same sign-in, now and each time qoo starts, and follows a new Tailscale address. Turning it
 off ends all sharing of this session, as `qoo-share stop` does, also what was begun by hand, and
-whoever came by it has to leave. From a script: `qooctl set joining on`
-(or `off`), and `qooctl address` says how it stands. It works without Docker too, with wayvnc and
-noVNC installed.
+whoever came by it has to leave. So it is for who is at the machine: somebody who looks at its
+screen in a browser cannot press it, also where they share a cursor with you. From a script:
+`qooctl set joining on` (or `off`), and `qooctl address` says how it stands. It works without
+Docker too, with wayvnc and noVNC installed. One session of a machine can have it on at a time:
+the address is the same for all of them, and another that has it on waits for it.
 
 Open the printed link (normally `http://<this-machine>:6082/`) from another
 device signed in to Tailscale as you. On the host itself use a VNC viewer at

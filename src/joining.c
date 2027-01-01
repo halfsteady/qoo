@@ -52,12 +52,26 @@ const char *qoo_joining_trouble(struct qoo_server *server) {
 		"It was stopped. Turn this off and on again to start it.";
 }
 
+/* Was it from elsewhere that this cursor was last moved, or last typed with? Somebody at the
+ * machine and somebody who looks at its screen in a browser can be at the same one. (What a
+ * program makes for somebody elsewhere is a device of its connection to qoo. All that the
+ * kernel has is at the machine, and belongs to no connection: a tablet that a program has
+ * made there too, as qoo-spice does in a virtual machine.) */
+static bool from_elsewhere(const struct qoo_cursor *cursor) {
+	const struct qoo_device *last = cursor->last_pointer, *keys = cursor->last_keyboard;
+	if (keys && (!last || cursor->key_seq > cursor->pointer_seq)) {
+		last = keys;
+	}
+	return last && last->by && !last->plug;
+}
+
 /* Who may switch it: an admin at the machine. Somebody who is here by a browser would
  * shut themselves out, and could not undo that; also at the main screen, where they have a
- * cursor like anybody else. */
+ * cursor like anybody else, or the one of somebody at the machine. So this is asked when it is
+ * pressed, too: by then it may be another hand. */
 bool qoo_joining_may(struct qoo_cursor *cursor) {
 	return qoo_cursor_admin(cursor) && qoo_cursor_local(cursor) && !qoo_lent(cursor) &&
-		!qoo_cursor_views(cursor);
+		!qoo_cursor_views(cursor) && !from_elsewhere(cursor);
 }
 
 static void forget(struct errand *errand) {
