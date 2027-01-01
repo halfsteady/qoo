@@ -1674,6 +1674,7 @@ void qoo_launcher_slide(struct qoo_launcher *launcher) {
 	if (!launcher->sliding && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
 		return;
 	}
+	launcher->by_hand = launcher->by_hand && qoo_hand(cursor);
 	if (!launcher->sliding) {
 		launcher->field.dragging = fabs(x - cursor->press_x) >= fabs(y - cursor->press_y) &&
 			field_start(launcher, cursor->press_x, cursor->press_y);

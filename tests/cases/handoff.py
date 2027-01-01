@@ -18,6 +18,7 @@ KEY_A, SHIFT, HELD_SHIFT = 30, 42, 1
 KEY_U, RETURN, ESCAPE, ALT, HELD_ALT = 22, 28, 1, 56, 8
 CTRL, SUPER, HELD_CTRL, HELD_SUPER = 29, 125, 4, 64
 COMMA, DOWN = 51, 108
+KEY_V, FOOT = 47, (33, 24, 24, 20)
 LINGER = 0.35  # longer than it takes qoo to say that something has come to rest
 
 
@@ -136,11 +137,11 @@ def open_settings(s, keys):
     wait_for(lambda: sheet(s) and sheet(s).get("page") == "general", "Settings")
 
 
-def go_to_switch(s, keys):
+def go_to_switch(s, keys, row="mac_handoff"):
     """With the arrow keys, down to that row."""
     for _ in range(40):
         told = sheet(s)
-        if told["selected"] >= 0 and told["rows"][told["selected"]]["id"] == "mac_handoff":
+        if told["selected"] >= 0 and told["rows"][told["selected"]]["id"] == row:
             return
         press(keys, DOWN)
     raise AssertionError(f"no such row: {told}")
@@ -732,6 +733,66 @@ def test_no_program_switches_that_on(s):
 
 
 test_no_program_switches_that_on.env = HERE
+
+
+def test_typing_in_settings_before_that(s):
+    """Settings has text to type, too. What somebody at the Mac has typed there themselves is no matter. What a program
+    did to that text is its hand in it, also if it is theirs for the rest."""
+    at = AtTheSwitch(s)
+    no, by_hand, goes, returns, tablet, keys = at.no, at.by_hand, at.hand_goes, at.hand_returns, at.tablet, at.keys
+    to_text = lambda: go_to_switch(s, keys, "screenshot")
+    text = lambda: sheet_row(s, "screenshot")["value"]
+
+    def spot(dx=0):
+        row = row_in_view(s, "screenshot")
+        return row["x"] + row["width"] - 60 + dx, row["y"] + row["height"] // 2
+
+    def says(want):
+        wait_for(lambda: text() == want, f"{want!r} there")
+        s.cmd("set", "screenshot")
+
+    by_hand()
+    to_text()
+    press(keys, *FOOT)
+    says("foot")
+    goes()
+    returns()
+    at.yes("the keyboard to do it, after some typing")
+    by_hand()
+    click(tablet, *spot())
+    press(keys, *FOOT)
+    at.hand_moves()
+    at.hand_clicks()
+    at.yes("the mouse to do it, after some typing")
+    s.cmd("set", "screenshot")
+    # All else is theirs: to go to that text, to leave it, and what comes after that.
+    for does in (lambda: s.type(1, "foot"), lambda: s.cmd("key", 1, "Left"), lambda: s.cmd("click", 1, *spot()),
+                 lambda: s.cmd("drag", 1, *spot(), *spot(-50))):
+        no(by_hand, to_text, does, goes, returns)
+        no(by_hand, to_text, lambda: press(keys, *FOOT), does, returns, at.hand_moves, at.hand_clicks)
+        s.cmd("set", "screenshot")
+    # They hold the button there, and a program draws the line along the text.
+    no(by_hand, lambda: (tablet.move(*spot()), tablet.button(1), tablet.sync()), lambda: s.cmd("move", 1, *spot(-50)),
+       at.hand_lets_go, goes, returns)
+    # What is pasted comes from a program, when that likes.
+    s.cmd("launcher", 1, "open")
+    s.type(1, "words")
+    for key in "ctrl+a", "ctrl+c", "Escape", "Escape":
+        s.cmd("key", 1, key)
+    assert not sheet(s)
+
+    def paste():
+        keys.key(CTRL, 1)
+        hold(keys, HELD_CTRL)
+        press(keys, KEY_V)
+        keys.key(CTRL, 0)
+        hold(keys, 0)
+        says("words")
+
+    assert no(by_hand, to_text, paste, goes, returns)
+
+
+test_typing_in_settings_before_that.env = HERE
 
 
 def test_that_is_off_whenever_qoo_starts(s):
