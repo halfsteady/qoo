@@ -123,6 +123,22 @@ static cairo_surface_t *read_webp(const unsigned char *data, size_t n) {
 	return surface;
 }
 
+/* A missing reply gets at least a minute. A failed reply starts the wait
+ * at the time it arrived. Rebuilding the same tree must not start over. */
+void image_wait(struct image *image, bool pending) {
+	static const int seconds[] = {10, 60, 600, 3600};
+	if (!pending && !strncmp(image->url, "data:", 5)) {
+		image->retry_at = -1;
+		return;
+	}
+	if ((pending || !image->attempts) && image->attempts < (int)(sizeof(seconds) / sizeof(seconds[0]))) {
+		image->attempts++;
+	}
+	const char *test = getenv("QOO_TEST_IMAGE_SECOND_MS");
+	double delay = seconds[image->attempts - 1] * (test && atoi(test) > 0 ? (double)atoi(test) : 1000);
+	image->retry_at = now_ms() + (pending ? fmax(60000, delay) : delay);
+}
+
 void image_fill(const char *url, const void *data, size_t n) {
 	struct image *image = find(url);
 	if (!image) return; // (it is no longer wanted)
@@ -145,7 +161,12 @@ void image_fill(const char *url, const void *data, size_t n) {
 	}
 	if (image->surface) cairo_surface_destroy(image->surface);
 	image->surface = surface;
-	image->retry_at = surface ? 0 : now_ms() + 10000;
+	if (surface) {
+		image->attempts = 0;
+		image->retry_at = 0;
+	} else {
+		image_wait(image, false);
+	}
 	image->w = surface ? cairo_image_surface_get_width(surface) : 0;
 	image->h = surface ? cairo_image_surface_get_height(surface) : 0;
 }

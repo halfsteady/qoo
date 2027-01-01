@@ -677,12 +677,12 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 		const char *s = JS_ToCString(ctx, v);
 		if (s && s[0]) {
 			struct image *image = n->image = image_get(s);
-			if (!image->surface && scene->hooks.say) {
+			if (!image->surface && image->retry_at >= 0 && scene->hooks.say) {
 				double now = now_ms();
 				if (now >= image->retry_at) {
 					JSValue m = JS_NewObject(ctx);
 					if (image->retry_at) JS_SetPropertyStr(ctx, m, "fresh", JS_NewBool(ctx, true));
-					image->retry_at = now + 60000; // (in case there is no answer)
+					image_wait(image, true);
 					JS_SetPropertyStr(ctx, m, "op", JS_NewString(ctx, "image"));
 					JS_SetPropertyStr(ctx, m, "url", JS_NewString(ctx, s));
 					JSValue j = JS_JSONStringify(ctx, m, JS_UNDEFINED, JS_UNDEFINED);

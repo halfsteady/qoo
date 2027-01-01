@@ -1965,14 +1965,23 @@ def test_feed_errors():
         replies = []
         r = hub.Runner(SimpleNamespace(fetch=fetch), [])
         r.tell = lambda **m: replies.append(m)
-        for data in (b'{"items":null}', b'{"items":[123]}', b'{"items":[{"title":[1]}]}', b'{"items":[{"date_published":1}]}', b''):
+        for data in (b'{}', b'{"items":null}', b'{"items":{}}', b''):
             r.fetching["news"] = True
             await r.keep_fetching("news", data, "feed", 0, False)
             assert not r.fetching and len(replies) == 1
             answer = replies.pop()
             assert answer["op"] == "fetched" and answer["key"] == "news" and answer["error"]
-        await r.keep_fetching("news", b'{"items":[{"title":"<b>Today</b>"}]}', "feed", 0, False)
-        assert replies[0]["data"]["items"][0]["title"] == "Today"
+            if data:
+                assert answer["error"] == "that feed cannot be read"
+        data = b'''{"title":false,"items":[123,{"title":[1],"summary":"Yesterday","date_published":1,
+                   "url":{},"external_url":"https://example.org"},null,{"title":"<b>Today</b>"}]}'''
+        await r.keep_fetching("news", data, "feed", 0, False)
+        assert len(replies) == 1
+        feed_data = replies[0]["data"]
+        yesterday, today = feed_data["items"]
+        assert feed_data["title"] == "" and today["title"] == "Today"
+        assert yesterday["title"] == "Yesterday" and yesterday["date"] is None
+        assert yesterday["link"] == "https://example.org"
     asyncio.run(run())
 
 
@@ -2028,7 +2037,7 @@ def test_gallery_pictures():
 
 def test_image_lifetime():
     """Two copies share a request. A late reply cannot bring back an unused image,
-    and a static widget gets another try after a failure."""
+    and a static widget waits longer after each failure."""
     with Session("image_lifetime") as q:
         path = os.path.join(q.dir, "pictures.jsx")
         with open(path, "w") as f:
@@ -2036,12 +2045,16 @@ def test_image_lifetime():
 export const widget = {name: "Pictures", size: [200, 100]};
 export default function Pictures({settings}) {
   const url = settings.url || "one";
-  return <Row><Image src={url} size={80} /><Image src={url} size={80} /></Row>;
+  return <Row><Image src={url} size={80} /><Image src={settings.extra || url} size={80} /></Row>;
 }
 """)
         binary = q.env.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
         if os.path.isdir(f"{FROM}/js"):
             q.env["QOO_WIDGETS_JS"] = f"{FROM}/js"
+        q.env["QOO_TEST_IMAGE_SECOND_MS"] = "1"
+        q.shot("image-lifetime")
+        with open(f"{OUT}/image-lifetime.png", "rb") as f:
+            picture = f.read()
         ours, theirs = socket.socketpair()
         with ours, theirs, ours.makefile() as replies:
             child = subprocess.Popen([binary, "--hub", str(theirs.fileno()), path], pass_fds=[theirs.fileno()], env=q.env)
@@ -2061,11 +2074,25 @@ export default function Pictures({settings}) {
                 assert request()["url"] == "two"
                 ours.sendall(b'I 0 one\n{"op":"settings","value":{"url":"one"}}\n')
                 assert request()["url"] == "one"
-                ours.settimeout(15)
-                then = time.monotonic()
-                ours.sendall(b"I 0 one\n")
-                retry = request()
-                assert retry["url"] == "one" and retry["fresh"] and time.monotonic() - then >= 1, retry
+                def fail(wait):
+                    then = time.monotonic()
+                    ours.sendall(b"I 0 one\n")
+                    retry = request()
+                    elapsed = (time.monotonic() - then) * 1000
+                    assert retry["url"] == "one" and retry["fresh"], retry
+                    assert wait - 1 <= elapsed < wait + 1000, (wait, elapsed)
+
+                for wait in (10, 60, 600, 3600, 3600):
+                    fail(wait)
+                ours.sendall(f"I {len(picture)} one\n".encode() + picture)
+                ours.sendall(b'{"op":"settings","value":{"extra":"data:image/png;base64,AA=="}}\n')
+                assert request()["url"] == "data:image/png;base64,AA=="
+                ours.sendall(b"I 1 data:image/png;base64,AA==\nx")
+                time.sleep(.2)
+                # Neither a working picture nor broken inline data should be requested again.
+                ours.sendall(b'{"op":"settings","value":{"extra":"next"}}\n')
+                assert request()["url"] == "next"
+                fail(10)  # failure after a success starts over
             finally:
                 child.terminate()
                 child.wait(3)

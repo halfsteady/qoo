@@ -126,12 +126,13 @@ void path_draw(cairo_t *cr, const char *path);
 struct image {
 	char *url;
 	cairo_surface_t *surface;
-	int w, h, users;
-	double retry_at;
+	int w, h, users, attempts;
+	double retry_at; // zero before the first request, negative for broken inline data
 	struct image *next, **link;
 };
 struct image *image_get(const char *url);
 void image_drop(struct image *image);
+void image_wait(struct image *image, bool pending);
 void image_fill(const char *url, const void *data, size_t n);
 
 /* paint.c */

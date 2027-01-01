@@ -49,9 +49,7 @@ def _date(text):
 
 def _field(item, name):
     value = item.get(name)
-    if value is not None and not isinstance(value, str):
-        raise ValueError("that feed cannot be read")
-    return value
+    return value if isinstance(value, str) else None
 
 
 def parse(data, url=""):
@@ -62,7 +60,7 @@ def parse(data, url=""):
         title, items = _field(j, "title") or "", []
         for i in j["items"][:100]:
             if not isinstance(i, dict):
-                raise ValueError("that feed cannot be read")
+                continue
             summary = _field(i, "summary") or _field(i, "content_text")
             items.append({"title": _plain(_field(i, "title") or summary, 200), "link": _field(i, "url") or _field(i, "external_url") or "",
                           "date": _date(_field(i, "date_published")), "summary": _plain(summary or _field(i, "content_html")),
