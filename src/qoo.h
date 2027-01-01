@@ -1153,6 +1153,7 @@ struct qoo_toplevel {
 	struct qoo_access before_box; // what it was until then
 	char reopen_id[128];
 	char reopen_tag[129]; // a hint for its place within a launch, never for who it belongs to
+	bool closing; // somebody asked this window to close
 	bool tag_closed; // the first tag or the first map, whichever came first
 	uint32_t reopen_group; // exact launch of the process with these tagged windows
 	bool reopen_process; // a direct start can span Wayland connections

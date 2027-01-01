@@ -12,7 +12,8 @@
  *                                  SSD- asks for a frame, FULL for full screen,
  *                                  MAX- to maximize as soon as it maps; first=max
  *                                  asks for that before it is there, first=min to
- *                                  be minimized; size= is what it takes by itself,
+ *                                  be minimized, first=fixed to disallow resizing;
+ *                                  size= is what it takes by itself,
  *                                  or less with a third x, if that does not fit
  *     modal NAME [off]             it has to be answered before its parent is used
  *     tag NAME VALUE               set a tag on a window already open
@@ -576,6 +577,9 @@ static void window_new(const char *name, const char *parent, const char *token,
 	}
 	if (first && !strcmp(first, "max")) {
 		xdg_toplevel_set_maximized(surface->toplevel);
+	} else if (first && !strcmp(first, "fixed")) {
+		xdg_toplevel_set_min_size(surface->toplevel, width, height);
+		xdg_toplevel_set_max_size(surface->toplevel, width, height);
 	} else if (first && !strcmp(first, "min")) {
 		xdg_toplevel_set_minimized(surface->toplevel);
 	}

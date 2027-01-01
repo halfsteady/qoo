@@ -1084,6 +1084,65 @@ def test_reopen_nested_wrapper(s):
     reopen_before_activation(s, "setsid -f -w setsid -f -w ")
 
 
+def after_splash(s, overlap):
+    home = Reopening(s)
+
+    def editor(q, count):
+        app = delayed_scribble(home, q, 1, count)
+        app.new("Startup", "first=fixed")
+        if overlap:
+            w = app.new("Editor")
+        else:
+            time.sleep(.2)
+        app.do("hide", "Startup")
+        return w if overlap else app.new("Editor", "-", app.token())
+
+    env = {**home.env, "QOO_CAN_RESTART": "1"}
+    with contextlib.closing(Session(s.name + "-before", env=env)) as q:
+        w = editor(q, 0)
+        q.cmd("tile", w, "maximized")
+        q.cmd("send", w, "desktop", 2)
+        level(q, "everyone", "window", w, "nothing")
+        q.cmd("quit", "restart")
+        assert q.proc.wait(timeout=5) == 85
+    with home.session("after") as q:
+        w = editor(q, 1)
+        assert list(q.windows()) == [w] and q.cursors()[1]["desktop"] == 1
+        assert q.windows()[w]["desktop"] == 2 and q.windows()[w]["tile"] == "maximized"
+        assert q.windows()[w]["access"]["everyone"] == "nothing"
+        home.offer(q, 0)
+    assert len(read(home.state).splitlines()) == 1
+
+
+def test_reopen_after_splash(s):
+    after_splash(s, False)
+
+
+def test_reopen_overlapping_splash(s):
+    after_splash(s, True)
+
+
+def test_reopen_real_first_window(s):
+    """A fixed window can be a real one. An extra window has no place of its own."""
+    home = Reopening(s)
+    for action in ("close", "type", "both"):
+        with home.session(action) as q:
+            app = delayed_scribble(home, q, 1, 0)
+            first = app.new("First", "first=fixed")
+            if action == "close":
+                q.cmd("close", first)
+            elif action == "type":
+                q.type(1, "abc")
+            if action != "both":
+                app.do("hide", "First")
+            q.cmd("send", app.new("Second"), "desktop", 2)
+        rows = read(home.state).splitlines()
+        assert len(rows) == 1 and rows[0].split("|")[2] == "1", rows
+        with home.session(action + "-forget") as q:
+            q.cmd("set", "reopen", "off")
+            q.cmd("set", "reopen", "ask")
+
+
 def test_reopen_tags(s):
     """One launch, in reverse order. A reused number can restore a position
     for a different document, once, even when none of the titles match."""
