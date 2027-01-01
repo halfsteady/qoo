@@ -129,6 +129,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	output->cost.due++;
 	qoo_anim_frame(output);
 	qoo_plane_tick(output);
+	qoo_handoff_follow(output->server);
 	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
 	 * is not lost, but nothing else asks for a frame until something changes again. Not
 	 * for ever: on another console every one is refused, until this one is back. */

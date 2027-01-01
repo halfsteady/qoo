@@ -193,6 +193,7 @@ static int check_idle(void *data) {
 		wlr_output_state_init(&state);
 		wlr_output_state_set_enabled(&state, false);
 		output->sleeping = true;
+		qoo_handoff_soon(output->server);
 		if (!wlr_output_commit_state(o, &state)) {
 			output->sleeping = false;
 			output->last_local = now;
@@ -224,6 +225,7 @@ void qoo_sleep_changed(struct qoo_server *server) {
 
 static void session_active(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, sleep_active);
+	qoo_handoff_soon(server);
 	if (active(server)) {
 		qoo_sleep_input(server);
 	}

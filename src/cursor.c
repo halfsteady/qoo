@@ -428,6 +428,7 @@ static void focus_put(struct qoo_cursor *cursor,
 	if (toplevel && qoo_cursor_kept_from(cursor, toplevel)) {
 		return;
 	}
+	qoo_handoff_disturb(cursor);
 	cursor->focus = toplevel;
 	cursor->focus_gen++;
 	cursor->focus_seq = ++server->seq;
@@ -897,8 +898,10 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
  * may not click in it, but move or close it, all of it is what its title is otherwise.
  * False: there is nothing they may do. */
 bool qoo_hit_settle(struct qoo_cursor *cursor, struct qoo_hit *hit) {
-	/* (Nor does it for an app that has stopped responding. See hang.c.) */
-	bool there = hit->part != QOO_HIT_SURFACE || qoo_responds(hit->toplevel);
+	/* (Nor does it for an app that has stopped responding, see hang.c, or while it is in use
+	 * elsewhere, see handoff.c.) */
+	bool there = hit->part != QOO_HIT_SURFACE ||
+		(qoo_responds(hit->toplevel) && !qoo_handoff_away(hit->toplevel));
 	if (qoo_may_use(cursor, hit->toplevel) && there) {
 		return true;
 	} else if (!qoo_may_touch(cursor, hit->toplevel)) {
@@ -1018,7 +1021,10 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
 		return NULL;
 	}
 	if (hit.whole && button != BTN_RIGHT && !held) {
-		return qoo_responds(hit.toplevel) ? QOO_NOT_TO_TYPE : QOO_NOT_THERE;
+		return !qoo_responds(hit.toplevel) ? QOO_NOT_THERE :
+			qoo_handoff_away(hit.toplevel) ? QOO_ON_THE_MAC : QOO_NOT_TO_TYPE;
+	} else if (hit.control == QOO_CONTROL_HANDOFF) {
+		return QOO_AT_THE_MAC;
 	}
 	enum qoo_level what = frame_needs(cursor, &hit, button);
 	return !what ? NULL : what == QOO_CLOSE ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
@@ -1293,6 +1299,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	if (cursor->shape < 0 || cursor->quiet) {
 		qoo_cursor_tag(cursor);
 	}
+	qoo_handoff_motion(cursor);
 	qoo_frame_over(cursor, over.toplevel, over.control, cursor->mode == QOO_MODE_CONTROL);
 }
 
@@ -1653,6 +1660,11 @@ static void control_release(struct qoo_cursor *cursor, uint32_t window,
 		qoo_toplevel_toggle_maximize(hit.toplevel);
 	} else if (control == QOO_CONTROL_MINIMIZE) {
 		qoo_toplevel_set_minimized(hit.toplevel, true);
+	} else if (control == QOO_CONTROL_HANDOFF) {
+		/* (Whoever may was heard before this: see cursor_handle_button.) */
+		if (!qoo_cursor_at_machine(cursor) || !qoo_device_of_window(cursor->last_pointer)) {
+			qoo_panel_refused_handoff(cursor, hit.toplevel);
+		}
 	}
 }
 
@@ -1674,6 +1686,7 @@ static void launcher_release(struct qoo_cursor *cursor, uint32_t button, double 
 void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		uint32_t button, enum wl_pointer_button_state state) {
 	struct qoo_server *server = cursor->server;
+	qoo_handoff_disturb(cursor);
 	cursor->pointer_seq = ++server->seq;
 	qoo_active(cursor);
 	if (cursor->pick && qoo_pick_button(cursor, button,
@@ -2124,7 +2137,10 @@ static void cursor_handle_button(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, button);
 	struct wlr_pointer_button_event *event = data;
 	cursor_note_device(cursor, event->pointer);
-	if (!qoo_pointer_activity(event->pointer, event)) {
+	/* (From here on nobody knows any more which mouse it was.) */
+	if (!qoo_pointer_activity(event->pointer, event) &&
+			!qoo_handoff_button(cursor, event->pointer->base.data, event->button,
+				event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
 		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 	}
 }

@@ -85,6 +85,8 @@ static void usage(const char *argv0) {
 		"  QOO_JOINING=on            people can come in from a browser, with a sign-in\n"
 		"  QOO_SHARE_CLIPBOARD=off   in a virtual machine: a clipboard apart from the computer's\n"
 		"                            that shows it\n"
+		"  QOO_MAC_HANDOFF=on        in a virtual machine on a Mac: windows of that Mac can be\n"
+		"                            used on the Mac itself\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
 		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
@@ -246,6 +248,7 @@ int main(int argc, char *argv[]) {
 	qoo_homes_init(&server);
 	qoo_widgets_init(&server, compositor);
 	qoo_hands_init(&server);
+	qoo_handoff_init(&server);
 
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
 	sigaction(SIGCHLD, &ignore, NULL);
@@ -310,6 +313,7 @@ int main(int argc, char *argv[]) {
 	qoo_sound_finish();
 	qoo_reopen_finish(&server);
 	qoo_hang_finish(&server);
+	qoo_handoff_finish();
 	qoo_homes_finish(&server);
 
 	qoo_agent_stop(&server);

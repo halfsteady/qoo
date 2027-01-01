@@ -95,9 +95,9 @@ static void veil_lay(struct wlr_scene_tree *over, int round, bool right, bool bo
 	wlr_scene_node_set_position(&node->node, at.x, at.y);
 }
 
-/* A veil over what the app has drawn, as round as that is, and the words if there is no title
- * bar to say it. (It does not draw, so the size it has now it keeps.) */
-static void dim(struct qoo_toplevel *toplevel) {
+/* A veil over what the app has drawn, as round as that is, and the words, if there is no title
+ * bar to say it or that does not. (`brief`: where there is no room for them, if not NULL.) */
+static void dim(struct qoo_toplevel *toplevel, const char *say, const char *brief) {
 	int w = toplevel->content_w, h = toplevel->content_h;
 	toplevel->veil = wlr_scene_tree_create(toplevel->surface_tree);
 	if (!toplevel->veil) {
@@ -122,9 +122,12 @@ static void dim(struct qoo_toplevel *toplevel) {
 		veil_lay(toplevel->veil, 0, false, false, (struct wlr_box){r[0], y, w - r[0] - r[1], high[k]});
 	}
 	veil_lay(toplevel->veil, 0, false, false, (struct wlr_box){0, high[0], w, h - high[0] - high[1]});
-	if (qoo_toplevel_titlebar(toplevel) == 0) {
+	if (say) {
 		static const float white[4] = {0.93f, 0.94f, 0.96f, 1.0f};
-		struct wlr_buffer *words = qoo_draw_text("Not responding", "Sans Bold 12", white, NULL,
+		int whole, tall;
+		qoo_text_size("Sans Bold 12", say, 0, &whole, &tall);
+		say = brief && whole > w - 16 ? brief : say;
+		struct wlr_buffer *words = qoo_draw_text(say, "Sans Bold 12", white, NULL,
 			w > 16 ? w - 16 : 1, 0, 0);
 		int width = 0, height = 0;
 		if (words) {
@@ -137,15 +140,37 @@ static void dim(struct qoo_toplevel *toplevel) {
 	}
 }
 
-/* An unmapped window is absent from show() when the app starts answering again. */
+/* A veil over it, if there is a reason for one now: its app hangs, or it is in use on the Mac
+ * that it is of (handoff.c). An unmapped window is absent from show() when the app starts
+ * answering again. */
 void qoo_hang_veil(struct qoo_toplevel *toplevel) {
 	if (toplevel->veil) {
 		wlr_scene_node_destroy(&toplevel->veil->node);
 		toplevel->veil = NULL;
 	}
-	if (toplevel->mapped && !toplevel->widget && !qoo_responds(toplevel)) {
-		dim(toplevel);
+	if (!toplevel->mapped || toplevel->widget) {
+		return;
+	} else if (!qoo_responds(toplevel)) {
+		dim(toplevel, qoo_toplevel_titlebar(toplevel) == 0 ? "Not responding" : NULL, NULL);
+	} else if (qoo_handoff_away(toplevel)) {
+		dim(toplevel, "In use on the Mac", "On the Mac");
 	}
+}
+
+/* (Those who look at a copy of a window do not see that by themselves. And what is under a
+ * pointer there is something else now.) */
+static void veiled(struct qoo_server *server) {
+	qoo_plane_touch_all(server);
+	qoo_audience_touch(server);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
+}
+
+void qoo_toplevel_dim(struct qoo_toplevel *toplevel) {
+	qoo_hang_veil(toplevel);
+	veiled(toplevel->server);
 }
 
 static void show(struct qoo_cseat *cs) {
@@ -158,16 +183,12 @@ static void show(struct qoo_cseat *cs) {
 		qoo_hang_veil(toplevel);
 		qoo_toplevel_refresh_focus(toplevel);
 	}
-	/* (Those who look at a copy of it do not see that by themselves.) */
-	qoo_plane_touch_all(server);
-	qoo_audience_touch(server);
-	/* What is under a pointer there is something else now; and a question that was asked
-	 * may have answered itself. */
+	/* (And a question that was asked may have answered itself.) */
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_launcher_follow(cursor);
-		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
+	veiled(server);
 }
 
 /* ---- asking ---------------------------------------------------------------- */

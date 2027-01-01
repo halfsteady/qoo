@@ -165,6 +165,11 @@ from cases.cliplink import (
     test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_the_size_of_the_screen_for_the_other_computer,
 )
+from cases.handoff import (
+    test_where_a_macs_window_is, test_use_a_window_on_the_mac, test_who_cannot_use_a_window_on_the_mac,
+    test_a_click_for_the_mac_comes_to_nothing, test_who_switches_that_on,
+    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac,
+)
 from cases.spice import (
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
     test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
@@ -1040,6 +1045,9 @@ TESTS = [
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_one_clipboard_with_the_other_computer, test_pictures_for_the_other_computer,
     test_whose_clipboard_the_other_computer_has, test_only_in_a_window_of_another_computer,
+    test_where_a_macs_window_is, test_use_a_window_on_the_mac, test_who_cannot_use_a_window_on_the_mac,
+    test_a_click_for_the_mac_comes_to_nothing, test_who_switches_that_on,
+    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac,
     test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_the_size_of_the_screen_for_the_other_computer,
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,

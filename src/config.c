@@ -32,6 +32,8 @@
  *                                # /etc/xdg/autostart is left alone
  *   share_clipboard = on         # in a virtual machine, with the computer that shows it;
  *                                # or off
+ *   mac_handoff = off            # or on: in one on a Mac, windows of that Mac have "Use on
+ *                                # this Mac"
  *   joining = off                # or on: people can come in from a browser, signed in
  *                                # to Tailscale (see qoo-share)
  *
@@ -88,6 +90,7 @@ static const struct {
 	{"fullscreen", "QOO_FULLSCREEN"},
 	{"autostart_apps", "QOO_AUTOSTART_APPS"},
 	{"share_clipboard", "QOO_SHARE_CLIPBOARD"},
+	{"mac_handoff", "QOO_MAC_HANDOFF"},
 	{"joining", "QOO_JOINING"},
 };
 
@@ -497,6 +500,9 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_joining_changed(server);
 	} else if (!strcmp(key, "share_clipboard")) {
 		qoo_cliplink_changed(server);
+	} else if (!strcmp(key, "mac_handoff")) {
+		qoo_handoff_cancel(server);
+		qoo_handoff_follow(server);
 	}
 }
 

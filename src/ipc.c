@@ -305,6 +305,9 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		toplevel->fullscreen ? "true" : "false",
 		toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false",
 		qoo_responds(toplevel) ? "true" : "false");
+	if (qoo_handoff_away(toplevel)) {
+		fputs(",\"on_mac\":true", out);
+	}
 	if (toplevel->widget) {
 		fputs(",\"widget\":true", out);
 	}
@@ -1945,6 +1948,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_output *output = screen ? qoo_output_by_name(server, screen) : NULL;
 		const char *refused = output && rest[0] ? qoo_output_configure(output, rest) :
 			rest[0] ? qoo_layouts_refused(key, rest) : NULL;
+		if (!refused && !strcmp(key, "mac_handoff") && rest[0] && strcmp(rest, "off")) {
+			/* (It lets somebody change what is in front on another computer.) */
+			refused = "that is switched on in Settings, by whoever is at that Mac";
+		}
 		if (refused) {
 			reply_error(out, refused);
 			return;

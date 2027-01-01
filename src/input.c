@@ -220,6 +220,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	if (old == cursor || !cursor) {
 		return;
 	}
+	qoo_handoff_device(device, false);
 	if (device->kind == QOO_DEVICE_POINTER) {
 		pointer_remove_wake(device);
 		if (old) {
@@ -251,6 +252,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 /* Whoever has it was shown out. */
 void qoo_device_shut(struct qoo_device *device) {
 	struct qoo_cursor *old = device->cursor;
+	qoo_handoff_device(device, false);
 	device->shut = true;
 	device->cursor = NULL;
 	if (device->kind == QOO_DEVICE_POINTER) {
@@ -1411,7 +1413,9 @@ static void pointer_handle_wake_button(struct wl_listener *listener, void *data)
 	struct qoo_device *device = wl_container_of(listener, device, wake_button);
 	struct wlr_pointer_button_event *event = data;
 	struct qoo_cursor *cursor = pointer_wake(device);
-	if (!qoo_pointer_activity(event->pointer, event)) {
+	if (!qoo_pointer_activity(event->pointer, event) &&
+			!qoo_handoff_button(cursor, device, event->button,
+				event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
 		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 	}
 }
@@ -1443,6 +1447,7 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, destroy);
 	struct qoo_cursor *cursor = device->cursor;
 
+	qoo_handoff_device(device, true);
 	if (device->watching && device->output) {
 		qoo_sleep_hold(device->output->data, false);
 	}

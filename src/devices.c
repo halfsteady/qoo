@@ -278,6 +278,25 @@ static struct qoo_cursor *window_cursor(struct qoo_server *server) {
 	return NULL;
 }
 
+/* Is this one the mouse or the keyboard of that window itself? (What a program here passes
+ * on from there is not: another program could make itself one like it.) */
+bool qoo_device_of_window(const struct qoo_device *device) {
+	return device && device->plug && device->plug->window && device->plug->device == device &&
+		!device->guest && !device->shut && !device->synthetic;
+}
+
+/* Is there one of those, this moment? (That there was one says enough for what is to come back
+ * to somebody, and nothing of who is there now.) */
+bool qoo_window_hands(struct qoo_server *server) {
+	struct qoo_plug *plug;
+	wl_list_for_each(plug, &server->plugs, link) {
+		if (plug->window && plug->device) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* Is it theirs? While it is on loan it is the program's. */
 bool qoo_cursor_at_machine(struct qoo_cursor *cursor) {
 	return window_cursor(cursor->server) == cursor && qoo_cursor_local(cursor) &&
@@ -325,6 +344,7 @@ void qoo_device_came(struct qoo_device *device) {
 	same->device = device;
 	device->plug = same;
 	wl_list_insert(&server->plugs, &same->link);
+	qoo_handoff_soon(server); // (whether anybody is at a window of another computer)
 	qoo_mouse_came(device);
 	qoo_keyboard_lay(device);
 
@@ -370,6 +390,7 @@ bool qoo_device_went(struct qoo_device *device) {
 		return false;
 	}
 	plug->device = NULL;
+	qoo_handoff_soon(device->server);
 	plug->serial = cursor ? cursor->serial : plug->serial;
 	if (!cursor || cursor->persistent || qoo_cursor_has_devices(cursor)) {
 		return false;

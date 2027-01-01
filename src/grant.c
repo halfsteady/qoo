@@ -106,6 +106,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 		return NULL;
 	}
 	struct qoo_grant *grant = calloc(1, sizeof(*grant));
+	qoo_handoff_cancel(server);
 	if (!grant) {
 		return NULL;
 	}
@@ -516,6 +517,7 @@ void qoo_arrange_changed_screens(struct qoo_server *server) {
 		output->arrange++;
 		qoo_plane_touch(output);
 	}
+	qoo_handoff_soon(server);
 }
 
 /* The same, of what is on the screens here, if anything is. */
@@ -566,6 +568,7 @@ void qoo_arrange_changed_by_window(struct qoo_toplevel *toplevel) {
 	struct wlr_scene_node *node = &toplevel->tree->node;
 	toplevel->counted = node->enabled && node->parent == toplevel->server->layer_windows ?
 		now : (struct wlr_box){0};
+	qoo_handoff_soon(toplevel->server);
 	qoo_audience_touch(toplevel->server);
 }
 

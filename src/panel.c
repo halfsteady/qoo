@@ -1972,6 +1972,18 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	} while (0)
 	if (cursor->refused) {
 		enum qoo_level to = cursor->refused_to;
+		if (cursor->refused_handoff && refused && refused->mapped) {
+			if (!qoo_cursor_at_machine(cursor)) {
+				SAY("Only at the Mac itself\nWith the mouse there");
+			} else {
+				SAY("This mouse cannot do that\nIt takes the one of this machine’s window");
+			}
+			return;
+		} else if (refused && refused->mapped && to == QOO_USE && qoo_handoff_away(refused) &&
+				qoo_may(cursor, refused, QOO_SEE)) {
+			SAY("In use on the Mac\nTo have it here again, go to this machine’s window there");
+			return;
+		}
 		if (refused && refused->mapped && to == QOO_USE && !qoo_responds(refused) &&
 				qoo_may(cursor, refused, QOO_SEE)) {
 			SAY("This app is not responding\n%s", qoo_force_count(cursor, refused) ?
@@ -2415,8 +2427,8 @@ static int tip_show(void *data) {
 
 /* They pressed something that they may only look at. Without a word they would wonder;
  * and type, into the window that they were in before. */
-void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
-		enum qoo_level what) {
+static void refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+		enum qoo_level what, bool handoff) {
 	if (!toplevel || qoo_cursor_program(cursor)) {
 		return;
 	}
@@ -2429,10 +2441,21 @@ void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	}
 	cursor->refused = toplevel->id;
 	cursor->refused_to = what;
+	cursor->refused_handoff = handoff;
 	cursor->refused_till = till;
 	qoo_cursor_glass(cursor, &cursor->refused_x, &cursor->refused_y);
 	tip_hide(cursor);
 	tip_show(cursor);
+}
+
+void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+		enum qoo_level what) {
+	refused(cursor, toplevel, what, false);
+}
+
+/* They pressed "Use on this Mac", and it was not for them to do; or not with that. */
+void qoo_panel_refused_handoff(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	refused(cursor, toplevel, QOO_USE, true);
 }
 
 /* Something in the panel is not what it was: does the note still say what is so? */

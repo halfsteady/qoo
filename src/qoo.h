@@ -164,6 +164,7 @@ enum qoo_control {
 	QOO_CONTROL_MINIMIZE,
 	QOO_CONTROL_MAXIMIZE,
 	QOO_CONTROL_CLOSE,
+	QOO_CONTROL_HANDOFF, // (not in the bar: "Use on this Mac", handoff.c)
 };
 
 /* Where the marks of those who are in a window are (frame.c). */
@@ -945,6 +946,7 @@ struct qoo_cursor {
 	 * are told so there. (0: none.) */
 	uint32_t refused, refused_till;
 	enum qoo_level refused_to; // what they may not do with it: use, move or close
+	bool refused_handoff;      // ... or have it on the Mac that it is of (handoff.c)
 	uint32_t held_whole; // pressed as something to take, and not to click in
 	/* The title bar button it is on, or holds down (QOO_MODE_CONTROL), and of which
 	 * window (0: none). */
@@ -1120,6 +1122,7 @@ enum qoo_part_kind {
 	QOO_PART_CORNER,
 	QOO_PART_MARKS,  // who is in it, and what was said of it
 	QOO_PART_TITLE,
+	QOO_PART_HANDOFF, // "Use on this Mac"
 	QOO_PART_BUTTONS, // (`side`: at the right end of the title bar)
 	QOO_PART_SHADE,  // the shadow around it
 };
@@ -1200,6 +1203,7 @@ struct qoo_toplevel {
 
 	/* tree is the outer frame; surface_tree holds the client's content. */
 	struct wlr_scene_tree *veil; // over what it shows, while its app does not respond
+	struct qoo_handoff *handoff; // it is one of a Mac's (handoff.c)
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *content_tree; // just the toplevel, without its popups
@@ -1423,6 +1427,7 @@ void qoo_hang_init(struct qoo_server *server);
 void qoo_hang_finish(struct qoo_server *server);
 void qoo_hang_ask(struct qoo_cseat *cs);
 bool qoo_responds(const struct qoo_toplevel *toplevel);
+void qoo_toplevel_dim(struct qoo_toplevel *toplevel); // (or no more, as things are)
 int qoo_force_count(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 bool qoo_force_quit(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 
@@ -1489,6 +1494,7 @@ int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool all);
 void qoo_reopen_forget(struct qoo_cursor *cursor);
 bool qoo_launch_process(struct qoo_launch *launch, pid_t pid);
+bool qoo_agent_started(struct qoo_server *server, pid_t pid);
 pid_t qoo_parent_pid(pid_t pid);
 void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id);
 void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
@@ -1888,6 +1894,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out);
 void qoo_panel_hover(struct qoo_cursor *cursor);
 void qoo_panel_drag_end(struct qoo_cursor *cursor);
+void qoo_panel_refused_handoff(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_level what);
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor);
@@ -1968,6 +1975,8 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_NOT_TO_CLOSE "this qooer may not close that window"
 #define QOO_NOT_TO_TYPE "this qooer may not click, scroll or type in that window"
 #define QOO_NOT_THERE "that app is not responding: it takes no clicks until it does"
+#define QOO_ON_THE_MAC "that window is in use on the Mac: it takes no clicks here until it is back"
+#define QOO_AT_THE_MAC "only whoever is at that Mac can do this, with its own mouse or keyboard"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
 bool qoo_cursor_program(struct qoo_cursor *cursor);
 const char *qoo_level_name(enum qoo_level level);
@@ -2619,6 +2628,28 @@ void qoo_cseat_command(struct qoo_cseat *cs, uint32_t as);
 void qoo_cseat_set_keyboard(struct qoo_cseat *cs, struct qoo_cursor *cursor, struct wlr_keyboard *kb);
 void *qoo_seat_group(struct wlr_seat *seat, struct wl_client *client);
 
+/* handoff.c */
+struct wl_global;
+void qoo_handoff_init(struct qoo_server *server);
+void qoo_handoff_finish(void);
+bool qoo_handoff_on(void);
+bool qoo_handoff_lets(struct qoo_server *server, const struct wl_client *client,
+	const struct wl_global *what);
+struct qoo_output *qoo_handoff_output(struct qoo_server *server);
+void qoo_handoff_follow(struct qoo_server *server);
+void qoo_handoff_soon(struct qoo_server *server);
+void qoo_handoff_draw(struct qoo_toplevel *toplevel);
+bool qoo_handoff_is(const struct qoo_toplevel *toplevel, const struct wlr_scene_node *node);
+bool qoo_handoff_away(const struct qoo_toplevel *toplevel);
+void qoo_handoff_window_gone(struct qoo_toplevel *toplevel);
+bool qoo_handoff_button(struct qoo_cursor *cursor, struct qoo_device *device, uint32_t button,
+	bool pressed);
+void qoo_handoff_motion(struct qoo_cursor *cursor);
+void qoo_handoff_cancel(struct qoo_server *server);
+void qoo_handoff_disturb(struct qoo_cursor *cursor);
+void qoo_handoff_device(struct qoo_device *device, bool gone);
+
+
 /* cursor.c */
 struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	struct qoo_person *who, const char *name, bool persistent);
@@ -2742,6 +2773,8 @@ void qoo_devices_give(struct qoo_cursor *from, struct qoo_cursor *to, bool windo
 struct qoo_cursor *qoo_device_alone(struct qoo_device *device);
 void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
 bool qoo_machine_shown(struct qoo_server *server);
+bool qoo_device_of_window(const struct qoo_device *device);
+bool qoo_window_hands(struct qoo_server *server);
 bool qoo_cursor_at_machine(struct qoo_cursor *cursor);
 const char *qoo_device_called(struct qoo_device *device);
 const char *qoo_device_where(const struct qoo_device *device);

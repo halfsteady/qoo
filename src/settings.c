@@ -221,6 +221,10 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 			"on", "off");
 		snprintf(row->value, sizeof(row->value), "With the computer this runs on");
 	}
+	if (qoo_cursor_at_machine(sheet->launcher->cursor) && qoo_machine_shown(server)) {
+		row = add_switch(sheet, "mac_handoff", "Use windows on this Mac", qoo_handoff_on(), "on", "off");
+		snprintf(row->value, sizeof(row->value), "Mac windows get a button for it");
+	}
 
 	sheet_add_header(sheet, "When nobody is here");
 	add_away(sheet, server);
@@ -762,8 +766,8 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		/* (The row carries what a click turns the setting to.) */
 		if (!strcmp(row->ref, "joining")) {
 			qoo_joining_press(sheet->launcher, row->check, false);
-		} else {
-			qoo_setting_set(server, row->ref, row->hint);
+		} else if (strcmp(row->ref, "mac_handoff") || qoo_cursor_at_machine(sheet->launcher->cursor)) {
+			qoo_setting_set(server, row->ref, row->hint); // (else: made for somebody else, or lent since)
 		}
 		break;
 	case ACT_SET_BACKDROP:
