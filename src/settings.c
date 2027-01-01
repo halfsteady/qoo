@@ -101,8 +101,8 @@ static void add_shortcut_style(struct qoo_sheet *sheet, struct qoo_server *serve
 
 /* What the machine starts with a desktop, and what they have added to that. */
 static void build_starters(struct qoo_sheet *sheet, struct qoo_server *server) {
-	struct qoo_starter *starters;
-	int n = qoo_starters(server, &starters);
+	const struct qoo_starter *starters = sheet->starters;
+	int n = sheet->nstarters;
 	const char *all = sheet_setting_or_env(server, "autostart_apps", "QOO_AUTOSTART_APPS");
 	if (n && strcmp(all, "off")) {
 		sheet_add_header(sheet, "Start with qoo");
@@ -112,30 +112,30 @@ static void build_starters(struct qoo_sheet *sheet, struct qoo_server *server) {
 			struct sheet_row *row = sheet_add_item(sheet, id, starters[i].name, ACT_SET_FLAG);
 			snprintf(row->ref, sizeof(row->ref), "autostart.%s", starters[i].id);
 			row->b = 1; // (on, unless it says off)
-			row->check = !starters[i].off;
 			row->disabled = strlen(starters[i].id) + strlen("autostart.") >= sizeof(row->ref);
+			const char *set = qoo_setting_get(server, row->ref);
+			row->check = row->disabled ? !starters[i].off : !set || strcmp(set, "off");
 		}
 		sheet_add_text(sheet, "A change here counts the next time qoo starts.");
 	}
-	qoo_starters_free(starters, n);
 }
 
 static void add_terminal(struct qoo_sheet *sheet, struct qoo_server *server) {
 	/* The terminals there are, to pick one; and any command, for whoever wants another or
 	 * has something to say to it. */
 	const char *chosen = sheet_setting_or_env(server, "terminal", "QOO_TERMINAL");
-	const struct qoo_terminal *all[CHOICES], *now = qoo_terminal_kind(qoo_terminal_now(server));
+	const struct qoo_terminal *now = qoo_terminal_kind(server->terminal_cmd);
 	const char *names[CHOICES + 1] = {NULL};
 	struct sheet_row *row;
-	int nterminals = qoo_terminals(all, CHOICES);
+	int nterminals = sheet->nterminals;
 	for (int i = 0; i < nterminals; i++) {
-		names[i] = all[i]->name;
+		names[i] = sheet->terminals[i]->name;
 	}
 	if (nterminals > 1 || server->terminal_gone) {
 		row = sheet_add_choice(sheet, "terminal_app", "Terminal", ACT_SET_TERMINAL, names);
 		row->pick = -1;
 		for (int i = 0; i < nterminals; i++) {
-			row->pick = all[i] == now ? i : row->pick;
+			row->pick = sheet->terminals[i] == now ? i : row->pick;
 		}
 		if (server->terminal_gone) {
 			snprintf(row->value, sizeof(row->value), "%.40s is not installed%s%s", chosen,
@@ -184,6 +184,13 @@ static void add_away(struct qoo_sheet *sheet, struct qoo_server *server) {
 }
 
 static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
+	/* Keep the lists for this visit, but show changes made here or by another cursor. */
+	if (!sheet->general_loaded) {
+		sheet->nstarters = qoo_starters(server, &sheet->starters);
+		sheet->nterminals = qoo_terminals(sheet->terminals, CHOICES);
+		qoo_terminal_now(server);
+		sheet->general_loaded = true;
+	}
 	struct qoo_person *who = sheet->launcher->cursor->who;
 	struct sheet_row *row;
 	add_shortcut_style(sheet, server, who);
@@ -700,16 +707,11 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		 * is kept, or the config file's would be back next time.) */
 		qoo_setting_set(server, row->ref, row->value);
 		break;
-	case ACT_SET_TERMINAL: {
-		const struct qoo_terminal *all[CHOICES];
-		int n = qoo_terminals(all, CHOICES);
-		for (int i = 0; i < n && row->cell >= 0 && row->cell < row->nchoices; i++) {
-			if (!strcmp(all[i]->name, row->choice[row->cell])) {
-				qoo_setting_set(server, "terminal", all[i]->program);
-			}
+	case ACT_SET_TERMINAL:
+		if (row->cell >= 0 && row->cell < sheet->nterminals) {
+			qoo_setting_set(server, "terminal", sheet->terminals[row->cell]->program);
 		}
 		break;
-	}
 	case ACT_SET_REOPEN: {
 		static const char *const to[] = {"ask", "apps", "off"};
 		qoo_setting_set(server, "reopen", to[row->cell]);
@@ -769,6 +771,10 @@ void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	sheet->lend = false;
 	sheet->install = 0;
 	npictures = -1;
+	qoo_starters_free(sheet->starters, sheet->nstarters);
+	sheet->starters = NULL;
+	sheet->nstarters = 0;
+	sheet->general_loaded = false;
 	sheet->scroll = 0;
 	sheet->selected = -1;
 	sheet_rebuild(launcher);

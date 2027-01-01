@@ -917,6 +917,7 @@ void qoo_sheet_free(struct qoo_sheet *sheet) {
 	}
 	if (sheet->kind == SHEET_SETTINGS) {
 		sheet_screens_left(sheet->launcher->cursor);
+		qoo_starters_free(sheet->starters, sheet->nstarters);
 	}
 	if (sheet->timer) {
 		wl_event_source_remove(sheet->timer);

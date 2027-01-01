@@ -86,9 +86,16 @@ def test_what_starts_with_qoo(s):
         q.cmd("sheet", 1, "settings", "general")
         rows = {r["label"]: r for r in sheet(q)["rows"]}
         assert rows["The plain"]["on"] and not rows["The switched-off"]["on"], rows
+        entries(mine, recent={})
         for label in ("The plain", "The switched-off"):
             click_row(q, rows[label]["id"])
         assert q.cmd("settings")["settings"] == {"autostart.plain": "off"}
+        rows = {r["label"]: r for r in sheet(q)["rows"]}
+        assert not rows["The plain"]["on"] and rows["The switched-off"]["on"], rows
+        assert "The recent" not in rows
+        q.cmd("key", 1, "Escape")
+        q.cmd("sheet", 1, "settings", "general")
+        assert "The recent" in {r["label"] for r in sheet(q)["rows"]}
         assert ran(mine, system) == seen
         q.alive()
     finally:

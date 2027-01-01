@@ -448,6 +448,14 @@ def test_choose_a_terminal(s):
         assert [c["name"] for c in row["cells"]] == ["kitty", "Foot"] and row["pick"] == "kitty", row
         assert "ghostty is not installed. Using kitty" in row["value"], row
         q.screenshot("gone")
+        # A refresh keeps the choices in place. Opening General again finds new programs.
+        install(q.tools, "ghostty")
+        click_row(q, "often")
+        assert [c["name"] for c in sheet_row(q, "terminal_app")["cells"]] == ["kitty", "Foot"]
+        assert sheet_row(q, "terminal_app")["pick"] == "kitty"
+        q.cmd("key", 1, "Right")
+        q.cmd("key", 1, "Left")
+        assert sheet_row(q, "terminal_app")["pick"] == "Ghostty"
         pick(q, "terminal_app", "Foot")
         wait_for(lambda: q.cmd("settings")["settings"]["terminal"] == "foot", "it to be kept")
         assert "not installed" not in sheet_row(q, "terminal_app")["value"], sheet_row(q, "terminal_app")

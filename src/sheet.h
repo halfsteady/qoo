@@ -127,6 +127,11 @@ struct qoo_sheet {
 	int nrows;
 	int selected, hover;
 	int changes; // highlights, an index or one section of About
+	bool general_loaded; // the programs found when General opened
+	struct qoo_starter *starters;
+	int nstarters;
+	const struct qoo_terminal *terminals[CHOICES];
+	int nterminals;
 	bool places; // destinations in the window menu
 	bool moving; // only destinations, from the Share page in Mine
 	bool switching; // while a permission switch is changing

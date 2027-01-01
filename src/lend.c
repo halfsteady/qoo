@@ -65,23 +65,24 @@ static void installs_save(struct qoo_server *server) {
 			struct qoo_install *install = &server->installs[i];
 			snprintf(value, sizeof(value), "%s|%s|%s|%s", install->name, install->url,
 				install->task, install->cpi);
-			qoo_setting_set(server, key, value);
-		} else if (qoo_setting_get(server, key)) {
-			qoo_setting_set(server, key, NULL);
+			qoo_setting_put(server, key, value);
+		} else {
+			qoo_setting_put(server, key, NULL);
 		}
 	}
 	snprintf(value, sizeof(value), "%d", server->ninstalls);
-	qoo_setting_set(server, "installs", value);
+	qoo_setting_put(server, "installs", value);
+	qoo_settings_save(server);
 }
 
-/* The installs kept last time. The first time there is one: the
- * Controlplaine on this machine, where the adapter looks by default. */
 /* Where the Controlplaine on this machine is. */
 static const char *agent_local(struct qoo_server *server) {
 	const char *local = qoo_setting_get(server, "agent.local");
 	return local && local[0] ? local : "http://127.0.0.1:7710";
 }
 
+/* The installs kept last time. The first time there is one: the
+ * Controlplaine on this machine, where the adapter looks by default. */
 static void installs_load(struct qoo_server *server) {
 	if (server->installs_loaded) {
 		return;

@@ -8,7 +8,7 @@ import time
 from support import (
     ROOT, qooctl, wait_for, read, expect_file, sheet, sheet_row, person, press, may, pick, row_in_view,
     click_row, qooers, chosen_of, desktop_names, desktops, desktops_of, near, Reopening, middle,
-    infinite, screen_name, no_admin, Own, homes,
+    infinite, screen_name, no_admin, Own, homes, one_replacement,
 )
 
 
@@ -60,8 +60,13 @@ def test_settings_remove_keys(s):
     click_row(s, "install-2")
     assert not sheet_row(s, "install-2")["tail"]["at"]
     key("Right")
-    key("Return")
+    path = s.env["QOO_SETTINGS"]
+    with one_replacement(path):
+        key("Return")
     assert s.cmd("settings")["settings"]["installs"] == "1"
+    kept = read(path).splitlines()
+    assert "installs = 1" in kept and "install.1 = Here|http://127.0.0.1:1||" in kept, kept
+    assert not any(line.startswith("install.2") for line in kept), kept
 
 
 test_settings_remove_keys.settings = (
