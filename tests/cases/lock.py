@@ -165,14 +165,14 @@ def test_restart_with_windows(s):
     assert sheet_row(s, "restart")["enabled"]
     labels = [row["label"] for row in sheet(s)["rows"]]
     assert "One window will close for everyone." in labels, labels
-    assert "You can reopen apps, but unsaved work will be lost." in labels, labels
+    assert "Apps can ask you to save first. You can reopen them afterwards." in labels, labels
     s.screenshot("restart")
     s.cmd("key", 1, "Escape")
     s.cmd("set", "reopen", "off")
     s.cmd("key", 1, "alt+shift+e")
     labels = [row["label"] for row in sheet(s)["rows"]]
     assert all("reopen" not in label for label in labels)
-    assert "Unsaved work will be lost." in labels, labels
+    assert "Apps can ask you to save first." in labels, labels
     s.cmd("key", 1, "Return")
     assert s.proc.wait(timeout=5) == 0
 

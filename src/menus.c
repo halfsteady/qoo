@@ -1326,8 +1326,8 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 		snprintf(line, sizeof(line), windows == 1 ? "One window will close for everyone." :
 			"%d windows will close for everyone.", windows);
 		sheet_add_text(sheet, line);
-		sheet_add_text(sheet, reopen ? "You can reopen apps, but unsaved work will be lost." :
-			"Unsaved work will be lost.");
+		sheet_add_text(sheet, reopen ? "Apps can ask you to save first. You can reopen them afterwards." :
+			"Apps can ask you to save first.");
 		int terminals = qoo_exit_terminals(server);
 		if (terminals) {
 			snprintf(line, sizeof(line), terminals == 1 ?
