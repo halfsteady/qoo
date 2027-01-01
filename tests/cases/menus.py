@@ -960,7 +960,10 @@ def test_touch_bar(s):
     sam = Own(s, "Sam", "1200x760", home=True)
     for one in (mouse, sam):
         one.cmd("move", 200, 500)
-    window = Told(s, sam.cursor).new("Notes")
+    app = Told(s, sam.cursor)
+    floating = app.new("Paper")
+    s.cmd("place", floating, 125, 34)
+    window = app.new("Notes")
     s.cmd("tile", window, "max")
 
     def fitted(top):
@@ -984,9 +987,13 @@ def test_touch_bar(s):
             end = item["x"] + item["width"]
 
     wait_for(lambda: fitted(34), "the maximized window below the mouse bar")
+    original = s.windows()[floating]
+    assert original["y"] == 34
     before = pictures()
     s.cmd("audience", sam.id, "size", "1200x760+touch")
     wait_for(lambda: fitted(44), "the same window below the touch bar")
+    moved = s.windows()[floating]
+    assert moved["y"] == 44 and all(moved[k] == original[k] for k in ("x", "width", "height"))
     check(1200)
     after = pictures()
     assert [bool(ImageChops.difference(a, b).getbbox()) for a, b in zip(before, after)] == [False] * 3 + [True]
@@ -994,15 +1001,25 @@ def test_touch_bar(s):
     s.cmd("fullscreen", window, "on")
     s.cmd("audience", sam.id, "size", "1200x760")
     wait_for(lambda: fitted(34), "the full window after plugging in a mouse")
+    assert s.windows()[floating]["y"] == 34
     s.cmd("audience", sam.id, "size", "1200x760+touch")
     wait_for(lambda: fitted(44), "the full window after unplugging it")
     s.cmd("fullscreen", window, "off")
-    for size in ("820x1114+touch", "640x800+touch", "390x778", "844x324", "320x640"):
+    app.do("drop", "Paper")
+    s.cmd("audience", sam.id, "size", "820x1114+touch")
+    for count in (4, 9):
+        if count == 9:
+            for _ in range(5):
+                s.cmd("desktop-add", screen_name(s))
+        check(820)
+        items = sam.cmd("panel")["items"]
+        kinds = [i["kind"] for i in items]
+        assert kinds.count("desktop") == (4 if count == 4 else 0), items
+        assert ("desktops" in kinds) == (count == 9), items
+        assert any(i["kind"] == "window" and i["width"] >= 140 for i in items), items
+    for size in ("640x800+touch", "390x778", "844x324", "320x640"):
         s.cmd("audience", sam.id, "size", size)
         check(int(size.split("x")[0]))
-        if size.startswith("820x"):
-            items = sam.cmd("panel")["items"]
-            assert {"desktops", "window"} <= {i["kind"] for i in items}, items
     # Below the former bar, but still on Apps.
     sam.cmd("click", sam.item("apps")[0], 41)
     assert sam.cmd("launcher")["launcher"]["y"] >= 44

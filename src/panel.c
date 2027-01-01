@@ -31,6 +31,7 @@
 #define PANEL_TOUCH_W 40
 #define PANEL_WINDOW_MAX 210
 #define PANEL_WINDOW_MIN 56
+#define PANEL_WINDOW_TITLE 140 // room for a title before grouping touch buttons
 #define PANEL_LIST_W 44  // the button of the windows that have none
 #define PANEL_WORDED 480 // less, and "Apps" is a picture only (if there are windows)
 #define PANEL_MENU_W 40  // the button of a window's menu, there
@@ -964,13 +965,13 @@ static void panel_render(struct qoo_panel *panel) {
 		}
 	} else {
 		int room = w - x - after - need - 2 * edge - signs_w - clock_w - PANEL_PILL_LEAST - 12;
-		/* Group the wider numbers before they cost a window its title. Leave
-		 * room for a second pointer as well, up to a third of the bar for titles. */
+		/* Keep one tap per desktop while the windows still have room for
+		 * their titles. The other pointers have dots on the numbers. */
 		int places = room;
 		if (touch && n) {
-			titles = n * (PANEL_WINDOW_MAX + PANEL_GAP) - PANEL_GAP;
+			titles = n * (PANEL_WINDOW_TITLE + PANEL_GAP) - PANEL_GAP;
 			if (titles > w / 3) titles = w / 3;
-			places -= titles - need + PANEL_PILL_LEAST;
+			places -= titles - need;
 		}
 		listed = desktops_crowd(panel, home, others, places < w / 2 ? places : w / 2, false);
 		/* Even the homes may have to go in the list, as on a phone. */
@@ -1051,7 +1052,8 @@ zoom:
 		clock_text(server, dated, sizeof(dated), false);
 		qoo_text_size(PANEL_FONT, dated, 0, &tw, NULL);
 		int dated_w = button_width(panel, tw);
-		if (right - dated_w - edge - signs_w - PANEL_PILL_LEAST - 12 - (some > need ? some : need) >= x) {
+		if (some < titles) some = titles;
+		if (right - dated_w - edge - signs_w - PANEL_PILL_LEAST - 12 - some >= x) {
 			snprintf(clock, sizeof(clock), "%s", dated);
 			clock_tw = tw;
 			clock_w = dated_w;
