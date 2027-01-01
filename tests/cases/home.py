@@ -1495,15 +1495,15 @@ def test_homes_grey_box_and_older_windows(s):
 
     # Who shares with one person only has that back in one press as well.
     s.cmd("person", alex.who, "gives", robin.who, "default")
-    for usual, words in (("nothing", "Others can’t see it."), ("box", "Others see a grey box.")):
+    for usual, marked in (("nothing", "let-0"), ("box", "set-0-box")):
         gives(usual)
         x = app.new("kims-" + usual)
         out(x)
         assert shared(x) == {"everyone": usual, "people": {}}, shared(x)
         s.cmd("sheet", alex.cursor, "mine", x)
-        page = sheet(s, alex.cursor)["rows"]
-        assert words in [r["label"] or r["value"] for r in page], page
-        assert next(r for r in page if r["id"] == "share-back")["label"] == "Share as usual"
+        page = mine_rows(s, alex.cursor)
+        assert page[marked]["on"] and page[marked]["value"] == usual, page
+        assert page["share-back"]["label"] == "Share as usual"
         click_row(s, "share-back", alex.cursor)
         assert shared(x) == {"everyone": usual, "people": {str(kim.who): "all"}}, shared(x)
         s.cmd("sheet", alex.cursor, "close")
@@ -1788,7 +1788,7 @@ def test_homes_in_mine(s):
     assert [r["label"] for r in page["rows"] if r["kind"] == "header"] == ["Home  ·  1"]
     assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "You and admins"
     click_row(s, "share", alex.cursor)
-    assert not {"stop", "share-back", "all-see"} & set(mine_rows(s, alex.cursor))
+    assert not {"stop", "share-back", "let-0"} & set(mine_rows(s, alex.cursor))
     click_row(s, "home-who", alex.cursor)
     pick(s, f"who-{kim.who}", "use", alex.cursor)
     s.cmd("key", alex.cursor, "Escape")
@@ -1799,15 +1799,16 @@ def test_homes_in_mine(s):
     s.cmd("sheet", alex.cursor, "mine")
     click_row(s, "share", alex.cursor)
     page = mine_rows(s, alex.cursor)
-    assert f"let-{kim.who}" in page and f"let-{robin.who}" not in page and "all-see" not in page, page
+    assert f"let-{kim.who}" in page and f"let-{robin.who}" not in page and "let-0" not in page, page
     click_row(s, "stop", alex.cursor)
     assert not seen()
+    time.sleep(0.6) # (a second tap on that one does not share it again)
     click_row(s, "share-back", alex.cursor)
     assert seen() and "shared" not in s.windows()[w], s.windows()[w]
     # (For everybody who may come there it is as with any other.)
     level(s, "everyone", "desktop", f"home:{alex.who}", 1, "see")
     page = mine_rows(s, alex.cursor)
-    assert {"all-see", f"let-{robin.who}"} <= set(page), page
+    assert {"let-0", f"let-{robin.who}"} <= set(page), page
     s.alive()
 
 

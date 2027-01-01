@@ -22,7 +22,7 @@ static const char *const tab_names[TABS] = {"People", "Permissions", "Somebody n
 static const char *const tab_ids[TABS] = {"people", "table", "new", "open", "all", "gives"};
 static const char *const look_names[] = {"tab", "close", "header", "title", "text", "line",
 	"person", "face", "button", "chip", "card", "picture", "switch", "window", "cell",
-	"option", "field", "plate", "shot"};
+	"option", "field", "plate", "shot", "choice"};
 
 static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
 	const unsigned char *bytes = of;
@@ -1164,10 +1164,13 @@ static void build_pick(struct qoo_qooers *app) {
 	/* What follows, if nothing is said of this alone. */
 	bool confirm = ending || of->does == DO_FORGET || of->does == DO_GIVE_NOW;
 	bool can_undo = !confirm && of->does != DO_ASK_LEVEL;
+	bool let = of->does == DO_ASK_LET || of->does == DO_ASK_CHOICE;
+	bool few = of->does == DO_ASK_CHOICE && !of->on; // (and then all the switches)
 	if (confirm) {
 		qoo_text_copy(title, sizeof(title), app->question);
-	} else if (of->does == DO_ASK_LET) {
+	} else if (let) {
 		qoo_mine_asks(app, of, title, sizeof(title), undo, sizeof(undo));
+		can_undo = undo[0] != '\0';
 	} else if (of->does == DO_ASK_DESK) {
 		enum qoo_level all = output->desktop_access[of->desktop].everyone;
 		enum qoo_level level = who && all && !(who->outside && (all & ~who->level)) ? all & who->most :
@@ -1203,11 +1206,14 @@ static void build_pick(struct qoo_qooers *app) {
 		y += h + 2;
 	}
 	enum qoo_can which[QOO_CANS];
-	bool single = of->does == DO_ASK_WINDOW || of->does == DO_ASK_LET;
-	int n = confirm ? 0 : qoo_cans_of(single, which);
+	bool single = of->does == DO_ASK_WINDOW || let;
+	int n = confirm || few ? 0 : qoo_cans_of(single, which);
+	if (few) {
+		y = qoo_mine_choices(app, of, (enum qoo_level)at.n, can_undo && !at.said, y, w);
+	}
 	for (int i = 0; i < n; i++, y += row) {
 		qoo_page_switch(app, PANE_PICK, DO_PICK, "pick", which[i], (enum qoo_level)at.n,
-			of->does == DO_ASK_LET ? qoo_mine_never(app, of, which[i]) :
+			let ? qoo_mine_never(app, of, which[i]) :
 			qoo_can_never(who, which[i], single), 6, y, w - 12, row);
 	}
 	y += 8;
@@ -1219,7 +1225,10 @@ static void build_pick(struct qoo_qooers *app) {
 	int below = py + at.box.height + 4;
 	int h = y > app->h - 16 ? app->h - 16 : y;
 	int top = below + h <= app->h - 8 ? below : py - 4 - h >= 8 ? py - 4 - h : app->h - 8 - h;
-	if (ending && top < below && top + h > py) px = app->w - w - 8;
+	bool over = top < below && top + h > py;
+	if (ending && over) px = app->w - w - 8;
+	/* (Nor is a second tap to choose something there.) */
+	if (let && over && view->x + at.box.x - 8 - w >= 8) px = view->x + at.box.x - 8 - w;
 	app->view[PANE_PICK] = (struct wlr_box){px < 8 ? 8 : px, top, w, h};
 }
 
@@ -1242,6 +1251,39 @@ static void clamp(struct qoo_qooers *app) {
 /* Is that page one of this app's, for them? */
 static bool has_tab(const struct qoo_qooers *app, int tab, bool admin) {
 	return app->mine == (tab >= TAB_OPEN) && (tab != TAB_ALL || admin);
+}
+
+/* What it is called, and each of its pages. */
+static void add_tabs(struct qoo_qooers *app, bool admin, int closes) {
+	int x = 16;
+	const char *name = app->mine ? "Mine" : "Qooers";
+	int title = qoo_page_wide("Sans Bold 13", name), all = 0, gap = app->narrow ? 14 : 22, tabs = 0;
+	for (int t = 0; t < TABS; t++) {
+		if (has_tab(app, t, admin)) {
+			all += qoo_page_wide(FONT, tab_names[t]) + gap;
+			tabs++;
+		}
+	}
+	if (x + title + gap + all + closes <= app->w) {
+		struct piece *p = qoo_page_add(app, PANE_FRAME, LOOK_TITLE, DO_NOTHING, "title", name, x, 0, title + 2, HEAD_H);
+		p->n = 3;
+		x += title + gap;
+	}
+	int spare = app->w - closes - x - all;
+	for (int t = 0; t < TABS; t++) {
+		if (!has_tab(app, t, admin)) {
+			continue;
+		}
+		char id[48];
+		int tw = qoo_page_wide(FONT, tab_names[t]);
+		tw = spare < 0 ? tw + spare / tabs : tw; // (there is not even room for those)
+		snprintf(id, sizeof(id), "tab-%s", tab_ids[t]);
+		struct piece *p = qoo_page_add(app, PANE_FRAME, LOOK_TAB, DO_TAB, id, tab_names[t], x - gap / 2, 0,
+			tw + gap, HEAD_H);
+		p->n = t;
+		p->on = t == (int)app->tab;
+		x += tw + gap;
+	}
 }
 
 /* False: it is not for them any more. */
@@ -1304,34 +1346,9 @@ static bool build(struct qoo_qooers *app) {
 		app->narrow && list ? 0 : under};
 
 	/* The names of the pages, and the way out. (On a phone there may be no Escape key.) */
-	int x = 16, closes = app->touch ? 44 : 34;
-	const char *name = app->mine ? "Mine" : "Qooers";
-	int title = qoo_page_wide("Sans Bold 13", name), all = 0, gap = app->narrow ? 14 : 22, tabs = 0;
-	for (int t = 0; t < TABS; t++) {
-		if (has_tab(app, t, admin)) {
-			all += qoo_page_wide(FONT, tab_names[t]) + gap;
-			tabs++;
-		}
-	}
-	if (x + title + gap + all + closes <= app->w) {
-		struct piece *p = qoo_page_add(app, PANE_FRAME, LOOK_TITLE, DO_NOTHING, "title", name, x, 0, title + 2, HEAD_H);
-		p->n = 3;
-		x += title + gap;
-	}
-	int spare = app->w - closes - x - all;
-	for (int t = 0; t < TABS; t++) {
-		if (!has_tab(app, t, admin)) {
-			continue;
-		}
-		char id[48];
-		int tw = qoo_page_wide(FONT, tab_names[t]);
-		tw = spare < 0 ? tw + spare / tabs : tw; // (there is not even room for those)
-		snprintf(id, sizeof(id), "tab-%s", tab_ids[t]);
-		struct piece *p = qoo_page_add(app, PANE_FRAME, LOOK_TAB, DO_TAB, id, tab_names[t], x - gap / 2, 0,
-			tw + gap, HEAD_H);
-		p->n = t;
-		p->on = t == (int)app->tab;
-		x += tw + gap;
+	int closes = app->touch ? 44 : 34;
+	if (!app->mine || !qoo_mine_shares(app)) {
+		add_tabs(app, admin, closes);
 	}
 	qoo_page_add(app, PANE_FRAME, LOOK_CLOSE, DO_CLOSE, "close", "", app->w - closes - 4, (HEAD_H - closes) / 2,
 		closes, closes);
@@ -1560,6 +1577,17 @@ static void draw_picture(cairo_t *cr, struct qoo_qooers *app, const struct piece
 	}
 }
 
+/* At the end of a button that has more come up. */
+static void draw_down(cairo_t *cr, const struct wlr_box *b) {
+	double cx = b->x + b->width - 14, cy = b->y + b->height / 2.0;
+	cairo_set_source_rgb(cr, dim_color[0], dim_color[1], dim_color[2]);
+	cairo_set_line_width(cr, 1.3);
+	cairo_move_to(cr, cx - 3.5, cy - 1.5);
+	cairo_line_to(cr, cx, cy + 2);
+	cairo_line_to(cr, cx + 3.5, cy - 1.5);
+	cairo_stroke(cr);
+}
+
 static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *p, const struct wlr_box *b,
 		bool lit) {
 	/* (Nothing, a box, to look; and then the more, the bluer.) */
@@ -1588,10 +1616,16 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		}
 		cairo_set_source_rgb(cr, dim_color[0], dim_color[1], dim_color[2]);
 		cairo_set_line_width(cr, 1.6);
-		cairo_move_to(cr, mx - 4.5, my - 4.5);
-		cairo_line_to(cr, mx + 4.5, my + 4.5);
-		cairo_move_to(cr, mx + 4.5, my - 4.5);
-		cairo_line_to(cr, mx - 4.5, my + 4.5);
+		if (p->does == DO_BACK) {
+			cairo_move_to(cr, mx + 2.5, my - 5.5);
+			cairo_line_to(cr, mx - 3, my);
+			cairo_line_to(cr, mx + 2.5, my + 5.5);
+		} else {
+			cairo_move_to(cr, mx - 4.5, my - 4.5);
+			cairo_line_to(cr, mx + 4.5, my + 4.5);
+			cairo_move_to(cr, mx + 4.5, my - 4.5);
+			cairo_line_to(cr, mx - 4.5, my + 4.5);
+		}
 		cairo_stroke(cr);
 		return;
 	}
@@ -1629,7 +1663,17 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		break;
 	case LOOK_FACE: {
 		struct qoo_person *who = qoo_person_by_id(server, p->who);
-		qoo_page_face(cr, who, p->label, b->x, b->y, b->width, who && !qoo_page_here(who));
+		if (p->who) {
+			qoo_page_face(cr, who, p->label, b->x, b->y, b->width, who && !qoo_page_here(who));
+			return;
+		}
+		qoo_page_fill(cr, b, b->width / 2.0, 1, 1, 1, 0.14); // (all others)
+		for (int i = -1; i < 2; i++) {
+			cairo_new_path(cr);
+			cairo_arc(cr, b->x + b->width / 2.0 + 7 * i, b->y + b->height / 2.0, 2, 0, 2 * M_PI);
+			cairo_set_source_rgb(cr, text_color[0], text_color[1], text_color[2]);
+			cairo_fill(cr);
+		}
 		return;
 	}
 	case LOOK_BUTTON: {
@@ -1658,13 +1702,34 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 			qoo_page_fill(cr, b, 8, 1, 1, 1, 0.07);
 		}
 		qoo_page_line(cr, FONT_SMALL, p->label, b->x + 10, b, b->width - 26, p->said ? text_color : dim_color);
-		double cx = b->x + b->width - 14, cy = b->y + b->height / 2.0;
-		cairo_set_source_rgb(cr, dim_color[0], dim_color[1], dim_color[2]);
-		cairo_set_line_width(cr, 1.3);
-		cairo_move_to(cr, cx - 3.5, cy - 1.5);
-		cairo_line_to(cr, cx, cy + 2);
-		cairo_line_to(cr, cx + 3.5, cy - 1.5);
-		cairo_stroke(cr);
+		draw_down(cr, b);
+		break;
+	}
+	case LOOK_CHOICE: {
+		const float *color = p->off ? faint_color : text_color;
+		bool down = p->does == DO_ASK_CHOICE;
+		if (p->on) {
+			qoo_page_fill(cr, b, 8, 0.15, 0.25, 0.37, 1);
+			qoo_page_frame(cr, b, 8, 1.5, blue, 0.85);
+		} else {
+			qoo_page_fill(cr, b, 8, 1, 1, 1, p->off ? 0.03 : 0.09);
+		}
+		qoo_text_size("Sans 10", p->label, b->width - 8, &w, NULL);
+		double tx = down ? b->x + 14 : b->x + (b->width - w - (p->on ? 16 : 0)) / 2.0;
+		if (p->on) {
+			double cy = b->y + b->height / 2.0;
+			cairo_move_to(cr, tx, cy + 0.5);
+			cairo_line_to(cr, tx + 3.5, cy + 4);
+			cairo_line_to(cr, tx + 10, cy - 4);
+			cairo_set_source_rgb(cr, color[0], color[1], color[2]);
+			cairo_set_line_width(cr, 1.8);
+			cairo_stroke(cr);
+			tx += 16;
+		}
+		qoo_page_line(cr, "Sans 10", p->label, tx, b, b->x + b->width - tx - 4, color);
+		if (down) {
+			draw_down(cr, b);
+		}
 		break;
 	}
 	case LOOK_CARD:
@@ -1954,7 +2019,7 @@ static void say(struct qoo_qooers *app, const struct piece *p) {
 	if (undo) {
 		app->asks.does = DO_NOTHING;
 	}
-	if (of.does == DO_ASK_LET) {
+	if (of.does == DO_ASK_LET || of.does == DO_ASK_CHOICE) {
 		qoo_mine_say(app, &of, undo, can);
 		return;
 	}
@@ -2295,7 +2360,12 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		}
 		break;
 	case DO_ASK_LET:
-		app->asks = p;
+	case DO_ASK_CHOICE:
+	case DO_MORE:
+		if (p.does != DO_MORE) {
+			app->asks = p;
+		}
+		app->asks.on = p.does == DO_MORE; // (all of the switches, in place of the few choices)
 		app->scroll[PANE_PICK] = 0;
 		app->lit[0] = '\0';
 		break;
@@ -2353,7 +2423,7 @@ static void step(struct qoo_qooers *app, int dx, int dy) {
 		}
 		double x = app->view[p->pane].x + p->box.x, y = app->view[p->pane].y + p->box.y - app->scroll[p->pane];
 		if (!was) { // (whom it is about, or what it is now)
-			bool first = app->mine && !app->asks.does ? p->on && p->does == DO_CARD :
+			bool first = app->mine && !app->asks.does && !app->share ? p->on && p->does == DO_CARD :
 				app->asks.does || app->tab != TAB_PEOPLE ? p->on && p->look != LOOK_TAB :
 				p->does == DO_PERSON && (p->on || app->narrow);
 			if (first || (!best && p->pane != PANE_FRAME)) {
@@ -2586,12 +2656,21 @@ bool qoo_qooers_find_at(struct qoo_launcher *launcher, double lx, double ly) {
 void qoo_qooers_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_qooers *app = launcher->qooers;
 	const struct piece *p = piece_at(launcher, lx, ly);
+	uint32_t now = qoo_now_msec();
+	/* (Where a window is shared, a second tap is never for what the first has put there: "Share
+	 * with everyone" comes in the place of "Stop sharing".) */
+	bool again = app->share && now - app->tapped < 500 && fabs(lx - app->tap_x) < 24 &&
+		fabs(ly - app->tap_y) < 24 && p && strcmp(p->id, app->tap);
 	app->keys = false;
 	/* (What they were about to press has just made way for something else.) */
-	if (p && app->moved && qoo_now_msec() - app->moved < 500 && p->does != DO_PERSON &&
-			p->does != DO_TAB && p->does != DO_BACK && p->does != DO_CLOSE) {
+	if (again || (p && app->moved && now - app->moved < 500 && p->does != DO_PERSON &&
+			p->does != DO_TAB && p->does != DO_BACK && p->does != DO_CLOSE)) {
 		return;
 	} else if (p) {
+		snprintf(app->tap, sizeof(app->tap), "%s", p->id);
+		app->tapped = now;
+		app->tap_x = lx;
+		app->tap_y = ly;
 		snprintf(app->lit, sizeof(app->lit), "%s", p->id);
 		run(launcher, p);
 		return;
@@ -2645,10 +2724,23 @@ void qoo_qooers_scroll(struct qoo_launcher *launcher, int pixels) {
 
 /* ---- coming and going -------------------------------------------------------------------------- */
 
+/* Stands for where each of the things is that are there to be pressed (even if not just now). */
+static uint64_t where_all(struct qoo_qooers *app) {
+	uint64_t sum = mixed(0xcbf29ce484222325u, app->scroll, sizeof(app->scroll));
+	sum = mixed(sum, app->view, sizeof(app->view));
+	for (int i = 0; i < app->n; i++) {
+		const struct piece *p = &app->pieces[i];
+		if (p->does && (!app->asks.does || p->pane == PANE_PICK)) {
+			sum = mixed(mixed(sum, p->id, sizeof(p->id)), &p->box, sizeof(p->box));
+		}
+	}
+	return sum;
+}
+
 /* Things are not as they were when it was drawn. */
 void qoo_qooers_follow(struct qoo_launcher *launcher) {
 	struct qoo_qooers *app = launcher->qooers;
-	uint64_t drawn = app->drawn;
+	uint64_t drawn = app->drawn, where = where_all(app);
 	double x, y;
 	qoo_cursor_glass(launcher->cursor, &x, &y);
 	const struct piece *p = piece_at(launcher, x, y);
@@ -2666,6 +2758,8 @@ void qoo_qooers_follow(struct qoo_launcher *launcher) {
 		} else {
 			follow_keys(app);
 		}
+		/* (Of a finger on its way there is nothing to see: so none of it counts just then.) */
+		app->moved = app->share && where_all(app) != where ? qoo_now_msec() : app->moved;
 		qoo_qooers_render(launcher);
 	}
 }
@@ -2822,9 +2916,9 @@ void qoo_qooers_describe(struct qoo_launcher *launcher, FILE *out) {
 		fputs(",\"value\":", out);
 		qoo_json_string(out, p->note);
 		fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"visible\":%s,\"enabled\":%s,"
-			"\"on\":%s,\"said\":%s,\"may\":\"%s\"}", launcher->x + view->x + p->box.x, launcher->y + y,
+			"\"on\":%s,\"said\":%s,\"who\":%u,\"may\":\"%s\"}", launcher->x + view->x + p->box.x, launcher->y + y,
 			p->box.width, p->box.height, visible ? "true" : "false", in_reach(app, p) ? "true" : "false",
-			p->on ? "true" : "false", p->said ? "true" : "false", p->look == LOOK_PERSON ? p->screen : "");
+			p->on ? "true" : "false", p->said ? "true" : "false", p->who, p->look == LOOK_PERSON ? p->screen : "");
 	}
 	fputs("]}", out);
 }

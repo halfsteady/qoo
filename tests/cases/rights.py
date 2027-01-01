@@ -339,7 +339,7 @@ def test_mine_is_what_somebody_has_open(s):
     click_row(s, f"card-{kims}")
     click_row(s, "share")
     assert sheet(s)["window"] == kims and mine_rows(s, 1)["share-title"]["label"] == "Who may use kims", sheet(s)
-    click_row(s, "all-type")
+    click_row(s, "set-0-see")
     assert "shared" not in s.windows()[kims] and s.windows()[kims]["access"]["everyone"] != "unsaid", s.windows()[kims]
     s.cmd("person", 1, "admin", "on")
     # Somebody else has nothing of theirs there, by no way.
@@ -366,20 +366,24 @@ def test_share_with_switches(s):
     s.cmd("sheet", alex.cursor, "window", w)
     click_row(s, "share", alex.cursor)
     assert sheet(s, alex.cursor)["window"] == w
-    ons = lambda: {i[4:] for i, r in rows("all-").items() if r["on"]}
+    ons = lambda: may(rows()["let-0"]["value"], window=True)
     assert ons() == {"see", "move", "type"} and f"let-{alex.who}" not in rows(), rows()
-    click_row(s, "all-type", alex.cursor)
+    click_row(s, "let-0", alex.cursor)
+    assert rows()["pick-title"]["label"] == "Everyone else and diary" and "pick-undo" not in rows(), rows()
+    click_row(s, "pick-type", alex.cursor)
     assert shared()["everyone"] == "see+move" and ons() == {"see", "move"}, shared()
-    click_row(s, "all-see", alex.cursor) # (which takes along what needs it)
+    click_row(s, "pick-see", alex.cursor) # (which takes along what needs it)
     assert ons() == set() and shared()["everyone"] == "nothing", shared()
+    alex.cmd("key", "Escape")
     chip = lambda: rows()[f"let-{kim.who}"]
-    assert chip()["label"] == "as everyone: Nothing" and not chip()["said"], chip()
+    says = lambda: rows()[f"status-{kim.who}"]["label"]
+    assert chip()["value"] == "nothing" and not chip()["said"] and says() == "Here now · as everyone", rows()
     click_row(s, f"let-{kim.who}", alex.cursor)
     click_row(s, "pick-type", alex.cursor)
     click_row(s, "pick-close", alex.cursor)
     assert shared() == {"everyone": "nothing", "people": {str(kim.who): "use+close"}}, shared()
     alex.cmd("key", "Escape")
-    assert chip()["said"] and chip()["label"] == "Type, close", chip()
+    assert chip()["said"] and chip()["label"] == "Type, close  ›" and says() == "Here now · own setting", rows()
 
     # An admin lets Kim only look there: then that is all there is to give.
     level(s, kim.cursor, "level", "see")
@@ -395,11 +399,11 @@ def test_share_with_switches(s):
 
     # What an admin says of this window counts, and is not theirs to change.
     level(s, "everyone", "window", w, "see")
-    wait_for(lambda: all(not r["enabled"] for r in rows("all-").values()), "that to be so", timeout=4)
+    wait_for(lambda: not rows("set-") and not rows()["let-0"]["enabled"], "that to be so", timeout=4)
     assert "stop" not in rows() and "share-back" not in rows() and not chip()["enabled"], rows()
     assert any("Only an admin can change" in r["value"] for r in sheet(s, alex.cursor)["rows"])
     before = shared()
-    row = rows()["all-type"]
+    row = rows()["let-0"]
     alex.cmd("click", row["x"] + 20, row["y"] + 20)
     assert shared() == before
     level(s, "everyone", "window", w, "default")
@@ -410,6 +414,7 @@ def test_share_with_switches(s):
     click_row(s, "share-back", alex.cursor)
     assert ons() == {"see", "move", "type"}, shared()
     s.cmd("person", kim.who, "shared", w, "see")
+    time.sleep(0.6) # (nor is the other way round done by a second tap)
     click_row(s, "stop", alex.cursor)
     assert shared() == {"everyone": "nothing", "people": {}} and "stop" not in rows(), shared()
     # Escape goes to all of them, if they came from there.
@@ -438,12 +443,13 @@ def test_mine_fixed_sharing_on_a_phone(s):
     s.cmd("sheet", alex.cursor, "mine", window)
     rows = lambda: mine_rows(s, alex.cursor)
     row = f"let-{kim.who}"
-    assert not rows()[row]["enabled"] and rows()[row]["label"] == "Look only"
+    assert not rows()[row]["enabled"] and rows()[row]["label"] == "View only"
     assert any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
     level(s, kim.cursor, "window", window, "default")
     wait_for(lambda: rows()[row]["enabled"], "the row to be available")
     assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
     assert rows()[row]["height"] >= 38
+    time.sleep(0.6) # (what has only just come there is not pressed)
     click_row(s, row, alex.cursor)
     assert rows()["pick-undo"]["height"] >= 38
 

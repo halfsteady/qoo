@@ -461,10 +461,12 @@ void qoo_mine_asks(struct qoo_qooers *app, const struct piece *of, char *title, 
 		char *undo, size_t undo_size) {
 	struct qoo_toplevel *window;
 	struct qoo_person *who;
-	if (about(app, of, &window, &who) && who) {
-		snprintf(title, size, "%.60s and %.90s", qoo_person_called(who),
+	if (about(app, of, &window, &who)) {
+		snprintf(title, size, "%.60s and %.90s", who ? qoo_person_called(who) : "Everyone else",
 			window ? qoo_toplevel_title(window) : "what I open");
-		if (who->outside) {
+		if (!who) {
+			undo[0] = '\0'; // (there is nothing that it would be as)
+		} else if (who->outside) {
 			snprintf(undo, undo_size, "As they were invited");
 		} else if (window) {
 			snprintf(undo, undo_size, "Use the default for this window");
@@ -485,76 +487,358 @@ void qoo_mine_say(struct qoo_qooers *app, const struct piece *of, bool undo, enu
 }
 
 /* Everyone, with a switch for each thing that can be done. */
-static int add_everyone(struct qoo_qooers *app, struct qoo_toplevel *window, int x, int y, int w) {
+static int add_everyone(struct qoo_qooers *app, int x, int y, int w) {
 	enum qoo_can which[QOO_CANS];
-	struct piece of = {.window = window ? window->id : 0};
 	int n = qoo_cans_of(true, which), across = w >= 900 ? 5 : w >= 560 ? 3 : w >= 400 ? 2 : 1;
 	int each = (w - (across - 1) * GAP) / across, note = 0;
-	const char *no = settled(app, window, NULL) ? "" : NULL;
-	enum qoo_level level = level_for(app, window, NULL);
 	for (int i = 0; i < n; i++) {
 		int h = qoo_text_block(NULL, FONT_SMALL, qoo_cans[which[i]].says, 0, 0, each - SWITCH_ROOM, 3, NULL);
 		note = h > note ? h : note;
 	}
 	int h = 11 + qoo_page_high(FONT) + note + 11;
 	for (int i = 0; i < n; i++) {
-		struct piece *p = qoo_page_switch(app, PANE_PAGE, DO_LET, "all", which[i], level, no,
+		qoo_page_switch(app, PANE_PAGE, DO_LET, "all", which[i], level_for(app, NULL, NULL), NULL,
 			x + i % across * (w + GAP) / across, y + i / across * (h + GAP), each, h);
-		p->window = of.window;
-		if (no) {
-			qoo_text_copy(p->note, sizeof(p->note), qoo_cans[which[i]].says);
-		}
 	}
 	return y + (n + across - 1) / across * (h + GAP);
 }
 
+/* Who it is, and below that in small how things stand with them. */
+static void add_name(struct qoo_qooers *app, struct qoo_person *who, const char *status, int x, int y,
+		int w, int h) {
+	char id[48];
+	int face = 30, left = x + face + 12, top = y + (h - 36) / 2 + 1;
+	const char *name = who ? qoo_person_called(who) : "Everyone else";
+	qoo_page_add(app, PANE_PAGE, LOOK_FACE, DO_NOTHING, "", name, x, y + (h - face) / 2 + 1, face, face)
+		->who = who ? who->id : 0;
+	snprintf(id, sizeof(id), "name-%u", who ? who->id : 0);
+	qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, name, left, top, x + w - left, 20);
+	snprintf(id, sizeof(id), "status-%u", who ? who->id : 0);
+	qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, status, left, top + 20, x + w - left, 16)->n = 2;
+}
+
 /* And then one by one, each with what they may do, which can be made another. */
-static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x, int y, int w) {
-	struct qoo_server *server = by_of(app)->server;
+static int add_others(struct qoo_qooers *app, int x, int y, int w) {
 	struct qoo_person *who, *me = by_of(app)->who;
-	uint32_t owner = window ? window->opened_by : me->id;
-	struct qoo_output *home = window && window->output && window->output->home ? window->output : NULL;
-	int n = 0, h = app->touch ? 56 : 46, face = 30;
-	wl_list_for_each(who, &server->people, link) {
-		if (!other(who, owner) || (home && !qoo_desktop_open_to_person(home, 0, who))) {
+	int n = 0, h = app->touch ? 56 : 46;
+	wl_list_for_each(who, &me->server->people, link) {
+		if (!other(who, me->id)) {
 			continue;
 		} else if (n++ == 0) {
-			y = qoo_page_head(app, PANE_PAGE, home ? "People with desktop access" : "By person", x, y, w);
+			y = qoo_page_head(app, PANE_PAGE, "By person", x, y, w);
 		}
 		char id[48], label[80];
-		enum qoo_level level = level_for(app, window, who);
-		bool said = said_of(app, window, who) != QOO_UNSAID, fixed = settled(app, window, who);
+		enum qoo_level level = level_for(app, NULL, who);
+		bool said = said_of(app, NULL, who) != QOO_UNSAID;
 		/* (Of a guest there is nothing that follows from what is said for all.) */
-		snprintf(label, sizeof(label), "%s%s", said || app->narrow || fixed || who->outside ? "" :
-			"as everyone: ", qoo_level_short(level));
-		if (!said && !fixed && !who->outside && window && level != level_for(app, window, NULL)) {
-			snprintf(label, sizeof(label), "%s%s", app->narrow ? "" : "on this desktop: ",
-				qoo_level_short(level)); // (an admin lets them do less than all others)
-		}
-		int chip = qoo_page_chip_width(label), room = w - face - 12 - chip - 12;
+		snprintf(label, sizeof(label), "%s%s", said || app->narrow || who->outside ? "" : "as everyone: ",
+			qoo_level_short(level));
+		int chip = qoo_page_chip_width(label);
 		qoo_page_add(app, PANE_PAGE, LOOK_LINE, DO_NOTHING, "", "", x, y, w, 1);
-		qoo_page_add(app, PANE_PAGE, LOOK_FACE, DO_NOTHING, "", qoo_person_called(who), x,
-			y + (h - face) / 2 + 1, face, face)->who = who->id;
-		int top = y + (h - 36) / 2 + 1;
-		snprintf(id, sizeof(id), "name-%u", who->id);
-		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, qoo_person_called(who), x + face + 12, top,
-			room, 20);
-		const char *status = fixed ? "Set by an admin" : !qoo_page_here(who) ? "not here now" :
-			who->agent ? "agent" : who->outside ? "a guest" : "here now";
-		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "", status, x + face + 12, top + 20, room, 16)
-			->n = 2;
+		add_name(app, who, !qoo_page_here(who) ? "not here now" : who->agent ? "agent" :
+			who->outside ? "a guest" : "here now", x, y, w - chip - 12, h);
 		snprintf(id, sizeof(id), "let-%u", who->id);
 		struct piece *p = qoo_page_add(app, PANE_PAGE, LOOK_CHIP, DO_ASK_LET, id, label, x + w - chip,
 			y + (h - qoo_page_chip_height(app)) / 2 + 1, chip, qoo_page_chip_height(app));
 		snprintf(p->note, sizeof(p->note), "%s", qoo_level_name(level));
 		p->who = who->id;
-		p->window = window ? window->id : 0;
 		p->n = (int)level;
 		p->said = said;
-		p->off = fixed;
 		y += h;
 	}
 	return y + (n ? 12 : 0);
+}
+
+/* ---- what others may do with one window ------------------------------------------------ */
+
+/* What there is to choose with one press: what one gets to with the switches as well. All
+ * else that can hold is set with those, under More. */
+static const struct { enum qoo_can can; const char *label; } choices[] = {{QOO_CAN_BOX, "Grey box"},
+	{QOO_CAN_SEE, "View only"}, {QOO_CAN_TYPE, "Click & type"}};
+#define CHOICES ((int)(sizeof(choices) / sizeof(choices[0])))
+#define MARK 16 // room for the mark before the one that holds
+
+/* Which of them that is; -1: none. (To open apps says nothing of a window.) */
+static int chosen(enum qoo_level level) {
+	for (int i = 0; i < CHOICES; i++) {
+		if ((level | QOO_OPEN) == (qoo_cans[choices[i].can].level | QOO_OPEN)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* Why they cannot be given that, if they cannot: one of the switches that are between what
+ * they have and that is not to be touched. (Of several the last, which is more than the others.) */
+static const char *never(struct qoo_qooers *app, const struct piece *of, enum qoo_level now,
+		enum qoo_level then) {
+	enum qoo_can which[QOO_CANS];
+	int n = qoo_cans_of(true, which);
+	const char *no = NULL;
+	for (int i = 0; i < n; i++) {
+		const char *why = qoo_level_on_for(now, which[i]) == qoo_level_on_for(then, which[i]) ? NULL :
+			qoo_mine_never(app, of, which[i]);
+		no = why ? why : no;
+	}
+	return no;
+}
+
+static void choose(struct qoo_qooers *app, const struct piece *p) {
+	struct qoo_toplevel *window;
+	struct qoo_person *who;
+	enum qoo_level level = (enum qoo_level)p->n;
+	if (about(app, p, &window, &who) && window && !(who && who->admin) && !settled(app, window, who) &&
+			!never(app, p, level_for(app, window, who), level)) {
+		let(app, window, who ? who->id : 0, level);
+	}
+}
+
+static bool by_finger(const struct qoo_qooers *app) {
+	return app->touch || app->narrow;
+}
+
+/* (A finger needs a little more than the other buttons have.) */
+static int press_height(const struct qoo_qooers *app) {
+	return by_finger(app) ? 44 : 32;
+}
+
+static struct piece *add_choice(struct qoo_qooers *app, enum pane pane, enum look look, enum does does,
+		const char *id, const char *label, const struct piece *of, enum qoo_level level, int x, int y,
+		int w, int h) {
+	struct piece *p = qoo_page_add(app, pane, look, does, id, label, x, y, w, h);
+	qoo_text_copy(p->note, sizeof(p->note), qoo_level_name(level));
+	p->who = of->who;
+	p->window = of->window;
+	p->n = (int)level;
+	return p;
+}
+
+/* One of those that can be chosen, for the one it is about. */
+static struct piece *add_which(struct qoo_qooers *app, enum pane pane, enum look look, int i,
+		const struct piece *of, enum qoo_level now, int x, int y, int w, int h) {
+	char id[48];
+	enum qoo_level level = qoo_cans[choices[i].can].level;
+	snprintf(id, sizeof(id), "set-%u-%s", of->who, qoo_cans[choices[i].can].name);
+	struct piece *p = add_choice(app, pane, look, DO_CHOOSE, id, choices[i].label, of, level, x, y, w, h);
+	const char *no = never(app, of, now, level);
+	p->on = i == chosen(now);
+	p->off = no != NULL;
+	if (no) {
+		qoo_text_copy(p->note, sizeof(p->note), no);
+	}
+	return p;
+}
+
+/* The way to the switches says what holds, if that is none of those. */
+static int more_words(enum qoo_level now, char *label, size_t size) {
+	snprintf(label, size, "%s  ›", chosen(now) < 0 ? qoo_level_short(now) : "More");
+	return qoo_page_wide("Sans 10", label);
+}
+
+static struct piece *add_more(struct qoo_qooers *app, enum pane pane, enum does does, const char *id,
+		const struct piece *of, enum qoo_level now, int x, int y, int w, int h) {
+	char label[48];
+	more_words(now, label, sizeof(label));
+	struct piece *p = add_choice(app, pane, LOOK_CHOICE, does, id, label, of, now, x, y, w, h);
+	p->on = chosen(now) < 0;
+	return p;
+}
+
+/* What comes up where there is no room for all of them, under what is there already. Returns
+ * where it ends. */
+int qoo_mine_choices(struct qoo_qooers *app, const struct piece *of, enum qoo_level now, bool as_all, int y,
+		int w) {
+	for (int i = 0; i < CHOICES; i++, y += 44) {
+		struct piece *p = add_which(app, PANE_PICK, LOOK_OPTION, i, of, now, 6, y, w - 12, 44);
+		p->on = p->on && !as_all;
+		if (!p->off) {
+			qoo_text_copy(p->note, sizeof(p->note), qoo_cans[choices[i].can].says);
+		}
+	}
+	add_more(app, PANE_PICK, DO_MORE, "more", of, now, 10, y + 4, w - 20, press_height(app));
+	return y + 4 + press_height(app);
+}
+
+/* How wide they are: each has room for its mark, and the last for the longest word there is
+ * for what somebody may do. So nothing moves under a finger when something else holds. */
+static int widths(const struct qoo_qooers *app, int each[CHOICES + 1]) {
+	static const enum qoo_level most[] = {QOO_MOVE | QOO_USE, QOO_MOVE | QOO_CLOSE, QOO_USE | QOO_CLOSE, QOO_ALL};
+	int all = 0, last = 0;
+	for (int i = 0; i < CHOICES; i++) {
+		each[i] = qoo_page_wide("Sans 10", choices[i].label) + MARK + 12;
+		all += each[i] + GAP;
+	}
+	for (size_t i = 0; i < sizeof(most) / sizeof(most[0]); i++) {
+		char word[48];
+		int wide = more_words(most[i], word, sizeof(word));
+		last = wide > last ? wide : last;
+	}
+	each[CHOICES] = last + MARK + 12;
+	return all - GAP;
+}
+
+/* Where what somebody may do with it comes from, in short. */
+static const char *whence(const struct qoo_qooers *app, struct qoo_toplevel *window, struct qoo_person *who) {
+	return said_of(app, window, who) ? "own setting" : who->outside ? "as invited" :
+		level_for(app, window, who) != level_for(app, window, NULL) ? "on this desktop" : "as everyone";
+}
+
+/* How things stand with them, in short. (Under "Been here" it is known that they are not.) */
+static void status_of(const struct qoo_qooers *app, struct qoo_toplevel *window, struct qoo_person *who,
+		bool away, char *text, size_t size) {
+	if (who && who->admin) {
+		snprintf(text, size, "Admin · can do everything");
+	} else if (settled(app, window, who)) {
+		snprintf(text, size, "Set by an admin");
+	} else if (!who) {
+		snprintf(text, size, "Default for this window");
+	} else if (away) {
+		snprintf(text, size, "%s", whence(app, window, who));
+		text[0] = g_ascii_toupper(text[0]);
+	} else {
+		snprintf(text, size, "%s · %s", !qoo_page_here(who) ? "Not here now" : who->agent ? "Agent" :
+			who->outside ? "Guest" : "Here now", whence(app, window, who));
+	}
+}
+
+#define FACE 42 // what comes before a name
+
+/* All there is to choose for the one it is about, beside the name; or, where there is no room
+ * for that, in a line below it, and the switches beside the name. Returns where that ends. */
+static int add_all(struct qoo_qooers *app, struct qoo_toplevel *window, struct qoo_person *who,
+		const struct piece *of, enum qoo_level level, char *status, size_t size, int x, int y, int w) {
+	int each[CHOICES + 1], all = widths(app, each), more = each[CHOICES], h = press_height(app);
+	int line = h + 14, beside = y + (line - h) / 2 + 1, spare = (w - all - GAP - more - FACE - 150) / (CHOICES + 1);
+	bool under = spare < 0;
+	char id[48], word[48];
+	if (under) {
+		spare = (w - all) / CHOICES;
+		more = more_words(level, word, sizeof(word)) + MARK + 24;
+		if (FACE + qoo_page_wide(FONT_SMALL, status) + 12 + more > w) {
+			status_of(app, window, who, true, status, size); // (then the shorter one)
+		}
+	} else {
+		spare = spare > 12 ? 12 : spare;
+		more += spare;
+		all += CHOICES * spare;
+	}
+	int cx = under ? x : x + w - more - GAP - all, cy = under ? y + line : beside;
+	add_name(app, who, status, x, y, (under ? w - more : cx - x) - 12, line);
+	for (int i = 0; i < CHOICES; i++) {
+		int wide = under && i == CHOICES - 1 ? x + w - cx : each[i] + spare;
+		add_which(app, PANE_PAGE, LOOK_CHOICE, i, of, level, cx, cy, wide, h);
+		cx += wide + GAP;
+	}
+	snprintf(id, sizeof(id), "let-%u", of->who);
+	add_more(app, PANE_PAGE, DO_ASK_LET, id, of, level, x + w - more, beside, more, h)->said =
+		said_of(app, window, who) != QOO_UNSAID;
+	return under ? cy + h + 10 : y + line;
+}
+
+/* One button that says what holds, and has the choices come up. (Or, where an admin has said
+ * so, no more than what that is.) */
+static int add_one(struct qoo_qooers *app, struct qoo_toplevel *window, struct qoo_person *who,
+		const struct piece *of, enum qoo_level level, const char *status, int x, int y, int w) {
+	bool fixed = settled(app, window, who);
+	const char *word = chosen(level) < 0 ? qoo_level_short(level) : choices[chosen(level)].label;
+	int wide = fixed ? qoo_page_wide(FONT_SMALL, word) + 12 : qoo_page_wide("Sans 10", word) + 44;
+	int h = press_height(app), line = h + 14, beside = y + (line - h) / 2 + 1;
+	bool under = FACE + qoo_page_wide(FONT_SMALL, status) + 12 + wide > w;
+	char id[48];
+	snprintf(id, sizeof(id), "let-%u", of->who);
+	add_name(app, who, status, x, y, under ? w : w - wide - 12, line);
+	struct piece *p = add_choice(app, PANE_PAGE, fixed ? LOOK_CHIP : LOOK_CHOICE, DO_ASK_CHOICE, id, word, of,
+		level, under ? x : x + w - wide, under ? y + line : beside, under ? w : wide, h);
+	p->said = said_of(app, window, who) != QOO_UNSAID;
+	p->off = fixed;
+	return y + line + (under ? h + 10 : 0);
+}
+
+/* Somebody, or all others, and what they may do with it: to be chosen in one press, or with one
+ * more (`brief`). */
+static int add_row(struct qoo_qooers *app, struct qoo_toplevel *window, struct qoo_person *who, bool away,
+		bool brief, int x, int y, int w) {
+	struct piece of = {.who = who ? who->id : 0, .window = window->id};
+	enum qoo_level level = level_for(app, window, who);
+	int each[CHOICES + 1];
+	char status[96];
+	status_of(app, window, who, away, status, sizeof(status));
+	if (y > 4) { // (not right under the head)
+		qoo_page_add(app, PANE_PAGE, LOOK_LINE, DO_NOTHING, "", "", x, y, w, 1);
+	}
+	if (who && who->admin) {
+		int line = by_finger(app) ? 50 : 46;
+		add_name(app, who, status, x, y, w, line);
+		return y + line;
+	}
+	return settled(app, window, who) || brief || widths(app, each) > w ?
+		add_one(app, window, who, &of, level, status, x, y, w) :
+		add_all(app, window, who, &of, level, status, sizeof(status), x, y, w);
+}
+
+/* Is there something to say of them, on the page of that window? (Of an admin only that they
+ * are here. The owner's screen of this machine is nobody by itself.) */
+static bool listed(const struct qoo_qooers *app, struct qoo_toplevel *window, struct qoo_person *who) {
+	struct qoo_output *home = window->output && window->output->home ? window->output : NULL;
+	bool admin = who->admin && who->entry == QOO_ENTRY_IN && qoo_page_here(who) && who != by_of(app)->who &&
+		who->id != window->opened_by && (who->owner || !qoo_person_head(who));
+	return (admin || other(who, window->opened_by)) && !(home && !qoo_desktop_open_to_person(home, 0, who));
+}
+
+static bool has_place(const struct qoo_qooers *app, int n, uint32_t who) {
+	bool has = false;
+	for (int i = 0; i < n; i++) {
+		has = has || app->places[i] == who;
+	}
+	return has;
+}
+
+/* Whoever is here while the page is open has a place on it, in the order in which they came, and
+ * keeps it when they go: a finger may be on its way to what is beside their name. */
+static void keep_places(struct qoo_qooers *app, struct qoo_toplevel *window) {
+	struct qoo_person *who;
+	int n = 0;
+	for (int i = 0; i < app->nplaces && app->places_of == window->id; i++) {
+		if (qoo_person_by_id(window->server, app->places[i])) {
+			app->places[n++] = app->places[i];
+		}
+	}
+	app->places_of = window->id;
+	wl_list_for_each(who, &window->server->people, link) {
+		if (n < QOO_PEOPLE_SLOTS && qoo_page_here(who) && listed(app, window, who) &&
+				!has_place(app, n, who->id)) {
+			app->places[n++] = who->id;
+		}
+	}
+	app->nplaces = n;
+}
+
+/* Those who are here, first of them whom one can let do something. */
+static int add_here(struct qoo_qooers *app, struct qoo_toplevel *window, int x, int y, int w) {
+	int first = y;
+	keep_places(app, window);
+	for (int admins = 0; admins < 2; admins++) {
+		for (int i = 0; i < app->nplaces; i++) {
+			struct qoo_person *who = qoo_person_by_id(window->server, app->places[i]);
+			if (who->admin == (admins == 1) && listed(app, window, who)) {
+				y = add_row(app, window, who, false, false, x, y, w);
+			}
+		}
+	}
+	return y > first ? y : qoo_page_text(app, PANE_PAGE, window->output && window->output->home ?
+		"Nobody else with access is here now." : "Nobody else is here now.", x, y + 8, w) + 12;
+}
+
+static int add_away(struct qoo_qooers *app, struct qoo_toplevel *window, int x, int y, int w) {
+	struct qoo_person *who;
+	int n = 0;
+	wl_list_for_each(who, &window->server->people, link) {
+		if (!has_place(app, app->nplaces, who->id) && listed(app, window, who)) {
+			y = n++ ? y : qoo_page_head(app, PANE_PAGE, "Been here", x, y + 10, w);
+			y = add_row(app, window, who, true, by_finger(app), x, y, w);
+		}
+	}
+	return y;
 }
 
 /* Is it nobody else's? */
@@ -599,24 +883,81 @@ static void add_last(struct qoo_qooers *app, const char *words, enum does does, 
 	}
 }
 
+/* The same where one window is shared: it has all been done by then, so there is a way out.
+ * What else there is to press stands beside that, with `id`. */
+static void add_done(struct qoo_qooers *app, const char *words, enum does does, const char *id,
+		const char *label, uint32_t window) {
+	int w = qoo_page_button_width(app, "Done") + 14, h = press_height(app);
+	int right = app->w - EDGE - w, y = app->h - FOOT_H + (FOOT_H - h) / 2;
+	qoo_page_button(app, PANE_FRAME, DO_CLOSE, "done", "Done", STRONG, right, y, w)->box.height = h;
+	if (does) {
+		w = qoo_page_button_width(app, label);
+		right -= w + GAP;
+		struct piece *p = qoo_page_button(app, PANE_FRAME, does, id, label, PLAIN, right, y, w);
+		p->box.height = h;
+		p->window = window;
+	}
+	int x = app->narrow ? EDGE : 22, room = right - 12 - x;
+	h = qoo_text_block(NULL, FONT_SMALL, words, 0, 0, room, 3, NULL);
+	qoo_page_text(app, PANE_FRAME, words, x, app->h - FOOT_H + (FOOT_H - h) / 2, room);
+}
+
+/* What it is about. By finger that is at the head of it all, where the pages are named otherwise:
+ * there the room is for the people. Returns where the rest begins. */
+static int add_title(struct qoo_qooers *app, struct qoo_toplevel *window, bool mine, int x, int y, int w) {
+	char title[200], where[100] = "";
+	snprintf(title, sizeof(title), mine ? "Share %.150s" : "Who may use %.150s", qoo_toplevel_title(window));
+	struct piece *p;
+	if (by_finger(app)) {
+		int size = 44, left = 4 + size + 8, right = app->w - size - 12;
+		qoo_page_add(app, PANE_FRAME, LOOK_CLOSE, DO_BACK, "back", "All", 4, (HEAD_H - size) / 2, size, size);
+		if (window->output && !app->narrow) {
+			qoo_page_desktop_name(app, window->output, window->desktop, where, sizeof(where));
+			int wide = qoo_page_wide(FONT_SMALL, where);
+			right -= wide + 8;
+			qoo_page_add(app, PANE_FRAME, LOOK_TITLE, DO_NOTHING, "share-where", where, right, 0, wide + 2,
+				HEAD_H)->n = 2;
+			right -= 12;
+		}
+		p = qoo_page_add(app, PANE_FRAME, LOOK_TITLE, DO_NOTHING, "share-title", title, left, 0, right - left,
+			HEAD_H);
+		y = 4;
+	} else {
+		int back = qoo_page_button_width(app, "‹  All"), h = qoo_page_button_height(app);
+		qoo_page_button(app, PANE_PAGE, DO_BACK, "back", "‹  All", QUIET, x, y, back);
+		p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "share-title", title, x + back + 14, y,
+			w - back - 14, h);
+		y += h + 14;
+	}
+	p->n = 3;
+	p->window = window->id;
+	return y;
+}
+
+/* One that is on a desktop nobody else may come to: first something has to change about that. */
+static int add_private(struct qoo_qooers *app, struct qoo_toplevel *window, int x, int y, int w) {
+	const char *note = window->fullscreen ? "Leave full screen to move just this window." :
+		"No shared desktop is available for this window.";
+	if (qoo_window_can_move_out(by_of(app), window)) {
+		const char *label = "Move just this window…";
+		qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, STRONG, x, y,
+			qoo_page_button_width(app, label))->window = window->id;
+		y += qoo_page_button_height(app) + 8;
+		note = "Choose a shared desktop. Other windows stay here.";
+	}
+	return qoo_page_text(app, PANE_PAGE, note, x, y, w) + 20;
+}
+
 static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	struct qoo_person *owner = qoo_person_by_id(window->server, window->opened_by);
 	bool mine = owner == by_of(app)->who, fixed = settled(app, window, NULL);
-	int x = app->narrow ? EDGE : 22, w = app->view[PANE_PAGE].width - 2 * x, y = 12;
-	int back = qoo_page_button_width(app, "‹  All"), h = qoo_page_button_height(app);
-	char title[200];
-	snprintf(title, sizeof(title), mine ? "Share %.150s" : "Who may use %.150s",
-		qoo_toplevel_title(window));
-	qoo_page_button(app, PANE_PAGE, DO_BACK, "back", "‹  All", QUIET, x, y, back);
-	struct piece *p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "share-title", title,
-		x + back + 14, y, w - back - 14, h);
-	p->n = 3;
-	p->window = window->id;
-	y += h + 14;
+	int x = app->narrow ? EDGE : 22, w = app->view[PANE_PAGE].width - 2 * x;
+	int y = add_title(app, window, mine, x, 12, w);
+	char line[200];
 	if (!mine) {
-		snprintf(title, sizeof(title), owner ? "%.60s opened this window and has full control." :
+		snprintf(line, sizeof(line), owner ? "%.60s opened this window and has full control." :
 			"The person who opened this window is no longer listed.", owner ? qoo_person_called(owner) : "");
-		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
+		y = qoo_page_text(app, PANE_PAGE, line, x, y + 4, w) + 10;
 	}
 	/* (On a desktop of somebody's own nobody has it who may not come there. What is said
 	 * here takes from that, and never adds to it.) */
@@ -629,66 +970,54 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 		} else {
 			qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
 		}
-		snprintf(title, sizeof(title), shut ?
+		snprintf(line, sizeof(line), shut ?
 			"This window is on %.100s. Only the desktop owner and admins have access." :
 			"These settings apply to people with access to %.100s.", whose);
-		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 14;
-		if (manage && shut) {
-			const char *note = window->fullscreen ? "Leave full screen to move just this window." :
-				"No shared desktop is available for this window.";
-			if (qoo_window_can_move_out(by_of(app), window)) {
-				const char *label = "Move just this window…";
-				qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, STRONG, x, y,
-					qoo_page_button_width(app, label))->window = window->id;
-				y += h + 8;
-				note = "Choose a shared desktop. Other windows stay here.";
-			}
-			y = qoo_page_text(app, PANE_PAGE, note, x, y, w) + 20;
-		}
-		if (manage) {
-			const char *label = shut ? "Share the whole desktop…" : "Manage desktop access…";
-			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, PLAIN, x, y,
-				qoo_page_button_width(app, label))->window = window->id;
-			y += h + 8;
-			y = qoo_page_text(app, PANE_PAGE, "Sharing includes widgets. You can limit each window separately.", x, y, w) + 14;
-		}
+		y = qoo_page_text(app, PANE_PAGE, line, x, y + 4, w) + (shut ? 14 : 8);
 	}
-	if (shut) {
-		app->full[PANE_PAGE] += 12;
-		add_last(app, "This desktop is private.", DO_NOTHING, "", "", window->id);
-		return;
+	if (shut && manage) {
+		y = add_private(app, window, x, y, w);
+	}
+	if (fixed && !shut) {
+		y = qoo_page_text(app, PANE_PAGE, "An admin controls sharing for this window.", x, y + 4, w) + 8;
 	}
 	bool some = home && home->desktop_access[0].everyone <= QOO_NOTHING; // (single people come there)
-	if (!some) {
-		y = qoo_page_head(app, PANE_PAGE, "Everyone", x, y, w);
+	bool box = !home && boxed(app, window), only = !box && only_theirs(app, window);
+	enum does does = fixed || shut ? DO_NOTHING : box || only ? DO_SHARE_BACK : DO_STOP;
+	const char *id = box || only ? "share-back" : "stop", *label = box && !qoo_access_none(&owner->gives) ?
+		"Share as usual" : box || (only && !some) ? "Share with everyone" : only ? "Share with them" : home ?
+		"Stop sharing this window" : "Stop sharing";
+	if (!shut) {
+		y = add_here(app, window, x, y, w);
+		/* (With a finger it takes a second press: what is for everybody is not to happen in passing.) */
+		y = some ? y : add_row(app, window, NULL, false, by_finger(app), x, y, w);
+		if (does && app->narrow) { // (there is no room for it at the foot)
+			struct piece *p = qoo_page_button(app, PANE_PAGE, does, id, label, PLAIN, x, y + 6,
+				qoo_page_button_width(app, label));
+			p->box.height = press_height(app);
+			p->window = window->id;
+			y += 6 + p->box.height + 8;
+		}
+		y = add_away(app, window, x, y, w) + 12;
 	}
-	if (fixed) {
-		y = qoo_page_text(app, PANE_PAGE, "An admin controls sharing for this window.", x, y - 5, w) + 8;
+	if (manage) {
+		label = shut ? "Share the whole desktop…" : "Manage desktop access…";
+		qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, PLAIN, x, y,
+			qoo_page_button_width(app, label))->window = window->id;
+		y = qoo_page_text(app, PANE_PAGE, "Sharing includes widgets. You can limit each window separately.", x,
+			y + qoo_page_button_height(app) + 8, w);
 	}
-	y = some ? y : add_everyone(app, window, x, y, w) + 10;
-	y = add_others(app, window, x, y, w);
-	qoo_page_text(app, PANE_PAGE, "Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
-	if (!fixed && !home && boxed(app, window)) {
-		add_last(app, window->shared.everyone == QOO_BOX ? "Others see a grey box." :
-			"Others can’t see it.", DO_SHARE_BACK, "share-back",
-			qoo_access_none(&owner->gives) ? "Share with everyone" : "Share as usual", window->id);
-		return;
-	}
-	bool only = only_theirs(app, window);
-	add_last(app, fixed ? "Only an admin can change these settings." :
-		!only ? "Changes apply immediately." : !owner || owner->admin ? "Admins only." :
-		mine ? "You and admins have access." : "Only the owner and admins have access.",
-		fixed ? DO_NOTHING : only ? DO_SHARE_BACK : DO_STOP, only ? "share-back" : "stop",
-		only ? some ? "Share with them" : "Share with everyone" : home ?
-		"Stop sharing this window" : "Stop sharing", window->id);
+	add_done(app, shut ? "This desktop is private." : fixed ? "Only an admin can change these settings." :
+		"Changes apply immediately. Admins keep full control.", app->narrow ? DO_NOTHING : does, id, label,
+		window->id);
 }
 
 static void build_gives(struct qoo_qooers *app) {
 	int x = app->narrow ? EDGE : 22, w = app->view[PANE_PAGE].width - 2 * x, y = 14;
 	y = qoo_page_head(app, PANE_PAGE, "What others can do in new windows", x, y, w);
-	y = add_everyone(app, NULL, x, y, w) + 10;
-	y = add_others(app, NULL, x, y, w);
+	y = add_everyone(app, x, y, w) + 10;
+	y = add_others(app, x, y, w);
 	if (qoo_home_of(by_of(app)->who)) {
 		y = qoo_page_head(app, PANE_PAGE, "Windows you move out of Home", x, y, w);
 		y = qoo_page_option(app, DO_SENDS, "sends-box", "Show a grey box first",
@@ -707,16 +1036,22 @@ static void build_gives(struct qoo_qooers *app) {
 		app->narrow ? "Apply to open windows" : "Apply to open windows too", 0);
 }
 
+/* Is it about one window, if that is still there? Returns whether that is what its head says. */
+bool qoo_mine_shares(struct qoo_qooers *app) {
+	if (app->share && !shared_window(app)) { // (it has closed, or is not theirs to say)
+		app->share = 0;
+		app->page = false;
+		app->scroll[PANE_PAGE] = app->table_scroll;
+	}
+	app->places_of = app->share ? app->places_of : 0;
+	return app->share && by_finger(app);
+}
+
 void qoo_mine_build(struct qoo_qooers *app, struct qoo_server *server) {
 	struct wlr_box *view = &app->view[PANE_PAGE];
 	*view = (struct wlr_box){2, HEAD_H, app->w - 4, app->h - HEAD_H - FOOT_H - 1};
 	qoo_page_add(app, PANE_FRAME, LOOK_LINE, DO_NOTHING, "", "", 2, app->h - FOOT_H - 1, app->w - 4, 1);
 	struct qoo_toplevel *window = shared_window(app);
-	if (app->share && !window) { // (it has closed, or is not theirs to say)
-		app->share = 0;
-		app->page = false;
-		app->scroll[PANE_PAGE] = app->table_scroll;
-	}
 	if (app->tab == TAB_GIVES) {
 		build_gives(app);
 	} else if (window) {
@@ -951,6 +1286,13 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_SENDS:
 		qoo_person_sends(by->who, !by->who->sends_open);
+		break;
+	case DO_CHOOSE:
+		choose(app, p);
+		if (app->asks.does) { // (that was all there was to ask)
+			snprintf(app->lit, sizeof(app->lit), "%s", app->asks.id);
+			app->asks.does = DO_NOTHING;
+		}
 		break;
 	case DO_LET:
 		qoo_mine_say(app, p, false, (enum qoo_can)p->n);

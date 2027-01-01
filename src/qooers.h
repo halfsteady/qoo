@@ -32,14 +32,14 @@ enum pane { PANE_FRAME, PANE_LIST, PANE_TOP, PANE_PAGE, PANE_PICK, PANES };
 
 enum look { LOOK_TAB, LOOK_CLOSE, LOOK_HEAD, LOOK_TITLE, LOOK_TEXT, LOOK_LINE, LOOK_PERSON,
 	LOOK_FACE, LOOK_BUTTON, LOOK_CHIP, LOOK_CARD, LOOK_PICTURE, LOOK_SWITCH, LOOK_WINDOW,
-	LOOK_CELL, LOOK_OPTION, LOOK_FIELD, LOOK_PLATE, LOOK_SHOT };
+	LOOK_CELL, LOOK_OPTION, LOOK_FIELD, LOOK_PLATE, LOOK_SHOT, LOOK_CHOICE };
 
 enum does { DO_NOTHING, DO_TAB, DO_CLOSE, DO_BACK, DO_PERSON, DO_LET_IN, DO_KEEP_OUT, DO_OUT,
 	DO_FORGET, DO_CANCEL, DO_CONFIRM, DO_GO, DO_RENAME, DO_COLOR, DO_PAUSE, DO_ALONE, DO_KEEP, DO_FENCE, DO_ADMIN,
 	DO_LEVEL,	DO_ASK_DESK, DO_ASK_WINDOW, DO_ASK_LEVEL, DO_PICK, DO_COLUMNS, DO_INVITE, DO_LEND,
 	DO_DROP, DO_COPY, DO_JOINING, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD, DO_NAME, DO_MAKE,
-	DO_FIND, DO_CLEAR_FIND, DO_ASK_LET,
-	DO_CARD, DO_KIND, DO_WIN_GO, DO_WIN_BRING, DO_WIN_SHARE, DO_HOME_WHO, DO_WIN_MENU, DO_WIN_CLOSE, DO_LET,
+	DO_FIND, DO_CLEAR_FIND, DO_ASK_LET, DO_ASK_CHOICE, DO_MORE,
+	DO_CARD, DO_KIND, DO_WIN_GO, DO_WIN_BRING, DO_WIN_SHARE, DO_HOME_WHO, DO_WIN_MENU, DO_WIN_CLOSE, DO_LET, DO_CHOOSE,
 	DO_STOP, DO_GIVE_NOW, DO_GIVE_CONFIRM, DO_SHARE_BACK, DO_SENDS }; // (from the cards on: mine.c)
 
 enum aside { ASIDE_NONE, ASIDE_INVITE, ASIDE_MAKE }; // instead of somebody's page
@@ -75,6 +75,9 @@ struct qoo_qooers {
 	bool keys;     // or that the keys are at
 	double key_x, key_y; // where the pointer was when they used the keys
 	uint32_t moved; // when something else came to be where the pointer is
+	char tap[48];   // what was pressed last, when and where
+	uint32_t tapped;
+	double tap_x, tap_y;
 	struct wlr_box view[PANES];
 	int scroll[PANES], full[PANES];
 	int w, h, ax, ay;
@@ -94,6 +97,8 @@ struct qoo_qooers {
 	/* "Mine" */
 	bool mine;
 	uint32_t share, picked; // the window it says of who may use it (0: none), and that is chosen
+	uint32_t places[QOO_PEOPLE_SLOTS], places_of; // who has a place on the page of that window
+	int nplaces;
 	int kind; // what is shown: everything, apps, widgets
 	uint32_t pressed; // when that one was, by the pointer
 	struct wlr_scene_tree *live_tree; // the pictures, over the rest
@@ -144,6 +149,9 @@ int qoo_page_line(cairo_t *cr, const char *font, const char *text, double x, con
 bool qoo_page_matches(const struct qoo_qooers *app, const char *name);
 
 /* mine.c */
+bool qoo_mine_shares(struct qoo_qooers *app);
+int qoo_mine_choices(struct qoo_qooers *app, const struct piece *of, enum qoo_level now, bool as_all, int y,
+	int w);
 void qoo_mine_build(struct qoo_qooers *app, struct qoo_server *server);
 void qoo_mine_draw(cairo_t *cr, struct qoo_qooers *app, const struct piece *p, const struct wlr_box *b);
 void qoo_mine_live(struct qoo_qooers *app, bool again);
