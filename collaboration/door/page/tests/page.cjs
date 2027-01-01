@@ -579,9 +579,10 @@ async function run(page, phone) {
     const accepted = field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }));
     return !accepted && document.activeElement === field && !document.body.innerText.includes('discard this sample');
   });
+  await page.keyboard.insertText('Hi! é ß € 中文 🙂');
+  assert(await page.isHidden('#feedback'), 'The first text clears the Type tip');
   assert(await paste());
   assert.equal(await page.innerText('#feedback'), 'Use Clipboard to send text, then paste in the remote app.');
-  await page.keyboard.insertText('Hi! é ß € 中文 🙂');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
   const joined = 'e\u0301🧑‍💻';
@@ -921,6 +922,11 @@ async function displayDensity(browser, base, serve) {
   await page.waitForTimeout(850);
   assert(await page.isHidden('#feedback'));
   assert(await page.evaluate(() => !localStorage.getItem('qoo.seenWindowsTip') && !localStorage.getItem('qoo.seenDesktopTip')));
+  await page.focus('#typing');
+  assert.match(await page.innerText('#feedback'), /choose Type/);
+  // A menu on the remote screen can open without the field losing focus.
+  await page.dispatchEvent('#display canvas', 'pointerdown', { pointerType: 'touch' });
+  assert(await page.isHidden('#feedback'), 'The Type tip must not cover the next menu');
   assert.deepEqual(errors, []);
   await page.close();
 }
