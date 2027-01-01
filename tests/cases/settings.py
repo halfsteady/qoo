@@ -9,7 +9,7 @@ import time
 from support import (
     ROOT, qooctl, wait_for, read, expect_file, sheet, sheet_row, person, press, may, pick, row_in_view,
     click_row, qooers, chosen_of, desktop_names, desktops, desktops_of, near, Reopening, middle,
-    infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend,
+    infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend, plugged,
 )
 
 
@@ -1233,7 +1233,7 @@ def test_joining_from_a_browser(s):
         with open(f"{tools}/{name}", "w") as f:
             f.write(f'#!/bin/sh\necho "{name} $*" >> {log}\n[ ! -e {tools}/slow ] || {{ sleep 0.6; echo "{name} done" >> {log}; }}\n')
         os.chmod(f"{tools}/{name}", 0o755)
-    env = {"PATH": tools + ":" + os.environ["PATH"], "QOO_SETTINGS": os.path.join(s.dir, "kept")}
+    env = {"PATH": tools + ":" + os.environ["PATH"], "QOO_SETTINGS": os.path.join(s.dir, "kept"), "QOO_TEST_LOCAL_INPUT": "1"}
     ran = lambda: read(log).splitlines() if os.path.exists(log) else []
     url = "http://desk.example:6082/"
     with contextlib.closing(Session("joining_from_a_browser-2", env=env)) as q:
@@ -1274,6 +1274,24 @@ def test_joining_from_a_browser(s):
         no_admin(q, alex.cursor)
         alex.cmd("sheet", "settings", "qooers")
         assert "joining" not in rows(q, alex.cursor) and url not in lines(q, alex.cursor)
+        # So would somebody who looks at the main screen from elsewhere, also as an admin there.
+        mouse = plugged(q, "A mouse")
+        mouse.move(300, 300)
+        wait_for(lambda: q.cursors()[1]["x"] == 300, "the mouse at the machine")
+        before = set(q.cursors())
+        afar = q.vnc_server(5917)
+        afar.pointer(1200, 700)
+        theirs = (wait_for(lambda: set(q.cursors()) - before, "a cursor of their own")).pop()
+        q.cmd("sheet", theirs, "settings", "qooers")
+        box = sheet_row(q, "joining", theirs)
+        assert not box["enabled"] and box["value"] == "Only at the machine itself", box
+        afar.click(*middle(box))
+        q.cmd("sheet", theirs, "qooers")
+        click_row(q, "invite", theirs)
+        assert rows(q, theirs)["address"]["value"] == url
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert sheet_row(q, "joining")["enabled"] and ran() == ["qoo-at-login share"]
+        q.cmd("cursor-remove", theirs)
         share, agent = lend(q, "helper")
         for words in (("set", "joining", "off"), ("address", "failed", "x")):
             assert not agent.cmd(*words)["ok"], words

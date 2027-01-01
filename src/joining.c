@@ -53,9 +53,11 @@ const char *qoo_joining_trouble(struct qoo_server *server) {
 }
 
 /* Who may switch it: an admin at the machine. Somebody who is here by a browser would
- * shut themselves out, and could not undo that. */
+ * shut themselves out, and could not undo that; also at the main screen, where they have a
+ * cursor like anybody else. */
 bool qoo_joining_may(struct qoo_cursor *cursor) {
-	return qoo_cursor_admin(cursor) && qoo_cursor_local(cursor) && !qoo_lent(cursor);
+	return qoo_cursor_admin(cursor) && qoo_cursor_local(cursor) && !qoo_lent(cursor) &&
+		!qoo_cursor_views(cursor);
 }
 
 static void forget(struct errand *errand) {

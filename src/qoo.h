@@ -2716,6 +2716,7 @@ enum qoo_out {
 	QOO_OUT_GUEST,  // by a link, or on a screen of their own
 	QOO_OUT_STAY,   // the same, signed in: they do not come back until they are let in
 };
+bool qoo_cursor_views(struct qoo_cursor *cursor);
 enum qoo_out qoo_out_how(struct qoo_cursor *by, struct qoo_person *who);
 const char *qoo_out_label(struct qoo_person *who, enum qoo_out how);
 void qoo_out_note(struct qoo_cursor *by, struct qoo_person *who, enum qoo_out how, char *text, size_t size);
