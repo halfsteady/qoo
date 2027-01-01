@@ -27,23 +27,22 @@ static char *trimmed(const char *s) {
 	return strndup(s, len);
 }
 
-/* Drop file placeholders. Autostart substitutes the quoted name for %c.
- * The launcher drops %c and keeps a lone % at the end. */
+/* Drop file placeholders and substitute the quoted application name for %c. */
 char *qoo_desktop_exec(const char *exec, const char *name) {
-	g_autoptr(GString) cmd = g_string_new(NULL);
+	GString *cmd = g_string_new(NULL);
 	for (const char *p = exec; *p; p++) {
-		if (*p != '%' || (!name && !p[1])) {
+		if (*p != '%') {
 			g_string_append_c(cmd, *p);
 		} else if (*++p == '%') {
 			g_string_append_c(cmd, '%');
-		} else if (*p == 'c' && name) {
+		} else if (*p == 'c') {
 			g_autofree char *quoted = g_shell_quote(name);
 			g_string_append(cmd, quoted);
 		} else if (!*p) {
 			break;
 		}
 	}
-	return name ? g_strdup(g_strstrip(cmd->str)) : trimmed(cmd->str);
+	return g_strstrip(g_string_free(cmd, false));
 }
 
 /*
@@ -264,8 +263,9 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 		return;
 	}
 	char line[2048];
-	char *name = NULL, *generic = NULL, *comment = NULL, *exec = NULL, *icon = NULL;
-	char *wm_class = NULL, *new_window = NULL, *categories = NULL;
+	char *name = NULL, *generic = NULL, *comment = NULL, *icon = NULL;
+	char *wm_class = NULL, *categories = NULL;
+	g_autofree char *command = NULL, *action_command = NULL;
 	bool mac = false;
 	bool in_entry = false, hidden = false, terminal = false, is_app = false;
 	int in_action = 0, action = 0; // how well this group, and the one kept, fit
@@ -286,8 +286,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 		char *key = trimmed(line), *value = trimmed(eq + 1);
 		if (in_action) {
 			if (!strcmp(key, "Exec") && in_action > action && value[0]) {
-				free(new_window);
-				new_window = qoo_desktop_exec(value, NULL);
+				free(action_command);
+				action_command = strdup(value);
 				action = in_action;
 			}
 		} else if (!strcmp(key, "Name") && !name) {
@@ -296,8 +296,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 			generic = strdup(value);
 		} else if (!strcmp(key, "Comment") && !comment) {
 			comment = strdup(value);
-		} else if (!strcmp(key, "Exec") && !exec) {
-			exec = qoo_desktop_exec(value, NULL);
+		} else if (!strcmp(key, "Exec") && !command) {
+			command = strdup(value);
 		} else if (!strcmp(key, "Icon") && !icon) {
 			icon = strdup(value);
 		} else if (!strcmp(key, "StartupWMClass") && !wm_class) {
@@ -324,6 +324,9 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 		free(value);
 	}
 	fclose(f);
+	/* Name may follow Exec, even the one in a new-window action. */
+	char *exec = name && command ? qoo_desktop_exec(command, name) : NULL;
+	char *new_window = name && action_command ? qoo_desktop_exec(action_command, name) : NULL;
 	enum qoo_category category = mac ? QOO_ON_A_MAC : terminal ? QOO_IN_A_TERMINAL :
 		category_of(categories ? categories : "");
 	free(categories);
