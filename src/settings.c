@@ -223,7 +223,7 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	}
 	if (qoo_cursor_at_machine(sheet->launcher->cursor) && qoo_machine_shown(server)) {
 		row = add_switch(sheet, "mac_handoff", "Use windows on this Mac", qoo_handoff_on(), "on", "off");
-		snprintf(row->value, sizeof(row->value), "They get a button. Off after a restart");
+		snprintf(row->value, sizeof(row->value), "Each gets a button for it, until a restart");
 		if (sheet->for_hands && !qoo_handoff_on()) {
 			char how[200];
 			snprintf(how, sizeof(how), "qoo cannot tell that this was somebody at the Mac. Press %s+, "
