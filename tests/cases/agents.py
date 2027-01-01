@@ -1441,9 +1441,20 @@ class Mcp:
         self.tell(method, self.n, **params)
         return self.answer(self.n)
 
+    def hear(self):
+        """What it says next. (One that has gone deaf says nothing: then it is over.)"""
+        late = threading.Timer(20, self.program.kill)
+        late.start()
+        try:
+            line = self.program.stdout.readline()
+        finally:
+            late.cancel()
+        assert line, "it does not answer, or has ended"
+        return json.loads(line)
+
     def answer(self, number):
-        while (told := json.loads(self.program.stdout.readline())).get("id") != number:
-            raise AssertionError(told)  # (in these tests they come one after the other)
+        told = self.hear()
+        assert told.get("id") == number, told  # (in these tests they come one after the other)
         return told["result"]
 
     def use(self, tool, **given):
@@ -1558,6 +1569,49 @@ def test_an_agents_tools(s):
     # Without a qoo that is what it says.
     words, _, bad = Mcp(s, "other", XDG_RUNTIME_DIR=s.dir).use("look")
     assert bad and "cannot be reached" in words[0], words
+    s.alive()
+
+
+def lent_to(s, program):
+    """It asks, and somebody says yes. What it sees then."""
+    number = program.begin("look")
+    answer(s, 1, wait_for(lambda: [n for n in s.notifications() if n.get("buttons")], "the question")[0])
+    words, _, bad = program.told(program.answer(number))
+    assert not bad, words
+    return json.loads(words[0])
+
+
+def test_an_agents_tools_answer_anything(s):
+    """Whatever tools/qoo-mcp is given, it says so, and answers what comes after it."""
+    one = Mcp(s, "claude-code")
+    lent_to(s, one)
+    window = s.terminal(1, os.path.join(s.dir, "notes"))["id"]
+    many = float("inf")
+    for tool, given in (
+            ("act", {"do": "open", "text": 5}), ("act", {"do": "open", "text": ["foot"]}), ("act", {"do": "type", "text": ["a"]}),
+            ("act", {"do": "type", "text": 42}), ("act", {"do": ["click"]}), ("act", {"do": "key", "keys": "a\nshare new"}),
+            ("act", {"do": "scroll", "x": 5, "y": 5, "down": many}), ("act", {"do": "click", "x": many, "y": 1}),
+            ("look", {"window": many}), ("look", {"window": [1]}), ("look", ["window"]), ("leave", "now"),
+            ("ask_for_window", {"window": "first", "why": None})):
+        words, _, bad = one.use(tool, **given) if isinstance(given, dict) else one.told(
+            one.ask("tools/call", name=tool, arguments=given))
+        assert bad and words[0], (tool, given, words)
+        assert not one.use("look")[2], (tool, given)
+    # (That one is a question like any other: it gives no reason.)
+    number = one.begin("ask_for_window", window=window, why=None)
+    note = wait_for(lambda: [n for n in s.notifications() if n.get("buttons")], "the question")[0]
+    assert "It says" not in note["body"], note
+    answer(s, 1, note)
+    assert one.told(one.answer(number))[0] == ["The person said yes."]
+    # What is no call at all gets an error, or nothing if there is nobody to tell.
+    for said in ('{"id":"a","method":"tools/call","params":[1]}', '{"id":"a","method":"initialize","params":{"clientInfo":"x"}}',
+                 '{"id":[1],"method":"ping"}', "{", '{"id":"a","method":"tools/call","params":{"name":["look"]}}'):
+        one.program.stdin.write(said + "\n")
+        one.program.stdin.flush()
+        assert one.hear()["error"]["message"], said
+    for said in ('[1]', '"x"', '7', '{"method":"notifications/cancelled","params":{"requestId":[1]}}', '{"method":5,"params":5}'):
+        one.program.stdin.write(said + "\n")
+    assert one.ask("ping") == {} and not one.use("look")[2] and len(s.cmd("shares")["shares"]) == 1
     s.alive()
 
 

@@ -256,7 +256,7 @@ class Cursor:
 
     def ask_for_window(self, window, why="", to="use", **_):
         self.have()
-        asked = self.say("ask-window", int(window), to, text=" ".join(why.split())[:110])
+        asked = self.say("ask-window", int(window), to, text=" ".join(str(why or "").split())[:110])
         told = self.say("window-answer", asked["request"])
         return [{"type": "text", "text": "The person said yes." if told["state"] == "allowed" else
                  "The person said no, or did not answer. Do not ask for it again unless they bring it up."}]
@@ -298,7 +298,7 @@ class Server:
             except (OSError, ConnectionError):
                 self.cursor.leave()
                 content, bad = [{"type": "text", "text": "qoo has ended or started again, and your cursor is gone."}], True
-            except (TypeError, ValueError, KeyError) as error:
+            except Exception as error:  # (whatever it was given: the next call is answered, too)
                 content, bad = [{"type": "text", "text": f"That was not understood ({error})."}], True
             self.now = None
             if number not in self.dropped:
@@ -306,6 +306,9 @@ class Server:
 
     def hear(self, said):
         method, number, more = said.get("method"), said.get("id"), said.get("params") or {}
+        if not isinstance(number, (str, int, float, type(None))):
+            said["id"] = None
+            raise ValueError("an id is a number or a string")
         if method == "initialize":
             about = more.get("clientInfo") or {}
             name = str(about.get("name") or "")
@@ -338,8 +341,15 @@ class Server:
             except ValueError:
                 self.send(id=None, error={"code": -32700, "message": "not JSON"})
                 continue
-            if isinstance(said, dict):
+            if not isinstance(said, dict):
+                continue
+            try:
                 self.hear(said)
+            except OSError:
+                raise  # (there is nobody to answer)
+            except Exception as error:
+                if "id" in said:
+                    self.send(id=said["id"], error={"code": -32602, "message": f"not understood: {error}"})
 
 
 if __name__ == "__main__":
