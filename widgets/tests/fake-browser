@@ -4,8 +4,11 @@ import os
 import sys
 import time
 
-with open(next(a[16:] for a in sys.argv if a.startswith("--user-data-dir=")) + "/told", "w") as f:
+told = next(a[16:] for a in sys.argv if a.startswith("--user-data-dir=")) + "/told"
+writing = f"{told}.{os.getpid()}"
+with open(writing, "w") as f:
     f.write("\n".join(sys.argv))
+os.replace(writing, told)
 while (go := os.environ.get("QOO_FAKE_BROWSER_WAITS")) and not os.path.exists(go): # (one that takes its time)
     time.sleep(0.01)
 url = next(a[6:] for a in sys.argv if a.startswith("--app="))
