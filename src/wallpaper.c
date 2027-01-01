@@ -319,6 +319,15 @@ void qoo_wallpaper_tidy(void) {
 	}
 }
 
+/* Is that for the whole of a monitor? (By the layout: output->box may still be what it was.) */
+static bool all_of(struct qoo_server *server, struct qoo_output *output, int width, int height) {
+	struct wlr_box all = {0};
+	if (output && !output->home) {
+		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &all);
+	}
+	return all.width == width && all.height == height;
+}
+
 static struct background *background_for(struct qoo_server *server, struct qoo_output *output,
 		int width, int height) {
 	static uint64_t clock, made;
@@ -367,8 +376,7 @@ static struct background *background_for(struct qoo_server *server, struct qoo_o
 	*oldest = (struct background){.buffer = buffer, .surface = surface,
 		.path = strdup(path), .changed = about.st_mtim, .style = style,
 		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock,
-		.of = output && !output->home && width == output->box.width &&
-			height == output->box.height ? output : NULL};
+		.of = all_of(server, output, width, height) ? output : NULL};
 	if (!path[0] || !paint_image(cr, path, width, height)) {
 		oldest->failed = path[0] != '\0';
 		paint_generated(cr, width, height, &backdrops[style]);
