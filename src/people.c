@@ -572,6 +572,7 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	int desktop = qoo_cursor_desktop(cursor, &output);
 	fprintf(out, ",\"here\":true,\"cursor\":%u,\"share\":", cursor->id);
 	fprintf(out, grant ? "%u" : "null", grant ? grant->id : 0);
+	if (qoo_own_touch(cursor)) fputs(",\"touch\":true", out);
 	if (grant && !grant->guest) {
 		fprintf(out, ",\"paused\":%s,\"doing\":", grant->paused ? "true" : "false");
 		qoo_grant_write_doing(out, grant);

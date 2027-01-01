@@ -4212,6 +4212,37 @@ def test_asked_for():
         assert n["on_top"] and q.about(w["id"])["trial"], (n, q.about(w["id"]))
 
 
+def test_trial_touch():
+    """A trial leaves the widget usable, with 44-point buttons only for somebody using touch."""
+    for size, touch in (("750x390@3", True), ("820x1180", True), ("820x1180", False)):
+        points = size.split("@")[0]
+        width, height = map(int, points.split("x"))
+        with Session("trial-touch", env={"QOO_HEADLESS_SIZE": points}) as q:
+            alex = Own(q.s, "Alex", size, touch=touch)
+            alex.cmd("move", width // 2, height // 2)
+            put(q.answers + "/1", HEARS.replace("300, 260", "344, 178").replace("h={80}", "h={20}"))
+            id = q.call(op="ask", text="Something to press", by=alex.cursor)["id"]
+            wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"), timeout=12)
+            wait_for(lambda: q.window(id)["title"] == "Hears", "the trial")
+            def fits(below):
+                w = wait_for(lambda: (w := q.window(id))["height"] == 178 + below and w, lambda: q.window(id))
+                assert w["width"] == 344 and w["y"] >= 34 and w["y"] + w["height"] <= height, w
+
+            def click(x, y):
+                alex.cmd("click", *alex.spot("Hears", x, y))
+
+            fits(64 if touch else 52)
+            click(40, 30)
+            wait_for(lambda: q.heard(id, "click"), "the widget itself")
+            # Near the top of Change, the bottom of Back and the bottom of Keep it.
+            click(132, -49 if touch else -22)
+            fits(116 if touch else 100)
+            click(35, -8 if touch else -22)
+            fits(64 if touch else 52)
+            click(45, -8 if touch else -22)
+            wait_for(lambda: chrome(q, id) == "kept", lambda: q.run("list"))
+
+
 def test_moves_under_the_pointer():
     """One that needs more room moves up, and what is pressed then is what is under the pointer by now."""
     with Session("under") as q:
