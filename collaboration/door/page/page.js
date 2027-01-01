@@ -1239,10 +1239,12 @@ function trackViewer(socket, mount, session) {
       opening = false;
       if (!data[1] && !area) {
         const request = data.slice();
+        // With a local greeting ServerInit may already be here. Allow
+        // at least the time it took to open the connection for the offer.
         const trip = clientInit === undefined ? 0 : performance.now() - clientInit;
         first = setTimeout(() => {
           if (active === session && socket.readyState === WebSocket.OPEN) send(request);
-        }, Math.max(250, 3 * trip));
+        }, Math.max(250, 3 * trip, viewerBundle ? session.openTime || 0 : 0));
         return;
       }
     }
@@ -1862,15 +1864,20 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
     }
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.
+    // Only the viewer the door knows can ask for the local greeting.
+    if (viewerBundle) url.searchParams.set('rfb', '3.8');
+    const began = performance.now();
     const socket = session.socket = new WebSocket(url.href, 'binary');
-    // Before noVNC answers, wayvnc sends only its 12-byte RFB greeting.
+    socket.addEventListener('open', () => { session.openTime = performance.now() - began; });
+    // Version, one kind, result, ServerInit and a short desktop name.
+    const most = viewerBundle ? 12 + 2 + 4 + 24 + 256 : 12;
     const greeting = [];
     let bytes = 0;
     socket.binaryType = 'arraybuffer';
     const receive = event => {
       if (typeof event.data === 'string' || !event.data.byteLength) return;
       bytes += event.data.byteLength;
-      if (bytes > 12) return lost(session, 'The screen sent an unexpected greeting.');
+      if (bytes > most) return lost(session, 'The screen sent an unexpected greeting.');
       greeting.push(event);
     };
     socket.addEventListener('message', receive);

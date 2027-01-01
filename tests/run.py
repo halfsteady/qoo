@@ -532,6 +532,7 @@ from cases.pictures import (
 from cases.door import (
     check_page_script, test_door_page_files, test_door_connection, test_door_beside_macs,
     test_one_address, machine, test_a_smaller_picture_by_the_door, test_picture_size_at_the_door,
+    test_local_greeting_at_the_door,
     test_a_slow_greeting_at_the_door,
     test_the_picture_for_a_main_screen_viewer, test_who_does_not_wait_at_the_door,
     test_the_door_when_qoo_does_not_answer, test_who_waits_at_the_door_is_not_forgotten,
@@ -1031,6 +1032,7 @@ TESTS = [
     test_a_screen_of_ones_own_by_the_door,
     test_door_page_files, test_door_connection, test_door_beside_macs,
     test_one_address, test_a_smaller_picture_by_the_door, test_picture_size_at_the_door,
+    test_local_greeting_at_the_door,
     test_a_slow_greeting_at_the_door,
     test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,

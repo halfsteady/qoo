@@ -153,6 +153,8 @@ async function renew(page, test) {
     });
     await page.click('#join button');
     await page.waitForFunction(() => window.greeted);
+    const waiting = () => page.locator('#display').evaluate(el => getComputedStyle(el, '::after').content);
+    assert.match(await waiting(), /Opening screen/);
     assert(!await page.evaluate(() => window.viewer));
     if (test === 'leave while loading') {
       await page.click('#leave');
@@ -164,6 +166,7 @@ async function renew(page, test) {
       assert.deepEqual(errors, []);
     } else {
       await check(release, 1);
+      assert.equal(await waiting(), 'none');
     }
     return;
   }
