@@ -311,6 +311,7 @@ bool qoo_lock(struct qoo_server *server) {
 	}
 	server->locked = true;
 	server->locks++;
+	qoo_exit_locked(server);
 	qoo_window_cancel(server, 0, 0);
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {

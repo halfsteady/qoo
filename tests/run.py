@@ -75,7 +75,7 @@ from cases.apps import (
     test_pages_of_settings_in_apps,
     test_often_used_apps, test_the_terminal_there_is, test_what_starts_in_a_terminal, test_no_terminal_at_all,
     test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
-    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
+    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused, test_gentle_power,
     test_who_may_shut_down, test_no_switch_without_logind,
 )
 from cases.keys import (
@@ -305,6 +305,28 @@ from cases.settings import (
     test_settings_page_is_careful, test_lending_is_an_admin_page, test_lending_says_yes_once,
     test_settings_unread, test_mac_choice, test_broken_mac_choice, test_two_active_installs,
     test_two_lend_at_once, test_defaults_give_way_to_settings,
+)
+from cases.gentlemac import (
+    test_quit_leaves_mac_windows_open,
+)
+from cases.gentlectl import (
+    test_qooctl_waits_for_windows, test_qooctl_cancelled, test_qooctl_quit_now,
+    test_qooctl_nothing_open,
+)
+from cases.gentle import (
+    test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
+    test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
+    test_gentle_private, test_gentle_late_dialog, test_gentle_visit, test_gentle_override, test_gentle_hung,
+    test_gentle_absent, test_gentle_lines,
+)
+from cases.gentlestore import test_gentle_temporary_homes, test_gentle_reopen_locked, test_gentle_failed_homes
+from cases.gentledialog import test_gentle_nonmodal, test_gentle_widget
+from cases.gentlenotice import test_gentle_closed_notice, test_gentle_wait_notice, test_gentle_save_choice
+from cases.gentleterm import (
+    test_gentle_foot, test_gentle_emulator, test_gentle_terminals_only, test_gentle_terminal_power,
+)
+from cases.gentlelate import (
+    test_gentle_late_close,
 )
 from cases.lock import (
     test_lock_screen, test_the_clock_of_the_lock_screen, test_apps_cannot_stop_the_desktop,
@@ -722,11 +744,23 @@ TESTS = [
     test_pages_of_settings_in_apps,
     test_often_used_apps, test_the_terminal_there_is, test_what_starts_in_a_terminal, test_no_terminal_at_all,
     test_choose_a_terminal, test_a_terminal_of_two_people, test_icons_that_are_drawings,
-    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused,
+    test_icons_without_the_tool, test_shut_down, test_shut_down_is_refused, test_gentle_power,
     test_who_may_shut_down, test_no_switch_without_logind,
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
     test_launcher_runs_commands, test_shortcuts_in_apps, test_shortcuts_on_my_screen,
+    test_quit_leaves_mac_windows_open,
+    test_qooctl_waits_for_windows, test_qooctl_cancelled, test_qooctl_quit_now,
+    test_qooctl_nothing_open,
+    test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
+    test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
+    test_gentle_private, test_gentle_late_dialog, test_gentle_visit, test_gentle_override, test_gentle_hung,
+    test_gentle_absent, test_gentle_lines,
+    test_gentle_foot, test_gentle_emulator, test_gentle_terminals_only, test_gentle_terminal_power,
+    test_gentle_temporary_homes, test_gentle_reopen_locked, test_gentle_failed_homes,
+    test_gentle_nonmodal, test_gentle_widget,
+    test_gentle_closed_notice, test_gentle_wait_notice, test_gentle_save_choice,
+    test_gentle_late_close,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,

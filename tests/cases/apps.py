@@ -760,3 +760,37 @@ def test_no_switch_without_logind(s):
 
 
 test_no_switch_without_logind.env = {"QOO_TEST_POWER": "unix:path=/nowhere/bus"}
+
+
+def test_gentle_power(s):
+    """logind isn't asked until the last window goes. Refusal leaves an offer, not a duplicate."""
+    from support import Reopening, Told
+    from cases.gentle import press, status
+    home = Reopening(s)
+    env = {**home.env, "QOO_EXIT_GRACE_MS": "100"}
+    with with_logind("waiting", env=env, **{**CAN, "PowerOff": "no"}) as (q, logind):
+        app = Told(q, 1)
+        app.new("Hold")
+        book = home.launch(q, "notebook")
+        offered(q, "quit", "shut-down", "reboot", "stay")
+        click_row(q, "shut-down")
+        wait_for(lambda: book not in q.windows(), "the notebook to finish")
+        assert logind.asked() == []
+        press(q, "Not now")
+        assert logind.asked() == []
+        home.offer(q, 1)
+        home.back(q)
+        wait_for(lambda: len(q.windows()) == 2, "the notes again")
+        offered(q, "quit", "shut-down", "reboot", "stay")
+        click_row(q, "shut-down")
+        wait_for(lambda: len(q.windows()) == 1, "the notes to finish")
+        assert logind.asked() == []
+        app.do("hide", "Hold")
+        wait_for(lambda: status(q)["state"] == "cancelled", "the refusal")
+        assert logind.asked() == ["PowerOff plain"]
+        assert not q.windows()
+        home.offer(q, 1)
+        q.cmd("key", 1, "Escape")
+        offered(q, "quit", "shut-down", "reboot", "stay")
+        click_row(q, "reboot")
+        assert q.proc.wait(timeout=5) == 0 and logind.asked() == ["PowerOff plain", "Reboot plain"]

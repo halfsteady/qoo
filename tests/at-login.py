@@ -207,7 +207,7 @@ def restart_windows(path, home):
     def restart():
         old = path.stat()
         start = CLOCK()
-        q.cmd("quit", "restart")
+        q.cmd("quit", "restart", "now")
         q.q.file.close()
         q.q.sock.close()
 
@@ -392,7 +392,7 @@ def run(case):
                 wait(lambda: "still-here" in log.read_text(), "output after trimming")
                 assert log.stat().st_size < 100000 and "\0" not in log.read_text()
                 if case == "restart-log":
-                    assert command(path, "quit restart")["ok"]
+                    assert command(path, "quit restart now")["ok"]
                     wait(lambda: "still-here" not in log.read_text() and up(), "restart with a fresh log")
                     assert command(path, "spawn 1 echo after-restart")["ok"]
                     wait(lambda: "after-restart" in log.read_text(), "output in the new log")
@@ -417,7 +417,7 @@ def run(case):
                     with socket.socket(socket.AF_UNIX) as conn:
                         conn.settimeout(2)
                         conn.connect(str(path))
-                        conn.sendall(b"quit restart\nquit restart\nquit\n")
+                        conn.sendall(b"quit restart now\nquit restart now\nquit now\n")
                         assert json.loads(conn.makefile().readline())["ok"]
                 else:
                     reply = subprocess.check_output([box / "dist/bin/qooctl", "quit", "restart"], env=env, timeout=3)
@@ -444,14 +444,14 @@ def run(case):
                         assert json.loads(conn.getresponse().read())["restartedFrom"] == first
                     assert (box / "runs").read_text().splitlines() == ["attempt"]
                     if case == "restart-twice":
-                        assert command(path, "quit")["ok"] and process.wait(4) == 0
+                        assert command(path, "quit now")["ok"] and process.wait(4) == 0
                 return
             if case == "settings":
                 assert command(path, "settings")["settings"]["terminal"] == "foot -T kept"
             if case == "quit-busy":
                 wait(lambda: (box / "docker.calls").exists() and "ps -aq " in
                      (box / "docker.calls").read_text(), "share port check")
-                command(path, "quit")
+                command(path, "quit now")
                 assert process.wait(4) == 0
                 port.close()
                 time.sleep(1)
@@ -477,7 +477,7 @@ def run(case):
                 assert not page()
             if case == "stalled":
                 (box / "stalled").touch()
-                command(path, "quit")
+                command(path, "quit now")
                 assert process.wait(5) == 0
             if case in ("stop", "stop-retry", "stop-busy"):
                 wait(lambda: (box / "docker.calls").read_text().count("exec ") >= 2, "the door")
@@ -523,7 +523,7 @@ def run(case):
         finally:
             if process.poll() is None:
                 try:
-                    command(path, "quit")
+                    command(path, "quit now")
                 except (OSError, ValueError):
                     pass
                 try:

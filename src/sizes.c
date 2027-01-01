@@ -37,7 +37,7 @@ struct qoo_sizes {
 	char path[600], tmp[610];
 	struct size sizes[MOST];
 	int count;
-	bool news, off;
+	bool news, off, failed;
 };
 
 static bool parse(struct qoo_server *server, char *line, struct size *size) {
@@ -135,7 +135,7 @@ static void as_it_is(struct qoo_toplevel *w, int *width, int *height) {
 void qoo_sizes_note(struct qoo_toplevel *w) {
 	char person[44];
 	int width, height;
-	if (!counts(w, person) || !(w->alone || alone(w))) return;
+	if (qoo_reopen_frozen(w->server) || !counts(w, person) || !(w->alone || alone(w))) return;
 	struct qoo_sizes *s = w->server->sizes;
 	struct size *had = find(s, person, w->xdg_toplevel->app_id);
 	as_it_is(w, &width, &height);
@@ -171,24 +171,26 @@ void qoo_sizes_forgotten(struct qoo_server *server, uint32_t who, const char *pe
 	qoo_sizes_save(server);
 }
 
-void qoo_sizes_save(struct qoo_server *server) {
+bool qoo_sizes_save(struct qoo_server *server) {
 	struct qoo_sizes *s = server->sizes;
-	if (!s || !s->news) return;
+	if (!s || !s->news) return true;
 	char *text = NULL;
 	size_t length;
 	FILE *out = open_memstream(&text, &length);
-	if (!out) return;
+	if (!out) return false;
 	for (int i = 0; i < s->count; i++) {
 		struct size *size = &s->sizes[i];
 		fprintf(out, "%d %d %d %d %d %s|%s\n", size->own_w, size->own_h, size->width,
 			size->height, size->maximized, size->app, size->person);
 	}
-	fclose(out);
-	s->news = false; // (if it cannot be written, so be it until there is more)
-	if (!qoo_save_state(s->path, s->tmp, text)) {
-		wlr_log(WLR_ERROR, "Could not save the sizes of windows");
+	bool ok = !ferror(out);
+	if (fclose(out) || !ok || !qoo_save_state(s->path, s->tmp, text)) {
+		if (!s->failed) wlr_log(WLR_ERROR, "Could not save the sizes of windows");
+		ok = false;
 	}
+	s->news = s->failed = !ok;
 	free(text);
+	return ok;
 }
 
 void qoo_sizes_changed(struct qoo_server *server) {
@@ -231,13 +233,18 @@ void qoo_sizes_init(struct qoo_server *server, const char *base) {
 	qoo_sizes_changed(server);
 }
 
-void qoo_sizes_finish(struct qoo_server *server) {
+bool qoo_sizes_snapshot(struct qoo_server *server) {
+	if (!server->sizes) return true;
 	/* Those in front last: of two of the same app, that is the one that was used. */
 	struct qoo_toplevel *w;
 	wl_list_for_each_reverse(w, &server->toplevels, link) {
 		qoo_sizes_note(w);
 	}
-	qoo_sizes_save(server);
+	return qoo_sizes_save(server);
+}
+
+void qoo_sizes_finish(struct qoo_server *server) {
+	if (!qoo_reopen_frozen(server)) qoo_sizes_snapshot(server);
 	free(server->sizes);
 	server->sizes = NULL;
 }

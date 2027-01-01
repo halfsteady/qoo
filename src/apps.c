@@ -257,7 +257,8 @@ static struct qoo_app *list_add(struct qoo_app_list *list) {
 	return app;
 }
 
-static void load_desktop_file(struct qoo_app_list *list, const char *path, const char *id) {
+static void load_desktop_file(struct qoo_app_list *list, const char *path, const char *id,
+		bool identifying) {
 	FILE *f = fopen(path, "r");
 	if (!f) {
 		return;
@@ -329,11 +330,12 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 	char *new_window = name && action_command ? qoo_desktop_exec(action_command, name) : NULL;
 	enum qoo_category category = mac ? QOO_ON_A_MAC : terminal ? QOO_IN_A_TERMINAL :
 		category_of(categories ? categories : "");
+	bool emulator = categories && qoo_word_in(categories, "TerminalEmulator", ";");
 	free(categories);
 
-	if (is_app && !hidden && name && name[0] && exec && exec[0] &&
+	if (is_app && (identifying || !hidden) && name && name[0] && exec && exec[0] &&
 			(!list->contained || !strncmp(exec, "qoo-app ", 8)) &&
-			!list_has(list, name, exec)) {
+			(identifying || !list_has(list, name, exec))) {
 		struct qoo_app *app = list_add(list);
 		app->name = name;
 		app->detail = generic ? generic : comment;
@@ -345,6 +347,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 		app->wm_class = wm_class;
 		app->id = strdup(id);
 		app->terminal = terminal;
+		app->emulator = emulator;
 		app->category = category;
 		for (size_t i = 0; !new_window && i < sizeof(new_window_arguments) /
 				sizeof(new_window_arguments[0]); i++) {
@@ -380,6 +383,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 struct app_scan {
 	struct qoo_app_list *list;
 	GHashTable *seen;
+	bool identifying;
 };
 
 static bool load_dir(const char *data_dir, void *data) {
@@ -394,10 +398,16 @@ static bool load_dir(const char *data_dir, void *data) {
 		if (!id) continue;
 		char path[2048];
 		snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
-		load_desktop_file(scan->list, path, id);
+		load_desktop_file(scan->list, path, id, scan->identifying);
 	}
 	closedir(d);
 	return false; // keep going: every directory contributes
+}
+
+static void scan_entries(struct qoo_app_list *list, bool identifying) {
+	struct app_scan scan = {list, g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL), identifying};
+	each_data_dir(load_dir, &scan);
+	g_hash_table_destroy(scan.seen);
 }
 
 static int compare_names(const void *a, const void *b) {
@@ -436,9 +446,7 @@ static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 	free(named);
 
 	list->contained = contained;
-	struct app_scan scan = {list, g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL)};
-	each_data_dir(load_dir, &scan);
-	g_hash_table_destroy(scan.seen);
+	scan_entries(list, false);
 	set_aside(list, terminal);
 
 	/* The keyboard reference is also for those who may open no apps. */
@@ -1021,11 +1029,9 @@ static void known_icon(const char *name) {
 	}
 }
 
-static void look_up(struct known *entry, struct qoo_app_list *list) {
-	const char *app_id = entry->app_id;
-	const char *icon = NULL, *name = NULL;
-	for (int pass = 0; pass < 3 && !name; pass++) {
-		for (int i = 0; i < list->count && !name; i++) {
+static const struct qoo_app *match_id(const char *app_id, struct qoo_app_list *list) {
+	for (int pass = 0; pass < 3; pass++) {
+		for (int i = 0; i < list->count; i++) {
 			struct qoo_app *app = &list->apps[i];
 			if (!app->id || !app->exec) {
 				continue;
@@ -1052,12 +1058,32 @@ static void look_up(struct known *entry, struct qoo_app_list *list) {
 					app->id[strlen(app->id) - len - 1] == '.') ||
 				(!strncasecmp(program, app_id, len) &&
 					(program[len] == ' ' || program[len] == '\0'));
-			if (match) {
-				icon = app->icon && app->icon[0] ? app->icon : NULL;
-				name = app->name;
-			}
+			if (match) return app;
 		}
 	}
+	return NULL;
+}
+
+/* The hardware bundle uses its own foot without installing a desktop
+ * entry. For other terminals use the window's desktop entry, including
+ * ones hidden from Apps or sharing the built-in name "Terminal". */
+bool qoo_terminal_app(const char *id, struct qoo_app_list **entries) {
+	if (!id || !id[0]) return false;
+	if (!strcasecmp(id, "foot") || !strcasecmp(id, "footclient") ||
+			!strcasecmp(id, "org.codeberg.dnkl.foot")) return true;
+	if (!*entries) {
+		*entries = calloc(1, sizeof(**entries));
+		scan_entries(*entries, true);
+	}
+	const struct qoo_app *app = match_id(id, *entries);
+	return app && app->emulator;
+}
+
+static void look_up(struct known *entry, struct qoo_app_list *list) {
+	const char *app_id = entry->app_id;
+	const struct qoo_app *app = match_id(app_id, list);
+	const char *icon = app && app->icon && app->icon[0] ? app->icon : NULL;
+	const char *name = app ? app->name : NULL;
 	if (!strcmp(app_id, "qoo.widgets")) {
 		icon = "qoo-widgets"; // (our own: see below)
 		name = "Widgets";

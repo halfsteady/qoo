@@ -1322,7 +1322,7 @@ while q.cmd("me")["ok"]:
     assert "loan-1" not in qooers(s)
     third, c = start(1, 2)
     assert running(second) and running(third) and loans() == {b, c}
-    s.cmd("quit")
+    s.cmd("quit", "now")
     assert s.proc.wait(timeout=5) == 0
     wait_for(lambda: not running(second) and not running(third), "both adapters to exit")
 

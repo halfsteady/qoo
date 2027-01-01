@@ -313,7 +313,7 @@ class Session:
             proc.terminate()
         if self.proc.poll() is None:
             try:
-                self.q.cmd("quit")
+                self.q.cmd("quit", "now")
             except Exception:
                 pass
             try:
@@ -1153,7 +1153,7 @@ class Told:
     (tests/client.c), and says what it hears."""
     program = None
 
-    def __init__(self, s, cursor, app_id="told", agent=None, start=None):
+    def __init__(self, s, cursor, app_id="told", agent=None, start=None, hands=False):
         if not Told.program:
             Told.program = os.path.join(tempfile.mkdtemp(prefix="qoo-client-"), "client")
             shared = subprocess.run(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"],
@@ -1164,6 +1164,7 @@ class Told:
                               ("viewporter", f"{shared}/stable/viewporter/viewporter.xml"),
                               ("decoration", f"{shared}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"),
                               ("kde", f"{ROOT}/tests/server-decoration.xml"),
+                              ("hands", f"{ROOT}/protocol/qoo-hands-v1.xml"),
                               ("tag", f"{shared}/staging/xdg-toplevel-tag/xdg-toplevel-tag-v1.xml"),
                               ("dialog", f"{shared}/staging/xdg-dialog/xdg-dialog-v1.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
@@ -1183,6 +1184,8 @@ class Told:
         base = tempfile.mktemp(prefix="told-", dir=s.dir)
         self.fifo, self.log = base + ".fifo", base + ".log"
         command = f"{Told.program} {self.fifo} {self.log} {app_id}"
+        if hands:
+            command += " hands"
         if start:
             start(command)
         else:

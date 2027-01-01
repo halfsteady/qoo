@@ -42,6 +42,7 @@ static void power_close(void) {
 		sd_bus_unref(power.bus);
 	}
 	power.bus = NULL;
+	if (power.asked) qoo_exit_power_done(power.server, false);
 	power.asked = power.lighting = power.again = false;
 	memset(power.can, 0, sizeof(power.can));
 }
@@ -74,14 +75,13 @@ static int heard_done(sd_bus_message *m, void *data, sd_bus_error *e) {
 	struct qoo_server *server = power.server;
 	const sd_bus_error *error = sd_bus_message_get_error(m);
 	power.asked = false;
+	qoo_exit_power_done(server, !error);
 	if (error) {
 		wlr_log(WLR_ERROR, "logind: %s", error->message ? error->message : error->name);
 		qoo_notify_show(server, qoo_cursor_by_id(server, power.by), data ?
 			"This computer was not restarted" : "This computer was not shut down",
 			error->message ? error->message : "The system refused.");
-		return 0;
 	}
-	wl_display_terminate(server->display); // (what is where is kept, as when it quits)
 	return 0;
 }
 
@@ -144,11 +144,13 @@ bool qoo_power_can(struct qoo_server *server, enum qoo_power what) {
 
 void qoo_power_do(struct qoo_cursor *by, enum qoo_power what) {
 	if (!qoo_power_can(by->server, what) || power.asked) {
+		qoo_exit_power_done(by->server, false);
 		return;
 	}
 	power.by = by->id;
 	power.asked = sd_bus_call_method_async(power.bus, NULL, LOGIND, ways[what], heard_done,
 		what == QOO_REBOOT ? &power : NULL, "b", 0) >= 0;
+	if (!power.asked) qoo_exit_power_done(by->server, false);
 	power_ready(-1, 0, NULL);
 }
 

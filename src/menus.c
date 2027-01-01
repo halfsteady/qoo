@@ -1328,6 +1328,13 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 		sheet_add_text(sheet, line);
 		sheet_add_text(sheet, reopen ? "You can reopen apps, but unsaved work will be lost." :
 			"Unsaved work will be lost.");
+		int terminals = qoo_exit_terminals(server);
+		if (terminals) {
+			snprintf(line, sizeof(line), terminals == 1 ?
+				"One terminal is open. What runs in it will be stopped." :
+				"%d terminals are open. What runs in them will be stopped.", terminals);
+			sheet_add_text(sheet, line);
+		}
 	}
 	if (server->can_restart) {
 		sheet_add_text(sheet, "Restart qoo brings the screen back automatically.");

@@ -610,7 +610,8 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 	}
 	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server, near->id);
 	if (down) {
-		near->held = !cursor->launcher && cursor->guest_y >= bar_height(audience);
+		near->held = !cursor->launcher && cursor->guest_y >= bar_height(audience) &&
+			!qoo_exit_note_at(cursor, cursor->guest_x, cursor->guest_y);
 	}
 	if (down && near->held && can_be_near(audience, toplevel)) {
 		struct wlr_box frame;
@@ -989,12 +990,16 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 		hit->launcher_owner = cursor;
 		return;
 	}
+	if (audience->dirty) {
+		qoo_audience_refresh(audience);
+	}
+	if (qoo_exit_note_at(cursor, px, py)) {
+		hit->part = QOO_HIT_EXIT;
+		return;
+	}
 	if (py < bar_height(audience)) {
 		hit->part = QOO_HIT_PANEL;
 		return;
-	}
-	if (audience->dirty) {
-		qoo_audience_refresh(audience);
 	}
 	hit->toast_id = qoo_banner_at(audience, px, py);
 	if (hit->toast_id) {
@@ -1328,6 +1333,7 @@ void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
 	wlr_scene_node_set_enabled(&audience->over->node, !dark);
 	notice(audience);
 	if (audience->nbanners) qoo_banners_layout(audience);
+	if (audience->server->exiting && audience->cursor) qoo_exit_note_follow(audience->cursor);
 	sides(audience, !dark);
 	qoo_own_people(audience);
 }
@@ -1425,6 +1431,7 @@ void qoo_own_end(struct qoo_audience *audience) {
 		qoo_cursor_end_interactive(cursor);
 		qoo_guest_let_go(cursor);
 		qoo_panel_own_end(cursor);
+		qoo_exit_note_drop(cursor);
 		cursor->glass = NULL;
 		audience->cursor = NULL;
 		struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);

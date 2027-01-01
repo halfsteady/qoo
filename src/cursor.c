@@ -846,7 +846,16 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 		}
 		return;
 	}
-	qoo_hit_test(cursor->server, qoo_cursor_view(cursor), lx, ly, hit);
+	struct qoo_shadow *view = qoo_cursor_view(cursor);
+	qoo_hit_test(cursor->server, view, lx, ly, hit);
+	if (cursor->server->exiting && !view && hit->part != QOO_HIT_TOAST &&
+			hit->part != QOO_HIT_LAUNCHER && (!hit->layer ||
+			hit->layer->layer_surface->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) &&
+			qoo_exit_note_at(cursor, lx, ly)) {
+		*hit = (struct qoo_hit){.part = cursor->exit_note && !qoo_lent(cursor) ?
+			QOO_HIT_EXIT : QOO_HIT_BARRED};
+		return;
+	}
 	if (cursor->fence && hit->toplevel && hit->toplevel->output != cursor->fence) {
 		memset(hit, 0, sizeof(*hit));
 	}
@@ -1466,6 +1475,7 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 			qoo_widget_button(cursor, time, button, true);
 			return;
 		}
+		qoo_exit_input(hit->toplevel, cursor);
 		cs->pressed_at = qoo_now_msec();
 		qoo_cseat_acted(cs, cursor);
 		qoo_cseat_by(cs, cursor);
@@ -1693,6 +1703,12 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		}
 		return;
 	}
+	if (hit.part == QOO_HIT_EXIT) {
+		if (button == BTN_LEFT && cursor->buttons_down == 1) {
+			qoo_exit_note_press(cursor, lx, ly);
+		}
+		return;
+	}
 	if (hit.part == QOO_HIT_TOAST) {
 		/* (Even with a launcher of its own open: the question whether to lend
 		 * a cursor comes up while Settings is, and the answer must count.) */
@@ -1888,6 +1904,7 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 	}
 	struct qoo_hit hit;
 	cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+	if (hit.part == QOO_HIT_EXIT) return;
 	struct qoo_cursor *owner = cursor->own ? hit.launcher_owner :
 		qoo_launcher_at(cursor->server, qoo_cursor_view(cursor),
 		cursor->wlr_cursor->x, cursor->wlr_cursor->y);
@@ -2189,6 +2206,7 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 }
 
 void qoo_cursor_destroy(struct qoo_cursor *cursor) {
+	qoo_exit_note_drop(cursor);
 	qoo_overview_let_go(cursor); // (the next one may be known by the same number)
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);

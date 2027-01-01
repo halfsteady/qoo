@@ -258,7 +258,8 @@ def test_shared_cursor(s):
 
     # It cannot be anyone else, or run qoo.
     for words in (("move", 1, 5, 5), ("type", 1, "x"), ("key", 1, "a"), ("spawn", 1, "foot"),
-                  ("shot", "cursor", 1), ("quit",), ("quit", "restart"), ("lock",), ("cursors",), ("cursor-new", "x"),
+                  ("shot", "cursor", 1), ("quit",), ("quit", "restart"), ("quit", "status"),
+                  ("quit", "now"), ("quit", "restart", "now"), ("lock",), ("cursors",), ("cursor-new", "x"),
                   ("cursor-remove", 1), ("output-add",), ("output", "HEADLESS-1", "scale", 2),
                   ("share", "new", "more"), ("shares",), ("unshare", share["id"]),
                   ("share-pause", share["id"], "off"), ("notify", "x"), ("shape", cid, "text"),
@@ -1577,6 +1578,7 @@ def test_serving_a_session(s):
     assert at.told("said") == here
     assert at.do("host.sh", "stop")[0]
     assert at.told("said") == "none\n", at.told("qooctl.log")
+    assert at.told("qooctl.log").splitlines()[-1].endswith(" quit now")
     wait_for(lambda: at.left() == nothing, "all of it to end")
     # Without a sign-in, that is what it says.
     good, said = at.do("host.sh", QOO_HOST_SIGNIN="off")

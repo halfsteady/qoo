@@ -151,6 +151,7 @@ enum qoo_hit_part {
 	QOO_HIT_BORDER,
 	QOO_HIT_LAUNCHER, // a cursor's launcher (hit.launcher_owner)
 	QOO_HIT_PANEL,
+	QOO_HIT_EXIT,
 	QOO_HIT_TOAST,    // a notification (hit.toast_id)
 	QOO_HIT_OVERVIEW, // the view of all desktops
 	QOO_HIT_MAP,      // the map of an infinite desktop
@@ -480,6 +481,7 @@ struct qoo_hit {
 };
 
 struct qoo_server {
+	struct qoo_exit *exiting;
 	struct qoo_reopen *reopen;
 	struct qoo_sizes *sizes;
 	struct wl_event_source *hang_timer; // which runs while an app owes us an answer (hang.c),
@@ -823,6 +825,7 @@ struct qoo_gesture {
 
 /* One independent pointer + keyboard focus. */
 struct qoo_cursor {
+	struct qoo_exit_note *exit_note;
 	struct wl_list link;
 	struct qoo_server *server;
 	uint32_t id;
@@ -1153,6 +1156,7 @@ struct qoo_toplevel {
 	struct qoo_access before_box; // what it was until then
 	char reopen_id[128];
 	char reopen_tag[129]; // a hint for its place within a launch, never for who it belongs to
+	uint32_t terminal_opening; // map whose close is deferred until exit is certain
 	bool closing; // somebody asked this window to close
 	bool tag_closed; // the first tag or the first map, whichever came first
 	uint32_t reopen_group; // exact launch of the process with these tagged windows
@@ -1397,16 +1401,53 @@ bool qoo_force_quit(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 /* sizes.c */
 void qoo_sizes_init(struct qoo_server *server, const char *base);
 void qoo_sizes_finish(struct qoo_server *server);
-void qoo_sizes_save(struct qoo_server *server);
+bool qoo_sizes_snapshot(struct qoo_server *server);
+bool qoo_sizes_save(struct qoo_server *server);
 void qoo_sizes_changed(struct qoo_server *server);
 void qoo_sizes_forgotten(struct qoo_server *server, uint32_t who, const char *person);
 bool qoo_sizes_find(struct qoo_toplevel *w, bool first, int *width, int *height,
 	bool *maximized);
 void qoo_sizes_note(struct qoo_toplevel *w);
 
+/* exit.c and exitnote.c */
+enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART, QOO_EXIT_OFF, QOO_EXIT_REBOOT };
+struct qoo_exit_waiting {
+	const char *action, *after, *about;
+	bool admin, requester, save_failed;
+	uint32_t generation;
+	int count;
+	struct qoo_blocker {
+		uint32_t id;
+		char label[160], absent[40];
+		bool show, hung;
+	} rows[4];
+};
+bool qoo_exit_waiting(struct qoo_cursor *cursor, struct qoo_exit_waiting *info);
+void qoo_exit_answer(struct qoo_cursor *cursor, uint32_t id, bool anyway);
+void qoo_exit_notes(struct qoo_server *server);
+void qoo_exit_note_describe(struct qoo_cursor *cursor, FILE *out);
+void qoo_exit_note_follow(struct qoo_cursor *cursor);
+void qoo_exit_note_drop(struct qoo_cursor *cursor);
+bool qoo_exit_note_at(struct qoo_cursor *cursor, double x, double y);
+void qoo_exit_note_press(struct qoo_cursor *cursor, double x, double y);
+void qoo_exit_note_private(struct qoo_cursor *cursor, pixman_region32_t *hidden);
+const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
+	enum qoo_exit_action action, bool now);
+int qoo_exit_terminals(struct qoo_server *server);
+void qoo_exit_status(struct qoo_server *server, FILE *out);
+void qoo_exit_finish(struct qoo_server *server);
+void qoo_exit_locked(struct qoo_server *server);
+void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *cursor);
+void qoo_exit_power_done(struct qoo_server *server, bool ok);
+bool qoo_hands_client(struct wl_client *client);
+
 /* reopen.c */
 struct qoo_app;
 void qoo_reopen_init(struct qoo_server *server);
+bool qoo_reopen_freeze(struct qoo_server *server, bool without_save);
+void qoo_reopen_closing(struct qoo_toplevel *w);
+unsigned qoo_reopen_thaw(struct qoo_server *server);
+bool qoo_reopen_frozen(struct qoo_server *server);
 void qoo_reopen_finish(struct qoo_server *server);
 bool qoo_reopen_key(char key[44], struct qoo_person *who);
 bool qoo_reopen_known(struct qoo_server *server, char *key, uint32_t *id);
@@ -1562,10 +1603,11 @@ bool qoo_own_touch(struct qoo_cursor *cursor);
 int qoo_own_bar(struct qoo_cursor *cursor);
 void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out);
 const char *qoo_homes_records(struct qoo_server *server, bool views);
-void qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later);
+bool qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later);
 void qoo_homes_tick(struct qoo_server *server);
 struct qoo_output *qoo_reopen_home(struct qoo_server *server, struct qoo_launch *launch);
-void qoo_homes_save(struct qoo_server *server);
+void qoo_homes_freeze(struct qoo_server *server, bool frozen);
+bool qoo_homes_save(struct qoo_server *server);
 void qoo_homes_save_later(struct qoo_server *server);
 void qoo_homes_say(struct qoo_server *server, struct qoo_cursor *cursor);
 struct qoo_output *qoo_home_make(struct qoo_person *who);

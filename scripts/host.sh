@@ -49,7 +49,7 @@ stop() {
 	WD=$(display)
 	if [ -n "$WD" ]; then
 		(LIMIT="timeout 60"; share "$WD" stop) >/dev/null 2>&1 || true
-		QOO_SOCKET=$RUNTIME/qoo-$WD.sock timeout 5 "$D/bin/qooctl" quit >/dev/null 2>&1 || true
+		QOO_SOCKET=$RUNTIME/qoo-$WD.sock timeout 5 "$D/bin/qooctl" quit now >/dev/null 2>&1 || true
 		for i in $(seq 30); do
 			running || break
 			sleep 0.1

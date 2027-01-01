@@ -52,6 +52,8 @@ struct gone {
 	bool placed;
 	bool extra;
 	uint32_t when;
+	uint32_t window, opening; // during shutdown, the window and that particular map
+	bool asked; // sent a close request by this exit
 };
 
 /* Keep validated views of absent screens by runtime identity. A
@@ -94,6 +96,10 @@ struct qoo_reopen {
 	int count;
 	struct gone gone[LIMIT]; // the latest at ngone - 1, and round again
 	unsigned ngone;
+	bool frozen; // gone holds the open windows instead, without an expiry
+	struct gone late[LIMIT]; // a close already requested can arrive after cancellation
+	unsigned nlate;
+	uint32_t cancelled;
 	char last[LIMIT * RECORD + 1];
 	bool disabled, quiet; // (quiet: it is in Apps, and nobody is asked)
 };
@@ -579,11 +585,11 @@ static char *views_text(struct qoo_server *server, bool home) {
 	return text;
 }
 
-static void remember_views(struct qoo_reopen *r, bool ending) {
+static bool remember_views(struct qoo_reopen *r, bool ending) {
 	struct views *v = &r->views;
 	if (v->writing) {
 		if (ending) pthread_join(v->thread, NULL);
-		else if (pthread_tryjoin_np(v->thread, NULL)) return;
+		else if (pthread_tryjoin_np(v->thread, NULL)) return true;
 		if (v->ok) {
 			free(v->last);
 			v->last = v->writing;
@@ -594,24 +600,29 @@ static void remember_views(struct qoo_reopen *r, bool ending) {
 		v->writing = NULL;
 	}
 	char *homes = views_text(r->server, true);
-	if (homes) {
-		qoo_homes_update(r->server, true, homes, !ending);
-		free(homes);
-	}
+	bool ok = homes && qoo_homes_update(r->server, true, homes, !ending);
+	free(homes);
 	char *text = views_text(r->server, false);
-	if (!text || !strcmp(text, v->last ? v->last : "")) {
+	if (!text) return false;
+	if (!strcmp(text, v->last ? v->last : "")) {
 		free(text);
-		return;
+		return ok;
 	}
 	if (ending) {
-		if (!qoo_save_state(v->path, v->tmp, text)) wlr_log(WLR_ERROR, "Could not save desktop views");
+		if (qoo_save_state(v->path, v->tmp, text)) {
+			free(v->last);
+			v->last = text;
+			return ok;
+		}
+		wlr_log(WLR_ERROR, "Could not save desktop views");
 	} else {
 		v->writing = text;
-		if (!pthread_create(&v->thread, NULL, write_views, v)) return;
+		if (!pthread_create(&v->thread, NULL, write_views, v)) return ok;
 		v->writing = NULL;
 		wlr_log(WLR_ERROR, "Could not start saving desktop views");
 	}
 	free(text);
+	return false;
 }
 
 static int compare(const void *a, const void *b) {
@@ -699,9 +710,13 @@ static bool fixed_size(struct qoo_toplevel *w) {
 
 static bool after_splash(struct qoo_toplevel *w, struct qoo_cursor *c, struct gone *gone);
 
+static struct gone *after_cancel(struct qoo_toplevel *w);
+static bool recover(struct qoo_reopen *r, struct gone *g);
+
 void qoo_reopen_gone(struct qoo_toplevel *w) {
 	struct qoo_reopen *r = w->server->reopen;
 	struct gone gone = {.when = qoo_now_msec(), .extra = w->reopen_extra};
+	struct gone *late = after_cancel(w);
 	if (r && !r->disabled && describe(w, &gone.place)) {
 		/* Closing the first window must not strand the others. Keep one
 		 * launch, with the surviving window's own ordinary offer. */
@@ -716,6 +731,10 @@ void qoo_reopen_gone(struct qoo_toplevel *w) {
 				}
 			}
 		}
+		if (r->frozen) return;
+		/* The unmap handler updates the panel after taking this window
+		 * out of the list. Never also count this as a recent closure. */
+		if (late && late->asked && (gone.extra || recover(r, late))) return;
 		if (!gone.extra && w->reopen_group && !w->reopen_tag[0] && !w->closing && fixed_size(w) &&
 				(!w->cseat->acted_by || (int32_t)(w->cseat->acted_at - w->mapped_at) < 0)) {
 			gone.splash = w->cseat->pid;
@@ -789,7 +808,7 @@ static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool
 		text[used] = '\0';
 	}
 	if (home) {
-		qoo_homes_update(r->server, false, text, later);
+		return qoo_homes_update(r->server, false, text, later);
 	} else if (strcmp(text, r->last)) {
 		if (qoo_save_state(r->path, r->tmp, text)) strcpy(r->last, text);
 		else {
@@ -802,18 +821,20 @@ static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool
 
 /* Write tags last, after all primary offers have had their turn. Keep
  * each launch together even when its apps have separate Wayland clients. */
-static void write_tags(struct qoo_reopen *r, struct place *places, int n) {
+static bool write_tags(struct qoo_reopen *r, struct place *places, int n) {
 	struct place extra[LIMIT];
 	int count = 0;
 	struct qoo_toplevel *w;
 	wl_list_for_each(w, &r->server->toplevels, link) {
-		if (n + count >= LIMIT) break;
+		if (r->frozen || n + count >= LIMIT) break;
 		if (w->reopen_extra && describe(w, &extra[count])) count++;
 	}
 	uint32_t now = qoo_now_msec();
 	for (unsigned i = 1; n + count < LIMIT && i <= LIMIT && i <= r->ngone; i++) {
 		struct gone *g = &r->gone[(r->ngone - i) % LIMIT];
-		if (g->extra && g->place.id[0] && now - g->when < gone_ms()) extra[count++] = g->place;
+		if (g->extra && g->place.id[0] && (r->frozen || now - g->when < gone_ms())) {
+			extra[count++] = g->place;
+		}
 	}
 	for (int i = 0; i < r->nextra && n + count < LIMIT; i++) {
 		struct companion *c = &r->extra[i];
@@ -845,22 +866,46 @@ static void write_tags(struct qoo_reopen *r, struct place *places, int n) {
 					p->screen, p->desk, p->x, p->y, p->width, p->height, p->tile, p->flags,
 					p->tile_x, p->tile_y, p->minimized);
 			}
-			if (sizeof(text) - used < TAG_LINE) return;
+			if (sizeof(text) - used < TAG_LINE) return false;
 			bool home = qoo_home_name(base->screen);
 			used += snprintf(text + used, TAG_HEAD, "%s|%s|%s|%s",
 				base->person, base->screen, base->id, position);
 			if (j >= 0 && (!write_said(r->server, &p->limits, home, "", text, &used) ||
-					!write_said(r->server, &p->shared, home, "~", text, &used))) return;
+					!write_said(r->server, &p->shared, home, "~", text, &used))) return false;
 			used += snprintf(text + used, sizeof(p->tag) + 2, "\t%s\n", p->tag);
 		}
 	}
 	if (used == 3) text[0] = '\0';
-	if (!strcmp(text, r->last_tags)) return;
+	if (!strcmp(text, r->last_tags)) return true;
 	if (qoo_save_state(r->tags, r->tags_tmp, text)) {
 		strcpy(r->last_tags, text);
+		return true;
 	} else {
 		wlr_log(WLR_ERROR, "Could not save window places");
 		if (qoo_save_state(r->tags, r->tags_tmp, "")) r->last_tags[0] = '\0';
+		return false;
+	}
+}
+
+/* A change to sharing can affect every window at once. Keep the frozen
+ * geometry, except across a move into or out of a Home. Never retain a
+ * window which the original opener can no longer use. */
+static void refresh(struct qoo_reopen *r, struct gone *g) {
+	struct place *p = &g->place, now;
+	struct qoo_toplevel *w = qoo_toplevel_by_id(r->server, g->window);
+	if (!w || !w->mapped || !p->id[0]) return;
+	if (w->opened_by != p->owner || !describe(w, &now)) {
+		p->id[0] = '\0';
+	} else if (strcmp(now.screen, p->screen) &&
+			(qoo_home_name(now.screen) || qoo_home_name(p->screen))) {
+		*p = now;
+	} else {
+		p->limits = now.limits;
+		p->shared = now.shared;
+		p->plain = now.plain;
+		p->unsaid = now.unsaid;
+		p->boxed = now.boxed;
+		strcpy(p->person, now.person);
 	}
 }
 
@@ -874,13 +919,17 @@ static bool remember(struct qoo_reopen *r, bool access_changed) {
 	int n = 0;
 	struct qoo_toplevel *w;
 	wl_list_for_each(w, &r->server->toplevels, link) {
+		if (r->frozen) break;
 		struct place p;
 		if (!w->reopen_extra && describe(w, &p)) add(places, &n, &p);
 	}
 	uint32_t now = qoo_now_msec(), keep = gone_ms();
 	for (unsigned i = 1; i <= LIMIT && i <= r->ngone; i++) {
 		struct gone *gone = &r->gone[(r->ngone - i) % LIMIT];
-		if (!gone->extra && gone->place.id[0] && now - gone->when < keep) add(places, &n, &gone->place);
+		if (r->frozen && access_changed) refresh(r, gone);
+		if (!gone->extra && gone->place.id[0] && (r->frozen || now - gone->when < keep)) {
+			add(places, &n, &gone->place);
+		}
 	}
 	/* If the list fills, keep live apps ahead of old offers. */
 	for (int i = 0; i < r->count; i++) {
@@ -898,8 +947,7 @@ static bool remember(struct qoo_reopen *r, bool access_changed) {
 	qsort(places, n, sizeof(places[0]), compare);
 	bool ok = write_offers(r, places, n, false, !access_changed);
 	ok = write_offers(r, places, n, true, !access_changed) && ok;
-	if (ok) write_tags(r, places, n);
-	return ok;
+	return ok && write_tags(r, places, n);
 }
 
 /* Commit a change with the place, before publishing it or replying to
@@ -996,7 +1044,7 @@ static void change_places(struct qoo_output *out, int index, int by,
 			p = &r->extra[i - r->count].place;
 		} else {
 			struct gone *gone = &r->gone[i - r->count - r->nextra];
-			if (now - gone->when >= keep) continue;
+			if (r->frozen || now - gone->when >= keep) continue;
 			p = &gone->place;
 		}
 		if (!p->id[0] || p->desk < desk || strcmp(p->screen, out->wlr_output->name)) continue;
@@ -1479,6 +1527,8 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 	w->reopen_extra = false;
 	strcpy(w->reopen_id, l->reopen_id);
 	if (!o || !by_name) l->reopen_id[0] = '\0';
+	/* A launch during shutdown does not replace the original snapshot. */
+	if (r->frozen) return placed;
 	/* Closed and opened again: it is there once. */
 	struct place p = {0};
 	describe(w, &p);
@@ -1585,12 +1635,12 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat) {
 		}
 	}
 	for (int i = 0; r && i < LIMIT; i++) {
-		if (!strcmp(r->gone[i].place.person, key)) {
-			r->gone[i].place.id[0] = '\0';
-		}
+		if (!strcmp(r->gone[i].place.person, key)) r->gone[i].place.id[0] = '\0';
+		if (!strcmp(r->late[i].place.person, key)) r->late[i].place.id[0] = '\0';
 	}
 	if (r) {
 		remember(r, true);
+		if (r->frozen) remember_views(r, true);
 	}
 }
 
@@ -1603,8 +1653,10 @@ void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id) {
 	}
 	for (int i = 0; i < LIMIT; i++) {
 		if (r->gone[i].place.owner == id) r->gone[i].place.id[0] = '\0';
+		if (r->late[i].place.owner == id) r->late[i].place.id[0] = '\0';
 	}
 	remember(r, true);
+	if (r->frozen) remember_views(r, true);
 }
 
 static int by_place(const void *a, const void *b) {
@@ -1738,6 +1790,9 @@ void qoo_reopen_ask(struct qoo_cursor *cursor) {
 	}
 	for (int i = 0; i < r->count; i++) {
 		const struct offer *o = &r->offers[i];
+		/* Offers from a cancelled exit belong in Apps. Only a previous
+		 * session (which has no runtime owner ID) prompts at startup. */
+		if (o->place.owner) continue;
 		int desk;
 		if (qoo_home_name(o->place.screen) && (!cursor->own ||
 				!destination(cursor->who, cursor->fence, o, &desk))) continue;
@@ -1758,7 +1813,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 	r->quiet = mode && !strcmp(mode, "apps");
 	if (r->disabled) {
 		r->count = 0;
-		r->ngone = r->nextra = 0;
+		r->nlate = r->ngone = r->nextra = 0;
 		r->last_tags[0] = '\0';
 		if (!qoo_save_state(r->tags, r->tags_tmp, "")) wlr_log(WLR_ERROR, "Could not forget window places");
 		r->last[0] = '\0';
@@ -1777,10 +1832,12 @@ void qoo_reopen_changed(struct qoo_server *server) {
 
 static int tick(void *data) {
 	struct qoo_reopen *r = data;
-	qoo_plane_flush(r->server);
-	remember(r, false);
-	remember_views(r, false);
-	qoo_sizes_save(r->server);
+	if (!r->frozen) {
+		qoo_plane_flush(r->server);
+		remember(r, false);
+		remember_views(r, false);
+		qoo_sizes_save(r->server);
+	}
 	qoo_homes_tick(r->server);
 	wl_event_source_timer_update(r->timer, 4000);
 	return 0;
@@ -1879,15 +1936,159 @@ bool qoo_reopen_read(const char *path, char *text, size_t size) {
 	return read_file(path, text, size);
 }
 
+bool qoo_reopen_frozen(struct qoo_server *server) {
+	return server->reopen && server->reopen->frozen;
+}
+
+/* No close request has gone out yet. Finish the background writes and
+ * save exactly what is open, alongside any still unanswered offers. */
+bool qoo_reopen_freeze(struct qoo_server *server, bool without_save) {
+	struct qoo_reopen *r = server->reopen;
+	if (!r) {
+		/* Homes have their own lock, independent of reopen, views and sizes. */
+		if (!without_save && !qoo_homes_save(server)) return false;
+		qoo_homes_freeze(server, true);
+		return true;
+	}
+	if (r->frozen) return true;
+	qoo_plane_flush(server);
+	unsigned previous = r->ngone;
+	r->ngone = 0;
+	if (!without_save && (!remember(r, true) || !remember_views(r, true) ||
+			!qoo_sizes_snapshot(server) || !qoo_homes_save(server))) {
+		r->ngone = previous;
+		return false;
+	}
+	/* The recent-close buffer is no longer needed. Keep a copy in it
+	 * for a later cancellation, or a change in who may use a window.
+	 * Primaries take precedence over tagged companions as in remember. */
+	for (int extra = 0; !r->disabled && extra <= 1; extra++) {
+		struct qoo_toplevel *w;
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (r->ngone == LIMIT) break;
+			struct gone g = {.window = w->id, .opening = w->opening, .extra = extra};
+			if (w->reopen_extra == extra && describe(w, &g.place)) r->gone[r->ngone++] = g;
+		}
+	}
+	r->nlate = 0;
+	r->frozen = true;
+	qoo_homes_freeze(server, true);
+	return true;
+}
+
+void qoo_reopen_closing(struct qoo_toplevel *w) {
+	struct qoo_reopen *r = w->server->reopen;
+	if (!r || !r->frozen) return;
+	for (unsigned i = 0; i < r->ngone; i++) {
+		if (r->gone[i].opening == w->opening) r->gone[i].asked = true;
+	}
+}
+
+/* Wayland cannot withdraw a close already sent. Allow two seconds for
+ * a reply, only on that very map. Recheck rights even on a companion
+ * that closes before its siblings. */
+static struct gone *after_cancel(struct qoo_toplevel *w) {
+	struct qoo_reopen *r = w->server->reopen;
+	if (!r || !r->nlate) return NULL;
+	if (qoo_now_msec() - r->cancelled >= 2000) r->nlate = 0;
+	for (unsigned i = 0; i < r->nlate; i++) {
+		struct gone *g = &r->late[i];
+		if (g->opening != w->opening) continue;
+		refresh(r, g);
+		return g->place.id[0] ? g : NULL;
+	}
+	return NULL;
+}
+
+/* A launch with even one window still open needs no offer. It may
+ * have kept a companion and closed the original primary. */
+static bool remains(struct qoo_reopen *r, const struct gone *g) {
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &r->server->toplevels, link) {
+		if (!w->mapped) continue;
+		if (w->id == g->window || (g->place.group && w->reopen_group == g->place.group &&
+				w->opened_by == g->place.owner)) return true;
+	}
+	return false;
+}
+
+/* Leave existing menu indices and pending launches alone. Once a
+ * consumed offer's launch has expired its slot can be reused. */
+static int vacant(struct qoo_reopen *r) {
+	if (r->count < LIMIT) return r->count++;
+	for (int i = 0; i < r->count; i++) {
+		struct offer *o = &r->offers[i];
+		if (o->place.id[0] || waiting(r, o)) continue;
+		for (int j = r->nextra - 1; j >= 0; j--) {
+			if (r->extra[j].offer == i) r->extra[j] = r->extra[--r->nextra];
+		}
+		return i;
+	}
+	return -1;
+}
+
+/* Restore a launch once, with the original primary even if the last
+ * window to close had been a companion. */
+static bool recover(struct qoo_reopen *r, struct gone *g) {
+	if (g->extra) {
+		for (unsigned i = 0; i < r->nlate; i++) {
+			struct gone *base = &r->late[i];
+			if (!base->extra && base->place.group == g->place.group &&
+					base->place.owner == g->place.owner) {
+				g = base;
+				break;
+			}
+		}
+	}
+	struct place *p = &g->place;
+	if (g->extra || !p->id[0]) return false;
+	struct qoo_person *who = qoo_person_by_id(r->server, p->owner);
+	if (!person(who)) return false;
+	int index = vacant(r);
+	if (index < 0) return false;
+	r->offers[index] = (struct offer){.place = *p, .who = who->seat ? 0 : who->id};
+	p->id[0] = '\0';
+	for (unsigned j = 0; p->group && j < r->nlate && r->nextra < LIMIT; j++) {
+		struct gone *other = &r->late[j];
+		struct place *extra = &other->place;
+		if (!other->extra || !extra->id[0] || !extra->tag[0] ||
+				extra->group != p->group || extra->owner != p->owner) continue;
+		if (qoo_home_name(p->screen) && !qoo_home_name(extra->screen)) continue;
+		r->extra[r->nextra++] = (struct companion){index, *extra};
+	}
+	return true;
+}
+
+unsigned qoo_reopen_thaw(struct qoo_server *server) {
+	struct qoo_reopen *r = server->reopen;
+	qoo_homes_freeze(server, false);
+	if (!r || !r->frozen) return 0;
+	unsigned offers = 0;
+	r->frozen = false;
+	r->cancelled = qoo_now_msec();
+	r->nlate = r->ngone;
+	memcpy(r->late, r->gone, r->nlate * sizeof(*r->late));
+	r->ngone = 0;
+	for (unsigned i = 0; i < r->nlate; i++) {
+		struct gone *g = &r->late[i];
+		if (!g->extra && !remains(r, g) && recover(r, g)) offers++;
+	}
+	remember(r, false);
+	qoo_panel_update(server);
+	return offers;
+}
+
 void qoo_reopen_finish(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (r) {
-		qoo_plane_flush(server);
-		/* During logout apps may exit before qoo does. On an explicit
-		 * restart the windows already closed were closed on purpose. */
-		if (server->restart) r->ngone = 0;
-		remember(r, false);
-		remember_views(r, true);
+		if (!r->frozen) {
+			qoo_plane_flush(server);
+			/* During logout apps may exit before qoo does. On an explicit
+			 * restart the windows already closed were closed on purpose. */
+			if (server->restart) r->ngone = 0;
+			remember(r, false);
+			remember_views(r, true);
+		}
 		qoo_sizes_finish(server);
 		struct away_view *v, *next;
 		wl_list_for_each_safe(v, next, &r->views.away, link) free(v);

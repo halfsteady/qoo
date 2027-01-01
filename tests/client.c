@@ -3,7 +3,7 @@
  * panels, and nothing by itself. For what no ordinary program does on demand,
  * such as opening a window late, or for somebody else.
  *
- *     client FIFO LOG [APP-ID]
+ *     client FIFO LOG [APP-ID [leaves|hands]]
  *
  * It reads commands from FIFO, one to a line, and says in LOG what it hears.
  *
@@ -81,6 +81,7 @@
 #include "dialog.h"
 #include "fractional.h"
 #include "foreign.h"
+#include "hands.h"
 #include "idle.h"
 #include "idling.h"
 #include "layer.h"
@@ -1133,10 +1134,25 @@ static const struct ext_idle_notification_v1_listener quiet_listener = {
 	quiet_since, quiet_over,
 };
 
+/* A stand-in for the Mac viewer. Ordinary clients never bind this global. */
+static bool viewer;
+
+static void whose(void *data, struct qoo_hands_v1 *hands, uint32_t cursor, uint32_t kind) {
+	say("hands %u %u", cursor, kind);
+}
+static const struct qoo_hands_v1_listener hands_listener = {
+	.pointer = whose, .keyboard = whose,
+};
+
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
 	if (!strcmp(what, wl_compositor_interface.name)) {
 		compositor = wl_registry_bind(registry, number, &wl_compositor_interface, 6);
+	} else if (viewer && !strcmp(what, qoo_hands_manager_v1_interface.name)) {
+		struct qoo_hands_manager_v1 *manager = wl_registry_bind(registry, number,
+			&qoo_hands_manager_v1_interface, 1);
+		qoo_hands_v1_add_listener(qoo_hands_manager_v1_get_hands(manager), &hands_listener, NULL);
+		qoo_hands_manager_v1_destroy(manager);
 	} else if (!strcmp(what, wl_shm_interface.name)) {
 		shm = wl_registry_bind(registry, number, &wl_shm_interface, 1);
 	} else if (!strcmp(what, wl_subcompositor_interface.name)) {
@@ -1464,6 +1480,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	app_id = argc > 3 ? argv[3] : app_id;
+	viewer = argc > 4 && !strcmp(argv[4], "hands");
 	if (argc > 4 && !strcmp(argv[4], "leaves")) { // (it goes, and a child of it goes on)
 		if (fork() != 0) {
 			_exit(0);

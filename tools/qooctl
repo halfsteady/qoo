@@ -179,14 +179,18 @@ Every command prints one line of JSON. Examples:
     qooctl widget-way 3                 where that agent can speak to the program that
                                         runs the widgets, and may it add one where it is
     qooctl layers                       surfaces from bars and other layer-shell programs
-    qooctl quit
-    qooctl quit restart                 close windows and restart (console login or ./dev hw)
+    qooctl quit                         ask windows to close and wait for qoo to end
+    qooctl quit restart                 do the same and restart (console login or ./dev hw)
+    qooctl quit status                  check once for windows holding up or cancelling a quit
+    qooctl quit now                     quit at once, losing unsaved work
+    qooctl quit restart now             restart at once, losing unsaved work
 
 The socket is $QOO_SOCKET, or the only qoo-*.sock in $XDG_RUNTIME_DIR.
 """
 import glob
 import json
 import os
+import select
 import socket
 import sys
 import time
@@ -297,6 +301,19 @@ def run(qoo, cmd, args):
         while reply.get("ok") and reply["request"]["state"] == "pending":
             time.sleep(0.3)
             reply = qoo.cmd("share", "asked")
+    elif cmd == "quit" and args in ([], ["restart"]):
+        # Stay on the original connection. A restart can reuse its socket name.
+        qoo.sock.settimeout(5)
+        reply = qoo.cmd(cmd, *args)
+        while reply.get("ok"):
+            if "quit" in reply and reply["quit"]["state"] not in ("waiting", "quitting"):
+                return {**reply, "ok": False}
+            # Wake immediately on disconnect, including the common empty session.
+            select.select([qoo.sock], [], [], 0.1)
+            try:
+                reply = qoo.cmd("quit", "status")
+            except ConnectionError:  # Only after qoo has accepted the request.
+                return {"ok": True}
     else:
         # (A real newline in an argument, as in a name, is part of it.)
         reply = qoo.cmd(cmd, *(a.replace("\n", "\\n").replace("\r", " ") for a in args))
