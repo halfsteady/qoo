@@ -536,12 +536,16 @@ static int add_desktops(struct qoo_qooers *app, struct qoo_person *who, int x, i
 		p->said = said;
 		qoo_page_desktop(p, output, d);
 		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "", name, px, py + pic + 6, each, line);
-		/* (Where that comes from. Without it one cannot see which of two choices counts.) */
-		snprintf(id, sizeof(id), only ? "why-%.0s%d" : "why-%.30s-%d", output->wlr_output->name, d + 1);
-		p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, why == QOO_WHY_KEPT ? "for now" :
-			said ? "set here" : why == QOO_WHY_DESKTOP_ALL ? "as for all" : "as above",
-			px + chip + 8, py + pic + 12 + line, each - chip - 8, qoo_page_chip_height(app));
-		p->n = 2;
+		/* (Where that comes from. Without it one cannot see which of two choices counts. Beside
+		 * a long one there may be no room: the one that is set here has a colour too.) */
+		const char *from = why == QOO_WHY_KEPT ? "for now" : said ? "set here" :
+			why == QOO_WHY_DESKTOP_ALL ? "as for all" : "as above";
+		if (qoo_page_wide(FONT_SMALL, from) <= each - chip - 8) {
+			snprintf(id, sizeof(id), only ? "why-%.0s%d" : "why-%.30s-%d", output->wlr_output->name, d + 1);
+			p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, from,
+				px + chip + 8, py + pic + 12 + line, each - chip - 8, qoo_page_chip_height(app));
+			p->n = 2;
+		}
 	}
 	return y + (n + across - 1) / across * tall;
 }

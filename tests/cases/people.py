@@ -896,6 +896,12 @@ def test_the_qooers_app(s):
     s.cmd("key", 1, "Escape")
     assert "pick-see" not in ids() and chips()[1] == ("Type", True) and "=use" in level_on(2)[0], (chips(), level_on(2))
     assert (why(1), why(2)) == ("as above", "set here")
+    # (Beside long words there is no room to say it: then it is left out, not cut off.)
+    s.cmd("person", robin, "level", "see+open")
+    wait_for(lambda: chips()[0][0] == "Look, own apps", "the longer words")
+    assert "why-1" not in ids() and why(2) == "set here", ids()
+    s.cmd("person", robin, "level", "see")
+    wait_for(lambda: why(1) == "as above", "the shorter ones")
     # What is said of everybody there is what follows, once nothing is said of them.
     s.cmd("person", "everyone", "desktop", out, 2, "box")
     click_row(s, "desk-2")

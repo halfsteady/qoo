@@ -218,7 +218,7 @@ def pieces(s):
     wait_for(lambda: any(l["namespace"] == "waybar" and l["mapped"] for l in s.layers()), "Waybar")
 
     robin = s.new_cursor("Robin")
-    tea = "notify-send -t 0 -a Kitchen 'Tea is ready' 'Meet by the kettle.'"
+    tea = "notify-send -t 0 -a Kitchen 'Tea is ready' 'By the kettle.'"
     mode = s.outputs()[screen_name(s)]["mode"]
     lines = f"""$ {tea}
 
