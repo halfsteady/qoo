@@ -255,8 +255,8 @@ static int replace_file(const char *path, const char *tmp, int fd, const char *t
 	int error = durable && fchmod(fd, 0600) ? errno : 0;
 	while (!error && size) {
 		ssize_t n = write(fd, text, size);
-		if (n < 0 && errno == EINTR && durable) continue;
-		if (n <= 0 || (!durable && (size_t)n < size)) {
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) {
 			error = n < 0 ? errno : EIO;
 			break;
 		}
