@@ -101,13 +101,13 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 /* That they are to go, and what comes of it. */
 static void add_out_row(struct qoo_sheet *sheet, struct qoo_person *who, enum qoo_out how) {
 	bool here = how == QOO_OUT_REMOVE || how == QOO_OUT_LAST;
-	char note[96];
+	char note[160];
 	struct sheet_row *row = sheet_add_item(sheet, here ? "remove" : "end", qoo_out_label(who, how), ACT_Q_OUT);
 	row->a = who->id;
 	row->b = (int)how;
 	row->danger = true;
 	row->disabled = how == QOO_OUT_LAST;
-	qoo_out_note(who, how, note, sizeof(note));
+	qoo_out_note(sheet->launcher->cursor, who, how, note, sizeof(note));
 	if (note[0]) {
 		sheet_add_text(sheet, note);
 	}

@@ -75,8 +75,8 @@ const char *qoo_out_label(struct qoo_person *who, enum qoo_out how) {
 }
 
 /* And what comes of it, where that is not plain from the word. */
-void qoo_out_note(struct qoo_person *who, enum qoo_out how, char *text, size_t size) {
-	struct qoo_cursor *about = qoo_person_cursor(who);
+void qoo_out_note(struct qoo_cursor *by, struct qoo_person *who, enum qoo_out how, char *text, size_t size) {
+	struct qoo_cursor *about = qoo_person_cursor(who), *to;
 	struct qoo_device *device;
 	struct qoo_toplevel *window;
 	bool out = about || qoo_audience_of(who), mouse = false, keys = false, windows = false;
@@ -107,9 +107,11 @@ void qoo_out_note(struct qoo_person *who, enum qoo_out how, char *text, size_t s
 			windows = windows || (window->mapped && window->opened_by == who->id);
 		}
 		if (mouse || keys || windows) {
-			snprintf(text, size, "Removing them gives you their %s%s%s%s%s.", mouse ? "mouse" : "",
-				mouse && keys && windows ? ", " : mouse && keys ? " and " : "", keys ? "keyboard" : "",
-				windows && (mouse || keys) ? " and " : "", windows ? "windows" : "");
+			to = heir(about, by); // (there is one: else it would be QOO_OUT_LAST)
+			snprintf(text, size, "Removing them gives %s%s%s%s%s%s%s%s.", to == by ? "you their " : "their ",
+				mouse ? "mouse" : "", mouse && keys && windows ? ", " : mouse && keys ? " and " : "",
+				keys ? "keyboard" : "", windows && (mouse || keys) ? " and " : "", windows ? "windows" : "",
+				to == by ? "" : " to ", to == by ? "" : qoo_cursor_called(to));
 		}
 		break;
 	}

@@ -717,7 +717,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	p = qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "about", line, x + face + 15, y + 30, name_w, 18);
 	p->n = 2;
 	y += face + 20;
-	qoo_out_note(who, qoo_out_how(by, who), line, sizeof(line));
+	qoo_out_note(by, who, qoo_out_how(by, who), line, sizeof(line));
 	if (line[0]) {
 		y = qoo_page_text(app, PANE_PAGE, line, x, y - 4, w) + 14;
 	}
