@@ -437,6 +437,7 @@ from cases.pick import (
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_a_picture_is_for_who_took_it,
     test_a_picture_while_the_desktops_are_held, test_an_answer_to_a_bus_that_hangs, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
+    test_touch_screenshot_actions,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
 )
 from cases.cost import (
@@ -954,6 +955,7 @@ TESTS = [
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_a_picture_is_for_who_took_it,
     test_a_picture_while_the_desktops_are_held, test_an_answer_to_a_bus_that_hangs, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
+    test_touch_screenshot_actions,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
