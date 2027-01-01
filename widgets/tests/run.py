@@ -403,7 +403,8 @@ def test_hub_killed():
         q.hub.kill()
         q.hub.wait()
         wait_for(lambda: not shown(), lambda: f"them to go: {shown()}")
-        assert not any(os.path.exists(f"/proc/{pid}") for pid in before.values())
+        wait_for(lambda: not any(os.path.exists(f"/proc/{pid}") for pid in before.values()),
+                 "the orphaned widget processes to be reaped")
         q.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "start", "--kept"], env=q.env, stderr=open(q.log, "a"))
         its = lambda: [int(p) for p in open(f"/proc/{q.hub.pid}/task/{q.hub.pid}/children").read().split()]
         both = sorted(f"qoo.widget.{id}" for id in ids)

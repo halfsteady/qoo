@@ -6,7 +6,7 @@ part=$2
 count=$3
 shift 3
 # Locally a runner with a shared memory budget can stand in for docker run.
-if (( !$# )); then set -- docker run --rm --network none; fi
+if (( !$# )); then set -- docker run --rm --init --network none; fi
 runner=("$@" --cpus 4 --shm-size 512m -u "$(id -u):$(id -g)" -e HOME=/tmp/home
         -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/src" -w /src)
 out=build/ci
