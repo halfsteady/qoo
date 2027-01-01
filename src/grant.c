@@ -348,7 +348,8 @@ void qoo_grant_output_gone(struct qoo_output *output) {
 	}
 	if (server->ask.state == QOO_ASK_PENDING &&
 			!strcmp(server->ask.terms.screen, output->wlr_output->name)) {
-		qoo_notify_dismiss(server, server->ask.toast); // (which makes it a no)
+		server->ask.state = QOO_ASK_DENIED; // (that nobody has said)
+		qoo_notify_dismiss(server, server->ask.toast);
 	}
 }
 
@@ -637,6 +638,70 @@ void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size) {
 		cursor->focus_gen, cursor->server->token_rev);
 }
 
+/* Who has asked for a cursor and was not let, by what they say they are called. After a no
+ * (or no answer, which is one) nobody is asked about that one again for a minute; and after
+ * three questions that it took back itself before there was an answer. A program that is
+ * started again has the same name, so that gets it nothing. This is manners and no wall: one
+ * that gives another name is another one. */
+#define BACK_MOST 3
+static struct asked {
+	char label[64];
+	uint32_t at; // when it last came to nothing
+	bool no;
+	int back; // so many were taken back
+} asked[8];
+
+static uint32_t asked_wait(void) {
+	const char *wait = getenv("QOO_ASK_AGAIN_MS"); // (for the tests)
+	return wait ? (uint32_t)atoi(wait) : 60000;
+}
+
+static bool asked_lately(const struct asked *one) {
+	return one->label[0] && qoo_now_msec() - one->at < asked_wait();
+}
+
+static struct asked *asked_by(const char *label) {
+	for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+		if (asked_lately(&asked[i]) && !strcmp(asked[i].label, label)) {
+			return &asked[i];
+		}
+	}
+	return NULL;
+}
+
+static void asked_note(const char *label, bool no) {
+	struct asked *one = asked_by(label);
+	if (!one) { // (in place of the one that was longest ago)
+		one = &asked[0];
+		for (size_t i = 1; i < sizeof(asked) / sizeof(asked[0]); i++) {
+			if (one->label[0] && (!asked[i].label[0] || (int32_t)(asked[i].at - one->at) < 0)) {
+				one = &asked[i];
+			}
+		}
+		*one = (struct asked){0};
+		snprintf(one->label, sizeof(one->label), "%s", label);
+	}
+	one->at = qoo_now_msec();
+	one->no = one->no || no;
+	one->back += !no;
+}
+
+static void asked_label(char *to, size_t size, const char *label) {
+	qoo_text_line(to, size, label ? label + strspn(label, " ") : "");
+	if (!to[strspn(to, " ")]) {
+		snprintf(to, size, "an agent");
+	}
+}
+
+/* So many seconds until somebody can be asked about that one again, or 0. */
+unsigned qoo_grant_ask_wait(const char *label) {
+	char name[sizeof(asked[0].label)];
+	asked_label(name, sizeof(name), label);
+	struct asked *one = asked_by(name);
+	return one && (one->no || one->back >= BACK_MOST) ?
+		(asked_wait() - (qoo_now_msec() - one->at)) / 1000 + 1 : 0;
+}
+
 /*
  * Asking first. A program that acts for the person (the bridge to an agent
  * service) can have qoo put the question on the desktop instead of deciding
@@ -660,7 +725,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 		ask->state = QOO_ASK_DENIED;
 	}
 	char body[800], where[200] = "";
-	qoo_text_copy(ask->label, sizeof(ask->label), label && *label ? label : "an agent");
+	asked_label(ask->label, sizeof(ask->label), label);
 	ask->terms = *terms;
 	if (terms->screen[0]) {
 		snprintf(where, sizeof(where), " Only screen %s: it cannot leave it or "
@@ -673,13 +738,13 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 			" there while you are on another.");
 	}
 	if (view) {
-		snprintf(body, sizeof(body), "\"%s\" wants to watch this desktop. It will "
+		snprintf(body, sizeof(body), "“%s” wants to watch this desktop. It will "
 			"get pictures of the screens and the list of windows. It cannot "
 			"click or type.%s\n"
 			"Leave this alone to refuse.",
 			ask->label, where);
 	} else {
-		snprintf(body, sizeof(body), "\"%s\" wants a cursor of its own here.%s\n"
+		snprintf(body, sizeof(body), "“%s” wants a cursor of its own here.%s\n"
 			"It can see: the desktops it may be on, your windows included.\n"
 			"It can use: %s.\n"
 			"Its programs: %s.\n"
@@ -727,7 +792,9 @@ void qoo_grant_ask_gone(struct qoo_server *server, void *asker) {
 	}
 	ask->asker = NULL;
 	if (ask->state == QOO_ASK_PENDING) {
-		qoo_notify_dismiss(server, ask->toast); // (which makes it a no)
+		ask->state = QOO_ASK_DENIED;
+		asked_note(ask->label, false);
+		qoo_notify_dismiss(server, ask->toast);
 	} else if (ask->state == QOO_ASK_ALLOWED && !ask->collected) {
 		struct qoo_grant *grant = qoo_grant_by_id(server, ask->grant);
 		if (grant) {
@@ -781,8 +848,13 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 		}
 		ask->state = grant ? QOO_ASK_ALLOWED : QOO_ASK_DENIED;
 		ask->grant = grant ? grant->id : 0;
+		struct asked *before = asked_by(ask->label);
+		if (before) {
+			*before = (struct asked){0};
+		}
 	} else {
 		ask->state = QOO_ASK_DENIED;
+		asked_note(ask->label, true);
 	}
 }
 
@@ -791,6 +863,7 @@ void qoo_grant_ask_closed(struct qoo_server *server, uint32_t toast) {
 	struct qoo_ask *ask = &server->ask;
 	if (ask->state == QOO_ASK_PENDING && ask->toast == toast) {
 		ask->state = QOO_ASK_DENIED;
+		asked_note(ask->label, true);
 	}
 }
 

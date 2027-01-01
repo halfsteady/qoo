@@ -139,7 +139,9 @@ class Cursor:
             raise
 
     def ask(self):
-        told = self.qoo.cmd("share", "ask", text=self.called or "agent")
+        # (A "windows=all" in its name would be a word of ours to qoo, and not part of that.)
+        called = " ".join(self.called.replace("=", " ").split())[:60]
+        told = self.qoo.cmd("share", "ask", text=called or "agent")
         while told.get("ok") and told["request"]["state"] == "pending":
             if self.stop.wait(0.3):
                 raise Trouble("You did not wait for the answer.")
@@ -317,7 +319,7 @@ class Server:
             about = more.get("clientInfo") or {}
             name = str(about.get("name") or "")
             self.cursor.called = self.cursor.called or next(
-                (known for known in ("Claude", "Codex") if known.lower() in name.lower()), about.get("title") or name)
+                (known for known in ("Claude", "Codex") if known.lower() in name.lower()), str(about.get("title") or name))
             self.send(id=number, result={"protocolVersion": more.get("protocolVersion") or VERSION,
                                          "capabilities": {"tools": {}}, "instructions": GUIDE,
                                          "serverInfo": {"name": "qoo", "title": "qoo", "version": "1"}})

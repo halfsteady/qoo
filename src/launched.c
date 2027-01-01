@@ -133,26 +133,6 @@ static bool recent(const struct qoo_window_request *request, uint64_t now) {
 /* After so many that came to nothing within a minute, it leaves its person alone. */
 #define MOST_REFUSED 3
 
-/* What somebody else has written stays on its own line, in its own quotation marks,
- * and the way round it is read. */
-static void one_line(char *to, size_t size, const char *from) {
-	qoo_text_copy(to, size, from);
-	unsigned char *s = (unsigned char *)to;
-	for (; *s; s++) {
-		if (*s < 32 || *s == 127) {
-			*s = ' ';
-		} else if (s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f) {
-			memset(s, ' ', 2);
-		} else if (s[0] == 0xe2 && s[1] == 0x80 && s[2] >= 0x9c && s[2] <= 0x9f) {
-			memcpy(s, " \" ", 3);
-		} else if (s[0] == 0xe2 && ((s[1] == 0x80 && s[2] >= 0x8b && s[2] <= 0x8f) ||
-				(s[1] == 0x80 && s[2] >= 0xa8 && s[2] <= 0xae) ||
-				(s[1] == 0x81 && s[2] >= 0xa0 && s[2] <= 0xaf))) {
-			memset(s, ' ', 3);
-		}
-	}
-}
-
 /* Returns the name of the question, or NULL and why there is none. */
 const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
 		struct qoo_toplevel *window, enum qoo_level to, const char *reason,
@@ -185,9 +165,9 @@ const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
 		return NULL;
 	}
 	char agent[64], title[80], why[121], body[768], wants[200];
-	one_line(agent, sizeof(agent), grant->label);
-	one_line(title, sizeof(title), qoo_toplevel_title(window));
-	one_line(why, sizeof(why), reason);
+	qoo_text_line(agent, sizeof(agent), grant->label);
+	qoo_text_line(title, sizeof(title), qoo_toplevel_title(window));
+	qoo_text_line(why, sizeof(why), reason);
 	enum qoo_level from = qoo_level_told(server->ipc_cursor, window);
 	char named[100];
 	snprintf(named, sizeof(named), "“%s”", title);

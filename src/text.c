@@ -85,6 +85,26 @@ void qoo_text_copy(char *to, size_t size, const char *from) {
 	}
 }
 
+/* What somebody else has written stays on its own line, in its own quotation marks,
+ * and the way round it is read. */
+void qoo_text_line(char *to, size_t size, const char *from) {
+	qoo_text_copy(to, size, from);
+	unsigned char *s = (unsigned char *)to;
+	for (; *s; s++) {
+		if (*s < 32 || *s == 127) {
+			*s = ' ';
+		} else if (s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f) {
+			memset(s, ' ', 2);
+		} else if (s[0] == 0xe2 && s[1] == 0x80 && s[2] >= 0x9c && s[2] <= 0x9f) {
+			memcpy(s, " \" ", 3);
+		} else if (s[0] == 0xe2 && ((s[1] == 0x80 && s[2] >= 0x8b && s[2] <= 0x8f) ||
+				(s[1] == 0x80 && s[2] >= 0xa8 && s[2] <= 0xae) ||
+				(s[1] == 0x81 && s[2] >= 0xa0 && s[2] <= 0xaf))) {
+			memset(s, ' ', 3);
+		}
+	}
+}
+
 /* Read a number somebody typed or sent. Not "nan", not "inf", and nothing
  * so large that arithmetic with it goes wrong. */
 bool qoo_number(const char *word, double *value) {

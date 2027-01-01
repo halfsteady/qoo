@@ -820,7 +820,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			/* share ask LABEL: put the question to whoever is at the desk;
 			 * "share asked" then says how it went, with the share and its
 			 * secret once it is allowed. (ask-view: to look only.) The
-			 * question lasts no longer than the connection that asked. */
+			 * question lasts no longer than the connection that asked. After a
+			 * no, that LABEL is "busy" for a minute. */
 			unescape(rest);
 			pid_t pid = ipc_pid(server);
 			/* (It may be the one that somebody has just told to, on the page that
@@ -830,10 +831,20 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				.desktop = -1}, told;
 			snprintf(asks.screen, sizeof(asks.screen), "%s",
 				screen ? screen->wlr_output->name : "");
-			bool answered = qoo_lend_terms(server, pid, &told) &&
+			bool sent = qoo_lend_terms(server, pid, &told);
+			bool answered = sent && told.desktop >= -1 &&
 				view == told.view && (!said || level == told.level) &&
 				(!apart_said || apart == told.apart) &&
 				(!screen || !strcmp(told.screen, asks.screen));
+			/* (Whoever has sent it has not had enough of it.) */
+			unsigned wait = sent ? 0 : qoo_grant_ask_wait(rest);
+			if (wait) {
+				char why[120];
+				snprintf(why, sizeof(why), "that was refused, or not answered, a moment ago: "
+					"ask again in %u seconds, if at all", wait);
+				reply_busy(out, why);
+				return;
+			}
 			if (!qoo_grant_ask(server, rest, answered ? &told : &asks, pid,
 					answered)) {
 				reply_error(out, server->locked ? "the screen is locked" :

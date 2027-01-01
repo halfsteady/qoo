@@ -676,7 +676,7 @@ def test_a_question_has_time_to_be_read(s):
     assert state() == "pending", state()
     wait_for(lambda: state() == "denied", "time to read it, but no answer", timeout=4)
     # Nor is the time that the screen is locked; and it does not begin anew by that.
-    s.cmd("share", "ask", "windows=own", "apart=off", "Claude")
+    s.cmd("share", "ask", "windows=own", "apart=off", "Codex")
     assert question()["visible"]
     time.sleep(1)
     s.cmd("lock")

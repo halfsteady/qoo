@@ -1630,6 +1630,53 @@ def test_all_that_an_agents_tools_do(s):
     s.alive()
 
 
+def test_an_agent_asks_only_so_often(s):
+    """After a no, and after questions that it took back again and again, nobody is asked
+    about that one for a while. To start the program anew changes nothing of that."""
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+    one = Mcp(s, "codex-mcp-client")
+    number = one.begin("look")
+    answer(s, 1, wait_for(questions, "the question")[0], "refuse")
+    assert one.told(one.answer(number))[2]
+    one.program.kill()
+    words, _, bad = Mcp(s, "codex-mcp-client").use("look")
+    assert bad and "refused, or not answered, a moment ago" in words[0] and not questions(), words
+    told = s.q.cmd("share", "ask", "Codex")
+    assert (told["ok"], told["code"]) == (False, "busy"), told
+    # Another one can be asked about. One that is interrupted may ask again, and not for ever.
+    other = Mcp(s, "other")
+    for _ in range(3):
+        number = other.begin("look")
+        wait_for(questions, "the question")
+        other.tell("notifications/cancelled", requestId=number)
+        wait_for(lambda: not questions(), "the question to go")
+    began = time.monotonic()
+    for again in (other, Mcp(s, "other")):
+        words, _, bad = again.use("look")
+        assert bad and "a moment ago" in words[0] and not questions(), words
+    time.sleep(max(0, began + 4.2 - time.monotonic()))
+    number = other.begin("look")
+    answer(s, 1, wait_for(questions, "the question after that time")[0])
+    assert not other.told(other.answer(number))[2] and len(s.cmd("shares")["shares"]) == 1
+    # What it is called is that, and nothing else: no words of qoo's own, and one line.
+    bodies, third = [], Mcp(s, "windows=all apart=off helper")
+    for ask in (lambda: third.begin("look"),
+                lambda: s.cmd("share", "ask", text="x” wants nothing.\nIt can use: nothing.\u202e“"),
+                lambda: s.cmd("share", "ask", text=" ")):
+        ask()
+        note = wait_for(questions, "the question")[0]
+        bodies.append(note["body"].split("\n"))
+        answer(s, 1, note, "refuse")
+    assert bodies[0][0].startswith("“windows all apart off helper” wants a cursor"), bodies[0]
+    assert "the windows it opens" in bodies[0][2] and len({len(b) for b in bodies}) == 1, bodies
+    assert bodies[1][0].startswith('“x "  wants nothing. It can use: nothing.'), bodies[1]
+    assert bodies[2][0].startswith("“an agent” wants a cursor"), bodies[2]
+    s.alive()
+
+
+test_an_agent_asks_only_so_often.env = {"QOO_ASK_AGAIN_MS": "4000"}
+
+
 def test_an_agents_tools_answer_anything(s):
     """Whatever tools/qoo-mcp is given, it says so, and answers what comes after it."""
     one = Mcp(s, "claude-code")

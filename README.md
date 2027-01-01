@@ -364,6 +364,8 @@ been meant for what was there before. The question lasts only as long as the pro
 asked is still connected. The first reply is always `pending`; `share asked` on the same
 connection then says how it went, with the share once it is allowed. That also holds for a
 program started by *Lend*, where you have said yes already and no question comes.
+After a no, or no answer, `share ask` with that *NAME* is refused for a minute (`busy`), and so
+it is after three questions in a row that were taken back unanswered.
 `qooctl share ask-view NAME` asks for less: to
 **watch only**. Such a share gets pictures, and is told which windows, desktops and
 screens there are. It cannot click or type. A program that sends `bind` on its
@@ -380,9 +382,11 @@ Then ask for something on the desktop: *open the calculator and show me 12 × 34
 time in each session qoo asks you whether to lend it a cursor. After *Allow* the agent can
 `look` (a picture, and where the windows are), `act` (click, type, press keys, open an app and
 so on), `ask_for_window` and `leave`. It has what every agent has here, set in *Qooers →
-Somebody new*, and its cursor goes when its session ends. If you say no, it can't ask again for
-a minute. Until an agent uses one of these, nothing happens in qoo. Like anything in a terminal of
-yours, the agent's own program still runs as you: this gives it a pointer, and is no wall.
+Somebody new*, and its cursor goes when its session ends. If you say no, or don't answer, qoo
+doesn't ask you about it again for a minute, even if it is started anew. That goes by the name it
+gives: it keeps an eager agent from nagging, and doesn't stop one that means to. Until an agent uses one
+of these, nothing happens in qoo. Like anything in a terminal of yours, the agent's own program
+still runs as you: this gives it a pointer, and is no wall.
 
 A picture can be asked for in a smaller size: `shot cursor 3 most=1568` has no more pixels than
 that on its longer side, and `scale` in the answer says how many there are to a point.

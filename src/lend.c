@@ -823,15 +823,15 @@ static struct qoo_cursor *lend_taken(struct qoo_server *server,
 
 /* A question whether to lend a cursor has come from this program. Is it the one
  * that was just told to, on the page that says all that the question would? Then
- * those are the terms. (Once: should it ask again, somebody is asked. And not if
- * the desktop it was to have has gone since.) */
+ * those are the terms. (Once: should it ask again, somebody is asked. And so they are
+ * if the desktop it was to have has gone since: then that is less than -1.) */
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms) {
 	for (int i = 0; pid > 0 && i < server->ninstalls; i++) {
 		struct qoo_install *install = &server->installs[i];
 		if (install->pid == pid && install->allowed) {
 			install->allowed = false;
 			*terms = install->terms;
-			return qoo_now_msec() - install->allowed_at < LEND_MS && terms->desktop >= -1;
+			return qoo_now_msec() - install->allowed_at < LEND_MS;
 		}
 	}
 	return false;

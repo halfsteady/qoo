@@ -1858,6 +1858,7 @@ struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 /* text.c: text and numbers from outside */
 void qoo_json_string(FILE *out, const char *s);
 void qoo_text_copy(char *to, size_t size, const char *from);
+void qoo_text_line(char *to, size_t size, const char *from);
 bool qoo_number(const char *word, double *value);
 
 /* grant.c: sharing a cursor with a program */
@@ -2078,6 +2079,7 @@ void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 void qoo_frame_token(struct qoo_output *output, char *token, size_t size);
 bool qoo_frame_current(struct qoo_server *server, const char *token);
 void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size);
+unsigned qoo_grant_ask_wait(const char *label);
 bool qoo_grant_ask(struct qoo_server *server, const char *label,
 	const struct qoo_terms *terms, pid_t pid, bool answered);
 bool qoo_grant_ask_unheard(struct qoo_server *server);
