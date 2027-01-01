@@ -286,7 +286,10 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		saved = true;
 		/* Closing a widget through its cross removes it from the desktop.
 		 * Leave an existing question in front for its owner to answer. */
-		if (!w->widget && question(w) == w) qoo_toplevel_close(w, NULL);
+		if (!w->widget && question(w) == w) {
+			qoo_toplevel_close(w, NULL);
+			qoo_reopen_closing(w);
+		}
 	}
 	e->began = e->active = qoo_now_msec();
 	poll_windows(server);

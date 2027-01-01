@@ -318,6 +318,9 @@ from cases.gentle import (
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
     test_gentle_private,
 )
+from cases.gentlelate import (
+    test_gentle_late_close,
+)
 from cases.lock import (
     test_lock_screen, test_the_clock_of_the_lock_screen, test_apps_cannot_stop_the_desktop,
     test_restart_qoo, test_restart_with_windows,
@@ -745,6 +748,7 @@ TESTS = [
     test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
     test_gentle_private,
+    test_gentle_late_close,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,

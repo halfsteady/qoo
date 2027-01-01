@@ -52,7 +52,8 @@ struct gone {
 	bool placed;
 	bool extra;
 	uint32_t when;
-	uint32_t window; // during shutdown, the window that was open at the start
+	uint32_t window, opening; // during shutdown, the window and that particular map
+	bool asked; // sent a close request by this exit
 };
 
 /* Keep validated views of absent screens by runtime identity. A
@@ -96,6 +97,9 @@ struct qoo_reopen {
 	struct gone gone[LIMIT]; // the latest at ngone - 1, and round again
 	unsigned ngone;
 	bool frozen; // gone holds the open windows instead, without an expiry
+	struct gone late[LIMIT]; // a close already requested can arrive after cancellation
+	unsigned nlate;
+	uint32_t cancelled;
 	char last[LIMIT * RECORD + 1];
 	bool disabled, quiet; // (quiet: it is in Apps, and nobody is asked)
 };
@@ -706,9 +710,13 @@ static bool fixed_size(struct qoo_toplevel *w) {
 
 static bool after_splash(struct qoo_toplevel *w, struct qoo_cursor *c, struct gone *gone);
 
+static struct gone *after_cancel(struct qoo_toplevel *w);
+static bool recover(struct qoo_reopen *r, struct gone *g);
+
 void qoo_reopen_gone(struct qoo_toplevel *w) {
 	struct qoo_reopen *r = w->server->reopen;
 	struct gone gone = {.when = qoo_now_msec(), .extra = w->reopen_extra};
+	struct gone *late = after_cancel(w);
 	if (r && !r->disabled && describe(w, &gone.place)) {
 		/* Closing the first window must not strand the others. Keep one
 		 * launch, with the surviving window's own ordinary offer. */
@@ -724,6 +732,9 @@ void qoo_reopen_gone(struct qoo_toplevel *w) {
 			}
 		}
 		if (r->frozen) return;
+		/* The unmap handler updates the panel after taking this window
+		 * out of the list. Never also count this as a recent closure. */
+		if (late && late->asked && (gone.extra || recover(r, late))) return;
 		if (!gone.extra && w->reopen_group && !w->reopen_tag[0] && !w->closing && fixed_size(w) &&
 				(!w->cseat->acted_by || (int32_t)(w->cseat->acted_at - w->mapped_at) < 0)) {
 			gone.splash = w->cseat->pid;
@@ -1624,9 +1635,8 @@ void qoo_reopen_removed(struct qoo_server *server, uint32_t seat) {
 		}
 	}
 	for (int i = 0; r && i < LIMIT; i++) {
-		if (!strcmp(r->gone[i].place.person, key)) {
-			r->gone[i].place.id[0] = '\0';
-		}
+		if (!strcmp(r->gone[i].place.person, key)) r->gone[i].place.id[0] = '\0';
+		if (!strcmp(r->late[i].place.person, key)) r->late[i].place.id[0] = '\0';
 	}
 	if (r) {
 		remember(r, true);
@@ -1643,6 +1653,7 @@ void qoo_reopen_forgotten(struct qoo_server *server, uint32_t id) {
 	}
 	for (int i = 0; i < LIMIT; i++) {
 		if (r->gone[i].place.owner == id) r->gone[i].place.id[0] = '\0';
+		if (r->late[i].place.owner == id) r->late[i].place.id[0] = '\0';
 	}
 	remember(r, true);
 	if (r->frozen) remember_views(r, true);
@@ -1802,7 +1813,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 	r->quiet = mode && !strcmp(mode, "apps");
 	if (r->disabled) {
 		r->count = 0;
-		r->ngone = r->nextra = 0;
+		r->nlate = r->ngone = r->nextra = 0;
 		r->last_tags[0] = '\0';
 		if (!qoo_save_state(r->tags, r->tags_tmp, "")) wlr_log(WLR_ERROR, "Could not forget window places");
 		r->last[0] = '\0';
@@ -1954,13 +1965,38 @@ bool qoo_reopen_freeze(struct qoo_server *server) {
 		struct qoo_toplevel *w;
 		wl_list_for_each(w, &server->toplevels, link) {
 			if (r->ngone == LIMIT) break;
-			struct gone g = {.window = w->id, .extra = extra};
+			struct gone g = {.window = w->id, .opening = w->opening, .extra = extra};
 			if (w->reopen_extra == extra && describe(w, &g.place)) r->gone[r->ngone++] = g;
 		}
 	}
+	r->nlate = 0;
 	r->frozen = true;
 	qoo_homes_freeze(server, true);
 	return true;
+}
+
+void qoo_reopen_closing(struct qoo_toplevel *w) {
+	struct qoo_reopen *r = w->server->reopen;
+	if (!r || !r->frozen) return;
+	for (unsigned i = 0; i < r->ngone; i++) {
+		if (r->gone[i].opening == w->opening) r->gone[i].asked = true;
+	}
+}
+
+/* Wayland cannot withdraw a close already sent. Allow two seconds for
+ * a reply, only on that very map. Recheck rights even on a companion
+ * that closes before its siblings. */
+static struct gone *after_cancel(struct qoo_toplevel *w) {
+	struct qoo_reopen *r = w->server->reopen;
+	if (!r || !r->nlate) return NULL;
+	if (qoo_now_msec() - r->cancelled >= 2000) r->nlate = 0;
+	for (unsigned i = 0; i < r->nlate; i++) {
+		struct gone *g = &r->late[i];
+		if (g->opening != w->opening) continue;
+		refresh(r, g);
+		return g->place.id[0] ? g : NULL;
+	}
+	return NULL;
 }
 
 /* A launch with even one window still open needs no offer. It may
@@ -1990,31 +2026,51 @@ static int vacant(struct qoo_reopen *r) {
 	return -1;
 }
 
+/* Restore a launch once, with the original primary even if the last
+ * window to close had been a companion. */
+static bool recover(struct qoo_reopen *r, struct gone *g) {
+	if (g->extra) {
+		for (unsigned i = 0; i < r->nlate; i++) {
+			struct gone *base = &r->late[i];
+			if (!base->extra && base->place.group == g->place.group &&
+					base->place.owner == g->place.owner) {
+				g = base;
+				break;
+			}
+		}
+	}
+	struct place *p = &g->place;
+	if (g->extra || !p->id[0]) return false;
+	struct qoo_person *who = qoo_person_by_id(r->server, p->owner);
+	if (!person(who)) return false;
+	int index = vacant(r);
+	if (index < 0) return false;
+	r->offers[index] = (struct offer){.place = *p, .who = who->seat ? 0 : who->id};
+	p->id[0] = '\0';
+	for (unsigned j = 0; p->group && j < r->nlate && r->nextra < LIMIT; j++) {
+		struct gone *other = &r->late[j];
+		struct place *extra = &other->place;
+		if (!other->extra || !extra->id[0] || !extra->tag[0] ||
+				extra->group != p->group || extra->owner != p->owner) continue;
+		if (qoo_home_name(p->screen) && !qoo_home_name(extra->screen)) continue;
+		r->extra[r->nextra++] = (struct companion){index, *extra};
+	}
+	return true;
+}
+
 void qoo_reopen_thaw(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (!r || !r->frozen) return;
 	qoo_homes_freeze(server, false);
 	r->frozen = false;
-	for (unsigned i = 0; i < r->ngone; i++) {
-		struct gone *g = &r->gone[i];
-		struct place *p = &g->place;
-		if (g->extra || !p->id[0] || remains(r, g)) continue;
-		struct qoo_person *who = qoo_person_by_id(server, p->owner);
-		if (!person(who)) continue;
-		int index = vacant(r);
-		if (index < 0) break;
-		r->offers[index] = (struct offer){.place = *p, .who = who->seat ? 0 : who->id};
-		if (!p->group) continue;
-		for (unsigned j = 0; j < r->ngone && r->nextra < LIMIT; j++) {
-			struct gone *other = &r->gone[j];
-			struct place *extra = &other->place;
-			if (!other->extra || !extra->id[0] || !extra->tag[0] ||
-					extra->group != p->group || extra->owner != p->owner) continue;
-			if (qoo_home_name(p->screen) && !qoo_home_name(extra->screen)) continue;
-			r->extra[r->nextra++] = (struct companion){index, *extra};
-		}
-	}
+	r->cancelled = qoo_now_msec();
+	r->nlate = r->ngone;
+	memcpy(r->late, r->gone, r->nlate * sizeof(*r->late));
 	r->ngone = 0;
+	for (unsigned i = 0; i < r->nlate; i++) {
+		struct gone *g = &r->late[i];
+		if (!g->extra && !remains(r, g)) recover(r, g);
+	}
 	remember(r, false);
 	qoo_panel_update(server);
 }
