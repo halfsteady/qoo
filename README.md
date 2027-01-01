@@ -796,7 +796,7 @@ what you want to change. Admins have these pages.
 - *Screens* controls resolution, scale, rotation and refresh rate. A screen
   of your own follows the size of your viewer.
 - [Mouse and keyboard](#mouse-and-keyboard) controls pointer speed, scrolling,
-  clicks, layouts and key repeat.
+  clicks, layouts and key repeat, and shows which keys reach qoo.
 - *Desktops* controls desktop names, colours, number and infinite mode.
 - *Windows* controls remembered window sizes and separate desktops for
   full-screen apps. It also lists snapping and pinning shortcuts.
@@ -967,6 +967,14 @@ layouts. Each starts with the first and switches independently.
 
 With Ctrl or Command held, shortcuts use your first layout with Latin
 letters, falling back to US keys.
+
+**If a shortcut does nothing**, open *Settings → Mouse and keyboard*, choose
+*Try your keys and mouse…* and press it. You see what reaches qoo, what it
+is for and which keyboard it came from. If nothing appears, something before
+qoo kept the keys, such as the computer around a virtual machine. Move the
+mouse and click to see which device does each. Your keys do nothing else
+meanwhile. Press Escape to go back. Only you see the page. `qooctl` isn’t
+told which keys you press, and qoo doesn’t keep them.
 
 `keyboard_layout` (`us,gr` or `us,gr(polytonic)`), `keyboard_variant`, `keyboard_options`,
 `keyboard_repeat` and `keyboard_delay` are the same settings in the config file and for
@@ -1144,7 +1152,8 @@ key first. In UTM, as long as the machine has not captured the input, macOS keep
 releases the keyboard. UTM’s *Input* settings can do this in full screen or when
 the window is in front, and can move that to `Cmd+Option`, which you need for the
 chords with `Ctrl+Option` here. Leave *Control, Option and Command keys* there as
-they are: qoo tells them apart itself.
+they are: qoo tells them apart itself. To see which keys arrive, open *Settings →
+Mouse and keyboard* and choose *Try your keys and mouse…*.
 
 **In a browser on a Mac**, macOS keeps `Cmd+Tab` and `Cmd+Space`, and the browser
 keeps `Cmd+Q`, `W`, `T`, `N` and some more. The others arrive. `Option+Tab` switches
@@ -1806,6 +1815,7 @@ whether the card was still displaying the previous frame.
     src/menus.c      right-click menus, lists from the bar and the Reopen apps card
     src/settings.c   Settings pages and what their controls change
     src/inputs.c     the Mouse and keyboard page of Settings
+    src/trying.c     trying keys and mouse there: what arrives, and from which device
     src/lend.c       Lend to an agent, Controlplaine installs and adapters
     src/qooers.c     the Qooers app: who is here, and what each of them may do
     src/qooers.h     controls and drawing shared by Qooers and Mine

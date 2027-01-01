@@ -693,6 +693,7 @@ void sheet_build_settings(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		}
 		sheet->page = PAGE_QOOERS;
 		sheet->lend = false;
+		sheet->inner[0] = '\0'; // (Escape is not for a page that they are not at)
 	}
 	switch (sheet->page) {
 	case PAGE_SCREENS: sheet_build_screens(sheet, server, cursor); break;

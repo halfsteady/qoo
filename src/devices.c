@@ -45,6 +45,8 @@ struct qoo_plug {
 	bool part;      // of the machine itself: nobody has plugged it in
 	bool window;    // of the window in which another computer shows this machine
 	bool passed_on; // what is done there, too, by way of a program here (tools/qoo-spice)
+	bool made;      // by a program here, that or another
+	bool radio;     // over Bluetooth
 	uint32_t hand;  // mice with the same number are one person's (0: nobody has said)
 	uint32_t serial; // of the cursor it had when it went
 	char words[160]; // how it was set by somebody (mice.c), or ""
@@ -134,6 +136,8 @@ static void identify(struct qoo_plug *plug, unsigned bus, unsigned vendor, unsig
 	 * certain. "Virtual" in a name is not enough: a laptop has "Intel Virtual Buttons".) */
 	plug->window = !made && of_a_window(vendor, name);
 	plug->passed_on = made && vendor == SPICE_MAKER;
+	plug->radio = bus == BUS_BLUETOOTH;
+	plug->made = made && !plug->radio; // (a program passes those on, and there is a real one behind it)
 }
 
 /* For the tests, which have no devices: a program that connects as
@@ -529,6 +533,22 @@ const char *qoo_device_called(struct qoo_device *device) {
 		name += maker + 1; // ("QEMU QEMU USB Mouse")
 	}
 	return name && name[0] ? name : device->kind == QOO_DEVICE_KEYBOARD ? "A keyboard" : "A mouse";
+}
+
+/* Where it is from, for whoever asks which one it is. */
+const char *qoo_device_where(const struct qoo_device *device) {
+	const struct qoo_plug *plug = device->plug;
+	if (device->synthetic) {
+		return "It told qoo to press that";
+	} else if (!plug) {
+		return device->by ? "From a program connected to qoo, like a browser" :
+			"From the window that qoo is in";
+	}
+	return plug->passed_on ? "Made by a program here, for the window that shows this machine" :
+		plug->made ? "Made by a program on this machine" :
+		plug->window ? "Plugged in by the window that shows this machine" :
+		plug->radio ? "Connected to this machine by Bluetooth" :
+		plug->part ? "Part of this machine" : "Plugged in to this machine";
 }
 
 /* Is that one of a test's? */

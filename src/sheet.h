@@ -115,6 +115,7 @@ struct sheet_row {
 	int back;         // which of what was open it is, from 1; or the first of a desktop
 	bool one_owner;   // say whose once beside the desktop name
 	bool foot;        // its choices are the buttons at the foot of a card
+	bool untold;      // it says what somebody presses: for their eyes, not for a program
 	float color[3];
 	int y, h;         // where it is among the rows
 	int label_h;      // when the name and the detail each need the width
@@ -188,6 +189,7 @@ struct qoo_sheet {
 	bool no_size;    // and that it is none
 	char inner[24];  // the mouse, or the list of layouts, that is open in Mouse and keyboard,
 	char left[24];   // and the one that was
+	struct qoo_trying *trying; // while they try their keys there: what has arrived (trying.c)
 };
 
 extern const char *const sheet_page_ids[PAGE_COUNT], *const sheet_page_names[PAGE_COUNT];
@@ -270,6 +272,11 @@ void sheet_run_input(struct qoo_sheet *sheet, int action, const struct sheet_row
 void sheet_input_ran(struct qoo_launcher *launcher, int action, const struct sheet_row *row);
 bool sheet_inputs_key(struct qoo_launcher *launcher, bool field, xkb_keysym_t sym,
 		const char *text);
+
+/* trying.c */
+bool sheet_may_try(struct qoo_cursor *by);
+void sheet_build_trying(struct qoo_sheet *sheet, struct qoo_cursor *by);
+void sheet_trying_end(struct qoo_sheet *sheet);
 
 /* lend.c */
 void sheet_lend_leave(struct qoo_server *server, struct qoo_sheet *sheet);

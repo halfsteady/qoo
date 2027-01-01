@@ -160,6 +160,7 @@ static void pointed(struct qoo_device *device, double x, double y, uint32_t time
 	cursor->last_pointer = device;
 	cursor->guest_x = fmax(0, fmin(width - 1, x));
 	cursor->guest_y = fmax(0, fmin(height - 1, y));
+	qoo_trying_mouse(device, 0);
 	qoo_cursor_update_pointer(cursor, time);
 	qoo_reopen_ask(cursor);
 }
@@ -193,6 +194,9 @@ static void handle_button(struct wl_listener *listener, void *data) {
 		return;
 	}
 	cursor->last_pointer = device;
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		qoo_trying_mouse(device, event->button);
+	}
 	qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 }
 

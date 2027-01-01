@@ -251,8 +251,10 @@ struct qoo_found { // a window that is open, among what was searched for
 struct qoo_shortcut {
 	const char *action;
 	char keys[48];
+	bool now; // it would do something where they are
 };
 int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out);
+int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out);
 
 struct qoo_sheet;
 struct qoo_qooers;

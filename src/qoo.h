@@ -2742,6 +2742,7 @@ void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
 bool qoo_machine_shown(struct qoo_server *server);
 bool qoo_cursor_at_machine(struct qoo_cursor *cursor);
 const char *qoo_device_called(struct qoo_device *device);
+const char *qoo_device_where(const struct qoo_device *device);
 bool qoo_device_pretended(const struct qoo_device *device);
 bool qoo_device_imagined(const struct qoo_device *device);
 const char *qoo_device_words(const struct qoo_device *device);
@@ -2789,6 +2790,10 @@ void qoo_layouts_write(struct qoo_device *device, FILE *out);
 /* inputs.c: their page in Settings */
 bool qoo_layout_next(struct qoo_cursor *cursor);
 bool qoo_types_from_afar(const struct qoo_cursor *cursor);
+
+/* trying.c: and the part of it that shows what arrives */
+bool qoo_trying_key(struct qoo_device *device, struct qoo_cursor *by, uint32_t keycode, bool pressed);
+void qoo_trying_mouse(struct qoo_device *device, uint32_t button);
 
 /* showout.c: showing somebody out, whoever they are */
 enum qoo_out {

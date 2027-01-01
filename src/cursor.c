@@ -2074,6 +2074,7 @@ static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_motion_event *event = data;
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
+	qoo_trying_mouse(event->pointer->base.data, 0);
 	wlr_cursor_move(cursor->wlr_cursor, &event->pointer->base, event->delta_x,
 		event->delta_y);
 	qoo_cursor_arrive(cursor);
@@ -2091,6 +2092,7 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
 	qoo_device_absolute(event->pointer->base.data);
+	qoo_trying_mouse(event->pointer->base.data, 0);
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, &event->pointer->base,
 		event->x, event->y);
 	qoo_cursor_arrive(cursor);
