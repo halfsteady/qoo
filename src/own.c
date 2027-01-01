@@ -1188,7 +1188,8 @@ void qoo_own_people(struct qoo_audience *audience) {
 	if (audience->visiting) {
 		return; // (on a monitor it is the pointer of whoever is there that is seen)
 	}
-	show(audience, audience->pointer, &audience->pointer_shown, own->images[shape],
+	show(audience, audience->pointer, &audience->pointer_shown,
+		own->quiet ? NULL : own->images[shape],
 		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
 }
 

@@ -143,6 +143,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	qoo_apart_folder(server, grant);
 	grant->cursor = cursor->id;
 	wl_list_insert(server->grants.prev, &grant->link);
+	qoo_cursor_tag(cursor);
 	qoo_sleep_schedule(qoo_cursor_output(cursor));
 	wlr_log(WLR_INFO, "cursor %u shared with \"%s\" (share %u)", cursor->id,
 		grant->label, grant->id);
@@ -163,6 +164,7 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	qoo_window_cancel(server, grant->id, 0);
 	wlr_log(WLR_INFO, "share %u (\"%s\") ended", grant->id, grant->label);
 	wl_list_remove(&grant->link);
+	if (cursor && !remove) qoo_cursor_tag(cursor);
 	qoo_door_over(server, grant->id);
 	bool agents = grant->own_cursor;
 	free(grant);

@@ -1027,6 +1027,44 @@ def test_no_key_goes_out_of_sight(s):
     s.alive()
 
 
+def test_a_pointer_hidden_in_fullscreen(s):
+    """When an app hides a pointer, the name goes with it only in full screen.
+    On a screen of one's own the arrow itself goes too."""
+    from PIL import Image
+    for own in (None, Own(s, "Alex", "1000x700", home=True)):
+        cursor = own.cursor if own else 1
+        app = Told(s, cursor)
+        w = app.new("film" if own else "movie")
+        title = s.windows()[w]["title"]
+        color = tuple(int(s.cursors()[cursor]["color"][i:i + 2], 16) for i in (1, 3, 5))
+
+        def seen():
+            image = own.picture() if own else Image.open(s.screenshot("film")).convert("RGB")
+            around = image.crop((x, y, x + 48, y + 48))
+            return sum(n for n, got in around.getcolors(9999) if near(got, color)) > 50
+
+        for action in ("window", "shortcut", "close"):
+            full = action != "window"
+            s.cmd("fullscreen", w, "on" if full else "off")
+            wait_for(lambda: s.windows()[w]["fullscreen"] == full, "fullscreen")
+            s.cmd("focus", cursor, w)
+            place = s.windows()[w]["content"]
+            x, y = own.spot(title, 100, 100) if own else (place["x"] + 100, place["y"] + 100)
+            s.cmd("move", cursor, x, y)
+            wait_for(lambda: "enter " + title in app.said(), "the pointer to enter")
+            app.do("hide-pointer", title)
+            wait_for(lambda: s.cursors()[cursor]["shape"] == "app", "the app's request")
+            wait_for(lambda: seen() != full, "the pointer or name to follow fullscreen")
+            if full:
+                # The app closes, or we leave full screen, without moving the pointer.
+                if action == "shortcut":
+                    s.cmd("key", cursor, "alt+shift+f")
+                    wait_for(lambda: not s.windows()[w]["fullscreen"], "back in a window")
+                else:
+                    app.do("drop", title)
+                wait_for(seen, "the pointer or name back without moving")
+
+
 def test_a_pointer_that_an_app_hides(s):
     """An app hides somebody's pointer while they type in it. That is for them: others
     see where they are, also when qoo draws its pointers anew meanwhile."""

@@ -169,11 +169,13 @@ static void app_image_commit(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, app_image_commit);
 	cursor->app_hot[0] -= cursor->app_image->current.dx;
 	cursor->app_hot[1] -= cursor->app_image->current.dy;
+	qoo_cursor_tag(cursor);
 }
 
 static void app_image_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, app_image_destroy);
 	app_image_forget(cursor);
+	qoo_cursor_tag(cursor);
 }
 
 /* An app paints its pointer itself (`surface` NULL: it wants none to be seen). */
@@ -190,7 +192,10 @@ void qoo_cursor_app_image(struct qoo_cursor *cursor, struct wlr_surface *surface
 		cursor->app_image_destroy.notify = app_image_destroy;
 		wl_signal_add(&surface->events.destroy, &cursor->app_image_destroy);
 	}
-	wlr_cursor_set_surface(cursor->wlr_cursor, surface, hot_x, hot_y);
+	if (!cursor->own) { // (others keep seeing the arrow)
+		wlr_cursor_set_surface(cursor->wlr_cursor, surface, hot_x, hot_y);
+	}
+	qoo_cursor_tag(cursor);
 }
 
 /* What its image is (only to tell one from another). NULL: it has none. */
@@ -209,8 +214,8 @@ static void cursor_show_image(struct qoo_cursor *cursor) {
 	if (shape < 0 || !cursor->images[shape] || !cursor->shown) {
 		return;
 	}
+	app_image_forget(cursor);
 	if (!cursor->in_view) {
-		app_image_forget(cursor);
 		wlr_cursor_set_buffer(cursor->wlr_cursor, cursor->images[shape],
 			cursor->hot[shape][0], cursor->hot[shape][1],
 			(float)qoo_draw_scale());
@@ -261,6 +266,7 @@ void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape) {
 	shape_draw(cursor, shape);
 	cursor->shape = shape;
 	cursor_show_image(cursor);
+	if (cursor->quiet) qoo_cursor_tag(cursor);
 	if (cursor->visits) {
 		qoo_visit_shape(cursor);
 	}
@@ -292,10 +298,27 @@ void qoo_cursor_tags_fade(struct qoo_server *server) {
 	}
 }
 
+/* A full-screen app can take the name away with its pointer, except on loan. */
+static bool quiet(struct qoo_cursor *cursor) {
+	struct qoo_cseat *cs = cursor->pointer_cseat;
+	if (cursor->shape >= 0 || !cs || qoo_lent(cursor) ||
+			(cursor->app_image && wlr_surface_has_buffer(cursor->app_image))) {
+		return false;
+	}
+	struct qoo_toplevel *window = qoo_toplevel_of_surface(cs->seat->pointer_state.focused_surface);
+	return window && window->fullscreen;
+}
+
 /* Is the name tag to be seen? (Not while it would lie across a note about what is under the
  * pointer.) */
 void qoo_cursor_tag(struct qoo_cursor *cursor) {
-	wlr_scene_node_set_enabled(&cursor->tag->node, cursor->shown && !cursor->tag_off &&
+	bool hide = quiet(cursor);
+	if (cursor->quiet != hide && cursor->own) {
+		qoo_own_moved(cursor);
+	}
+	cursor->quiet = hide;
+	wlr_scene_node_set_enabled(&cursor->tag->node, (!hide || cursor->own) &&
+		cursor->shown && !cursor->tag_off &&
 		!(cursor->tip && !cursor->glass));
 }
 
@@ -1254,6 +1277,9 @@ static void update_pointer(struct qoo_cursor *cursor, uint32_t time, struct qoo_
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct qoo_hit over = {0};
 	update_pointer(cursor, time, &over);
+	if (cursor->shape < 0 || cursor->quiet) {
+		qoo_cursor_tag(cursor);
+	}
 	qoo_frame_over(cursor, over.toplevel, over.control, cursor->mode == QOO_MODE_CONTROL);
 }
 

@@ -222,7 +222,9 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		 * colour: people need to see where it is and whose it is, and an
 		 * app may not hide it (as one does while it is typed into). */
 		qoo_cursor_default_image(cs->pointer_owner);
-		return;
+		if (!cs->pointer_owner->own) {
+			return;
+		}
 	}
 	cs->pointer_owner->shape = -1; // the app paints its own
 	/* (With a driver it is their pointer that is there to be seen.) */
