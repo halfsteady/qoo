@@ -1595,7 +1595,9 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 	struct qoo_server *server = toplevel->server;
 	const char *app_id = toplevel->xdg_toplevel->app_id;
 	uint32_t now = qoo_now_msec();
-	/* A launch whose own program opened this is spent. */
+	/* Wait until we have checked the token before spending a launch.
+	 * The app may have inherited it through several wrappers. */
+	bool ancestor[QOO_SPAWN_TABLE] = {0};
 	int depth = 0;
 	int matches = 0;
 	for (pid_t p = toplevel->cseat->pid; p > 1 && depth < 32; p = qoo_parent_pid(p), depth++) {
@@ -1611,7 +1613,7 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 						toplevel->cseat->reopen_launch = l->number;
 					}
 				}
-				server->spawns[i].used = true;
+				ancestor[i] = true;
 			}
 		}
 	}
@@ -1630,6 +1632,9 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 			*direct = l;
 			l->used = true;
 		}
+	}
+	for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+		if (ancestor[i]) server->spawns[i].used = true;
 	}
 	if (!toplevel->cseat->had_window || !app_id || !app_id[0]) {
 		return NULL;
