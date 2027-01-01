@@ -36,6 +36,7 @@
 #define LABEL_ROOM 230 // what something is called needs that much, beside what there is to choose
 #define CARD_W 540   // what was open before a restart
 #define CARD_TITLE 70
+#define SITE_TITLE 52 // (there is only the title)
 #define CARD_NARROW 440
 #define CARD_ROW 32
 #define CARD_FOOT 50
@@ -185,6 +186,24 @@ static void card_picture(const struct qoo_sheet *sheet, int *width, int *height)
 	*height = narrow ? 66 : 92;
 }
 
+/* On the card about a site: which it is, with the browser under it, or what there is to do.
+ * With cr NULL it only measures. */
+static int step_draw(cairo_t *cr, const struct qoo_sheet *sheet, const struct sheet_row *row,
+		double x, double y) {
+	int w = sheet->cw - 24, h;
+	if (!row->value[0]) {
+		return qoo_text_said(cr, FONT, row->label, x + 12, y + 6, w,
+			row->danger ? danger_color : text_color) + 12;
+	}
+	qoo_text_size(FONT_HEAD, row->label, 0, NULL, &h);
+	if (cr) {
+		qoo_site_sign(cr, x + 14, y + 6 + (h - 12) / 2.0, false, text_color);
+		qoo_text_name(cr, FONT_HEAD, row->label, x + 38, y + 6, w - 26, text_color);
+		qoo_text_draw(cr, FONT_SMALL, row->value, x + 38, y + 8 + h, w - 26, dim_color);
+	}
+	return 2 * h + 18;
+}
+
 /* The buttons of a card: at the right, or as wide as it is where there is little room. */
 static void lay_buttons(const struct qoo_sheet *sheet, struct sheet_row *row) {
 	int width[CHOICES], all = 0, room = sheet->cw - 16 + BUTTON_GAP;
@@ -329,10 +348,10 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			}
 		}
 		if (sheet->touch && sheet->places && w < MENU_WIDE) w = MENU_WIDE;
-		w = sheet->menu == MENU_BACK ? CARD_W : w;
+		w = sheet->menu == MENU_BACK || sheet->menu == MENU_SITE ? CARD_W : w;
 		w = w > area.width - 16 ? area.width - 16 : w;
 		sheet->cx = PAD;
-		sheet->cy = PAD + (sheet->menu == MENU_BACK ? CARD_TITLE :
+		sheet->cy = PAD + (sheet->menu == MENU_BACK ? CARD_TITLE : sheet->menu == MENU_SITE ? SITE_TITLE :
 			sheet->title[0] && !sheet->places ? TITLE_H : 0);
 		sheet->cw = w - 2 * PAD;
 	}
@@ -354,6 +373,12 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			y += row->h;
 			continue;
 		}
+		if (row->foot) {
+			row->h = CARD_FOOT;
+			lay_buttons(sheet, row);
+			y += row->h;
+			continue;
+		}
 		if (sheet->menu == MENU_BACK && sheet->kind == SHEET_MENU && row->kind != ROW_TEXT) {
 			bool last = i + 2 >= sheet->nrows || sheet->rows[i + 1].kind == ROW_TEXT;
 			int picture, from = i;
@@ -363,12 +388,9 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			}
 			/* (A desktop is as high as its picture, however little was on it.) */
 			int left = sheet->rows[from].y + row->h + 6 - y;
-			row->h = row->foot ? CARD_FOOT : row->kind == ROW_HEADER ? 26 :
+			row->h = row->kind == ROW_HEADER ? 26 :
 				row->kind == ROW_ITEM ? sheet->own_touch || area.width < NARROW ? ITEM_TALL : CARD_ROW :
 				(left > 4 ? left : 4) + (last ? 5 : 17);
-			if (row->foot) {
-				lay_buttons(sheet, row);
-			}
 			y += row->h;
 			continue;
 		}
@@ -377,7 +399,8 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			row->h = i == 0 ? 28 : 40;
 			break;
 		case ROW_TEXT:
-			row->h = qoo_text_block(NULL, FONT_SMALL, sheet_label(row), 0, 0,
+			row->h = sheet->menu == MENU_SITE && row->id[0] ? step_draw(NULL, sheet, row, 0, 0) :
+				qoo_text_block(NULL, FONT_SMALL, sheet_label(row), 0, 0,
 				sheet->cw - 24, INT_MAX, NULL) + 10;
 			break;
 		case ROW_SEP:
@@ -448,7 +471,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		}
 		/* End a list between commands on opening. Keep its height stable
 		 * while scrolling and enough space for any one row the keys reach. */
-		if (y > room && sheet->kind == SHEET_MENU && sheet->menu != MENU_BACK &&
+		if (y > room && sheet->kind == SHEET_MENU && !sheet_foot_height(sheet) &&
 				sheet->menu != MENU_NOTICES) {
 			int end = 0, tallest = 0;
 			for (int i = 0; i < sheet->nrows; i++) {
@@ -937,6 +960,10 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 			w - 24, text_color);
 		return;
 	}
+	if (row->kind == ROW_TEXT && sheet->menu == MENU_SITE && row->id[0]) {
+		step_draw(cr, sheet, row, x, y);
+		return;
+	}
 	if (row->kind == ROW_TEXT) {
 		qoo_text_block(cr, FONT_SMALL, sheet_label(row), x + 12, y + 4, w - 24, INT_MAX,
 			dim_color);
@@ -1284,6 +1311,11 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		qoo_text_draw(cr, FONT_SMALL, sheet->returned ?
 			"qoo restarted. This is what was open:" : "This was open before qoo restarted:",
 			PAD + 8, PAD + 38, w - 2 * PAD - 16, dim_color);
+	} else if (sheet->menu == MENU_SITE) {
+		qoo_text_draw(cr, "Sans Bold 15", sheet->title, PAD + 12, PAD + 8, w - 2 * PAD - 24, text_color);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+		cairo_rectangle(cr, PAD + 8, PAD + SITE_TITLE - 7, w - 2 * PAD - 16, 1);
+		cairo_fill(cr);
 	} else if (sheet->title[0] && !sheet->places) {
 		qoo_text_size(FONT_HEAD, "Ag", 0, &tw, &th);
 		qoo_text_name(cr, FONT_HEAD, sheet->title, PAD + 12,

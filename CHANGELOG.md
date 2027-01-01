@@ -21,6 +21,7 @@
 - **The speaker shows the volume.** Scroll over it to adjust the level. Click for the slider, sound output, microphone and playback controls.
 - **Battery level** appears in the bar on the machine’s monitors if it has a battery.
 - **Apps has categories.** Click *Internet*, *Utilities* or *Office*, or press Left or Right. Typing still searches everything. Turn off *Often used apps first* in *Settings → General* if you prefer.
+- **Sites in Apps.** Type an address, such as *mail.example.com*, to open it in your browser. *How to add this site to Apps* shows how Chromium and its relatives give it its own window, name and icon.
 - **Settings by what you look for.** Type *resolution*, *trackpad*, *wallpaper* or the name of a page in Apps. Choose the matching page to open it. Type *what’s new* for all the changes by section.
 - **One title bar per window.** Terminals, Ghostty and GTK apps such as Galculator, Mousepad and Thunar use qoo’s bar. GNOME apps and VS Code can keep their own without a second bar.
 

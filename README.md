@@ -470,6 +470,14 @@ in the demo.
   such as the terminal behind *Terminal*.
 - You can also type a command. *Run …* comes first for an installed program
   with no matching app name. Check which row is selected before pressing Enter.
+- Type a site's address, such as `mail.example.com`, to open it in your
+  default browser. The row shows the whole address, and nothing is sent before
+  you choose it. With Chromium and browsers made from it, *How to add this
+  site to Apps* says where to find *Install* in the browser's menu. The site
+  then gets its own window, name and icon, and everybody who can open apps
+  finds it in Apps. This needs `xdg-utils`. Everybody uses the browser
+  sign-in of the computer's owner. Remove the app from the browser to remove
+  it from Apps.
 
 **The bar** shows the current desktop's windows. The lines under a window's
 button show who's working in it. Click to focus it, click again to minimize
@@ -1010,7 +1018,9 @@ In `qooctl launcher CURSOR`, `windows` has them (`gone` for a closed window) and
 `results` the apps. `categories` are those beside the list, `category` the one that is
 chosen, and `sections` says at which row each begins in *All apps*. `first_window` is
 the row of the first window (−1: there is none); it, `selected` and `run_row`
-count all rows from zero.
+count all rows from zero. If a site's address is typed, `site` has the `address`,
+the `browser` ("": there is none), the `row` that opens it and the `add_row` about
+adding it to Apps (−1: that browser cannot).
 
 **Going from window to window.** Hold `Mod` or `Alt` and press `Tab`: after a moment
 the windows come up as small live pictures, in the order you last used them. `Tab`
@@ -1771,6 +1781,7 @@ whether the card was still displaying the previous frame.
     src/apps.c       installed apps (.desktop files), categories, search, icons
     src/svg.c        icons that are drawings, made into pictures by another program
     src/often.c      which apps somebody starts most
+    src/site.c       a site's address typed in Apps: what is one, its browser, how to add it
     src/terminal.c   the terminal that qoo opens, and how each is told what to run
     src/autostart.c  what starts with qoo
     src/exit.c       asking apps to close before qoo quits or restarts, and waiting for them

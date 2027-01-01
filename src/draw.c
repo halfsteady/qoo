@@ -535,12 +535,28 @@ int qoo_text_name(cairo_t *cr, const char *font, const char *text, double x,
 	return draw_line(cr, font, text, x, y, max_width, rgba, true);
 }
 
+/* The words of somebody else's menu, in “these”, are in bold. */
+static void bold_said(PangoLayout *layout, const char *text) {
+	PangoAttrList *bold = pango_attr_list_new();
+	const char *from = text, *to;
+	while ((from = strstr(from, "“")) && (to = strstr(from, "”"))) {
+		PangoAttribute *said = pango_attr_weight_new(PANGO_WEIGHT_BOLD);
+		said->start_index = from + strlen("“") - text;
+		said->end_index = to - text;
+		pango_attr_list_insert(bold, said);
+		from = to;
+	}
+	pango_layout_set_attributes(layout, bold);
+	pango_attr_list_unref(bold);
+}
+
 /*
  * Draw a paragraph, wrapped to `width` and cut off (with an ellipsis) after
  * max_lines. Returns its height. With cr NULL it only measures.
  */
+enum { KEEP_END = 1, SAID_BOLD = 2 };
 static int text_block(cairo_t *cr, const char *font, const char *text, double x,
-		double y, int width, int max_lines, const float *rgba, bool keep_end) {
+		double y, int width, int max_lines, const float *rgba, int how) {
 	static cairo_surface_t *probe;
 	cairo_t *use = cr;
 	if (!use) {
@@ -552,7 +568,8 @@ static int text_block(cairo_t *cr, const char *font, const char *text, double x,
 	PangoLayout *layout = qoo_text_layout(use, font, text, width);
 	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
 	pango_layout_set_height(layout, -max_lines);
-	if (keep_end) pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);
+	if (how & KEEP_END) pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);
+	if (how & SAID_BOLD) bold_said(layout, text);
 	int w = 0, h = 0;
 	pango_layout_get_pixel_size(layout, &w, &h);
 	if (cr) {
@@ -568,12 +585,18 @@ static int text_block(cairo_t *cr, const char *font, const char *text, double x,
 
 int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 		double y, int width, int max_lines, const float *rgba) {
-	return text_block(cr, font, text, x, y, width, max_lines, rgba, false);
+	return text_block(cr, font, text, x, y, width, max_lines, rgba, 0);
+}
+
+/* All of it, with what is in “quotes” in bold. */
+int qoo_text_said(cairo_t *cr, const char *font, const char *text, double x, double y,
+		int width, const float *rgba) {
+	return text_block(cr, font, text, x, y, width, INT_MAX, rgba, SAID_BOLD);
 }
 
 int qoo_text_name_block(cairo_t *cr, const char *font, const char *text, double x,
 		double y, int width, int max_lines, const float *rgba) {
-	return text_block(cr, font, text, x, y, width, max_lines, rgba, true);
+	return text_block(cr, font, text, x, y, width, max_lines, rgba, KEEP_END);
 }
 
 /* 11 by 12: what an admin does, and what is theirs. */

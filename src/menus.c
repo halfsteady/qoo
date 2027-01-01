@@ -1600,6 +1600,8 @@ bool sheet_build_menu(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		return sheet_build_running(sheet, cursor);
 	} else if (sheet->menu == MENU_SOUND) {
 		return sheet_build_sound(sheet, cursor);
+	} else if (sheet->menu == MENU_SITE) {
+		return sheet_build_site(sheet, cursor);
 	} else {
 		return build_panel_menu(sheet, server, cursor);
 	}

@@ -51,6 +51,8 @@ void qoo_draw_letter_tile(cairo_t *cr, const char *name, double x, double y,
 	double size);
 int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 	double y, int width, int max_lines, const float *rgba);
+int qoo_text_said(cairo_t *cr, const char *font, const char *text, double x, double y,
+	int width, const float *rgba);
 int qoo_text_name_block(cairo_t *cr, const char *font, const char *text, double x,
 	double y, int width, int max_lines, const float *rgba);
 int qoo_text_name(cairo_t *cr, const char *font, const char *text, double x,
@@ -169,7 +171,16 @@ const char *qoo_app_key(const struct qoo_app *app);
 bool qoo_program_exists(const char *name);
 const char *qoo_desktop_id(GHashTable *seen, const char *file);
 char *qoo_desktop_exec(const char *exec, const char *name, const char *url);
+
+/* site.c: a web address that was typed in Apps, and the browser for it */
 #define QOO_WEB "x-scheme-handler/https"
+#define QOO_SITE_NOTE "This opens the computer owner’s browser and uses their sign-in."
+bool qoo_site_address(const char *typed, char *url, size_t size);
+const struct qoo_app *qoo_site_browser(const struct qoo_app_list *list);
+void qoo_site_called(const struct qoo_app *browser, char *name, size_t size);
+bool qoo_site_installs(const struct qoo_app *browser, bool *seen);
+void qoo_site_start(struct qoo_cursor *cursor, const struct qoo_app *browser, const char *url);
+void qoo_site_sign(cairo_t *cr, double x, double y, bool plus, const float *color);
 
 /* autostart.c: what is to start with the desktop, from ~/.config/autostart and
  * /etc/xdg/autostart */
@@ -222,6 +233,9 @@ int qoo_often(struct qoo_cursor *cursor, const char *apps[QOO_OFTEN]);
 #define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
 #define LAUNCHER_WINDOW (-2)
 #define LAUNCHER_REOPEN (-3) // what was open before a restart
+#define LAUNCHER_SITE (-4)   // the site whose address was typed, in the browser,
+#define LAUNCHER_ADD (-5)    // and how to make an app of it
+#define LAUNCHER_NONE (-6)   // (room without a row in it)
 #define LAUNCHER_WINDOWS 5
 #define LAUNCHER_TILES 7
 struct qoo_found { // a window that is open, among what was searched for
@@ -287,7 +301,9 @@ struct qoo_launcher {
 	bool drag_list; // opened by resting a drag on the bar
 	bool replaced;  // the next one comes up in its place: it is not seen to go
 
-	char query[128];
+	char query[256];
+	char url[272]; // what was typed, if that is the address of a site,
+	const struct qoo_app *browser; // and what opens it (of `apps`), if there is any
 	bool shortcuts; // read-only list, with its own search
 	struct qoo_shortcut keys[QOO_SHORTCUTS];
 	struct qoo_app_list *apps;
@@ -319,6 +335,7 @@ struct qoo_launcher {
 	int repeat_every; // in ms
 };
 void qoo_launcher_slide(struct qoo_launcher *launcher);
+void qoo_launcher_again(struct qoo_cursor *cursor);
 bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *window, char *where,
 	size_t size);
@@ -407,6 +424,7 @@ bool qoo_joining_press(struct qoo_launcher *launcher, bool off, bool confirmed);
 int qoo_battery(bool *charging);
 bool qoo_backlight(char *name, size_t size, int *now, int *most);
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned);
+void qoo_menu_site(struct qoo_cursor *cursor);
 bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);
 void qoo_notice_home(struct qoo_cursor *by, struct qoo_output *home, const char *summary,
