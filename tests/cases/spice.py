@@ -737,5 +737,23 @@ def test_one_line_to_qoo(s):
     assert all(told == line for told in inner.told), inner.told
     inner.close(), qoo.close()
     wait_for(lambda: mac.size() == (1000, 600), "it to do without")
+
+    # And one from before there was such a line. Of two of them it is the first, and none as soon as one has the line.
+    never = '{"ok":false,"error":"unknown command"}\n'
+    qoo = Other(where, "a", clip_link=never, outputs=outputs(1600, 900))
+    wait_for(lambda: mac.size() == (1600, 900), "what it answers")
+    inner = Other(where, "b", clip_link=never, outputs=outputs(640, 480))
+    moving(mac, (1600, 900))
+    assert inner.told and all(told == line for told in inner.told), inner.told
+    qoo.says["outputs"] = outputs(1280, 800)
+    wait_for(lambda: mac.size() == (1280, 800), "what it answers next")
+    qoo.close()
+    newer = Other(where, "a", clip_link='{"ok":true}\n{"screen":[1440,900]}\n{"shares":false}\n')
+    wait_for(lambda: mac.size() == (1440, 900), "the one that says so")
+    asked = len(newer.told), len(inner.told)
+    moving(mac, (1440, 900))
+    assert (len(newer.told), len(inner.told)) == asked and newer.told[-1] == line, (newer.told, inner.told)
+    newer.close(), inner.close()
+    wait_for(lambda: mac.size() == (1000, 600), "it to do without")
     mac.close()
     s.alive()

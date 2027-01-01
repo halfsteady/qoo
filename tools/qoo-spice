@@ -218,8 +218,10 @@ class Qoo:
         """Call on the next qoo there is. One that says no is not the one, or not yet; and one that
         says nothing is not to keep us from the others."""
         now = time.monotonic()
+        if self.older:
+            self.ask()
         if self.linked:
-            return self.ask() if self.older else None
+            return
         if self.sock and now - self.called > 2:
             self.close()
         if self.sock or now < self.next and not self.paths:
@@ -231,24 +233,31 @@ class Qoo:
         while self.paths and not self.sock:
             self.path, self.called = self.paths.pop(0), now
             self.sock = self.call(self.path, "clip-link\ntake text/plain image/png")
-            self.raw, self.ends, self.older = b"", collections.deque(), None
+            self.raw, self.ends = b"", collections.deque()
 
     def close(self):
         if self.sock:
             self.sock.close()
             for end in self.ends:
                 os.close(end)
+        self.sock, self.linked = None, False
+
+    def size(self, size=None, older=None):
+        """That is how big the screen is, or None: nobody says. `older` is the qoo to be asked for it."""
+        self.screen.told, self.older = size, older
         if self.aside:
             self.aside.close()
-        self.sock, self.linked, self.aside, self.screen.told = None, False, None, None
+        self.aside = None
 
     def ask(self):
-        """This qoo is older than this program, until it is started again, and does not say by itself
+        """That qoo is older than this program, until it is started again, and does not say by itself
         how big the screen is. So it is asked, twice a second while something happens, and what it
         answers is there for the next movement."""
         if not self.aside and time.monotonic() - self.asked > 0.5:
             self.asked, self.answer = time.monotonic(), b""
-            self.aside = self.call(self.path, "outputs")
+            self.aside = self.call(self.older, "outputs")
+            if not self.aside:
+                self.size(older=self.older if self.linked else None)
 
     def answered(self):
         try:
@@ -258,12 +267,11 @@ class Qoo:
         except OSError:
             data = b""
         self.answer += data
-        if not data or self.answer.endswith(b"\n"):
-            self.aside.close()
-            self.aside = None
-            outputs = json.loads(self.answer).get("outputs", ()) if data else ()
-            sizes = [o["mode"] for o in outputs if o["enabled"] and not o["virtual"] and o["mode"]["width"]]
-            self.screen.told = (sizes[0]["width"], sizes[0]["height"]) if sizes else None
+        if not data:
+            self.size(older=self.older if self.linked else None)
+        elif self.answer.endswith(b"\n"):
+            modes = [o["mode"] for o in json.loads(self.answer).get("outputs", ()) if o["enabled"] and not o["virtual"]]
+            self.size(next(((m["width"], m["height"]) for m in modes if m["width"]), None), self.older)
 
     def say(self, *words):
         if self.linked:
@@ -276,6 +284,7 @@ class Qoo:
         linked = self.linked
         self.close()
         if linked:
+            self.size()
             say("qoo has hung up")
             self.clip.shared(False, for_good=False)
 
@@ -324,14 +333,19 @@ class Qoo:
                 if said.get("error") != self.why:
                     self.why = said.get("error")
                     say("no clipboard with this qoo yet:", self.why)
+                if self.why == "unknown command" and not self.older: # (it is from before there were such lines)
+                    self.size(older=self.path)
                 return self.close()
-            self.linked, self.why = True, None
+            self.linked, self.why, self.says = True, None, False
+            self.size()
             say("one clipboard with qoo")
             self.newer()
         elif "screen" in said:
-            self.older, self.screen.told = False, tuple(said["screen"] or ()) or None
+            self.says = True
+            self.size(tuple(said["screen"] or ()) or None)
         elif "shares" in said:
-            self.older = self.older is not False
+            if not self.says and not self.older:
+                self.size(older=self.path)
             self.clip.shared(bool(said["shares"]))
         elif "copied" in said and self.ends:
             self.clip.copied(said["copied"], self.ends.popleft())
