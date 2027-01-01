@@ -1737,7 +1737,15 @@ function showScreenLabel(session) {
   }
 }
 
+// The door supplies a bundle URL only for a viewer it can join at startup.
+const viewerBundle = '';
+let viewerReady;
 function viewer() {
+  if (!viewerReady) viewerReady = viewerBundle ? import(viewerBundle).catch(viewerFiles) : viewerFiles();
+  return viewerReady;
+}
+
+function viewerFiles() {
   const ready = import('/novnc/core/rfb.js');
   // Until someone wants the viewer, the links in the template are inert.
   // Moving the content empties the template, so this only happens once.
@@ -1746,8 +1754,8 @@ function viewer() {
   return ready;
 }
 
-// The viewer loads many small modules. Give it a head start while the
-// visitor types, without opening a screen or sending the name.
+// Give the viewer a head start while the visitor types, without opening
+// a screen or sending the name.
 function prepareViewer() {
   if (!this.value.trim() || navigator.connection?.saveData) return;
   this.removeEventListener('input', prepareViewer);

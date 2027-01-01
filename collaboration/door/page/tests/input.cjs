@@ -429,6 +429,7 @@ async function hardwareKeys(page, line, input) {
 }
 
 async function run(page, main, phone = false) {
+  const modules = new Set();
   const input = [], probes = [], lines = [], errors = [], sizes = [], areas = [], requests = [];
   if (phone === 'wide') await page.addInitScript(() => {
     const media = window.matchMedia.bind(window);
@@ -464,6 +465,8 @@ async function run(page, main, phone = false) {
       return route.fulfill({ json: here });
     }
     if (/^\/novnc\/(core|vendor)\/[\w./-]+\.js$/.test(pathname)) {
+      assert(!modules.has(pathname), 'Viewer requested twice on one page: ' + pathname);
+      modules.add(pathname);
       return route.fulfill({ path: path.join(novnc, pathname.slice(7)), contentType: 'text/javascript' });
     }
     assert(['/', '/page.css', '/page.js'].includes(pathname));

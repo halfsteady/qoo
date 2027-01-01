@@ -32,6 +32,7 @@ from support import (
 
 def check_page_script(page):
     # Only the location of noVNC changes when the door serves the script.
+    page = re.sub(rb"const viewerBundle = '/novnc/[0-9a-f]{16}/core/rfb\.js'", b"const viewerBundle = ''", page)
     original, count = re.subn(rb"/novnc/[0-9a-f]{16}/core/rfb\.js", b"/novnc/core/rfb.js", page)
     with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
         assert count == 1 and original == file.read()
@@ -108,6 +109,57 @@ def test_door_page_files(s):
             assert b"location.reload()" in body and b"sessionStorage" in body
         else:
             assert body == current, path
+
+    # Walk the installed files independently. Every reachable file must occur
+    # exactly once in the preload graph and in any generated bundle.
+    door.terminate()
+    door.wait(timeout=10)
+    door, port = the_door(s)
+    page = get("/page.js")[0].decode()
+    entry = re.search(r"import\('(/novnc/[0-9a-f]{16}/core/rfb\.js)'\)", page)[1]
+    prefix = entry.removesuffix("core/rfb.js")
+    hints = re.findall(r'<link rel="modulepreload" href="([^"]+)">', get("/")[0].decode())
+    assert all(path.startswith(prefix) for path in hints)
+    included = ["core/rfb.js"] + [path.removeprefix(prefix) for path in hints]
+    assert get(entry)[0] == get("/novnc/core/rfb.js")[0]
+    bundle = re.search(r"const viewerBundle = '([^']*)'", page)[1]
+    if prefix == "/novnc/29bb9ee821374b4f/":  # The reviewed 1.6.0-2 release
+        assert bundle
+    if bundle:
+        body, headers = get(bundle, "gzip")
+        assert headers["Cache-Control"] == "private, max-age=31536000, immutable"
+        source = gzip.decompress(body).decode()
+        assert not re.search(r"^(?:import |export (?!default \$m))", source, re.M)
+        assert "Mozilla Public License 2.0" in source
+        assert sorted(re.findall(r"^// /novnc/(\S+\.js)$", source, re.M)) == sorted(included)
+    seen, pending = set(), ["core/rfb.js"]
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        with open(os.path.join("/usr/share/novnc", path)) as module:
+            for relative in re.findall(r"""^import .*?['"]([^'"]+)['"]""", module.read(), re.M):
+                pending.append(urllib.parse.urljoin(path, relative))
+    assert sorted(included) == sorted(seen), included
+
+    # After an upgrade, never serve yesterday's bundle under its immutable name.
+    if bundle:
+        door.terminate()
+        door.wait(timeout=10)
+        changed = os.path.join(s.dir, "changed")
+        for folder in ("core", "vendor"):
+            shutil.copytree("/usr/share/novnc/" + folder, os.path.join(changed, folder))
+        with open(os.path.join(changed, "core/display.js"), "a") as file:
+            file.write("\nimport './added.js';\n")
+        with open(os.path.join(changed, "core/added.js"), "w") as file:
+            file.write("export default true;\n")
+        door, port = the_door(s, "--novnc", changed)
+        updated = get("/page.js")[0].decode()
+        assert "const viewerBundle = ''" in updated and prefix not in updated
+        assert b"/core/added.js" in get("/")[0]
+        plain, headers = get(bundle)
+        assert headers["Cache-Control"] == "no-cache" and plain == get("/novnc/core/rfb.js")[0]
     s.alive()
 
 
@@ -184,6 +236,13 @@ def test_door_beside_macs(s):
                 assert "Location" not in reply.headers
             if path != "/api/here":
                 assert reply.headers["Connection"] == "close"
+            if status == 200 and path in door.MAC_PAGE:
+                assert reply.headers["Cache-Control"] == "no-store"
+                assert reply.headers["Vary"] == "Accept-Encoding"
+                if headers.get("Accept-Encoding") == "gzip":
+                    assert reply.headers["Content-Encoding"] == "gzip"
+                    return gzip.decompress(body)
+                assert "Content-Encoding" not in reply.headers
             return body
 
     gate, door = script("qoo-gate"), script("qoo-door")
@@ -191,7 +250,11 @@ def test_door_beside_macs(s):
         assert bool(gate.FOR_MACS.fullmatch(f"GET {path} HTTP/1.1\r\n".encode())) == (path in door.MAC_TARGETS)
     for path in (*door.MAC_PAGE, "/mac/app", "/api/macs"):
         ask(path, 307)
-    assert b"/mac.js" in ask("/mac", 200, first=True)
+    for path in door.MAC_PAGE:
+        plain = ask(path, 200, first=True)
+        assert plain and plain == ask(path, 200, first=True, **{"Accept-Encoding": "gzip"})
+        if path == "/mac":
+            assert b"/mac.js" in plain
     assert "macs" in json.loads(ask("/api/macs", 200, first=True))
     ask("/mac?x", 404)
     ask("/mac?x", 404, first=True)
