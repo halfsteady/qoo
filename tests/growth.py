@@ -14,6 +14,7 @@ A leak check (ASAN_OPTIONS=detect_leaks=1 with the sanitizer build, see README.m
 nothing points to any more. This finds what something still does.
 
 soak.py and long-day.py look at the same from outside, by the memory of the process.
+long-life.py also follows the widgets hub, the door and the gate through each round.
 """
 import argparse
 import contextlib

@@ -3,7 +3,8 @@
 
 Use --skip to leave out activities, e.g. --skip door clipboard. Each row
 samples the compositor alone after the same work, with the same one window
-and one private screen left. Compare round 5 with round 30. The settled row
+and one private screen left. For the widgets hub, door and gate as well,
+run long-life.py in qoo-widgets-dev. Compare round 5 with round 30. The settled row
 allows six seconds for retired Wayland globals to expire. Private memory
 includes clean file mappings that other processes may also use. The dirty
 column helps separate those effects. Settings are in bytes. Times include
