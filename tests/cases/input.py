@@ -709,10 +709,15 @@ def test_a_click_is_for_what_was_there(s):
     # A panel of another program goes to another edge, over what was free there.
     bars = Told(s, 1, "bars")
     bars.do("panel", "bar", "overlay")
-    time.sleep(0.3)
+
+    def panel():
+        return next((layer for layer in s.layers() if layer["namespace"] == "bar" and layer["mapped"]), None)
+
+    wait_for(panel, "the panel to appear")
     frame = look()
     assert agent.raw(f"guard frame={frame} move {cid} 800 500")["ok"]
     bars.do("edge", "bar", "top")
+    wait_for(lambda: (bar := panel()) and bar["y"] <= 60, "the panel to move to the top")
     assert stale(agent.raw(f"guard frame={frame} click {cid} 800 60"), "frame")
     frame = look()
     bars.do("size", "bar", 400, 300)
@@ -730,6 +735,8 @@ def test_a_click_is_for_what_was_there(s):
     frame = look("screen", second)
     assert agent.raw(f"guard frame={frame} scroll-at {cid} {box['x'] + 100} {w['y'] + 100} 1")["ok"]
     other.do("size", "grows", box["x"] - w["x"] + 200, 400)
+    wait_for(lambda: (win := s.windows()[grows])["x"] + win["width"] > box["x"] + 100,
+             "the window to reach the click on the other screen")
     told = agent.raw(f"guard frame={frame} click {cid} {box['x'] + 100} {w['y'] + 100}")
     assert stale(told, "frame") and "not arranged" in told["error"], told
 

@@ -1011,7 +1011,7 @@ def test_one_of_two_tabs_is_closed(s):
     wait_for(lambda: app.heard("button"), "it to hear the button")
     for sym in (0xFFE3, ord("w")):
         first.s.sendall(struct.pack("!BBxxI", 4, 1, sym))
-    time.sleep(0.3)
+    wait_for(lambda: len(app.heard("key")) >= 2, "both keys to be down")
     first.close()
     wait_for(lambda: len(started_by(door)) == 1, "the first to be gone")
     time.sleep(0.2)

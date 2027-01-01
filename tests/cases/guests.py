@@ -512,12 +512,14 @@ def test_a_program_at_the_door_says_anything(s):
     wire.button(0)
     wire.button(0)
     assert wire.sync()
+    wait_for(lambda: len(app.heard("button")) >= 2, "the button press and release")
     time.sleep(0.2)
     assert app.heard("button") == ["button mine down", "button mine up"], app.heard("button")
     app.listen()
     for state in (2, 0, 1, 2, 0, 0, 77):
         wire.key(30, state)
     assert wire.sync()
+    wait_for(lambda: len(app.heard("key")) >= 2, "the key press and release")
     time.sleep(0.2)
     assert app.heard("key") == ["key mine down", "key mine up"], app.heard("key")
     # A menu of another window of that app hears none of it.

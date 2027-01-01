@@ -251,11 +251,12 @@ def test_a_dialog_of_another_program(s):
     later = desk.new("later")
     assert "parent" not in s.windows()[later]
     desk.do("of", "later", handle)
-    assert s.windows()[later]["parent"] == window
+    wait_for(lambda: s.windows()[later].get("parent") == window, "the existing window to join its parent")
     # A handle that nobody has: it is a window like any other.
     desk.do("new", "lost")
     desk.do("of", "lost", "no-such-thing")
-    assert desk.heard("alone") and "parent" not in titled(s, "lost")
+    wait_for(lambda: desk.heard("alone"), "the unknown handle to be refused")
+    assert "parent" not in titled(s, "lost")
     # The app goes, and the dialog of the other program has nothing to belong to.
     os.kill(s.windows()[window]["pid"], 9)
     wait_for(lambda: window not in s.windows(), "the app to go")
