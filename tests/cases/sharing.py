@@ -1907,7 +1907,7 @@ def test_off_means_that_nobody_can_come_in(s):
                               capture_output=True, text=True, timeout=40)
         assert done.returncode == 0 and not Serving.free(other), done.stderr
         q.cmd("sheet", 1, "settings", "qooers")
-        assert any("ends all sharing of this session, also what was begun by hand" in row["label"] for row in sheet(q)["rows"]), sheet(q)
+        assert any("Turning it off ends sharing for everyone here." in row["label"] for row in sheet(q)["rows"]), sheet(q)
         q.cmd("set", "joining", "off")
         wait_for(lambda: Serving.free(other) and Serving.free(other + 180) and not os.path.exists(q.gate), "the end of both", 20)
         wait_for(lambda: not q.cmd("address")["address"], "no address")
