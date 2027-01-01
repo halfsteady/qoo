@@ -1,5 +1,6 @@
 """How windows look: their edges, their corners, the shadow around them, and the settings
 for that."""
+import itertools
 import os
 import time
 
@@ -130,7 +131,7 @@ def walk(image, box, dense, top):
     """Along each side of what is at `box`, close to it and further out, its shadow only gets darker
     to the middle of that side, and only lighter from there on. Where it does not: (side, how far
     out, where, the values around there). There is none above `top`."""
-    x, y, right, bottom = (round(v * dense) for v in (box[0], box[1], box[0] + box[2], box[1] + box[3]))
+    x, y, right, bottom = (round(v) * dense for v in (box[0], box[1], box[0] + box[2], box[1] + box[3]))
     image, out, wrong = image.getchannel(0), 24 * dense, []
     first, last = max(y - out, round(top * dense)), min(bottom + out, image.height)
     for off in range(1, 20 * dense):
@@ -152,7 +153,7 @@ def walk(image, box, dense, top):
 def test_no_seam_in_a_shadow(s):
     """A shadow is laid down in pieces, and where two of them meet there is nothing to be seen of
     that: around a window and around a menu, however many points there are to one, on a monitor as
-    on a screen of somebody's own."""
+    on a screen of somebody's own, and there whatever the zoom."""
     from PIL import Image
     light = os.path.join(s.dir, "light.png")
     Image.new("RGB", (1000, 700), (250, 249, 245)).save(light)
@@ -171,7 +172,7 @@ def test_no_seam_in_a_shadow(s):
     def look(q, cursor, image, windows, dense, where):
         top = q.cmd("panel")["height"]
         menu = sheet(q, cursor)
-        for what, box in [*windows, ("menu", [menu[k] for k in ("x", "y", "width", "height")])]:
+        for what, box in windows + ([("menu", [menu[k] for k in ("x", "y", "width", "height")])] if menu else []):
             wrong = walk(image, box, dense, top)
             assert not wrong, (where, dense, what, len(wrong), wrong[0])
 
@@ -179,14 +180,19 @@ def test_no_seam_in_a_shadow(s):
     try:
         alex = Own(q, "Alex", "1000x700")
         q.cmd("move", 1, 20, 660)
-        for alex.dense in (1, 2, 3):
-            q.cmd("audience", alex.id, "size", f"1000x700@{alex.dense}")
-            right_click(q, alex.cursor, *alex.item("desktop", 1))
-            alex.cmd("move", 60, 660)
+        for size, alex.dense in itertools.product(
+                ("1000x700", "790x553", "1111x777", "1300x910", "1500x1050"), (1, 2, 3)):
+            q.cmd("audience", alex.id, "size", f"{size}@{alex.dense}")
+            alone = size != "1000x700"  # (a menu is never at another zoom)
+            if not alone:
+                right_click(q, alex.cursor, *alex.item("desktop", 1))
+            alex.cmd("move", 60, 540)
             settled(q)
             time.sleep(.3)
+            told = alex.see()
+            assert alone == (abs(told["zoom"] - 1) > .1), told
             look(q, alex.cursor, alex.picture(), [(w["title"], [w[k] for k in ("x", "y", "width", "height")])
-                                                  for w in alex.see()["windows"]], alex.dense, "own screen")
+                                                  for w in told["windows"]], alex.dense, f"own screen {size}")
             q.cmd("sheet", alex.cursor, "close")
     finally:
         q.close()

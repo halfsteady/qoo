@@ -1,11 +1,11 @@
 /*
  * Soft shadows, around windows and around what comes up over them.
  *
- * A shadow is made of a few pictures that everything of the same kind has in common: two
- * for each corner, and a strip for each side that is laid down as often as it takes. They
- * are shown point for point and never stretched, which is what the renderer is quickest
- * at. And there is nothing of it below what casts it, so that nothing is painted twice,
- * nor seen through a window that can be seen through.
+ * A shadow is made of a few pictures that everything of the same kind has in common: four
+ * for each corner, and a strip for each side that is laid down as often as it takes. But in
+ * the copies of windows at another zoom they are shown point for point and not stretched,
+ * which is what the renderer is quickest at. And there is nothing of it below what casts it,
+ * so that nothing is painted twice, nor seen through a window that can be seen through.
  */
 #include <math.h>
 #include <stdlib.h>
@@ -15,6 +15,10 @@
 #include "shell.h"
 
 #define STRIP 512
+/* What is past the edge of a piece is drawn as well, though not shown: made larger, a point at
+ * its edge is partly what is beyond, and there would be a light line wherever two of them meet.
+ * (So much that it is whole points at a scale in quarters too.) */
+#define PAST 4
 #define FAINT (1.5 / 255) // nobody sees that much of a shadow
 
 /* Two make one: a wide one from a light above, and a narrow one where it touches. */
@@ -42,11 +46,23 @@ static double most(double a, double b) {
 	return a > b ? a : b;
 }
 
+/* Each of them ends where what casts it does, as the ones beside it do. So where all of it is
+ * shown at another size, and each of them goes to whole points there, those that meet are made
+ * larger by the same. */
+enum part {
+	PART_CORNER, // neither above it nor beside it
+	PART_ABOVE,  // (or below it)
+	PART_BESIDE,
+	PART_WITHIN, // in its corner, where that is round
+	PARTS,
+};
+
 struct piece {
 	enum qoo_shade kind;
 	int round;           // the corner of what casts it
 	bool right, bottom;  // which corner, or which side
-	bool strip, upright; // a side; or, of a corner, the part beside it and not above
+	bool strip, upright; // a side
+	enum part part;      // of a corner
 };
 
 /* How far it goes beyond what casts it, as far as that can be seen: at its outer end it is
@@ -81,14 +97,20 @@ static struct wlr_box piece_box(const struct piece *piece) {
 	int side, top, bottom, r = piece->round;
 	qoo_shade_reach(piece->kind, &side, &top, &bottom);
 	int over = piece->bottom ? bottom : top;
-	struct wlr_box box = {-side, -over, side + inwards(piece, false), over + r};
 	if (piece->strip) {
-		box = piece->upright ? (struct wlr_box){-side, 0, side, STRIP} :
+		return piece->upright ? (struct wlr_box){-side, 0, side, STRIP} :
 			(struct wlr_box){0, -over, STRIP, over};
-	} else if (piece->upright) {
-		box = (struct wlr_box){-side, r, side, inwards(piece, true) - r};
 	}
-	return box;
+	switch (piece->part) {
+	case PART_ABOVE:
+		return (struct wlr_box){0, -over, inwards(piece, false), over};
+	case PART_BESIDE:
+		return (struct wlr_box){-side, 0, side, inwards(piece, true)};
+	case PART_WITHIN:
+		return (struct wlr_box){0, 0, r, r};
+	default:
+		return (struct wlr_box){-side, -over, side, over};
+	}
 }
 
 /* How dark it is at a point is how much of what casts it is around there. That is as if it
@@ -99,6 +121,7 @@ static struct wlr_box piece_box(const struct piece *piece) {
 static void piece_draw(cairo_t *cr, const void *with) {
 	const struct piece *piece = with;
 	struct wlr_box box = piece_box(piece);
+	box = (struct wlr_box){box.x - PAST, box.y - PAST, box.width + 2 * PAST, box.height + 2 * PAST};
 	double sx = 1, sy = 1;
 	cairo_user_to_device_distance(cr, &sx, &sy);
 	cairo_surface_t *on = cairo_get_target(cr);
@@ -128,9 +151,6 @@ static void piece_draw(cairo_t *cr, const void *with) {
 			}
 		}
 	}
-	/* (On a scale between two whole ones a row of points can be on the edge of what casts it,
-	 * partly outside. It goes to there, as something of what is behind would show otherwise.) */
-	double rim_x = sx == floor(sx) ? 0 : 1 / sx, rim_y = sy == floor(sy) ? 0 : 1 / sy;
 	for (int j = 0; j < h; j++) {
 		double y = (j + 0.5) / sy;
 		y = piece->bottom ? box.height - y + box.y : y + box.y;
@@ -161,9 +181,8 @@ static void piece_draw(cairo_t *cr, const void *with) {
 			float alpha = 1 - light[i];
 			double x = (i + 0.5) / sx;
 			x = piece->right ? box.width - x + box.x : x + box.x;
-			if (!piece->strip && x > 0 && y > 0) { // (nothing within: but up to under its rim)
-				double off = x < r && y < r ? hypot(r - x, r - y) - (r - 1.5) :
-					x < rim_x || y < rim_y ? 1 : 0;
+			if (!piece->strip && piece->part == PART_WITHIN) { // (but up to under its rim)
+				double off = hypot(most(r - x, 0), most(r - y, 0)) - (r - 1.5);
 				alpha *= (float)(off < 0 ? 0 : off > 1 ? 1 : off);
 			}
 			line[i] = (uint32_t)(alpha * 255 + 0.5f) << 24;
@@ -205,17 +224,16 @@ static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piec
 	}
 	struct wlr_scene_buffer *node = shade->piece[(*n)++];
 	struct wlr_box whole = piece_box(piece);
-	struct wlr_buffer *buffer = qoo_drawn(whole.width, whole.height, piece_draw, piece,
-		sizeof(*piece));
+	int width = whole.width + 2 * PAST, height = whole.height + 2 * PAST;
+	struct wlr_buffer *buffer = qoo_drawn(width, height, piece_draw, piece, sizeof(*piece));
 	if (!buffer) {
 		return;
 	}
-	/* (Were it made larger there, its edge would be mixed with what is past it, which is
-	 * nothing: a light line wherever two pieces meet.) */
 	struct wlr_buffer *fine = qoo_buffer_fine(buffer, shade->dense);
 	buffer = fine ? fine : buffer;
-	double sx = (double)buffer->width / whole.width, sy = (double)buffer->height / whole.height;
-	struct wlr_fbox src = {part.x * sx, part.y * sy, part.width * sx, part.height * sy};
+	double sx = (double)buffer->width / width, sy = (double)buffer->height / height;
+	struct wlr_fbox src = {(part.x + PAST) * sx, (part.y + PAST) * sy, part.width * sx,
+		part.height * sy};
 	if (node->buffer != buffer) {
 		wlr_scene_buffer_set_buffer(node, buffer);
 	}
@@ -272,11 +290,11 @@ void qoo_shade_set(struct qoo_shade_around *shade, struct wlr_scene_tree *parent
 		int half_h = piece.bottom ? height - height / 2 : height / 2;
 		across[i] = (int)fmin(inwards(&piece, false), half_w);
 		along[i] = (int)fmin(inwards(&piece, true), half_h);
-		for (int k = 0; k < 2; k++) {
-			piece.upright = k;
+		for (piece.part = 0; piece.part < PARTS; piece.part++) {
 			/* (There is not room for all of it in something small: then its outer part.) */
 			struct wlr_box box = piece_box(&piece);
-			int w = k ? box.width : across[i] - box.x, h = k ? along[i] - box.y : box.height;
+			int w = (int)fmin(box.width, across[i] - box.x);
+			int h = (int)fmin(box.height, along[i] - box.y);
 			struct wlr_box part = {piece.right ? box.width - w : 0,
 				piece.bottom ? box.height - h : 0, w, h};
 			lay(shade, &n, &piece, piece.right ? width - box.x - w : box.x,
