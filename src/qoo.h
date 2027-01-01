@@ -2112,11 +2112,11 @@ typedef void (*qoo_shot_done)(void *data, bool ok, const char *base64,
 	size_t size);
 struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
 	struct qoo_cursor *cursor,
-	const struct wlr_box *crop, const char *path, struct wlr_box *taken,
+	const struct wlr_box *crop, int most, const char *path, struct wlr_box *taken,
 	int *width, int *height, qoo_shot_done done, void *data);
 struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
 	struct qoo_output *screen, struct wlr_buffer *shown, const struct wlr_box *box, const struct wlr_box *crop,
-	const pixman_region32_t *hidden,
+	const pixman_region32_t *hidden, int most,
 	const char *path, bool raw, struct wlr_box *taken, int *width, int *height,
 	qoo_shot_done done, void *data);
 struct qoo_shot_job *qoo_shot_clean(struct qoo_cursor *cursor, struct qoo_output *output,
@@ -2240,7 +2240,7 @@ struct qoo_cursor *qoo_audience_cursor(struct qoo_audience *audience);
 bool qoo_audience_waits(struct qoo_audience *audience);
 bool qoo_audience_current(struct qoo_server *server, uint32_t id, uint32_t revision);
 struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
-	const char *path, int *width, int *height, qoo_shot_done done, void *data);
+	int most, const char *path, int *width, int *height, qoo_shot_done done, void *data);
 void qoo_audience_write_all(struct qoo_server *server, FILE *out);
 const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *out);
 uint32_t qoo_audience_let_act(struct qoo_server *server, struct wl_client *client);

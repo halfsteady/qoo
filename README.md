@@ -370,6 +370,9 @@ screens there are. It cannot click or type. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
+A picture can be asked for in a smaller size: `shot cursor 3 most=1568` has no more pixels than
+that on its longer side, and `scale` in the answer says how many there are to a point.
+
 **A desktop as somebody else sees it**: an *audience* is one more picture of a
 desktop, for somebody who may not see all of it. For them each window is
 `hidden` (it is, until you say otherwise), a `box` in its place that says

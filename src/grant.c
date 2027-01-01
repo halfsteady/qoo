@@ -1013,7 +1013,7 @@ static const char *check_words(struct qoo_server *server,
 		return NULL;
 	}
 	if (!strcmp(word[0], "shot")) {
-		if (word[3][0]) {
+		if (strncmp(word[3], "most=", 5) ? word[3][0] : word[4][0]) {
 			return "a shared cursor gets its pictures in the reply, not in a file";
 		}
 		if (!strcmp(word[1], "cursor") && (uint32_t)atoi(word[2]) != grant->cursor) {

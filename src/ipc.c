@@ -953,11 +953,21 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "shot")) {
-		/* shot screen NAME | window ID | cursor ID  [FILE]
+		/* shot screen NAME | window ID | cursor ID  [most=N] [FILE]
 		 * A picture of a screen, of a window as it shows on its screen, or
-		 * of the screen a cursor is on: into FILE, or back as base64. */
+		 * of the screen a cursor is on: into FILE, or back as base64. With
+		 * most=N, its longer side has no more than so many pixels. */
 		char *kind = qoo_next_word(&rest), *which = qoo_next_word(&rest);
 		while (*rest == ' ') rest++;
+		int most = 0;
+		if (!strncmp(rest, "most=", 5)) {
+			most = atoi(qoo_next_word(&rest) + 5);
+			if (most < 16) {
+				reply_error(out, "most=N wants a number, 16 or more");
+				return;
+			}
+			while (*rest == ' ') rest++;
+		}
 		const char *path = *rest ? rest : NULL;
 		struct qoo_output *output = NULL;
 		struct qoo_shadow *view = NULL; // a desktop out of sight, pictured
@@ -975,7 +985,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			struct qoo_audience *audience =
 				qoo_audience_by_id(server, (uint32_t)atoi(which));
 			int width, height;
-			client->shot = audience ? qoo_audience_shot(audience, path, &width,
+			client->shot = audience ? qoo_audience_shot(audience, most, path, &width,
 				&height, ipc_shot_done, client) : NULL;
 			if (!client->shot) {
 				reply_error(out, audience ? "could not take the picture" :
@@ -1017,7 +1027,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		if (!output || (output->home && !view) || (view && view->output != output)) {
 			reply_error(out, "usage: shot screen NAME | window ID | cursor ID | "
-				"audience ID [FILE]  (a window must be showing)");
+				"audience ID [most=N] [FILE]  (a window must be showing)");
 			return;
 		}
 		struct ipc_client *client = server->ipc_current;
@@ -1047,7 +1057,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		struct wlr_box taken;
 		int width, height;
-		client->shot = qoo_shot(output, view, server->ipc_cursor, crop, path, &taken, &width, &height,
+		client->shot = qoo_shot(output, view, server->ipc_cursor, crop, most, path, &taken, &width, &height,
 			ipc_shot_done, client);
 		if (!client->shot) {
 			reply_error(out, "could not take the picture");

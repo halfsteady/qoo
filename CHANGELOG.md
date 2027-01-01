@@ -98,6 +98,7 @@
 - qoo handles pinching an infinite desktop once per frame, as it already did for moving it.
 - Players can synchronize sound and picture more precisely. Chat apps can tell when nobody is at the desk. An agent working alone counts as nobody there.
 - Apps, the session bus and systemd now know the desktop is qoo on Wayland, even after a console login that used to report a plain terminal. The bus and systemd forget this when qoo exits.
+- `qooctl shot cursor 2 most=1568` takes a smaller picture, for programs that only take pictures up to some size.
 - Scripts and agents can inspect activity with `qooctl running`. Scripts can control playback and sound with `qooctl volume`, `qooctl mute` and `qooctl media`.
 - `qooctl devices` lists each device’s settings. `qooctl device` changes a mouse setting or selects a keyboard layout. `qooctl set keyboard_layout` applies immediately and rejects unknown layouts.
 - `qooctl cursor-remove` refuses to remove the last admin or the last cursor at the machine.

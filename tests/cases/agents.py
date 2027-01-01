@@ -1387,6 +1387,30 @@ def test_an_agent_asks_for_a_window(s):
     s.alive()
 
 
+def test_a_picture_no_bigger_than_asked_for(s):
+    """It is smaller on both sides alike, says by how much, and what may not be seen in it
+    is grey there, too. It is no way for a share to write a file, or to see elsewhere."""
+    share, agent = lend(s, "helper")
+    cid, secret = share["cursor"], s.terminal(1, os.path.join(s.dir, "secret"))
+    level(s, cid, "window", secret["id"], "box")
+    full, small = agent.cmd("shot", "cursor", cid), agent.cmd("shot", "cursor", cid, "most=800")
+    assert (full["width"], full["scale"]) == (1600, 1) and (small["width"], small["height"], small["scale"]) == (800, 450, 0.5)
+    one, two = shot_image(full), shot_image(small)
+    assert two.size == (800, 450)
+    for x, y in ((40, 16), (700, 600), middle(secret)):  # (the bar, what is behind, the grey box)
+        assert near(two.getpixel((x // 2, y // 2)), one.getpixel((x, y))), (x, y)
+    assert two.getpixel((middle(secret)[0] // 2, middle(secret)[1] // 2)) == (51, 56, 69)
+    assert agent.cmd("shot", "cursor", cid, "most=5000")["width"] == 1600  # (never bigger than it is)
+    path = os.path.join(s.dir, "picture.png")
+    for words in (("shot", "cursor", cid, "most=800", path), ("shot", "cursor", 1, "most=800"), ("shot", "most=800", "cursor", 1),
+                  ("shot", "cursor", cid, "most=800", "most=900")):
+        assert refused(agent.cmd(*words)), words
+    for wrong in ("most=", "most=3", "most=-4", "most=x"):
+        assert not agent.cmd("shot", "cursor", cid, wrong)["ok"], wrong
+    assert s.cmd("shot", "screen", "HEADLESS-1", "most=320", path)["width"] == 320 and os.path.exists(path)
+    s.alive()
+
+
 def test_nothing_is_allowed_by_a_question_going_away(s):
     """A refused, expired, withdrawn or out-of-date request gives nothing."""
     app = Told(s, 1)
