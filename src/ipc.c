@@ -632,16 +632,6 @@ static void ask_share(struct qoo_server *server, FILE *out) {
 	qoo_picked_drop(picked);
 }
 
-static void clip_record(struct qoo_server *server, struct qoo_grant *grant, bool read) {
-	if (read) {
-		grant->clip_reads++;
-	} else {
-		grant->clip_writes++;
-	}
-	grant->clip_last_read = read;
-	qoo_panel_update(server);
-}
-
 static pid_t ipc_pid(struct qoo_server *server) {
 	struct ucred from = {0};
 	socklen_t size = sizeof(from);
@@ -1388,7 +1378,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				if (cursor->clip) {
 					cursor->clip_grant = loan->id;
 				}
-				clip_record(server, loan, false);
+				qoo_clip_record(server, loan, false);
 			}
 		}
 		if (set || error) {
@@ -3145,7 +3135,7 @@ static void ipc_clip_done(void *data, const char *words, const char *why) {
 			why = NO_CLIP;
 		} else if (!why) {
 			client->clip_answer = true; // (check again if the reply does not fit)
-			clip_record(client->server, loan, true);
+			qoo_clip_record(client->server, loan, true);
 		}
 	} else if (client->server->locked) {
 		why = "not while the screen is locked";

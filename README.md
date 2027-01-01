@@ -1749,6 +1749,7 @@ whether the card was still displaying the previous frame.
 
     src/shell.h      what the panel and launcher share
     src/panel.c      the panel
+    src/field.c      the shared text field, selection and clipboard
     src/launcher.c   per-cursor launchers
     src/apps.c       installed apps (.desktop files), categories, search, icons
     src/svg.c        icons that are drawings, made into pictures by another program

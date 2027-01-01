@@ -143,6 +143,8 @@ static struct wlr_box shortcuts_button(const struct qoo_launcher *launcher) {
 /* It was drawn anew. Does a click in it still do what it did? If not, that is noted
  * for whoever goes by a picture of it. (Which row is lit makes no difference.) */
 void qoo_popup_changed(struct qoo_launcher *launcher) {
+	if (!launcher->field.seen && launcher->field.id[0]) qoo_field_clear(launcher);
+	launcher->field.seen = false;
 	uint64_t does = 0xcbf29ce484222325u;
 	if (launcher->sheet) {
 		does = qoo_sheet_does(launcher->sheet);
@@ -608,17 +610,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		qoo_text_draw(cr, "Sans Bold 10", label, button.x + (button.width - bw) / 2.0,
 			button.y + (button.height - bh) / 2.0, 0, text_color);
 	}
-	if (launcher->query[0]) {
-		/* (Longer than there is room for: the end of it, being typed, shows.) */
-		qoo_text_size("Sans 13", launcher->query, 0, &tw, NULL);
-		int shift = tw > room ? tw - room : 0;
-		cairo_save(cr);
-		cairo_rectangle(cr, tx, LAUNCHER_PAD, room, LAUNCHER_SEARCH);
-		cairo_clip(cr);
-		qoo_text_draw(cr, "Sans 13", launcher->query, tx - shift, ty, 0, text_color);
-		cairo_restore(cr);
-		tx += tw - shift;
-	} else {
+	qoo_field_draw(launcher, cr, "query", "Sans 13", launcher->query, tx, ty - 2, room, th + 4, text_color);
+	if (!launcher->query[0]) {
 		const char *hint = launcher->shortcuts ? "Search shortcuts" :
 			launcher->find_only ? "Search open windows" :
 			"Search windows and apps, or type a command";
@@ -627,10 +620,6 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		qoo_text_draw(cr, "Sans 13", wide <= room || launcher->shortcuts ||
 			launcher->find_only ? hint : "Search windows and apps", tx + 6, ty, room, dim_color);
 	}
-	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
-		cursor->color[2], 1.0);
-	cairo_rectangle(cr, tx + 1, ty + 1, 2, th - 2); // caret
-	cairo_fill(cr);
 	cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
 	cairo_rectangle(cr, 12, LAUNCHER_PAD + LAUNCHER_SEARCH - 1, w - 24, 1);
 	cairo_fill(cr);
@@ -929,6 +918,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	if (!launcher->replaced && !launcher->switcher && !qoo_cursor_view(cursor) && !cursor->glass) {
 		qoo_fade_out(qoo_cursor_output(cursor), launcher->node);
 	}
+	qoo_field_clear(launcher);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	if (launcher->apps) {
@@ -953,6 +943,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 }
 
 static void shortcuts_toggle(struct qoo_launcher *launcher) {
+	qoo_field_clear(launcher);
 	launcher->shortcuts = !launcher->shortcuts;
 	launcher->query[0] = '\0';
 	launcher_refilter(launcher);
@@ -1064,7 +1055,13 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	} else if (launcher->qooers) {
 		return qoo_qooers_key(launcher, sym, text);
 	}
-	size_t len = strlen(launcher->query);
+	bool browse = !launcher->query[0] && (sym == XKB_KEY_Left || sym == XKB_KEY_Right ||
+		sym == XKB_KEY_Home || sym == XKB_KEY_End || sym == XKB_KEY_Delete || sym == XKB_KEY_BackSpace);
+	if (!browse && qoo_field_key(launcher, "query", launcher->query, sizeof(launcher->query), sym, text)) {
+		if (launcher->field.changed) launcher_refilter(launcher);
+		launcher_render(launcher);
+		return true;
+	}
 	switch (sym) {
 	case XKB_KEY_Escape:
 		qoo_launcher_close(launcher->cursor);
@@ -1114,28 +1111,19 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			launcher->ntiles;
 		break;
 	case XKB_KEY_BackSpace:
-		if (!len) launcher->shortcuts = false;
-		while (len > 0 && ((unsigned char)launcher->query[len - 1] & 0xc0) == 0x80) {
-			len--; // step back over a multi-byte character
-		}
-		if (len > 0) {
-			len--;
-		}
-		launcher->query[len] = '\0';
+		launcher->shortcuts = false;
 		launcher_refilter(launcher);
 		break;
 	default:
-		if (!text || !text[0] || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) {
-			return true;
-		}
-		if (len + strlen(text) < sizeof(launcher->query)) {
-			strcat(launcher->query, text);
-			launcher_refilter(launcher);
-		}
-		break;
+		return true;
 	}
 	launcher_render(launcher);
 	return true;
+}
+
+/* A paste is one edit, even in a list filtered as the person types. */
+void qoo_launcher_insert(struct qoo_launcher *launcher, const char *text) {
+	launcher_apply(launcher, XKB_KEY_NoSymbol, text);
 }
 
 static int launcher_handle_repeat(void *data) {
@@ -1164,21 +1152,26 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(kb->xkb_state, event->keycode + 8);
 	char text[8] = {0};
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
+	launcher->mods = mods;
+	launcher->mac = qoo_mac_keyboard(cursor->last_keyboard);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((((mods & WLR_MODIFIER_CTRL) && qoo_key_sym(kb, event->keycode) == XKB_KEY_u) || (sym == XKB_KEY_BackSpace &&
-			(mods & WLR_MODIFIER_LOGO) && qoo_mac_keyboard(cursor->last_keyboard))) &&
-			!launcher->sheet && !launcher->qooers) {
-		launcher->query[0] = '\0';
-		launcher_refilter(launcher);
-		launcher_render(launcher);
-		return true;
+	} else if (mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_LOGO)) {
+		sym = qoo_key_sym(kb, event->keycode);
+		if (sym == XKB_KEY_u && (mods & WLR_MODIFIER_CTRL) && !launcher->sheet && !launcher->qooers) {
+			launcher->query[0] = '\0';
+			qoo_field_clear(launcher);
+			launcher_refilter(launcher);
+			launcher_render(launcher);
+			return true;
+		}
 	}
 	if (!launcher_apply(launcher, sym, text)) {
 		return true; // closed
 	}
 	/* Held keys repeat, like in any text field. */
 	if (sym != XKB_KEY_Escape && sym != XKB_KEY_Return &&
+			!((mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_LOGO)) && sym >= XKB_KEY_a && sym <= XKB_KEY_z) &&
 			(!launcher->sheet || qoo_sheet_repeats(launcher, sym)) &&
 			(!launcher->qooers || qoo_qooers_repeats(launcher, sym))) {
 		launcher->repeat_keycode = event->keycode;
@@ -1513,8 +1506,16 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 	}
 }
 
+static bool field_start(struct qoo_launcher *launcher, double x, double y) {
+	return qoo_field_point(launcher, x, y, false);
+}
+
 void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	struct qoo_launcher *launcher = owner->launcher;
+	if (field_start(launcher, lx, ly)) {
+		launcher_render(launcher);
+		return;
+	}
 	if (launcher->sheet) {
 		qoo_sheet_click(launcher, lx, ly);
 		return;
@@ -1560,6 +1561,16 @@ void qoo_launcher_slide(struct qoo_launcher *launcher) {
 	}
 	qoo_cursor_glass(cursor, &x, &y);
 	if (!launcher->sliding && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
+		return;
+	}
+	if (!launcher->sliding) {
+		launcher->field.dragging = fabs(x - cursor->press_x) >= fabs(y - cursor->press_y) &&
+			field_start(launcher, cursor->press_x, cursor->press_y);
+	}
+	if (launcher->field.dragging) {
+		launcher->sliding = true;
+		qoo_field_point(launcher, x, y, true);
+		launcher_render(launcher);
 		return;
 	}
 	if (launcher->sheet && qoo_sheet_slide(launcher, x, y, !launcher->sliding)) {
@@ -1631,6 +1642,7 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH + tiles_height(launcher),
 		launcher->selected);
 	qoo_json_string(out, launcher->query);
+	qoo_field_describe(launcher, out, "query");
 	fprintf(out, ",\"first_window\":%d,\"windows\":[", launcher->first_window);
 	for (int i = 0; i < launcher->nfound; i++) {
 		const struct qoo_found *f = &launcher->found[i];

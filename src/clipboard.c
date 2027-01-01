@@ -248,6 +248,16 @@ void qoo_clip_put(struct qoo_cursor *cursor, struct wlr_data_source *source) {
 	clip_take(cursor, source, NULL);
 }
 
+void qoo_clip_record(struct qoo_server *server, struct qoo_grant *grant, bool read) {
+	if (read) {
+		grant->clip_reads++;
+	} else {
+		grant->clip_writes++;
+	}
+	grant->clip_last_read = read;
+	qoo_panel_update(server);
+}
+
 /* A loan of somebody's existing cursor would mix two people's copies.
  * Only the program's own cursor has an independent selection. */
 bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant) {

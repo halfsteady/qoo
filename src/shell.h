@@ -239,7 +239,32 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out);
 struct qoo_sheet;
 struct qoo_qooers;
 struct qoo_switcher;
+/* field.c: the active single-line editor. No pointers into a list of results. */
+struct qoo_field {
+	char id[48], value[256];
+	int caret, anchor; // UTF-8 byte offsets
+	bool changed, seen, dragging;
+	struct qoo_clip_read *paste;
+	uint64_t generation;
+	uint32_t loan, revision;
+	struct _PangoLayout *layout;
+	struct wlr_box box;
+	double scroll, origin;
+};
+struct _PangoLayout *qoo_text_layout(cairo_t *cr, const char *font, const char *text, int max_width);
+void qoo_field_clear(struct qoo_launcher *launcher);
+bool qoo_field_key(struct qoo_launcher *launcher, const char *id, char *value, size_t size,
+	xkb_keysym_t sym, const char *text);
+bool qoo_field_point(struct qoo_launcher *launcher, double x, double y, bool extend);
+void qoo_field_draw(struct qoo_launcher *launcher, cairo_t *cr, const char *id, const char *font,
+	const char *value, double x, double y, int width, int height, const float *ink);
+void qoo_field_describe(struct qoo_launcher *launcher, FILE *out, const char *id);
+void qoo_launcher_insert(struct qoo_launcher *launcher, const char *text);
+
 struct qoo_launcher {
+	struct qoo_field field;
+	uint32_t mods;
+	bool mac;
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
 	int x, y, width, height;
