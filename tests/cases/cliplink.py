@@ -26,6 +26,7 @@ class Far:
         self.line.sendall(f"clip-link\ntake {take}\n{more}".encode())
         self.left, self.ends = b"", []
         self.answer = self.hear()
+        self.screen = self.hear()["screen"] if self.answer["ok"] else None
         self.shares = self.hear()["shares"] if self.answer["ok"] else None
 
     def say(self, *words):
@@ -496,3 +497,70 @@ def test_the_other_computer_never_answers(s):
 
 
 test_the_other_computer_never_answers.env = LOCAL
+
+
+def test_the_size_of_the_screen_for_the_other_computer(s):
+    """It is said before anything else, and when it changes: in pixels of the picture that the monitor gets, whatever
+    is done to the screen in there. Of several it is the one that the tablet moves on. The clipboard has no part
+    in it. And nobody goes on with an old one because there was no room to say the new one."""
+    first, second = "HEADLESS-1", "Desk"
+    wires = hands(s) + (plugged(s, "qoo SPICE pointer", 3, bus=6, maker=SPICE, made=True),)
+
+    def under_it():
+        """The size of the screen that has its middle where the tablet has it."""
+        wires[2].move(499, 499, 1000, 1000)
+        wires[2].move(500, 500, 1000, 1000)
+        assert wires[2].sync()
+        mine = s.cursors()[next(d["cursor"] for d in s.cmd("devices")["devices"] if "SPICE" in d["called"])]
+        for o in s.outputs().values():
+            if o["enabled"] and max(abs(mine["x"] - o["x"] - o["width"] / 2),
+                                    abs(mine["y"] - o["y"] - o["height"] / 2)) < 3:
+                return [o["mode"]["width"], o["mode"]["height"]]
+
+    far = Far(s)
+    assert far.screen == under_it() == [1600, 900], (far.screen, under_it())
+    s.cmd("output", first, "mode", "1280x800")
+    assert far.hear() == {"screen": [1280, 800]} and under_it() == [1280, 800]
+    for words in (("scale", "2"), ("transform", "90"), ("scale", "1", "transform", "normal"), ("pos", "300", "100")):
+        s.cmd("output", first, *words)
+        assert under_it() == [1280, 800], words
+    s.cmd("output-add", "1000x700", second)
+    s.cmd("output", second, "mode", "900x700")
+    assert under_it() == [1280, 800]
+    far.quiet()
+    # Without the first, the tablet is on the other one; and then it is back.
+    s.cmd("output", first, "off")
+    assert far.hear() == {"screen": [900, 700]} and under_it() == [900, 700], under_it()
+    s.cmd("output", first, "on")
+    assert far.hear() == {"screen": [1280, 800]} and under_it() == [1280, 800], under_it()
+    s.cmd("output-remove", second)
+    far.quiet()
+
+    s.cmd("set", "share_clipboard", "off")
+    assert far.hear() == {"shares": False}
+    s.cmd("output", first, "mode", "1440x900")
+    assert far.hear() == {"screen": [1440, 900]}
+    s.cmd("set", "share_clipboard", "on")
+    assert far.hear() == {"shares": True}
+
+    # Somebody reads nothing for long. Then they are hung up on, and ask again.
+    for n in range(1500):
+        s.cmd("clip", 1, "set", text=f"copy {n}")
+    s.cmd("output", first, "mode", "1280x720")
+    assert far.copied() == b"copy 0"
+    try:
+        while told := far.hear():
+            assert "copied" in told, told
+            os.close(told["end"])
+        raise AssertionError("still there, and nothing was said")
+    except EOFError:
+        pass
+    far = Far(s)
+    assert far.answer["ok"] and far.screen == [1280, 720], (far.answer, far.screen)
+    far.line.close()
+    for wire in wires:
+        wire.line.close()
+    s.alive()
+
+
+test_the_size_of_the_screen_for_the_other_computer.env = LOCAL

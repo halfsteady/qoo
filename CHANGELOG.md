@@ -14,6 +14,7 @@
 
 ### In the bar and in Apps
 
+- **Easier to hit with a finger.** On a phone or tablet, the bar of your own screen is taller, and buttons and rows in Apps, menus, Settings and Qooers are larger. Close is a button. With a mouse nothing changes, and it follows when you switch between the two.
 - **The bell opens Notifications.** It counts unread messages in your colour. The clock still opens the same list.
 - **Do not disturb** at the top of Notifications silences banners for you. Critical alerts, questions and replies to your actions still appear.
 - **Running**, beside the bell, shows windows across desktops, widgets, agents and their activity, people and background programs. Click a window to visit it or its cross to close it.
@@ -98,9 +99,13 @@
 
 ### Fixes in this update
 
+- If personal desktops can’t be read, or can’t be saved for a minute, qoo says so. It keeps trying to save them by itself.
+- Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
+- Resizing a browser window is smoother with a photo as the background.
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
 - **A screen shared with `qoo-share` can only be opened from its own page.** Without `--door`, any page open in a browser on this machine could connect to it. `./dev demo` checks this too. With `--door`, and for `./dev host`, this was already so.
+- **In a virtual machine the pointer stays under your hand** when the screen changes size, and when a second qoo runs in a window there. Before, it could be off for up to half a second, or for as long as the other qoo ran. It also no longer waits when qoo is busy.
 - **A screenshot is for whoever took it.** The small picture on *Screenshot saved* is grey in the pictures of agents and others who may not see everything. And one taken while somebody swipes between desktops no longer shows a window that is hidden from the person who takes it.
 - Saying *It is mine* to a second mouse could end the session if a program had typed with that pointer.
 - When an agent’s share ends while it holds a key, nobody else’s keys are let go of.

@@ -1684,7 +1684,8 @@ program in the machine for what goes beyond a picture and keys. For qoo that is
     sudo scripts/install-spice
 
 What runs is a copy that belongs to root, so an update of qoo does not replace it. When there is
-a newer one, a notification says so, with the command: the same one again.
+a newer one, a notification says so, with the command: the same one again. Until you run it, the
+older copy goes on working with the newer qoo. The other way round works too.
 
 From then on the screen can follow the window, and there is **one clipboard with the
 computer around it**. Copy on the Mac and paste in qoo, or the other way round: text, exactly
@@ -1706,6 +1707,12 @@ give it that second.
 - Files are not copied, only text and pictures, up to 100 MB. Of a copy that has both, text goes.
 - *Settings → General → Share the clipboard* turns it off, and so does
   `qooctl set share_clipboard off`. The switch is there while something is there to share with.
+  The pointer does not depend on it.
+
+The window says where your hand is in pixels of its picture. How large that picture is,
+`qoo-spice` hears from qoo, and again at once when it changes: with the window, or when you choose
+another size in Settings. If the machine has several monitors, that pointer moves on the first. A
+second qoo that runs in a window in the machine has no part in this.
 
 `qoo-spice` is a user's program and not root's, and needs nothing but Python. If it stops, the
 pointer goes on as QEMU's own, and it is started again. `journalctl -u qoo-spice` has what it says.
@@ -1900,7 +1907,8 @@ refused, it was not done yet with the one before.
     src/shade.c      the shadows of windows, menus and notifications
     src/ring.c       a line around something that is chosen, and where a window would go
     src/clipboard.c  per-cursor clipboards
-    src/cliplink.c   one clipboard with the computer that shows this one in a window
+    src/cliplink.c   one clipboard with the computer that shows this one in a window, and
+                     how big the screen is that it shows
     src/pointer.c    the pointer images, and the theme written from them
     src/grant.c      cursors lent to programs: what such a connection may do
     src/shot.c       pictures of a screen: drawing them, and what must not be in them
