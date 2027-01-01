@@ -98,6 +98,7 @@
 
 ### Fixes in this update
 
+- If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
 - **A screenshot is for whoever took it.** The small picture on *Screenshot saved* is grey in the pictures of agents and others who may not see everything. And one taken while somebody swipes between desktops no longer shows a window that is hidden from the person who takes it.
 - Saying *It is mine* to a second mouse could end the session if a program had typed with that pointer.
 - When an agent’s share ends while it holds a key, nobody else’s keys are let go of.

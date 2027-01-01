@@ -1058,6 +1058,14 @@ def test_settings_unread(s):
     with home.session("again") as q:
         alex = Own(q, "Alex", home=True)
         assert homes(q)[alex.who]["name"] == "Study"
+    with open(path, "wb") as f:
+        f.write(b"people.level = all\n\0")
+    with home.session("damaged") as q:
+        assert [n["summary"] for n in q.notifications()] == ["Your settings could not be read"]
+        alex = Own(q, "Alex", home=True)
+        assert not q.q.cmd("desktop", alex.cursor, 1)["ok"]
+    with open(path, "rb") as f:
+        assert f.read() == b"people.level = all\n\0"
     # A directory opens for reading, but the first read fails.
     os.rename(path, path + ".kept")
     os.mkdir(path)
