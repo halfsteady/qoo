@@ -63,7 +63,7 @@ def usage(s):
 
 
 def workloads(s, check_offers=False):
-    """Activities shared with long-day.py, the baseline window and the two soak probes."""
+    """Activities shared with long-day.py and long-life.py, the baseline window and the two soak probes."""
     from PIL import Image
     output = run.screen_name(s)
     s.cmd("move", 1, 300, 250)

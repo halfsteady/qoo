@@ -1960,8 +1960,13 @@ Before and after a change to how something is drawn, or to what is kept:
   says what is left of it. With `ASAN_OPTIONS=detect_leaks=1` and
   `LSAN_OPTIONS=suppressions=tests/leaks.supp`, every test on the sanitizer build also
   fails if memory was lost.
+- [tests/long-life.py](tests/long-life.py) follows one session through repeated visits,
+  window changes and widget removals. Each round it measures qoo, the widgets hub,
+  the door and the gate. Build qoo and the widgets in `qoo-widgets-dev`, then run
+  `python3 -Bu tests/long-life.py` there. Compare later rounds once the caches have
+  filled. Use `--skip visitor`, for example, to leave out the visits.
 
-All three go by `qooctl stats`. Whoever sets something in motion can ask
+All four go by `qooctl stats`. Whoever sets something in motion can ask
 `qoo_output_slow()` whether that screen keeps up.
 
 A graphics card can refuse a picture, being busy still, and is asked again soon. For each
