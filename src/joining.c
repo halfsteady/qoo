@@ -43,6 +43,31 @@ bool qoo_joining_on(struct qoo_server *server) {
 	return server->address[0] || wanted();
 }
 
+/* Count a personal screen once, and each viewer of the main screen by
+ * its pointer, even before it moves or if it shares a local cursor. */
+bool qoo_joining_guests(struct qoo_server *server, char *line, size_t size) {
+	const char *names[2];
+	int n = 0;
+	struct qoo_cursor *c;
+	wl_list_for_each(c, &server->cursors, link) {
+		if (!c->own || c->visits || c->who->agent) continue;
+		if (n < 2) names[n] = qoo_person_called(c->who);
+		n++;
+	}
+	struct qoo_device *d;
+	wl_list_for_each(d, &server->devices, link) {
+		if (d->kind != QOO_DEVICE_POINTER || !d->by || d->plug || d->guest || d->shut) continue;
+		if (n < 2) names[n] = d->cursor && qoo_cursor_views(d->cursor) ?
+			qoo_cursor_called(d->cursor) : "Someone at the main screen";
+		n++;
+	}
+	if (line && n == 1) snprintf(line, size, "%s has to leave.", names[0]);
+	if (line && n == 2) snprintf(line, size, "%s and %s have to leave.", names[0], names[1]);
+	if (line && n > 2) snprintf(line, size, "%s, %s and %d other%s have to leave.",
+		names[0], names[1], n - 2, n == 3 ? "" : "s");
+	return n > 0;
+}
+
 /* Why nobody can come in although it is on, or NULL. */
 const char *qoo_joining_trouble(struct qoo_server *server) {
 	return !qoo_joining_on(server) ? NULL : server->address_why[0] ? server->address_why :
@@ -72,6 +97,20 @@ static bool from_elsewhere(const struct qoo_cursor *cursor) {
 bool qoo_joining_may(struct qoo_cursor *cursor) {
 	return qoo_cursor_admin(cursor) && qoo_cursor_local(cursor) && !qoo_lent(cursor) &&
 		!qoo_cursor_views(cursor) && !from_elsewhere(cursor);
+}
+
+/* A switch or an answer in either place. True asks the caller to show the question. */
+bool qoo_joining_press(struct qoo_launcher *launcher, bool off, bool confirmed) {
+	struct qoo_cursor *by = launcher->cursor;
+	struct qoo_server *server = by->server;
+	bool asked = launcher->ending_sharing;
+	launcher->ending_sharing = false;
+	if (!qoo_joining_may(by) || off != qoo_joining_on(server)) return false;
+	bool here = off && qoo_joining_guests(server, NULL, 0);
+	if (confirmed && (!asked || !here)) return false;
+	launcher->ending_sharing = here && !confirmed;
+	if (!launcher->ending_sharing) qoo_setting_set(server, "joining", off ? "off" : "on");
+	return launcher->ending_sharing;
 }
 
 static void forget(struct errand *errand) {
@@ -129,6 +168,11 @@ void qoo_joining_begin(struct qoo_server *server) {
 /* The setting is another one. */
 void qoo_joining_changed(struct qoo_server *server) {
 	if (!wanted()) {
+		/* The address may outlast the switch until the stop finishes. */
+		struct qoo_cursor *cursor;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			if (cursor->launcher) cursor->launcher->ending_sharing = false;
+		}
 		server->address_why[0] = '\0';
 		if (sharing.ends) { // (it may not have got to where the other one finds it)
 			syscall(SYS_pidfd_send_signal, sharing.fd, SIGTERM, NULL, 0);

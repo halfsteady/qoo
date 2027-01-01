@@ -77,7 +77,7 @@ if [ "${1:-}" = share ]; then
 		elif [ -z "$1" ] && [ -n "$on" ]; then
 			why="Tailscale is not connected just now. If it stays so, in a terminal: sudo tailscale up"
 		elif [ -z "$1" ]; then
-			why="Tailscale is not signed in on this machine. In a terminal: sudo tailscale up"
+			why="Tailscale is not signed in on this machine. Run 'sudo tailscale up' in a terminal. The address appears here once that is done."
 		else
 			why=$(tail -n 1 "$RUNTIME/qoo-console-share.log")
 			why=${why#qoo-share: }

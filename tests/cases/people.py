@@ -1980,9 +1980,16 @@ def test_inviting_somebody(s):
     ids = lambda: {r["id"]: r for r in sheet(s)["rows"] if r["id"]}
     qooers(s)
     click_row(s, "invite")
+    message = " ".join(r["label"] + r["value"] for r in sheet(s)["rows"])
+    assert "step-1" not in ids() and "This computer does not share its screen yet." in message, message
+    assert "README" in message and "Sharing" in message
+    guest = Own(s, "Kim", "390x844")
+    wait_for(lambda: "step-1" in ids(), "somebody here by a link")
     assert {"step-1", "step-2", "step-3"} <= set(ids()) and "address" not in ids() and "copy" not in ids()
     assert "the link you use" in ids()["step-1"]["label"]
     assert "called" in ids()["step-2"]["label"]  # (nobody signs in here)
+    s.cmd("audience", guest.id, "end")
+    wait_for(lambda: "step-1" not in ids(), "nobody left by a link")
     for wrong in ("ftp://desk/", "desk:6082", "javascript:alert(1)", "http://" + "x" * 250, "http://d\u202eesk/"):
         assert not s.q.cmd("address", wrong)["ok"], wrong
     assert s.cmd("address", "http://desk.example:6082/")["address"] == "http://desk.example:6082/"

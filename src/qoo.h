@@ -3070,6 +3070,7 @@ void qoo_cliplink_finish(struct qoo_server *server);
 /* joining.c: coming in from a browser, switched on and off */
 bool qoo_joining_offered(struct qoo_server *server);
 bool qoo_joining_on(struct qoo_server *server);
+bool qoo_joining_guests(struct qoo_server *server, char *line, size_t size);
 const char *qoo_joining_trouble(struct qoo_server *server);
 bool qoo_joining_may(struct qoo_cursor *cursor);
 void qoo_joining_begin(struct qoo_server *server);
