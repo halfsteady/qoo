@@ -4795,24 +4795,26 @@ def test_mac_number_to_compare(s):
 test_mac_number_to_compare.env = {**AT_THE_MAC, "QOO_MAC_NUMBER_MS": "3000"}
 
 
+def as_ever(s, mac, w):
+    """Its window is one as before there was any of that, and it hears nothing of it."""
+    s.click_window(1, w.here, w.w // 2, 11)
+    s.type(1, "abc")
+    wait_for(lambda: w.text == "abc", "three letters")
+    assert mac.said("button", w.id, down=1) and not mac.said("place") and not mac.said("handoff")
+    mac.raw(head(0x8021, 5, w.id) + bytes([3, 0, 0, 0, 0]))  # (that it may skip)
+    mac.raw(head(0x8022, 11) + b"\0\0\0\1\1" + b"042317")
+    mac.change(w, title="Still here")
+    wait_for(lambda: s.windows()[w.here]["title"] == "Still here", "another title")
+    assert not s.windows()[w.here].get("on_mac") and "number" not in s.cmd("outputs")["outputs"][0]
+    assert not mac.wrong, mac.wrong
+
+
 def test_mac_that_knows_nothing_of_that(s):
     """An older host says nothing of it, and is told nothing. An older qoo has nothing of it: then the host hears
     what it always did. Either way these windows are as they were."""
-    def as_ever(mac, w):
-        s.click_window(1, w.here, w.w // 2, 11)
-        s.type(1, "abc")
-        wait_for(lambda: w.text == "abc", "three letters")
-        assert mac.said("button", w.id, down=1) and not mac.said("place") and not mac.said("handoff")
-        mac.raw(head(0x8021, 5, w.id) + bytes([3, 0, 0, 0, 0]))  # (that it may skip)
-        mac.raw(head(0x8022, 11) + b"\0\0\0\1\1" + b"042317")
-        mac.change(w, title="Still here")
-        wait_for(lambda: s.windows()[w.here]["title"] == "Still here", "another title")
-        assert not s.windows()[w.here].get("on_mac") and "number" not in s.cmd("outputs")["outputs"][0]
-        assert not mac.wrong, mac.wrong
-
     mac, tablet, keys = at_the_mac(s, features=0)
     assert mac.hello["features"] == fakemac.HANDOFF and not mac.agreed
-    as_ever(mac, opened(s, mac, 11, 1, title="Old host", w=600, h=400, color=BLUE))
+    as_ever(s, mac, opened(s, mac, 11, 1, title="Old host", w=600, h=400, color=BLUE))
     s.viewer.terminate()
     s.viewer.wait(10)
     mac.close()
@@ -4826,10 +4828,44 @@ def test_mac_that_knows_nothing_of_that(s):
     connect(s, mac, viewer=other)
     wait_for(lambda: mac.said("show"), "qoo-mac to connect")
     assert mac.hello["features"] is None and not mac.agreed
-    as_ever(mac, opened(s, mac, 11, 1, title="Old qoo", w=600, h=400, color=BLUE))
+    as_ever(s, mac, opened(s, mac, 11, 1, title="Old qoo", w=600, h=400, color=BLUE))
 
 
 test_mac_that_knows_nothing_of_that.env = AT_THE_MAC
+
+
+def test_mac_that_says_hello_first(s):
+    """The first Qoo Mac Host says hello as soon as somebody is there, before it reads anything; through a door,
+    once it has heard from here. So nobody may wait for the other's. It knows nothing of using windows there, and
+    whether that is switched on in qoo makes no difference to what it hears."""
+    cliplink.hands(s)
+    s.cmd("output", s.cmd("outputs")["outputs"][0]["name"], "scale", 2)
+    hellos, s.macs = [], []
+    for on, first in (True, True), (True, False), (False, True):
+        if not on:
+            s.cmd("set", "mac_handoff", "off")
+        mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+        mac.features, mac.first = 0, first
+        s.macs.append(mac)
+        mac.app(1, "com.example.Notes", "Notes")
+        connect(s, mac)
+        wait_for(lambda: mac.said("show") or s.viewer.poll() is not None, "qoo-mac to connect")
+        assert s.viewer.poll() is None, run.read(s.mac_log)
+        hellos.append(mac.hello)
+        w = opened(s, mac, 11, 1, title="First host", w=600, h=400, color=BLUE)
+        w.scale = mac.hello["scale"]
+        mac.change(w)
+        wait_for(lambda: mac.said("shown", w.id, number=w.number), "a sharp picture to be seen")
+        as_ever(s, mac, w)
+        s.viewer.terminate()
+        s.viewer.wait(10)
+        mac.close()
+        wait_for(lambda: not s.windows(), "its window to go")
+    assert hellos[0]["scale"] == 2 and hellos[0]["features"] == fakemac.HANDOFF, hellos
+    assert hellos[0] == hellos[1] == hellos[2], hellos
+
+
+test_mac_that_says_hello_first.env = AT_THE_MAC
 
 
 TESTS = [honest(v) for k, v in list(globals().items()) if k.startswith("test_")]

@@ -204,6 +204,7 @@ class FakeMac:
         self.asks = True         # for the text, by itself, when it needs it
         self.features = HANDOFF  # 0: an older host, that says nothing of any
         self.agreed = False      # the viewer has said it, too
+        self.first = False       # True: it says hello before it has read anything
         self.takes = PASSED_ON   # what comes of using a window here; None: the test says it
         self.generation = 0      # of the numbers to compare
         self.listen()
@@ -446,6 +447,11 @@ class FakeMac:
                     flags = 1
             return kind, id, body
 
+        hello = struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac") + (
+            struct.pack("!I", self.features) if self.features else b"")
+        hello = struct.pack("!IHHI", len(hello), HELLO, 0, 0) + hello
+        if self.first:
+            conn.sendall(hello)
         kind, _, body = message()
         r = Reader(body)
         assert kind == 0x101 and r.take("I") == MAGIC, "not a viewer"
@@ -461,8 +467,8 @@ class FakeMac:
             self.clips, self.copies, self.wanted = {}, {}, {}
             self.agreed = bool(self.features & (self.hello["features"] or 0) & HANDOFF)
             self.generation = 0
-            self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac") +
-                       (struct.pack("!I", self.features) if self.features else b""))
+            if not self.first:
+                conn.sendall(hello)
             if self.refuse:
                 self._send(BYE, 0, b"\3" + string(self.refuse))
                 raise EOFError
