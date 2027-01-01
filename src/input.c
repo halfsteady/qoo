@@ -604,6 +604,7 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{window, "Toggle always on top", "P", "Ctrl+Cmd+P"},
 		{window && w->sticky, "Stop showing on every desktop", "Shift+P", "Ctrl+Cmd+Shift+P"},
 		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q", "Cmd+Q"},
+		{live && qoo_handoff_can(cursor), "Use this window on the Mac", "U", "Ctrl+Cmd+U"},
 		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9", "Ctrl+Option+Cmd+1…9"},
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
 			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
@@ -898,6 +899,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	case XKB_KEY_comma:
 		qoo_settings_open(cursor, NULL);
 		return true;
+	case XKB_KEY_u:
+		return here == cursor && qoo_handoff_arm(cursor, device); // (else it is the app's)
 	case XKB_KEY_w:
 		if (!qoo_cursor_roams(cursor)) {
 			qoo_overview_toggle(cursor);
@@ -1197,9 +1200,16 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
 	}
-	if (qoo_trying_key(device, keys_of(device), event->keycode,
-			event->state == WL_KEYBOARD_KEY_STATE_PRESSED)) {
+	bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	if (qoo_trying_key(device, keys_of(device), event->keycode, pressed)) {
 		swallow(device, event->keycode); // (they only want to see it arrive: trying.c)
+		return;
+	} else if (qoo_handoff_key(cursor, device, event->keycode, pressed)) {
+		if (pressed) {
+			swallow(device, event->keycode);
+		} else {
+			unswallow(device, event->keycode);
+		}
 		return;
 	}
 

@@ -152,8 +152,9 @@
     <event name="asked">
       <description summary="use it on the Mac">
         Somebody at the window that shows this machine pressed "Use on this Mac", with that
-        window's own mouse. It comes once for each time, after the `placed` that was so all the
-        while. The program hears of none of it in any other way, not from wl_pointer either.
+        window's own mouse or keyboard. It comes once for each time, after the `placed` that
+        was so all the while. The program hears of none of it in any other way: not from
+        wl_pointer, nor from wl_keyboard.
       </description>
       <arg name="serial" type="uint" summary="another one each time"/>
       <arg name="cursor" type="uint" summary="whose it was (see qoo_hands_v1.pointer)"/>

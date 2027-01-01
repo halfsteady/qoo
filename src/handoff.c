@@ -8,12 +8,14 @@
  * windows they all look alike. So qoo draws what is to be pressed, sees who presses it with
  * what, and only then tells that program (and of nothing else: not that a button went down).
  *
- *   - It was the mouse of the window that shows this machine. Not whose
+ *   - It was the mouse or the keyboard of the window that shows this machine. Not whose
  *     cursor it is counts, but which device it came from: others can be on that cursor. What
  *     came in by a program of ours (tools/qoo-spice's tablet) is none of them: a program
  *     can make another like it.
  *   - It was that one all the time, and everything else was as it is, from when it went down
  *     until it was let go of.
+ *   - With the keyboard it takes a key of qoo's own first, which says so on the window. Return
+ *     alone is the app's.
  *
  * It is told where its picture is on the screen, too. So not every program finds this.
  */
@@ -33,7 +35,8 @@
 #include "shell.h"
 
 #define REST_MS 120   // it has been where it is for so long when that is said
-#define SURE_MS 50    // a button that comes up because its mouse goes: that is over by then
+#define ARMED_MS 6000 // so long Return is for this, after the key for it
+#define SURE_MS 50    // a button or a key that comes up because its device goes: that is over by then
 #define STILL 6       // a mouse that goes as far as this does not click
 #define HEIGHT 22     // of what is to be pressed
 #define BESIDE 72     // so much is left free at either side: a Mac's own buttons are there
@@ -52,8 +55,8 @@ struct press {
 	double scale;
 	int width, words; // (words: which of them fit, -1 for none)
 	uint32_t state;
-	bool over, down;
-	float color[4]; // of whoever is on it
+	bool armed, over, down;
+	float color[4]; // of whoever is on it, or has armed it
 };
 
 struct qoo_handoff {
@@ -86,15 +89,18 @@ static struct wl_global *global;
 static struct wl_event_source *timer, *sure; // (sure: to see whether it was a click, at the end)
 static bool enabled; // as the programs know it
 
-/* What somebody is at: they hold it down. */
+/* What somebody is at: they hold it down, or have armed it. */
 static struct {
 	struct qoo_handoff *of; // NULL: nobody
 	struct qoo_device *device;
 	uint32_t device_id, cursor, serial, locks;
 	struct place at;
-	double x, y; // where the button went down
-	bool done;   // it was let go of, there:
+	double x, y;   // where the button went down
+	bool keyboard; // it is armed, and waits for Return
+	bool down;     // ... which is down
+	bool done;     // it was let go of, there:
 	double at_x, at_y; // (in the picture)
+	uint32_t until;
 } hand;
 
 /* The button that went down on it: that it comes up is not to be heard of either, whatever
@@ -278,6 +284,9 @@ void qoo_handoff_follow(struct qoo_server *server) {
 	wl_list_for_each(h, &all, link) {
 		follow(h);
 	}
+	if (hand.of && hand.keyboard && !hand.done && (int32_t)(qoo_now_msec() - hand.until) >= 0) {
+		qoo_handoff_cancel(server);
+	}
 	qoo_match_follow(server);
 }
 
@@ -291,19 +300,23 @@ void qoo_handoff_soon(struct qoo_server *server) {
 
 static int tick(void *data) {
 	qoo_handoff_follow(data);
+	if (hand.of && hand.keyboard) {
+		again(REST_MS);
+	}
 	return 0;
 }
 
 /* ---- what is to be pressed -------------------------------------------------- */
 
 /* (The longest that fits.) */
-static const char *const words[2][2] = {
+static const char *const words[3][2] = {
 	{"Use on this Mac", "Use on Mac"},
+	{"Press Return to use it on this Mac", "Press Return"},
 	{"Waiting for the Mac…", "Waiting…"},
 };
 
 static int about(const struct press *press) {
-	return press->state == QOO_HANDOFF_V1_STATE_WAITING;
+	return press->state == QOO_HANDOFF_V1_STATE_WAITING ? 2 : press->armed ? 1 : 0;
 }
 
 /* The one that has room there, or -1; and how wide all of it is then. (Asked before every
@@ -311,10 +324,10 @@ static int about(const struct press *press) {
 static int fitting(const struct press *press, int room, int *width) {
 	static struct {
 		double scale;
-		int width[2][2];
+		int width[3][2];
 	} known;
 	if (known.scale != press->scale) {
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 6; i++) {
 			int height;
 			qoo_text_size(FONT, words[i / 2][i % 2], 0, &known.width[i / 2][i % 2], &height);
 		}
@@ -338,13 +351,17 @@ static void press_draw(cairo_t *cr, const void *with) {
 	qoo_rounded_rect(cr, 0.5, -10, w - 1, HEIGHT + 9.5, 7);
 	cairo_set_source_rgba(cr, 0.13, 0.14, 0.17, 0.96);
 	cairo_fill_preserve(cr);
-	if (press->over) {
+	if (press->over || press->armed) {
 		cairo_set_source_rgba(cr, press->color[0], press->color[1], press->color[2],
 			press->down ? 0.6 : 0.3);
 		cairo_fill_preserve(cr);
 	}
-	cairo_set_source_rgba(cr, 0.42, 0.44, 0.50, 1);
-	cairo_set_line_width(cr, 1);
+	if (press->armed) {
+		cairo_set_source_rgba(cr, press->color[0], press->color[1], press->color[2], 1);
+	} else {
+		cairo_set_source_rgba(cr, 0.42, 0.44, 0.50, 1);
+	}
+	cairo_set_line_width(cr, press->armed ? 2 : 1);
 	cairo_stroke(cr);
 
 	/* A window, and out of it. */
@@ -399,13 +416,14 @@ static void draw(struct qoo_handoff *h) {
 	memset(&press, 0, sizeof(press)); // (they are compared as they are in memory)
 	press.scale = qoo_draw_scale();
 	press.state = h->state;
-	press.down = hand.of == h;
+	press.armed = hand.of == h && hand.keyboard;
+	press.down = hand.of == h && hand.down;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &h->server->cursors, link) {
 		bool over = cursor->over_window == toplevel->id &&
 			cursor->over_control == QOO_CONTROL_HANDOFF && qoo_cursor_at_machine(cursor) &&
 			h->state == QOO_HANDOFF_V1_STATE_OFFERED;
-		if (over) {
+		if (press.armed ? cursor->id == hand.cursor : over) {
 			press.over = over;
 			memcpy(press.color, cursor->color, sizeof(press.color));
 		}
@@ -464,7 +482,8 @@ static bool modified(struct qoo_cursor *cursor) {
 		WLR_MODIFIER_LOGO);
 }
 
-static void begin(struct qoo_cursor *cursor, struct qoo_device *device, struct qoo_handoff *h) {
+static void begin(struct qoo_cursor *cursor, struct qoo_device *device, struct qoo_handoff *h,
+		bool keyboard) {
 	qoo_handoff_cancel(h->server);
 	memset(&hand, 0, sizeof(hand));
 	hand.of = h;
@@ -476,6 +495,8 @@ static void begin(struct qoo_cursor *cursor, struct qoo_device *device, struct q
 	hand.at = h->at;
 	hand.x = cursor->wlr_cursor->x;
 	hand.y = cursor->wlr_cursor->y;
+	hand.keyboard = keyboard;
+	hand.down = !keyboard;
 }
 
 /* What they were at comes to nothing. (Nothing of it is made up for: what went down and was
@@ -501,21 +522,26 @@ void qoo_handoff_device(struct qoo_device *device, bool gone) {
 	}
 }
 
-/* The same cursor does something else with its mouse, or types elsewhere. (Once they have let go
- * of it that is what comes next.) */
+/* The same cursor does something else with its keyboard or its mouse, or types elsewhere. (Once
+ * they have let go of it that is what comes next.) */
 void qoo_handoff_disturb(struct qoo_cursor *cursor) {
 	if (hand.of && hand.cursor == cursor->id && !hand.done) {
 		qoo_handoff_cancel(cursor->server);
 	}
 }
 
+static struct qoo_handoff *typed_in(struct qoo_cursor *cursor) {
+	return cursor && cursor->focus && !cursor->layer_focus ? cursor->focus->handoff : NULL;
+}
+
 /* Is everything as it was when it went down? */
 static bool unchanged(struct qoo_cursor *cursor, struct qoo_device *device) {
 	struct qoo_handoff *h = hand.of;
 	struct place at;
-	return hand.device == device && hand.device_id == device->id &&
+	return hand.down && hand.device == device && hand.device_id == device->id &&
 		hand.cursor == cursor->id && hand.serial == cursor->serial &&
 		hand.locks == h->server->locks && may(cursor, device, h) &&
+		(!hand.keyboard || typed_in(cursor) == h) &&
 		where(h, &at) == RESTS && same(&at, &hand.at) && same(&at, &h->at);
 }
 
@@ -564,7 +590,7 @@ bool qoo_handoff_button(struct qoo_cursor *cursor, struct qoo_device *device, ui
 	if (!pressed && ours) {
 		swallowed.device = NULL;
 		struct qoo_handoff *h = hand.of;
-		if (h && !hand.done) {
+		if (h && !hand.keyboard && !hand.done) {
 			double x = cursor->wlr_cursor->x, y = cursor->wlr_cursor->y;
 			if (under(cursor) != h || fabs(x - hand.x) >= STILL || fabs(y - hand.y) >= STILL) {
 				qoo_handoff_cancel(cursor->server);
@@ -585,18 +611,66 @@ bool qoo_handoff_button(struct qoo_cursor *cursor, struct qoo_device *device, ui
 	}
 	swallowed.device = device;
 	swallowed.button = button;
-	begin(cursor, device, h);
+	begin(cursor, device, h, false);
 	draw(h);
 	return true;
 }
 
 /* It went somewhere. */
 void qoo_handoff_motion(struct qoo_cursor *cursor) {
-	if (hand.of && !hand.done && hand.cursor == cursor->id &&
+	if (hand.of && !hand.keyboard && !hand.done && hand.cursor == cursor->id &&
 			(fabs(cursor->wlr_cursor->x - hand.x) >= STILL ||
 			fabs(cursor->wlr_cursor->y - hand.y) >= STILL)) {
 		qoo_handoff_cancel(cursor->server);
 	}
+}
+
+/* Would the key for it do anything? */
+bool qoo_handoff_can(struct qoo_cursor *cursor) {
+	struct qoo_handoff *h = typed_in(cursor);
+	return h && cursor->last_keyboard && h->said && h->node &&
+		h->state == QOO_HANDOFF_V1_STATE_OFFERED && qoo_cursor_at_machine(cursor) &&
+		qoo_device_of_window(cursor->last_keyboard);
+}
+
+/* That key: what there is to press on the window they type in takes the next Return. */
+bool qoo_handoff_arm(struct qoo_cursor *cursor, struct qoo_device *device) {
+	struct qoo_handoff *h = typed_in(cursor);
+	if (!h || !may(cursor, device, h)) {
+		return false;
+	}
+	begin(cursor, device, h, true);
+	hand.until = qoo_now_msec() + ARMED_MS;
+	draw(h);
+	again(REST_MS);
+	return true;
+}
+
+/* A key of that very keyboard, before it is anything else. True: it was for this. */
+bool qoo_handoff_key(struct qoo_cursor *cursor, struct qoo_device *device, uint32_t keycode,
+		bool pressed) {
+	struct qoo_handoff *h = hand.of;
+	if (!h || !hand.keyboard || hand.done || hand.cursor != cursor->id) {
+		return false;
+	}
+	xkb_keysym_t sym = qoo_key_sym(device->keyboard, keycode);
+	bool its = device == hand.device && typed_in(cursor) == h;
+	if (!pressed) {
+		if (!its || sym != XKB_KEY_Return || !hand.down) {
+			return false; // (they let go of what armed it, say, or of a Return that was the app's)
+		}
+		finish(cursor, device, h->box.x + h->box.width / 2.0, h->box.y + h->box.height / 2.0);
+		return true;
+	}
+	if (its && sym == XKB_KEY_Return && !hand.down && !modified(cursor) &&
+			may(cursor, device, h)) {
+		hand.down = true;
+		draw(h);
+		return true;
+	}
+	bool again = its && sym == XKB_KEY_Return && !modified(cursor); // (it repeats)
+	qoo_handoff_cancel(cursor->server);
+	return again || (its && sym == XKB_KEY_Escape);
 }
 
 /* ---- the programs that show a Mac's windows --------------------------------- */

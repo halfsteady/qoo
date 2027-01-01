@@ -1072,6 +1072,7 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+Left`, `Mod+Right` again, on a wide screen | a third instead of the half, then the next one |
 | `Mod+P` | keep my window on top of the others; again to stop |
 | `Mod+Shift+P` | stop showing my window on every desktop |
+| `Mod+U`, then `Return` | on the Mac around a virtual machine: [use this window of that Mac there](mac/README.md#using-a-window-on-the-mac-itself), if that is switched on |
 | `Mod+,` | Settings |
 | `Mod+Shift+Space` | the next keyboard layout, if there is more than one |
 | right-click a desktop button, title bar, panel button or pill | its menu |
@@ -1123,7 +1124,9 @@ Konsole, Xfce's and more); `terminals =` in the config file adds others, with
 spaces between them.
 
 **In the windows of [a Mac's own apps](mac/README.md)** all keys are what they are on a
-Mac, `Cmd` too, so none of the above is needed there.
+Mac, `Cmd` too, so none of the above is needed there. On the Mac around a virtual machine,
+`Ctrl+Cmd+U` (`Mod+U` with qoo's shortcuts) and then `Return`
+[uses such a window there](mac/README.md#using-a-window-on-the-mac-itself), if that is switched on.
 
 **qoo's own** are where macOS has them, and else on `Ctrl+Cmd`:
 

@@ -77,9 +77,11 @@ It is off on both sides until somebody switches it on. In qoo that is *Settings 
 Use windows on this Mac*. The switch is there for an admin at that Mac, and for nobody
 else. `qooctl set mac_handoff off` turns it off again; on is for Settings alone.
 
-Click the button. This works while the pointer is the virtual machine's own. With
-`qoo-spice` running, UTM moves the pointer through that program, and qoo does not take it
-for a mouse at the Mac.
+- **With the mouse**, click the button. This works while the pointer is the virtual
+  machine's own. With `qoo-spice` running, UTM moves the pointer through that program,
+  and qoo does not take it for a mouse at the Mac.
+- **With the keyboard**, press *Super+U* in that window (*Ctrl+Cmd+U* with a Mac's shortcuts),
+  and then *Return*. This works either way. *Escape*, any other key or six seconds end it.
 
 Only whoever sits at that Mac can do this: nobody in a browser or on a screen of their
 own, no agent, and nothing at the control socket.
@@ -555,7 +557,8 @@ bit set, and a side looks for the ones it knows before it skips those it does no
   for each picture. PLACE moves and raises nothing.
 - **HANDOFF** is a completed press of the button by whoever is at that Mac. `number` is the
   last picture of it that was displayed, not one that was only decoded. `x, y` are as in
-  BUTTON. The click is not sent as BUTTON as well. `who` proves nothing; qoo has seen to it that it is so.
+  BUTTON; for the keyboard they are the middle of the button. The click is not sent as
+  BUTTON as well, nor the key as KEY. `who` proves nothing; qoo has seen to it that it is so.
 - It gets **one RESULT**: 0 the window is in front at the Mac, 1 no turn for it, 2 the
   picture or the place was old, 3 this window cannot, 4 called off. The viewer waits as
   long as that takes, and has a line of its own to say for each from 1 to 4.

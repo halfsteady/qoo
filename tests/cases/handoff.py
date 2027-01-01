@@ -4,7 +4,7 @@ import shutil
 import time
 
 from support import (
-    Guest, Own, Told, Wire, click_row, lend, near, no_admin, plugged, refused, settled, sheet, sheet_row, shot_image,
+    Guest, Own, Told, Wire, click_row, lend, near, no_admin, person, plugged, refused, settled, sheet, sheet_row, shot_image,
     titled, wait_for,
 )
 from cases.cliplink import SPICE, VM, hands, press
@@ -13,7 +13,8 @@ ON = {"QOO_TEST_LOCAL_INPUT": "1", "QOO_MAC_HANDOFF": "on"}
 NONE, OFFERED, WAITING, AWAY = range(4)
 BLUE = (40, 70, 200)
 KEY_A, SHIFT, HELD_SHIFT = 30, 42, 1
-ALT, HELD_ALT = 56, 8
+KEY_U, RETURN, ESCAPE, ALT, HELD_ALT = 22, 28, 1, 56, 8
+CTRL, SUPER, HELD_CTRL, HELD_SUPER = 29, 125, 4, 64
 LINGER = 0.35  # longer than it takes qoo to say that something has come to rest
 
 
@@ -335,7 +336,7 @@ def test_who_cannot_use_a_window_on_the_mac(s):
     # (With qoo-spice's, which is how they point there, it is said what they can do instead.)
     click(wires[0], x, y)
     tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == 1)
-    assert "cannot do that" in wait_for(lambda: tip()["showing"] and tip()["text"], "a word about that")
+    assert "then Return" in wait_for(lambda: tip()["showing"] and tip()["text"], "a word about that")
     # Down by one and up by the other is a click of neither.
     for one, other in (tablet, wires[0]), (wires[0], tablet), (tablet, wires[1]):
         app.listen()
@@ -712,3 +713,209 @@ def test_a_number_is_in_no_picture(s):
 
 
 test_a_number_is_in_no_picture.env = ON
+
+
+def arm(keys):
+    """Alt+U (Super+U, for most people): the next Return is for the window on the Mac."""
+    keys.key(ALT, 1)
+    hold(keys, HELD_ALT)
+    press(keys, KEY_U)
+    keys.key(ALT, 0)
+    hold(keys, 0)
+
+
+def typed(app, key=RETURN):
+    """How often that key came to the app, down and up."""
+    return [line for line in app.heard("struck") if line.split()[2] == str(key) and "already" not in line]
+
+
+def returns(s, app, keys, film, cursor=1):
+    """With the keyboard alone it works (again)."""
+    rests(s, app, film)
+    s.cmd("focus", cursor, film)
+    app.listen()
+    arm(keys)
+    press(keys, RETURN)
+    wait_for(lambda: app.asked(), "it to be asked for")
+    quiet(app, "button")
+    (by, x, y), = app.asked()  # (once)
+    assert by == cursor and abs(x - content(s, film)[2] // 2) <= 1 and y == 11, app.asked()
+    assert not typed(app), app.heard("struck")
+
+
+def test_use_a_window_on_the_mac_by_keyboard(s):
+    """Whoever has no mouse that will do presses Super+U, and then Return: that is one press of the control, in the
+    middle of it. No other Return is, and every other one is the app's."""
+    tablet, keys = hands(s)
+    app = Shower(s)
+    film = app.film()
+    s.cmd("place", film, 300, 200)
+    rests(s, app, film)
+    app.do("keys", "-")  # (it says which ones)
+    s.cmd("focus", 1, film)
+    app.listen()
+    press(keys, RETURN)
+    wait_for(lambda: len(typed(app)) == 2, "an ordinary Return")
+    assert not app.asked()
+    returns(s, app, keys, film)
+    # That was it: the next one is the app's again.
+    app.listen()
+    press(keys, RETURN)
+    wait_for(lambda: len(typed(app)) == 2, "an ordinary Return")
+    quiet(app)
+    # One that is held since before is let go of first, and the app hears of that.
+    app.listen()
+    keys.key(RETURN, 1)
+    assert keys.sync()
+    arm(keys)
+    keys.key(RETURN, 0)
+    assert keys.sync()
+    wait_for(lambda: len(typed(app)) == 2, "the app to hear that it was let go of")
+    quiet(app)
+    app.listen()
+    press(keys, RETURN)
+    wait_for(lambda: len(app.asked()) == 1, "a fresh one to count")
+    # Whoever has a Mac's shortcuts has it on Ctrl+Cmd+U.
+    s.cmd("person", person(s, 1), "shortcuts", "mac")
+    app.listen()
+    for key in CTRL, SUPER:
+        keys.key(key, 1)
+    hold(keys, HELD_CTRL | HELD_SUPER)
+    press(keys, KEY_U)
+    for key in SUPER, CTRL:
+        keys.key(key, 0)
+    hold(keys, 0)
+    press(keys, RETURN)
+    wait_for(lambda: len(app.asked()) == 1, "that to count")
+    assert not typed(app) and not typed(app, KEY_U), app.heard("struck")
+    s.cmd("person", person(s, 1), "shortcuts", "qoo")
+    # There is nothing to press: then that key is the app's, too.
+    app.do("state", "film", NONE)
+    app.listen()
+    arm(keys)
+    wait_for(lambda: typed(app, KEY_U), "the app to have it")
+    app.do("state", "film", OFFERED)
+    returns(s, app, keys, film)
+
+
+test_use_a_window_on_the_mac_by_keyboard.env = ON
+
+
+def test_a_key_for_the_mac_comes_to_nothing(s):
+    """Whatever comes between Super+U and the end of that Return makes it nothing: and it has to be the keyboard of
+    that window itself, all the time."""
+    tablet, keys = hands(s)
+    app = Shower(s)
+    film = app.film()
+    other = app.film("other")
+    s.cmd("place", film, 200, 200)
+    s.cmd("place", other, 900, 200)
+    app.do("keys", "-")
+    returns(s, app, keys, film)
+
+    def nothing(between, down=True, up=True):
+        """Armed; then that; then a Return, or what is left of it."""
+        rests(s, app, film)
+        s.cmd("focus", 1, film)
+        arm(keys)
+        app.listen()
+        between()
+        keys.key(RETURN, 1) if down else None
+        keys.key(RETURN, 0) if up else None
+        assert keys.sync()
+        quiet(app, "asked")
+        returns(s, app, keys, film)
+
+    def midway(between):
+        """... and with the Return already down."""
+        def both():
+            keys.key(RETURN, 1)
+            assert keys.sync()
+            between()
+        nothing(both, down=False)
+
+    def shifted():
+        keys.key(SHIFT, 1)
+        hold(keys, HELD_SHIFT)
+        press(keys, RETURN)
+        keys.key(SHIFT, 0)
+        hold(keys, 0)
+
+    nothing(lambda: press(keys, ESCAPE))
+    nothing(lambda: press(keys, KEY_A))
+    nothing(shifted)
+    places = iter(((220, 230), (240, 210)))
+    for how in nothing, midway:
+        how(lambda: s.cmd("focus", 1, other))
+        how(lambda: (s.cmd("focus", 1, other), s.cmd("focus", 1, film)))
+        how(lambda: click(tablet, 1500, 850))
+        how(lambda: s.cmd("place", film, *next(places)))
+        how(lambda: (app.do("state", "film", WAITING), app.do("state", "film", OFFERED)))
+        how(lambda: (s.cmd("minimize", film), s.cmd("focus", 1, film)))
+    midway(lambda: press(keys, KEY_A))
+    # It repeats, as a keyboard may have it do: that is no second one, and not a fresh one.
+    midway(lambda: (keys.key(RETURN, 1), keys.sync()))
+    # Another keyboard, and one that a program has made, have no part in it.
+    second = plugged(s, "Some Keyboard", 3, keys=True)
+    made = plugged(s, "QEMU QEMU USB Keyboard", 2, maker=VM, keys=True, made=True)
+    for stranger in second, made:
+        press(stranger)
+        for device in s.cmd("devices")["devices"]:
+            if device["kind"] == "keyboard" and device["cursor"] != 1:
+                s.cmd("attach", device["id"], 1)
+        rests(s, app, film)
+        s.cmd("focus", 1, film)
+        app.listen()
+        arm(stranger)
+        press(stranger, RETURN)
+        quiet(app)
+        arm(keys)
+        press(stranger, RETURN)
+        quiet(app)
+        arm(stranger)
+        press(keys, RETURN)
+        quiet(app)
+    returns(s, app, keys, film)
+    # Nor what is said at the control socket.
+    app.listen()
+    s.q.cmd("key", 1, "alt+u")
+    s.q.cmd("key", 1, "Return")
+    quiet(app)
+    arm(keys)
+    s.q.cmd("key", 1, "Return")
+    quiet(app)
+    returns(s, app, keys, film)
+    # It takes too long.
+    arm(keys)
+    time.sleep(6.3)
+    app.listen()
+    press(keys, RETURN)
+    wait_for(lambda: len(typed(app)) == 2, "an ordinary Return")
+    quiet(app)
+    # It is switched off in between.
+    s.cmd("focus", 1, film)
+    arm(keys)
+    keys.key(RETURN, 1)
+    assert keys.sync()
+    app.listen()
+    s.cmd("set", "mac_handoff", "off")
+    keys.key(RETURN, 0)
+    assert keys.sync()
+    quiet(app)
+    switch_on(s)
+    returns(s, app, keys, film)
+    # It is pulled out with the Return down, and there is another one in its place.
+    arm(keys)
+    keys.key(RETURN, 1)
+    assert keys.sync()
+    app.listen()
+    keys.line.close()
+    again = plugged(s, "QEMU QEMU USB Keyboard", 2, maker=VM, keys=True)
+    again.key(RETURN, 0)
+    assert again.sync()
+    quiet(app)
+    press(again)
+    returns(s, app, again, film)
+
+
+test_a_key_for_the_mac_comes_to_nothing.env = ON

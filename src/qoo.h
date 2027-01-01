@@ -2645,6 +2645,10 @@ void qoo_handoff_window_gone(struct qoo_toplevel *toplevel);
 bool qoo_handoff_button(struct qoo_cursor *cursor, struct qoo_device *device, uint32_t button,
 	bool pressed);
 void qoo_handoff_motion(struct qoo_cursor *cursor);
+bool qoo_handoff_can(struct qoo_cursor *cursor);
+bool qoo_handoff_arm(struct qoo_cursor *cursor, struct qoo_device *device);
+bool qoo_handoff_key(struct qoo_cursor *cursor, struct qoo_device *device, uint32_t keycode,
+	bool pressed);
 void qoo_handoff_cancel(struct qoo_server *server);
 void qoo_handoff_disturb(struct qoo_cursor *cursor);
 void qoo_handoff_device(struct qoo_device *device, bool gone);

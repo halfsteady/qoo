@@ -1974,9 +1974,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		enum qoo_level to = cursor->refused_to;
 		if (cursor->refused_handoff && refused && refused->mapped) {
 			if (!qoo_cursor_at_machine(cursor)) {
-				SAY("Only at the Mac itself\nWith the mouse there");
+				SAY("Only at the Mac itself\nWith the mouse or the keyboard there");
 			} else {
-				SAY("This mouse cannot do that\nIt takes the one of this machine’s window");
+				SAY("This mouse cannot do that\nPress %s, then Return",
+					qoo_mac_words(server, cursor) ? "Ctrl+Cmd+U" :
+					server->mod == WLR_MODIFIER_ALT ? "Alt+U" : "Super+U");
 			}
 			return;
 		} else if (refused && refused->mapped && to == QOO_USE && qoo_handoff_away(refused) &&
