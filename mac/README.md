@@ -71,20 +71,37 @@ stop drawing when they are covered.
 Where qoo runs in a virtual machine on that very Mac, a picture of a Mac window can have a
 button, **Use on this Mac**. It has the Mac bring the real window to the front, and from
 then on you use it there, with the Mac's own keyboard and mouse. This has not been tried on
-a real Mac yet, and needs a host that can do it.
+a real Mac or in UTM yet, and needs a host that can do it.
+
+**It is for a virtual machine whose programs you trust.** qoo sees which device a click or a
+key comes from, and takes only those of the virtual machine's own window for yours. So
+nobody in a browser or on a screen of their own can do this, no agent, and nothing at the
+control socket. But a program that runs as the same person as qoo and means to cheat can do
+more than that: call itself `qoo-mac`, say, or write the file in which qoo keeps its settings,
+which counts from the next start. The name of that program, its mount namespace and the six
+digits below do not prove that one request is yours. Where that is not good enough, leave it
+off; and the Mac must not bring windows to the front by itself ("automatic focus") for any
+other machine.
 
 It is off on both sides until somebody switches it on. In qoo that is *Settings → General →
-Use windows on this Mac*. The switch is there for an admin at that Mac, and for nobody
-else. `qooctl set mac_handoff off` turns it off again; on is for Settings alone.
+Use windows on this Mac*, for an admin at that Mac. Switching it on takes the mouse or the
+keyboard of the virtual machine's window, from opening Settings to that row. With
+`qoo-spice` running only the keyboard will do: press *Super+,* (*Cmd+,* with a Mac's
+shortcuts), go down to the row with the arrow keys, and press *Return*. Off is always
+possible, also with `qooctl set mac_handoff off`.
 
 - **With the mouse**, click the button. This works while the pointer is the virtual
-  machine's own. With `qoo-spice` running, UTM moves the pointer through that program,
-  and qoo does not take it for a mouse at the Mac.
-- **With the keyboard**, press *Super+U* in that window (*Ctrl+Cmd+U* with a Mac's shortcuts),
-  and then *Return*. This works either way. *Escape*, any other key or six seconds end it.
+  machine's own. With `qoo-spice` running it comes by way of that program, and qoo does not
+  take it for a mouse at the Mac. (So it is with QEMU's SPICE viewer. In UTM nobody has looked
+  yet, with or without clipboard sharing.)
+- **With the keyboard**, press *Super+U* in that window, let go of it, and press *Return*.
+  This works either way. With a Mac's shortcuts it is *Ctrl+Cmd+U* for now: whether UTM lets
+  that through has not been tried.
 
-Only whoever sits at that Mac can do this: nobody in a browser or on a screen of their
-own, no agent, and nothing at the control socket.
+The button has to be in sight, with the keyboard all of it. Anything else that you do before
+it is done calls it off: another key, a key that is still held, the wheel, the mouse that goes
+elsewhere, *Escape* or six seconds. So does what comes to lie over the button, and a window or
+screen that changes.
 
 While the window is in use there, its picture in qoo is dark and says *In use on the Mac*.
 Nothing you type or click in qoo goes to it. **To come back to qoo**, click in the
@@ -96,7 +113,7 @@ Before the first time, the Mac has to know which of its windows is this qoo. You
 there, and both show a number of six digits for a minute at most. Say yes at the Mac only if
 it is the same. qoo shows that number on this machine's own screen only, never in a
 browser, a screenshot or a shared screen. While anybody takes pictures of the screen, it says so
-in place of the number.
+in place of the number. It cannot hide the number from what takes pictures on the Mac itself.
 
 ### Connecting a Mac from the browser's page (a trial)
 

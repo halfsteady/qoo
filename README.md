@@ -906,6 +906,7 @@ for your own apps, picture and screen after replacing the sample names.
     autostart_apps = on
     share_clipboard = on         # virtual machines
     mac_handoff = off            # on: windows of the Mac around it get a button
+                                 # (what that takes for granted: mac/README.md)
     joining = off                # browser access with Tailscale sign-in
 
 Screen choices apply independently. A saved scale still allows a mode
