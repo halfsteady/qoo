@@ -1819,10 +1819,13 @@ for tests, screen capture and synthetic input. For more background, see
   once each, into `~/.cache/qoo/icons`. Without that program, those apps
   get a lettered tile.
 - **Software rendering** is the default for `./dev hw`. It uses Pixman
-  unless you set `WLR_RENDERER`. With `gles2` on an Intel card, opening the
-  overview took less than half the processor time. But people watching a
-  changing window on screens of their own got 32 pictures a second instead
-  of 57, and the limit on memory for pictures does not count there.
+  unless you set `WLR_RENDERER`, and also when what you set does not start.
+  With `gles2` on an Intel card, opening the overview took less than half the
+  processor time. But people watching a changing window on screens of their
+  own got 32 pictures a second instead of 57, and the limit on memory for
+  pictures does not count there.
+  Two cores share the largest pictures (all desktops, an infinite one);
+  `QOO_CORES` says how many there are to be.
   The graphics card is given only what is new in each picture. In a virtual
   machine (virtio-gpu) Linux before 7.4 still sends all of it on to the
   host each time.
@@ -1854,6 +1857,28 @@ Add a test to the file for its subject in [tests/cases/](tests/cases/).
 Import it in [tests/run.py](tests/run.py) and add it to `TESTS` there, in
 the order it should run. Keep helpers beside the tests that use them.
 Helpers used by several subjects go in [tests/support.py](tests/support.py).
+
+Before and after a change to how something is drawn, or to what is kept:
+
+- [tests/speed.py](tests/speed.py) does the same scenes each time (typing, carrying a
+  window, the view of all desktops, lists) and says what they cost: processor time, how
+  many pictures, how much of each was new, how much went to the graphics card. Keep the
+  numbers with `--save`, and see them beside the next ones with `--against`.
+- [tests/scenes.py](tests/scenes.py) takes pictures of the same scenes and says how they
+  differ from those of another version, or of another renderer.
+- [tests/growth.py](tests/growth.py) lets everything come and go hundreds of times and
+  says what is left of it. With `ASAN_OPTIONS=detect_leaks=1` and
+  `LSAN_OPTIONS=suppressions=tests/leaks.supp`, every test on the sanitizer build also
+  fails if memory was lost.
+
+All three go by `qooctl stats`. Whoever sets something in motion can ask
+`qoo_output_slow()` whether that screen keeps up.
+
+A graphics card can refuse a picture, being busy still, and is asked again soon. For each
+screen, `refused` says how often, and for those `taken` later how many milliseconds that
+was. `after_flip` says how soon after the monitor had the picture before the card was
+asked, for the pictures that it took and those that it refused. If only the soonest were
+refused, it was not done yet with the one before.
 
     src/cseat.c      private seat per app; the registry filter that hides them
     src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
@@ -1924,6 +1949,8 @@ Helpers used by several subjects go in [tests/support.py](tests/support.py).
     src/widget.c     widgets: windows that lie on the desktop, and the door they come by
     src/draw.c       text, canvases
     src/buffers.c    memory for the pictures of screens
+    src/paint.c      drawing them with the processor, on several of its cores
+    src/stats.c      what there is of everything, and what drawing costs (qooctl stats)
     src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)
     tools/qoo-spice  in a virtual machine: the size, the pointer and the clipboard of its window

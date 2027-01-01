@@ -78,6 +78,11 @@
 
 ### Screens, performance and commands
 
+- **Large screens are drawn faster.** A picture that is new all over takes a tenth less work, and two cores share the largest. On a sharp display the view of all desktops opens with a third more pictures, and a zoomed-out infinite desktop is drawn in half the time. Set `QOO_CORES` to use another number of cores.
+- **Turning between desktops takes half the work in a virtual machine.** While its window drew the pointer, the end of every movement was drawn anew thousands of times a second.
+- An infinite desktop draws its map once per picture instead of with every step of your hand.
+- **Less memory after a screen changes size.** qoo kept the backgrounds of up to three earlier sizes, about 25 MB each on a sharp display.
+- `qooctl stats` shows how much there is of everything qoo keeps, what drawing costs on each screen, and how often the graphics card refused a picture. `tests/speed.py`, `tests/growth.py` and `tests/scenes.py` use it to compare versions.
 - In *Settings → Screens*, preview how much room a scale gives before choosing it. On a screen of your own, the page explains that the size follows your browser.
 - **A virtual machine’s screen follows its window.** Resize the window for a desktop of that many points, with the bar and windows in place. Choose a fixed resolution instead in *Settings → Screens*.
 - **Copy on the Mac, paste in qoo, and the other way round.** In a virtual machine, text and pictures go between qoo and the computer that shows it. Only the person with that window’s keyboard and mouse shares this clipboard, never an agent or anyone elsewhere. Passwords marked by a password manager stay in qoo. Turn it off in *Settings → General*. It needs `tools/qoo-spice` in the machine (`sudo scripts/install-spice`). A notification tells you when an update brings a newer one.
@@ -95,6 +100,7 @@
 - With *Mac* shortcuts, holding *Cmd* over a link in Ghostty or VS Code lights it up at once, and a click opens it. The mouse had to move first.
 - When a shortcut takes you to another window, the app there no longer believes that the shortcut's last key is still held down.
 - After you close a menu with Escape, the wheel scrolls what is under the pointer straight away. It did nothing until the mouse moved.
+- When the graphics card chosen with `WLR_RENDERER` doesn't work, qoo draws with the processor. It used to exit and leave the screen dark.
 - When a monitor is still busy with the picture before, qoo tries again after 2 milliseconds instead of 16. On some graphics cards that happens now and then while the pointer moves, and cost a whole frame each time.
 - A volume key no longer undoes a balance that someone else has just changed.
 - **Menus stay on screen** as they grow or move, including while you type. For windows spanning screens, menus open where you click and use the space on that screen. This also works at Home. Menus reach the edge even when the app draws a shadow.

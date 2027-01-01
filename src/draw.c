@@ -31,6 +31,12 @@ struct qoo_buffer {
  * densest screen, so it stays sharp on HiDPI displays. */
 static double draw_scale = 1.0;
 
+struct qoo_held qoo_drawn_held;
+
+static size_t held(const struct qoo_buffer *buffer) {
+	return (size_t)cairo_image_surface_get_stride(buffer->surface) * (size_t)buffer->base.height;
+}
+
 void qoo_draw_set_scale(double scale) {
 	draw_scale = scale >= 1.0 ? scale : 1.0;
 }
@@ -49,6 +55,8 @@ static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 			buffer->fine[i]->of = NULL;
 		}
 	}
+	qoo_drawn_held.n--;
+	qoo_drawn_held.bytes -= held(buffer);
 	wlr_buffer_finish(wlr_buffer);
 	cairo_surface_destroy(buffer->surface);
 	free(buffer->with);
@@ -97,6 +105,9 @@ static struct qoo_buffer *buffer_create(int width, int height) {
 	}
 	cairo_surface_set_device_scale(buffer->surface, draw_scale, draw_scale);
 	wlr_buffer_init(&buffer->base, &buffer_impl, pw, ph);
+	qoo_drawn_held.n++;
+	qoo_drawn_held.made++;
+	qoo_drawn_held.bytes += held(buffer);
 	return buffer;
 }
 

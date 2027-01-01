@@ -707,6 +707,9 @@ struct qoo_server {
 	uint64_t clip_order; // counts copies, everybody's
 };
 
+#define QOO_LATES 5 // (how many steps there are in what stats.c counts)
+#define QOO_ASKED 7
+
 struct qoo_output {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -748,18 +751,41 @@ struct qoo_output {
 	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
 	struct qoo_given *given;  // what of it the graphics card has (buffers.c)
+	struct qoo_cost {         // what it has taken to draw it so far (stats.c)
+		uint64_t due;         // so often it was its turn
+		uint64_t pictures;    // ... and there was one to draw
+		uint64_t pointers;    // ... or only the pointer, that it draws itself, to move
+		uint64_t points;      // new in those pictures, all together
+		uint64_t copied;      // bytes of them that went to the card
+		uint64_t us, worst;   // the time they took, and the one that took longest
+		uint32_t lately;      // how long one takes, as the last few went (us)
+		uint32_t slow_at;     // they came late then (ms), or 0
+		/* What was waited for, by enum qoo_waiting: how often and how long (us) until a picture
+		 * with it was on its way, and until the monitor showed that. */
+		uint64_t waits[2], waited[2], sent[2], shows[2], shown[2];
+		/* A card can refuse a picture, being busy still. How often; the first of those in a row
+		 * that is waiting now (us); how many were taken after that, and how long it was (us, and
+		 * by lates[]). And how long after the monitor had said that the one before is on it
+		 * the card was asked: [0] for those that it took, [1] for those that it refused. */
+		uint64_t refused, refused_at, taken, late, late_least, late_most, flipped;
+		uint32_t lates[QOO_LATES + 1], asked[2][QOO_ASKED + 1];
+	} cost;
 	/* The one pointer that the monitor draws itself, over the picture (hwcursor.c). */
 	bool hw_can;
 	struct qoo_cursor *hw;          // NULL: all of them are in the picture
 	struct wlr_output_cursor *hw_is; // ... which wlroots knows as that
 	uint32_t hw_crtc;               // ... and the card
 	struct wlr_buffer *hw_there;    // the image that the card has now
+	int hw_x, hw_y;                 // ... and where, if it was told since it has that
+	bool hw_told;
 	const void *hw_refused;         // an image it did not take, and when
 	uint32_t hw_refused_at;
 	bool hw_watched;                // somebody takes pictures of this screen; or did, then
 	uint32_t hw_watched_at;
-	struct wl_event_source *again; // the screen refused a picture: it is tried again
-	int refused;              // ... so many times in a row
+	struct wl_event_source *again; // a frame is asked for then: the screen refused a picture,
+	int refused;              // ... so many times in a row; or without one there is no
+	uint64_t turn, told;      // next round before then (us), nor for the apps, who had theirs then
+	uint64_t asked;           // when that is, unless it is for a picture that was refused
 	uint32_t arrange;         // counts changes to what is where on it
 	uint32_t bar;             // ... and to what is where in its bar
 	struct wlr_scene_buffer *wallpaper;
@@ -775,7 +801,7 @@ struct qoo_output {
 	struct qoo_overview *overview; // all its desktops are being looked at
 	struct qoo_visit *visit;  // it shows a desktop of somebody's own (visit.c)
 	struct qoo_cursor *swiping;
-	struct wl_listener frame;
+	struct wl_listener frame, present;
 	struct wl_listener commit;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -1751,6 +1777,7 @@ void qoo_swipe_end(struct qoo_cursor *cursor, bool cancelled);
 
 /* wallpaper.c */
 void qoo_wallpaper_update(struct qoo_server *server);
+void qoo_wallpaper_tidy(void);
 int qoo_backdrop_count(void);
 const char *qoo_backdrop_id(int i);
 const char *qoo_backdrop_label(int i);
@@ -2279,15 +2306,45 @@ void qoo_guest_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 	struct wlr_scene_node *node, double *sx, double *sy);
 
+/* stats.c: what there is, and what drawing costs */
+uint64_t qoo_now_usec(void);
+uint64_t qoo_region_points(const pixman_region32_t *region);
+enum qoo_waiting { QOO_HAND, QOO_APP };
+void qoo_stats_since(enum qoo_waiting what);
+void qoo_stats_seen(struct qoo_output *output);
+uint32_t qoo_output_period(const struct qoo_output *output);
+void qoo_stats_shown(struct qoo_output *output, uint64_t when);
+void qoo_stats_asked(struct qoo_output *output, uint64_t when, bool taken);
+void qoo_stats_drawn(struct qoo_output *output, uint64_t began, uint64_t points);
+bool qoo_output_slow(const struct qoo_output *output);
+bool qoo_stats_leaks(void);
+void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out);
+
+/* paint.c: drawing them with the processor, on several of its cores */
+struct wlr_renderer *qoo_renderer_create(struct wlr_backend *backend);
+bool qoo_paints(const struct wlr_renderer *renderer);
+void qoo_texture_pad(struct wlr_texture *texture);
+void qoo_share_work(void (*work)(void *data, int i), void *data, int n, uint64_t points);
+
 /* buffers.c: memory for the pictures of screens */
+extern struct qoo_held {
+	int n;
+	size_t bytes;
+	uint64_t made; // (since qoo began; not counted for the pictures of screens)
+} qoo_pictures_held, qoo_drawn_held; // those, and what draw.c makes
 struct wlr_allocator *qoo_allocator_create(struct wlr_backend *backend,
 	struct wlr_renderer *renderer);
 struct wlr_allocator *qoo_allocator_over(struct wlr_allocator *card);
 struct qoo_given *qoo_given_create(struct wlr_output *output);
 void qoo_given_destroy(struct qoo_given *given);
-void qoo_given_wait(void);
+void qoo_given_wait(struct qoo_given *given, const pixman_region32_t *fresh);
+const pixman_region32_t *qoo_given_need(struct wlr_buffer *base);
+bool qoo_pictures_checked(void);
+bool qoo_given_strips(struct wlr_buffer *base, const pixman_region32_t *drawn);
+void qoo_given_strip(int top, int bottom);
+void qoo_given_strips_end(void);
 void qoo_damage_nothing(struct wlr_output_state *state);
-void qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
+uint64_t qoo_given_add(struct qoo_given *given, struct wlr_output_state *state);
 void qoo_given_shown(struct qoo_given *given, const struct wlr_buffer *buffer);
 
 /* hwcursor.c: the pointer that a monitor draws by itself */

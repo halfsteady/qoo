@@ -1,0 +1,214 @@
+"""What drawing costs, and that nothing is left behind by what comes and goes ("qooctl stats").
+tests/speed.py and tests/growth.py measure the same at length."""
+import os
+import tempfile
+import time
+
+from pulse import Pulse
+from support import Session, Told, card, lend, refused, settled, shot_pixel, titled, wait_for
+
+
+def of_screen(s, name=None):
+    told = s.cmd("stats")
+    return next(x for x in told["screens"] if name in (None, x["name"]))
+
+
+def test_no_picture_when_nothing_changes(s):
+    """With windows there, somebody in one, and nothing going on, no picture is drawn. (But for
+    the clock's, once a minute.)"""
+    for i in range(2):
+        s.spawn_window(1, "foot -o cursor.blink=no -w 300x200 -e cat")
+    settled(s)
+    time.sleep(1)
+    for _ in range(3):
+        before, minute = of_screen(s), time.localtime().tm_min
+        time.sleep(1.5)
+        after = of_screen(s)
+        if minute == time.localtime().tm_min:
+            break
+    assert after["pictures"] == before["pictures"], (before, after)
+    s.type(1, "a")
+    wait_for(lambda: of_screen(s)["pictures"] > after["pictures"], "the letter to be drawn")
+    time.sleep(.3)
+    now = of_screen(s)
+    drawn = now["pictures"] - after["pictures"]
+    assert drawn <= 2, f"{drawn} pictures for one letter"
+    # (Of the line it is in, and not of the window.)
+    assert now["points"] - after["points"] < 300 * 60, (now, after)
+
+
+def test_the_map_is_drawn_once_for_a_picture(s):
+    """An infinite desktop that is pushed about many times before the next picture is due has its
+    map drawn for that picture, and not for every step."""
+    s.spawn_window(1, "foot -w 300x200 -e cat")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("view", 1, "zoom", .8)
+    settled(s)
+    time.sleep(.5)
+    made, pictures = s.cmd("stats")["drawn"]["made"], of_screen(s)["pictures"]
+    for i in range(200):
+        s.cmd("view", 1, "pan", 3 if i < 100 else -3, 1)
+    time.sleep(.2)
+    told = s.cmd("stats")
+    made, pictures = told["drawn"]["made"] - made, told["screens"][0]["pictures"] - pictures
+    assert 0 < made <= pictures + 3 < 150, (made, pictures)
+
+
+def test_a_screen_that_cannot_keep_up(s):
+    """qoo knows when its pictures come too late for something to move across a screen."""
+    q = Session(f"{s.name}-card", env=card(DRIVER="virtio_gpu", TOLD="", QOO_ANIMATIONS="on"))
+    try:
+        window = q.spawn_window(1, "foot -w 300x200 -e cat")["id"]
+        for x in range(100, 200, 10):
+            q.cmd("place", window, x, 200)
+            time.sleep(.02)
+        assert not of_screen(q)["slow"], of_screen(q)
+        open(q.env["SLOW"], "w").close()
+
+        def go():
+            q.cmd("place", window, 200 + int(time.monotonic() * 100) % 100, 200)
+            return of_screen(q)["slow"]
+        wait_for(go, "it to be seen that the screen is slow")
+    finally:
+        q.close()
+
+
+def test_a_lent_cursor_hears_no_stats(s):
+    share, agent = lend(s, "curious")
+    assert refused(agent.cmd("stats")), agent.cmd("stats")
+
+
+def test_nothing_is_left_behind(s):
+    """What comes and goes takes all of itself along: windows, menus, people, agents, desktops,
+    screens. (tests/growth.py does each of them hundreds of times, and all the others.)"""
+    import growth
+    with tempfile.TemporaryDirectory(prefix="qoo-sound-") as folder:
+        sound = Pulse(folder)
+        q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": "1024x640", "QOO_LOCK_PASSWORD": "pw",
+                                        "QOO_TEST_LOCAL_INPUT": "1", **sound.env}, config="fullscreen = window\n")
+        try:
+            q.cmd("move", 1, 300, 300)
+            for task in growth.activities(q, sound):
+                if task.__name__ in ("windows", "own", "guests", "agents", "menus", "notifications", "dialogs",
+                                     "pointers", "mice", "desktops", "screens", "sheets", "people"):
+                    a, b, bad, _ = growth.left_behind(q, task, 4, 4)
+                    if bad:  # (what has gone for good is let go of 5 s later)
+                        time.sleep(5.3)
+                        b = growth.now(q)
+                        bad = [k for k in growth.SAME if a[k] < b[k]]
+                    assert not bad, (task.__name__, bad, a, b)
+        finally:
+            q.close()
+            sound.close()
+
+
+def test_drawn_by_several_cores(s):
+    """A picture drawn in strips by several cores is, point for point, what wlroots' own painter
+    makes of it: windows, see-through things, live copies, larger and smaller, at any scale, and on
+    a screen that is turned."""
+    import scenes
+    from PIL import ImageChops
+    for size, scale, turned, names in (
+            ("1920x1200", 1.5, "normal", ("people", "infinite_small", "infinite_large", "notices")),
+            ("2560x1600", 2, "normal", ("overview", "infinite_whole", "menu")),
+            ("1600x1000", 1, "90", ("overview",)), ("1600x1000", 1.25, "flipped-270", ("infinite_small",))):
+        for name in names:
+            made = []
+            for env in ({"QOO_PAINT": "wlroots"}, {"QOO_CORES": "4"}, {"QOO_CORES": "1"}):
+                q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": size, "QOO_ANIMATIONS": "off", **env},
+                            config="fullscreen = window\n")
+                try:
+                    q.cmd("output", "HEADLESS-1", "scale", str(scale), "transform", turned)
+                    box = q.outputs()["HEADLESS-1"]
+                    scenes.scenes(q, box["width"], box["height"])[name]()
+                    made.append(scenes.quiet(q, scale))
+                finally:
+                    q.close()
+            for other in made[1:]:
+                assert not ImageChops.difference(made[0], other).getbbox(), (size, turned, name)
+
+
+def test_the_last_background_is_not_kept(s):
+    """A screen that changes its size gets another background, as large as all of it, and the one
+    it had goes. (The window of a virtual machine is one that is often pulled larger and smaller.)"""
+    out = "HEADLESS-1"
+    held = lambda: s.cmd("stats")["drawn"]["bytes"]
+    s.cmd("overview", 1, "on")
+    settled(s)
+    s.cmd("overview", 1, "off")
+    settled(s)
+    before = held()
+    for how in (("mode", "1500x850"), ("scale", "2"), ("mode", "1400x800"), ("scale", "1"), ("mode", "1600x900")):
+        s.cmd("output", out, *how)
+        s.cmd("shot", "screen", out)
+    s.cmd("overview", 1, "on")
+    settled(s)
+    s.cmd("overview", 1, "off")
+    settled(s)
+    wait_for(lambda: held() < before + 1600 * 900 * 4 / 2, f"the others to go: {held()} and {before}")
+
+
+def test_refused_pictures_are_counted(s):
+    """How often a monitor would not have a picture, how long it was until it had the next, and how
+    soon after the one before it was asked."""
+    from cases.lock import refusing_monitor
+    busy, _, env = refusing_monitor(s.dir)
+    q = Session(f"{s.name}-q", env=env)
+    try:
+        window = q.spawn_window(1, "foot -o cursor.blink=no -w 300x200 -e cat")["id"]
+        settled(q)
+        first = of_screen(q)
+        assert first["refused"]["n"] == first["refused"]["taken"] == 0, first
+        for i in range(2):
+            open(busy, "w").close()
+            q.cmd("place", window, 100 + i * 50, 100)
+            wait_for(lambda: of_screen(q)["refused"]["n"] >= 3 * (i + 1), "it to refuse some")
+            time.sleep(0.05)
+            os.unlink(busy)
+            wait_for(lambda: of_screen(q)["refused"]["taken"] == i + 1, "it to have the next")
+            settled(q)
+        last = of_screen(q)
+        told = last["refused"]
+        assert 0 < told["least_ms"] <= told["most_ms"] < 2000, told
+        assert abs(told["least_ms"] + told["most_ms"] - told["ms"]) < 0.01, told
+        assert sum(told["up_to_ms"].values()) == 2 and not told["up_to_ms"]["2.5"], told
+        asked = last["after_flip"]
+        assert sum(asked["refused"].values()) == told["n"], last
+        assert 0 < sum(asked["taken"].values()) <= last["pictures"], last
+    finally:
+        q.close()
+
+
+def test_without_a_graphics_card(s):
+    """Told to draw with a graphics card where there is none, qoo draws with the processor, and
+    does not leave the screen dark."""
+    q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": "800x600", "WLR_RENDERER": "gles2",
+                                    "WLR_RENDER_DRM_DEVICE": "/dev/null"})
+    try:
+        shot = q.cmd("shot", "screen", "HEADLESS-1")
+        assert shot_pixel(shot, 400, 300) != (0, 0, 0)
+        assert "gles2 does not work here" in open(q.log.name).read()
+        assert q.cmd("stats")["drawn_by"] == "processor"
+    finally:
+        q.close()
+
+
+def test_a_window_whose_memory_goes(s):
+    """A program that takes the memory of its picture away before it is drawn does not take qoo
+    along, whichever core was drawing it."""
+    q = Session(f"{s.name}-q", env={"QOO_HEADLESS_SIZE": "1600x900", "QOO_CORES": "4"})
+    try:
+        app = Told(q, 1)
+        app.new("large", "size=1400x700")
+        c = titled(q, "large")["content"]
+        spot = c["x"] + 700, c["y"] + 600
+        color = lambda: shot_pixel(q.cmd("shot", "screen", "HEADLESS-1"), *spot)
+        whole = color()
+        assert whole != (0, 0, 0), whole
+        for _ in range(5):
+            app.do("torn", "large")
+            assert color() == (0, 0, 0), color()
+        app.do("plain", "large")
+        assert color() == whole, color()
+    finally:
+        q.close()

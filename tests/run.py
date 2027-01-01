@@ -312,7 +312,8 @@ from cases.lock import (
 )
 from cases.monitor import (
     test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
-    test_pinching_faster_than_pictures, test_two_mice_and_one_pointer_of_the_monitors,
+    test_pinching_faster_than_pictures, test_the_next_frame_is_not_before_its_time,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_the_monitors_pointer_and_what_else_there_is,
 )
 from cases.people import (
@@ -428,6 +429,13 @@ from cases.pick import (
     test_two_people_choose_at_once, test_a_picture_has_only_what_they_may_see, test_what_became_of_a_picture,
     test_a_picture_without_a_keyboard, test_a_picture_on_a_screen_of_ones_own, test_a_picture_at_scale,
     test_an_app_asks_for_a_picture, test_an_app_wants_to_share_a_screen,
+)
+from cases.cost import (
+    test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
+    test_drawn_by_several_cores, test_a_window_whose_memory_goes, test_without_a_graphics_card,
+    test_refused_pictures_are_counted,
+    test_the_last_background_is_not_kept,
 )
 from cases.session import (
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
@@ -746,7 +754,8 @@ TESTS = [
     test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor,
     test_only_what_is_new_goes_to_the_card, test_the_monitors_own_pointer,
-    test_pinching_faster_than_pictures, test_two_mice_and_one_pointer_of_the_monitors,
+    test_pinching_faster_than_pictures, test_the_next_frame_is_not_before_its_time,
+    test_two_mice_and_one_pointer_of_the_monitors,
     test_the_monitors_pointer_and_what_else_there_is,
     test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
@@ -927,6 +936,11 @@ TESTS = [
     test_what_programs_are_told, test_what_starts_with_qoo, test_what_starts_with_qoo_can_be_off,
     test_what_is_still_running_is_not_started_again, test_the_login_is_told,
     test_a_dialog_of_another_program, test_when_a_picture_was_on_the_screen, test_when_nobody_is_here,
+    test_no_picture_when_nothing_changes, test_the_map_is_drawn_once_for_a_picture,
+    test_a_screen_that_cannot_keep_up, test_a_lent_cursor_hears_no_stats, test_nothing_is_left_behind,
+    test_drawn_by_several_cores, test_a_window_whose_memory_goes, test_without_a_graphics_card,
+    test_refused_pictures_are_counted,
+    test_the_last_background_is_not_kept,
 ]
 
 

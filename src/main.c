@@ -153,7 +153,7 @@ int main(int argc, char *argv[]) {
 	}
 	qoo_people_init(&server);
 	qoo_desktop_init(&server);
-	server.renderer = wlr_renderer_autocreate(server.backend);
+	server.renderer = qoo_renderer_create(server.backend);
 	if (!server.renderer) {
 		wlr_log(WLR_ERROR, "failed to create renderer");
 		return 1;
@@ -249,8 +249,10 @@ int main(int argc, char *argv[]) {
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
 	sigaction(SIGCHLD, &ignore, NULL);
 	signal(SIGPIPE, SIG_IGN);
-	wl_event_loop_add_signal(server.loop, SIGINT, handle_signal, &server);
-	wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server);
+	struct wl_event_source *asked[] = {
+		wl_event_loop_add_signal(server.loop, SIGINT, handle_signal, &server),
+		wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server),
+	};
 
 	qoo_notify_init(&server);
 	qoo_config_say(&server);
@@ -287,6 +289,14 @@ int main(int argc, char *argv[]) {
 		wl_event_source_timer_update(fonts.timer, 200);
 	}
 	wl_display_run(server.display);
+	/* (Before anything is taken down: most of it is left to the kernel, see below, and what is
+	 * looked for here is what was lost along the way.) */
+	qoo_stats_leaks();
+	for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+		if (asked[i]) {
+			wl_event_source_remove(asked[i]);
+		}
+	}
 	if (fonts.timer) {
 		wl_event_source_remove(fonts.timer);
 	}

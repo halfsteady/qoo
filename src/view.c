@@ -232,6 +232,7 @@ static void shadow_wallpaper(struct qoo_shadow *shadow) {
 	wlr_scene_node_set_position(&shadow->wallpaper->node,
 		shadow->output->box.x + shadow->dx, shadow->output->box.y + shadow->dy);
 	qoo_scene_set_buffer(shadow->wallpaper, buffer);
+	qoo_wallpaper_tidy();
 	shadow->wall_w = w;
 	shadow->wall_h = h;
 }

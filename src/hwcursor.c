@@ -77,6 +77,7 @@ static void set_there(struct qoo_output *output, struct wlr_buffer *image) {
 	}
 	wlr_buffer_unlock(output->hw_there);
 	output->hw_there = image;
+	output->hw_told = false;
 }
 
 /* It is part of the picture again. */
@@ -229,9 +230,20 @@ void qoo_hw_shown(struct qoo_output *output) {
 bool qoo_hw_move(struct qoo_output *output) {
 	int x, y;
 	struct wlr_buffer *image = qoo_hw_image(output, &x, &y);
-	return image && image == output->hw_there && output->hw_crtc &&
-		drmModeMoveCursor(wlr_backend_get_drm_fd(output->wlr_output->backend),
-			output->hw_crtc, x, y) == 0;
+	if (!image || image != output->hw_there || !output->hw_crtc) {
+		return false;
+	} else if (output->hw_told && x == output->hw_x && y == output->hw_y) {
+		return true; // (it is there)
+	} else if (drmModeMoveCursor(wlr_backend_get_drm_fd(output->wlr_output->backend),
+			output->hw_crtc, x, y) != 0) {
+		return false;
+	}
+	output->hw_told = true;
+	output->hw_x = x;
+	output->hw_y = y;
+	output->cost.pointers++;
+	qoo_stats_seen(output);
+	return true;
 }
 
 /* This mouse moves it. */

@@ -28,9 +28,10 @@
  *     shut NAME                    close that menu for good, as most apps do (hide keeps it)
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
+ *     drop NAME                    end it for good: nothing of it is left
  *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
- *     frames NAME RRGGBB N         draw N times, waiting for the next frame each time
+ *     frames NAME RRGGBB N [idle]  draw N times, waiting for the next frame each time (or only wait)
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME                   draw it twice as sharp
  *     opaque NAME [oversized|partial]  draw in ARGB and say which of it is opaque
@@ -41,6 +42,7 @@
  *                                  say that only that is new. With frame, report
  *                                  when it is time to draw the next one
  *     plain NAME                   draw all of it, without any of those
+ *     torn NAME                    draw it, and take its memory away before anybody looks
  *     geometry NAME X Y W H        the part of the surface that is the window
  *     part NAME PARENT X Y W H RRGGBB  a surface of its own, in a window
  *     swap NAME RRGGBB             take that away, and at once put another there
@@ -108,6 +110,7 @@ struct surface {
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
 	int nspot, frames, round;
+	bool idle;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
 	struct wp_viewport *viewport;
@@ -293,6 +296,8 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 }
 static const struct wl_buffer_listener buffer_listener = {buffer_release};
 
+static bool torn;
+
 enum fill { XRGB, OPAQUE, OVERSIZED, PARTIAL, EMPTY, CLEAR, ROUND };
 
 /* `scale` times as sharp: then its right half has another colour. With so many
@@ -332,6 +337,10 @@ static void paint(struct surface *surface, int scale, int dots, enum fill fill) 
 		fill == XRGB ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888);
 	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
 	wl_shm_pool_destroy(pool);
+	if (torn) {
+		wl_display_roundtrip(connection); // (whoever draws it has it by now)
+		if (ftruncate(fd, 0) < 0) exit(1);
+	}
 	close(fd);
 	wl_surface_attach(surface->wl, buffer, 0, 0);
 	wl_surface_set_buffer_scale(surface->wl, scale);
@@ -369,7 +378,7 @@ static void painted(void *data, struct wl_callback *callback, uint32_t time) {
 	struct surface *surface = data;
 	wl_callback_destroy(callback);
 	say("painted %s", surface->name);
-	if (--surface->frames > 0) {
+	if (--surface->frames > 0 && surface->wl) {
 		next_frame(surface);
 	}
 }
@@ -381,7 +390,11 @@ static void request_frame(struct surface *surface) {
 
 static void next_frame(struct surface *surface) {
 	request_frame(surface);
-	draw(surface);
+	if (surface->idle) {
+		wl_surface_commit(surface->wl); // (it asks for its turn, and has nothing new then)
+	} else {
+		draw(surface);
+	}
 }
 
 static uint32_t color_of(const char *word) {
@@ -618,6 +631,7 @@ static void menu_new(const char *name, struct surface *parent, char **more, int 
 		xdg_positioner_set_anchor_rect(where, 10, 10, 1, 1);
 	}
 	surface->popup = xdg_surface_get_popup(surface->xdg, parent->xdg, where);
+	xdg_positioner_destroy(where);
 	if (parent->layer) {
 		zwlr_layer_surface_v1_get_popup(parent->layer, surface->popup);
 	}
@@ -657,6 +671,30 @@ static void panel_new(const char *name, const char *layer) {
 	zwlr_layer_surface_v1_set_keyboard_interactivity(shown,
 		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
 	wl_surface_commit(surface->wl);
+}
+
+/* (What has been said of it is still heard, by its name: its memory stays.) */
+static void surface_end(struct surface *surface) {
+	struct surface **at = &surfaces;
+	while (*at != surface) {
+		at = &(*at)->next;
+	}
+	*at = surface->next;
+	typing = typing == surface ? NULL : typing;
+	pointed = pointed == surface ? NULL : pointed;
+	if (surface->sub) {
+		part_drop(surface);
+		return;
+	}
+	if (surface->viewport) wp_viewport_destroy(surface->viewport);
+	if (surface->dialog) xdg_dialog_v1_destroy(surface->dialog);
+	if (surface->bar) zxdg_toplevel_decoration_v1_destroy(surface->bar);
+	if (surface->kde) org_kde_kwin_server_decoration_release(surface->kde);
+	if (surface->popup) xdg_popup_destroy(surface->popup);
+	if (surface->toplevel) xdg_toplevel_destroy(surface->toplevel);
+	if (surface->xdg) xdg_surface_destroy(surface->xdg);
+	if (surface->layer) zwlr_layer_surface_v1_destroy(surface->layer);
+	if (surface->wl) surface_drop(surface);
 }
 
 /* ---- what is heard -------------------------------------------------------- */
@@ -1264,6 +1302,9 @@ static void obey(struct wl_display *display, char *line) {
 		it->popup = NULL;
 		it->xdg = NULL;
 		it->name[0] = '\0';
+	} else if (!strcmp(word[0], "drop") && it) {
+		surface_end(it);
+		wl_display_roundtrip(display);
 	} else if (!strcmp(word[0], "show")) {
 		xdg_toplevel_set_title(it->toplevel, it->name);
 		xdg_toplevel_set_app_id(it->toplevel, app_id);
@@ -1283,6 +1324,10 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "plain")) {
 		it->nspot = 0;
 		draw(it);
+	} else if (!strcmp(word[0], "torn")) {
+		torn = true;
+		draw(it);
+		torn = false;
 	} else if (!strcmp(word[0], "swap") && it->sub) {
 		part_drop(it);
 		it->color = color_of(word[2]);
@@ -1305,6 +1350,7 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "frames")) {
 		it->color = color_of(word[2]);
 		it->frames = atoi(word[3]);
+		it->idle = !strcmp(word[4], "idle");
 		next_frame(it);
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);

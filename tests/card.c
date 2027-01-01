@@ -8,6 +8,11 @@
  *   same, differs      the monitor shows one: is it what qoo has drawn?
  *   none               there is none to show (while $FULL exists, the card has no room)
  *
+ * While $SLOW exists it takes 30 ms to give it something.
+ *
+ * With an empty $TOLD it says nothing and looks at no picture, which takes longer than to draw
+ * one: that is for measuring (tests/speed.py).
+ *
  * With $DRIVER (virtio_gpu) it is the screen of a virtual machine, with $BLOBS one whose
  * host looks into the machine's memory. Then there is also, for each picture shown,
  *
@@ -59,7 +64,14 @@ struct monitor {
 	struct wlr_output_impl impl; // the same, and how large a pointer can be
 };
 
+static bool quiet(void) {
+	return !*getenv("TOLD");
+}
+
 static void tell(const char *what, int width, int height) {
+	if (quiet()) {
+		return;
+	}
 	FILE *told = fopen(getenv("TOLD"), "a");
 	fprintf(told, width ? "%s %dx%d\n" : "%s\n", what, width, height);
 	fclose(told);
@@ -94,6 +106,8 @@ static bool picture_begin(struct wlr_buffer *base, uint32_t flags, void **data,
 	struct card_picture *picture = wl_container_of(base, picture, base);
 	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_READ) {
 		tell("read", 0, 0);
+	} else if (!access(getenv("SLOW"), F_OK)) {
+		usleep(30000);
 	}
 	*data = picture->data;
 	*format = picture->dmabuf.format;
@@ -160,6 +174,13 @@ static void monitor_commit(struct wl_listener *listener, void *data) {
 		tell("none", 0, 0);
 		return;
 	}
+	struct monitor *monitor = wl_container_of(listener, monitor, commit);
+	if (quiet()) {
+		wlr_buffer_lock(buffer);
+		wlr_buffer_unlock(monitor->shown);
+		monitor->shown = buffer;
+		return;
+	}
 	size_t length = (size_t)card.stride[0] * (size_t)card.height, stride;
 	char *there = mmap(NULL, length, PROT_READ, MAP_SHARED, card.fd[0], 0);
 	void *drawn;
@@ -176,7 +197,6 @@ static void monitor_commit(struct wl_listener *listener, void *data) {
 	wlr_buffer_end_data_ptr_access(buffer);
 	munmap(there, length);
 	tell(same ? "same" : "differs", 0, 0);
-	struct monitor *monitor = wl_container_of(listener, monitor, commit);
 	if (getenv("DRIVER")) {
 		const pixman_box32_t *new = pixman_region32_extents(&event->state->damage);
 		bool all = !(event->state->committed & WLR_OUTPUT_STATE_DAMAGE);
