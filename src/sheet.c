@@ -113,6 +113,9 @@ bool sheet_rebuild(struct qoo_launcher *launcher) {
 	} else {
 		ok = sheet_build_menu(sheet, cursor);
 	}
+	if (sheet->page != PAGE_INPUT || strcmp(sheet->inner, "trying")) {
+		sheet_trying_end(sheet); // (left in one way or another: it listens no more)
+	}
 	if (sheet->permissions) {
 		sheet_permission_list(sheet, cursor);
 	}
@@ -752,6 +755,9 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_SITE) {
 		return sheet->launcher->cursor == reader; // (they typed that, as anything in Apps)
 	}
+	if (sheet->trying) {
+		return sheet->launcher->cursor == reader; // (what they press is not for an admin either)
+	}
 	if (sheet->kind == SHEET_PROMPT || sheet->kind == SHEET_SETTINGS ||
 			(sheet->kind == SHEET_MENU && (sheet->menu == MENU_BACK ||
 			sheet->menu == MENU_HOMES || sheet->menu == MENU_QOOER ||
@@ -949,6 +955,7 @@ void qoo_sheet_free(struct qoo_sheet *sheet) {
 	if (sheet->kind == SHEET_SETTINGS) {
 		sheet_screens_left(sheet->launcher->cursor);
 		qoo_starters_free(sheet->starters, sheet->nstarters);
+		sheet_trying_end(sheet);
 	}
 	if (sheet->timer) {
 		wl_event_source_remove(sheet->timer);
@@ -1397,11 +1404,14 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		int y = sheet->cy + row->y - sheet->scroll;
 		bool visible = y >= sheet->cy && y + row->h <= sheet->cy + sheet->ch -
 			(row->foot ? 0 : sheet_foot_height(sheet));
+		/* (Any program may ask. What somebody presses is not for it, but in a test.) */
+		bool untold = row->untold && !getenv("QOO_TEST_LOCAL_INPUT");
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", rows[row->kind]);
 		qoo_json_string(out, row->id);
 		if (row->kind == ROW_FIELD) qoo_field_describe(launcher, out, row->id);
 		fputs(",\"label\":", out);
-		qoo_json_string(out, row->notice ? sheet_notice_label(sheet, row) : sheet_label(row));
+		qoo_json_string(out, untold ? "" : row->notice ? sheet_notice_label(sheet, row) :
+			sheet_label(row));
 		if (row->title[0]) {
 			fputs(",\"title\":", out);
 			qoo_json_string(out, row->title);
@@ -1413,7 +1423,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 				"  ·  " : "", row->value);
 			qoo_json_string(out, value);
 		} else {
-			qoo_json_string(out, sheet_choice_note(sheet, row));
+			qoo_json_string(out, untold ? "" : sheet_choice_note(sheet, row));
 		}
 		fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"visible\":%s,"
 			"\"enabled\":%s", launcher->x + sheet->cx, launcher->y + y, sheet->cw,

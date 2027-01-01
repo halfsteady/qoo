@@ -335,6 +335,11 @@ from cases.inputs import (
     test_layout_sign, test_choosing_layouts, test_who_sets_the_keyboard, test_layout_while_locked,
     test_settings_have_room_for_all_pages,
 )
+from cases.trying import (
+    test_trying_keys, test_trying_a_macs_keys, test_trying_the_mouse, test_where_a_device_is_from,
+    test_trying_is_for_ones_own_eyes, test_trying_is_not_for_programs, test_trying_keeps_out_of_the_way,
+    test_trying_ends_with_the_lock, test_trying_in_a_home, test_trying_from_afar,
+)
 from cases.settings import (
     test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
     test_touch_sheet_sizes, test_settings_remove_keys, test_settings_paging, test_settings_page, test_all_changes_in_about,
@@ -719,6 +724,9 @@ TESTS = [
     test_layouts_are_kept, test_shortcuts_with_a_greek_keyboard, test_copy_with_a_greek_keyboard,
     test_layout_sign, test_choosing_layouts, test_who_sets_the_keyboard, test_layout_while_locked,
     test_settings_have_room_for_all_pages,
+    test_trying_keys, test_trying_a_macs_keys, test_trying_the_mouse, test_where_a_device_is_from,
+    test_trying_is_for_ones_own_eyes, test_trying_is_not_for_programs, test_trying_keeps_out_of_the_way,
+    test_trying_ends_with_the_lock, test_trying_in_a_home, test_trying_from_afar,
     test_the_clock_of_the_lock_screen,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_shortcuts_on_other_alphabets,

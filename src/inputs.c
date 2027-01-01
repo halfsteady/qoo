@@ -243,7 +243,18 @@ void sheet_build_inputs(struct qoo_sheet *sheet, struct qoo_server *server,
 		build_list(sheet, server, own, own ? &mine : &server->layouts);
 		return;
 	}
+	bool may_try = sheet_may_try(by);
+	if (!strcmp(sheet->inner, "trying") && may_try && !server->locked) {
+		sheet_build_trying(sheet, by);
+		return;
+	}
 	sheet->inner[0] = '\0';
+	if (may_try) {
+		struct sheet_row *row = sheet_add_item(sheet, "trying", "Try your keys and mouse…", ACT_INPUT_OPEN);
+		snprintf(row->ref, sizeof(row->ref), "trying");
+		snprintf(row->value, sizeof(row->value), "See what arrives");
+		row->b = 1; // (that is for whoever types elsewhere too)
+	}
 	if (afar) {
 		sheet_add_header(sheet, "Your keyboard");
 		add_layouts(sheet, &mine, kb && !qoo_keyboard_here(kb) ? kb : NULL, true);
@@ -447,8 +458,8 @@ void sheet_run_input(struct qoo_sheet *sheet, int action, const struct sheet_row
 void sheet_input_ran(struct qoo_launcher *launcher, int action, const struct sheet_row *row) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	bool back = action == ACT_INPUT_BACK || action == ACT_KEYS_ADD;
-	const char *to = action == ACT_INPUT_OPEN ? sheet->inner[0] == 'm' && sheet->inner[1] == 'o' ?
-		"" : "find" : !strcmp(sheet->left, "layouts") ? "layout-add" :
+	const char *to = action == ACT_INPUT_OPEN ? sheet->trying || (sheet->inner[0] == 'm' &&
+		sheet->inner[1] == 'o') ? "" : "find" : !strcmp(sheet->left, "layouts") ? "layout-add" :
 		!strcmp(sheet->left, "mine") ? "mine-add" : sheet->left;
 	int width, height, at = -1;
 	if (!back && action != ACT_INPUT_OPEN) {
@@ -457,7 +468,7 @@ void sheet_input_ran(struct qoo_launcher *launcher, int action, const struct she
 	(void)row;
 	sheet_layout(launcher, &width, &height);
 	for (int i = 0; i < sheet->nrows && at < 0; i++) {
-		/* (Of a mouse, the first thing there is to set.) */
+		/* (Of a mouse, the first thing there is to set. Where keys are tried, nothing.) */
 		if (to[0] ? !strcmp(sheet->rows[i].id, to) : i && sheet_row_selectable(&sheet->rows[i])) {
 			at = i;
 		}

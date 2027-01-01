@@ -48,10 +48,10 @@ class Keys(Typist):
 
     CODES = {**Typist.CODES, "caps": 58}
 
-    def __init__(self, s, name="Plain Keyboard", port=7):
+    def __init__(self, s, name="Plain Keyboard", port=7, maker=0x46d):
         self.s, self.name, self.held = s, name, []
         where = f"{os.path.basename(s.env['HOME'])[-8:]}-{port}"
-        Wire.__init__(self, os.path.join(s.runtime, "wayland-0"), f"qoo-plug:3:46d:1:{where}:{name}")
+        Wire.__init__(self, os.path.join(s.runtime, "wayland-0"), f"qoo-plug:3:{maker:x}:1:{where}:{name}")
         self.keyboard()
         assert self.sync()
 
@@ -607,7 +607,7 @@ def test_who_sets_the_keyboard(s):
 
     alex = Own(s, "Alex")
     rows = page(s, alex.cursor)
-    assert set(rows) == {"mine-add"}, list(rows)
+    assert set(rows) == {"trying", "mine-add"}, list(rows)
     path = os.path.join(s.dir, "alex")
     window = s.spawn_window(alex.cursor, f"foot -T alexs sh -c 'cat > {path}'")
     s.cmd("launcher", alex.cursor, "close")

@@ -533,9 +533,9 @@ void qoo_own_adjacent(struct qoo_cursor *cursor, int by) {
 	own_desktop(cursor, by < 0 ? XKB_KEY_Left : XKB_KEY_Right, false);
 }
 
-/* The reference in Apps. Ask about this cursor's desktop, permissions and
- * focused window just as handle_binding does, even when the list stays up. */
-int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
+/* Ask about this cursor's desktop, permissions and focused window just as handle_binding
+ * does, even when the list stays up. */
+int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_output *at, *desks = qoo_cursor_desks(cursor);
 	int on = qoo_cursor_desktop(cursor, &at);
@@ -624,13 +624,24 @@ int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	_Static_assert(sizeof(rows) / sizeof(rows[0]) <= QOO_SHORTCUTS, "shortcut list too small");
 	int n = 0;
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-		if (!rows[i].show) continue;
+		out[n].now = rows[i].show;
 		out[n].action = rows[i].action;
 		if (mac || rows[i].bare) {
 			snprintf(out[n++].keys, sizeof(out[0].keys), "%s", mac ? rows[i].mac : rows[i].keys);
 		} else {
 			snprintf(out[n++].keys, sizeof(out[0].keys), "%s+%s",
 				server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super", rows[i].keys);
+		}
+	}
+	return n;
+}
+
+/* The reference in Apps: those that do something where they are. */
+int qoo_shortcuts(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
+	int all = qoo_shortcuts_all(cursor, out), n = 0;
+	for (int i = 0; i < all; i++) {
+		if (out[i].now) {
+			out[n++] = out[i];
 		}
 	}
 	return n;
@@ -1183,7 +1194,11 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
 	}
-	keys_of(device);
+	if (qoo_trying_key(device, keys_of(device), event->keycode,
+			event->state == WL_KEYBOARD_KEY_STATE_PRESSED)) {
+		swallow(device, event->keycode); // (they only want to see it arrive: trying.c)
+		return;
+	}
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		qoo_switcher_key_up(device, event->keycode);
@@ -1345,6 +1360,7 @@ bool qoo_pointer_activity(struct wlr_pointer *pointer,
 		if (button->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 			return unswallow(device, button->button);
 		}
+		qoo_trying_mouse(device, button->button);
 		if (woke) {
 			swallow(device, button->button);
 		}
@@ -1370,6 +1386,7 @@ static void pointer_handle_wake_motion(struct wl_listener *listener, void *data)
 	struct wlr_pointer_motion_event *event = data;
 	struct qoo_cursor *cursor = pointer_wake(device);
 	qoo_pointer_activity(event->pointer, NULL);
+	qoo_trying_mouse(device, 0);
 	wlr_cursor_move(cursor->wlr_cursor, device->wlr_device, event->delta_x,
 		event->delta_y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
@@ -1383,6 +1400,7 @@ static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
 	qoo_device_absolute(device);
 	struct qoo_cursor *cursor = pointer_wake(device);
 	qoo_pointer_activity(event->pointer, NULL);
+	qoo_trying_mouse(device, 0);
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, device->wlr_device, event->x,
 		event->y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
