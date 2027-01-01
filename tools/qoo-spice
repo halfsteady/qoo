@@ -251,7 +251,7 @@ class Qoo:
 
     def ask(self):
         """That qoo is older than this program, until it is started again, and does not say by itself
-        how big the screen is. So it is asked, twice a second while something happens, and what it
+        how big the screen is. So it is asked, twice a second and also while the pointer rests: what it
         answers is there for the next movement."""
         if not self.aside and time.monotonic() - self.asked > 0.5:
             self.asked, self.answer = time.monotonic(), b""
@@ -864,7 +864,7 @@ def main(argv):
         clip.watch(poll)
         if here: # (a line with nobody at the other end is always "ready", with nothing to read)
             poll.register(line.fd, select.POLLIN | (select.POLLOUT if line.waits() else 0))
-        ready = dict(poll.poll(50 if any(w.maker for w in clip.making) else 2000 if here else 500))
+        ready = dict(poll.poll(50 if any(w.maker for w in clip.making) else 2000 if here and not clip.qoo.older else 500))
         # The pointer first, always.
         if line.fd in ready or not here:
             try:

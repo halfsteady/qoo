@@ -731,8 +731,11 @@ def test_one_line_to_qoo(s):
     qoo.says["outputs"] = outputs(1280, 800)
     wait_for(lambda: mac.size() == (1280, 800), "what it answers next")
     moving(mac, (1280, 800))
+    qoo.says["outputs"] = outputs(1440, 900)
+    time.sleep(1.3)  # (the hand rests meanwhile, and then the first movement is right)
+    assert mac.size() == (1440, 900)
     qoo.says["outputs"] = None
-    moving(mac, (1280, 800))
+    moving(mac, (1440, 900))
     assert {tuple(told) for told in qoo.told[1:]} == {("outputs",)}, qoo.told
     assert all(told == line for told in inner.told), inner.told
     inner.close(), qoo.close()
