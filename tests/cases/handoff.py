@@ -1491,6 +1491,59 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
 test_a_key_for_the_mac_comes_to_nothing.env = {**HERE, "QOO_LOCK_PASSWORD": "test"}
 
 
+def test_a_held_key_is_none_for_the_mac(s):
+    """A Return that is down since before is not the one that the window waits for, however often that keyboard says it
+    is down; nor is there one for as long as Super+U is held. It is let go of first, and then the next one counts."""
+    tablet, keys = hands_on(s)
+    app = Shower(s)
+    film = app.film()
+    s.cmd("place", film, 300, 200)
+    app.do("keys", "-")
+    returns(s, app, keys, film)
+
+    def says_again(*codes):
+        """As a keyboard may that repeats them itself."""
+        for _ in range(12):
+            for code in codes:
+                keys.key(code, 1)
+            assert keys.sync()
+            time.sleep(0.05)
+
+    for again in False, True:
+        rests(s, app, film)
+        s.cmd("focus", 1, film)
+        app.listen()
+        keys.key(RETURN, 1)
+        assert keys.sync()
+        arm(keys)
+        if again:
+            says_again(RETURN)
+        keys.key(RETURN, 0)
+        assert keys.sync()
+        quiet(app, "asked")
+        # (It is the app's, that knows it to be down.)
+        said = [line.split()[3] for line in typed(app)]
+        assert said[0] == "down" and said[-1] == "up", app.heard("struck")
+        returns(s, app, keys, film)
+    # Super+U, and it stays down.
+    rests(s, app, film)
+    app.listen()
+    keys.key(ALT, 1)
+    hold(keys, HELD_ALT)
+    says_again(KEY_U)
+    press(keys, RETURN)
+    says_again(KEY_U, RETURN)
+    for key in RETURN, KEY_U, ALT:
+        keys.key(key, 0)
+    hold(keys, 0)
+    quiet(app, "asked")
+    returns(s, app, keys, film)
+    s.alive()
+
+
+test_a_held_key_is_none_for_the_mac.env = HERE
+
+
 def test_what_lies_over_use_on_this_mac(s):
     """What is to be pressed is seen when it is, and until it counts. It does not matter whether what lies over it
     would take a click. With the keyboard it is all of it that has to be seen."""

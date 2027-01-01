@@ -108,6 +108,7 @@ static struct {
 	int64_t slept; // how long this machine had been asleep
 	bool keyboard; // it is armed, and waits for Return
 	bool down;     // ... which is down
+	bool held;     // (not one that was down by then, however often its keyboard says so)
 	bool done;     // it was let go of, there:
 	double at_x, at_y; // (in the picture)
 	uint32_t until;
@@ -750,6 +751,14 @@ bool qoo_handoff_can(struct qoo_cursor *cursor) {
 		qoo_device_of_window(cursor->last_keyboard);
 }
 
+static bool is_down(struct wlr_keyboard *kb, xkb_keysym_t sym) {
+	bool down = false;
+	for (size_t i = 0; i < kb->num_keycodes; i++) {
+		down = down || qoo_key_sym(kb, kb->keycodes[i]) == sym;
+	}
+	return down;
+}
+
 /* That key: what there is to press on the window they type in takes the next Return. */
 bool qoo_handoff_arm(struct qoo_cursor *cursor, struct qoo_device *device) {
 	struct qoo_handoff *h = typed_in(cursor);
@@ -757,6 +766,7 @@ bool qoo_handoff_arm(struct qoo_cursor *cursor, struct qoo_device *device) {
 		return false;
 	}
 	begin(cursor, device, h, true);
+	hand.held = is_down(device->keyboard, XKB_KEY_Return);
 	hand.until = qoo_now_msec() + ARMED_MS;
 	draw(h);
 	again(REST_MS);
@@ -778,6 +788,9 @@ bool qoo_handoff_key(struct qoo_cursor *cursor, struct qoo_device *device, uint3
 	xkb_keysym_t sym = qoo_key_sym(device->keyboard, keycode);
 	bool its = device == hand.device && device->id == hand.device_id && typed_in(cursor) == h;
 	if (!pressed) {
+		if (its && sym == XKB_KEY_Return) {
+			hand.held = false;
+		}
 		if (!its || sym != XKB_KEY_Return || !hand.down) {
 			return false; // (they let go of what armed it, say, or of a Return that was the app's)
 		}
@@ -786,7 +799,8 @@ bool qoo_handoff_key(struct qoo_cursor *cursor, struct qoo_device *device, uint3
 	}
 	/* (The only one that is down: what armed it was let go of, and nothing else is held.) */
 	bool alone = device->keyboard->num_keycodes == 1 && !modified(cursor);
-	if (its && sym == XKB_KEY_Return && !hand.down && alone && may(cursor, device, h) &&
+	bool other = its && sym == XKB_KEY_Return && hand.held; // (the app's, say)
+	if (its && sym == XKB_KEY_Return && !hand.down && !other && alone && may(cursor, device, h) &&
 			seen_all(h)) {
 		hand.down = true;
 		draw(h);
@@ -794,7 +808,7 @@ bool qoo_handoff_key(struct qoo_cursor *cursor, struct qoo_device *device, uint3
 	}
 	/* (Whatever becomes of it, a Return that was meant for this is not for the app.) */
 	qoo_handoff_cancel(cursor->server);
-	return its && (sym == XKB_KEY_Return || sym == XKB_KEY_Escape) && !modified(cursor);
+	return its && !other && (sym == XKB_KEY_Return || sym == XKB_KEY_Escape) && !modified(cursor);
 }
 
 /* ---- who switches it on ------------------------------------------------------- */
