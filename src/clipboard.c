@@ -1336,6 +1336,12 @@ static bool keep_ask(struct qoo_clip_keep *keep, const char *type) {
  * parts of one program. And an app can have many, and draw up each only when it is asked:
  * not all of them for every copy, only in case the app goes. */
 static bool keep_wants(const struct qoo_clip_keep *keep, const char *name) {
+	/* LibreOffice marks its own selection with its process ID. Replaying the
+	 * marker makes it paste its current local copy instead of this one. */
+	static const char internal[] = "application/x-libreoffice-internal-id-";
+	if (!strncmp(name, internal, sizeof(internal) - 1)) {
+		return false;
+	}
 	for (int i = 0; i < keep->into->nparts; i++) {
 		if (!strcmp(keep->into->parts[i].type, name)) {
 			return false;
