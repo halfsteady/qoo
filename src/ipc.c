@@ -2398,20 +2398,22 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fputc('}', out);
 	} else if (!strcmp(cmd, "quit")) {
 		char *what = qoo_next_word(&rest);
-		if (*what) {
-			if (strcmp(what, "restart") || *qoo_next_word(&rest)) {
-				reply_error(out, "quit or quit restart");
-				return;
-			}
-			if (server->locked || server->ipc_cursor || !server->can_restart) {
-				reply_error(out, server->locked ? "the screen is locked" :
-					"restart is available at console login and with ./dev hw");
-				return;
-			}
-			server->restart = true;
+		bool restart = !strcmp(what, "restart");
+		if (restart) what = qoo_next_word(&rest);
+		bool status = !restart && !strcmp(what, "status");
+		bool now = !strcmp(what, "now");
+		if (server->ipc_cursor) {
+			reply_error(out, "not allowed");
+			return;
 		}
-		wl_display_terminate(server->display);
-		fputs("{\"ok\":true}", out);
+		if ((*what && !now && !status) || *qoo_next_word(&rest)) {
+			reply_error(out, "quit [restart] [now] or quit status");
+			return;
+		}
+		const char *why = status ? NULL : qoo_exit_begin(server, NULL,
+			restart ? QOO_EXIT_RESTART : QOO_EXIT_QUIT, now);
+		if (why) reply_error(out, why);
+		else qoo_exit_status(server, out);
 	} else {
 		reply_error(out, "unknown command");
 	}

@@ -1466,6 +1466,7 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 			qoo_widget_button(cursor, time, button, true);
 			return;
 		}
+		qoo_exit_input(hit->toplevel, cursor);
 		cs->pressed_at = qoo_now_msec();
 		qoo_cseat_acted(cs, cursor);
 		qoo_cseat_by(cs, cursor);

@@ -306,6 +306,13 @@ from cases.settings import (
     test_settings_unread, test_mac_choice, test_broken_mac_choice, test_two_active_installs,
     test_two_lend_at_once, test_defaults_give_way_to_settings,
 )
+from cases.gentlemac import (
+    test_quit_leaves_mac_windows_open,
+)
+from cases.gentle import (
+    test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
+    test_gentle_failed_snapshot,
+)
 from cases.lock import (
     test_lock_screen, test_the_clock_of_the_lock_screen, test_apps_cannot_stop_the_desktop,
     test_restart_qoo, test_restart_with_windows,
@@ -727,6 +734,9 @@ TESTS = [
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
     test_launcher_runs_commands, test_shortcuts_in_apps, test_shortcuts_on_my_screen,
+    test_quit_leaves_mac_windows_open,
+    test_gentle_two_restarts, test_gentle_snapshot, test_gentle_timeout,
+    test_gentle_failed_snapshot,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,

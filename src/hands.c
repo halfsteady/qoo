@@ -17,6 +17,16 @@ struct hands {
 
 static struct wl_list all;
 
+/* A viewer forwarding input also forwards requests to close a window.
+ * Replacing this compositor must not close the original at the other end. */
+bool qoo_hands_client(struct wl_client *client) {
+	struct hands *hands;
+	wl_list_for_each(hands, &all, link) {
+		if (hands->client == client) return true;
+	}
+	return false;
+}
+
 static struct told told_of(struct qoo_cursor *cursor) {
 	/* (Also a person's own cursor, for as long as it is lent to do more than look.) */
 	struct qoo_grant *grant = qoo_lent(cursor);

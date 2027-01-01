@@ -1103,7 +1103,7 @@ def after_splash(s, overlap):
         q.cmd("tile", w, "maximized")
         q.cmd("send", w, "desktop", 2)
         level(q, "everyone", "window", w, "nothing")
-        q.cmd("quit", "restart")
+        q.cmd("quit", "restart", "now")
         assert q.proc.wait(timeout=5) == 85
     with home.session("after") as q:
         w = editor(q, 1)

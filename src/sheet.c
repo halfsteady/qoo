@@ -1188,7 +1188,7 @@ static void quit_menu(struct qoo_cursor *cursor, const char *chosen) {
 	bool more = server->can_restart || qoo_power_can(server, QOO_POWER_OFF) ||
 		qoo_power_can(server, QOO_REBOOT);
 	if (sheet_open_windows(server) == 0 && !(more && cursor->launcher)) {
-		wl_display_terminate(server->display);
+		qoo_exit_begin(server, cursor, QOO_EXIT_QUIT, false);
 		return;
 	}
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);

@@ -136,6 +136,7 @@ def test_restart_qoo(s):
     s.cmd("lock")
     assert s.cmd("locked")["locked"]
     assert not s.q.cmd("quit", "restart")["ok"]
+    assert not s.q.cmd("quit", "restart", "now")["ok"]
     s.type(1, "open sesame")
     s.cmd("key", 1, "Return")
     wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
@@ -181,6 +182,7 @@ test_restart_with_windows.env = {"QOO_CAN_RESTART": "1"}
 
 def test_no_restart_without_a_launcher(s):
     assert not s.q.cmd("quit", "restart")["ok"]
+    assert not s.q.cmd("quit", "restart", "now")["ok"]
     s.alive()
 
 
@@ -387,7 +389,7 @@ def test_pictures_for_a_monitor(s):
         assert next_shown(lambda: q.cmd("place", window, 340, 300))[-1] == "same", said()
         assert "differs" not in said() and "read" not in said(), said()
         q.alive()
-        q.cmd("quit")
+        q.cmd("quit", "now")
         assert q.proc.wait(timeout=10) == 0
     finally:
         q.close()

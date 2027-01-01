@@ -301,6 +301,7 @@ int main(int argc, char *argv[]) {
 	if (fonts.timer) {
 		wl_event_source_remove(fonts.timer);
 	}
+	qoo_exit_finish(&server);
 	qoo_sleep_finish(&server);
 	qoo_power_finish();
 	qoo_svg_finish();

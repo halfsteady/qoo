@@ -480,6 +480,7 @@ struct qoo_hit {
 };
 
 struct qoo_server {
+	struct qoo_exit *exiting;
 	struct qoo_reopen *reopen;
 	struct qoo_sizes *sizes;
 	struct wl_event_source *hang_timer; // which runs while an app owes us an answer (hang.c),
@@ -1404,6 +1405,16 @@ void qoo_sizes_forgotten(struct qoo_server *server, uint32_t who, const char *pe
 bool qoo_sizes_find(struct qoo_toplevel *w, bool first, int *width, int *height,
 	bool *maximized);
 void qoo_sizes_note(struct qoo_toplevel *w);
+
+/* exit.c and exitnote.c */
+enum qoo_exit_action { QOO_EXIT_QUIT, QOO_EXIT_RESTART };
+const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
+	enum qoo_exit_action action, bool now);
+void qoo_exit_status(struct qoo_server *server, FILE *out);
+void qoo_exit_finish(struct qoo_server *server);
+void qoo_exit_locked(struct qoo_server *server);
+void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *cursor);
+bool qoo_hands_client(struct wl_client *client);
 
 /* reopen.c */
 struct qoo_app;

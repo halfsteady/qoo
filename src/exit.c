@@ -1,0 +1,256 @@
+/* Ask local apps once. Keep dispatching their questions and their answers
+ * until everyone has closed their windows, or somebody stops the exit. */
+#include <stdlib.h>
+#include <string.h>
+
+#include "shell.h"
+
+enum phase { IDLE, CLOSING, LEAVING, CANCELLED };
+
+struct qoo_exit {
+	enum phase phase;
+	enum qoo_exit_action action;
+	struct wl_event_source *timer;
+	uint32_t by, serial, person, began, active, grace, timeout, generation;
+	bool script, shown;
+	const char *reason;
+	GArray *stopped; // which windows were still open when it was cancelled
+};
+
+static bool admin(struct qoo_cursor *c) {
+	return c && !c->server->locked && c->who && c->who->admin &&
+		!qoo_cursor_program(c) && !qoo_lent(c);
+}
+
+static struct qoo_cursor *requester(struct qoo_server *server) {
+	struct qoo_exit *e = server->exiting;
+	struct qoo_cursor *c = qoo_cursor_by_id(server, e->by);
+	return admin(c) && c->serial == e->serial && c->who->id == e->person ? c : NULL;
+}
+
+static bool agent(struct qoo_toplevel *w) {
+	struct qoo_person *who = qoo_person_by_id(w->server, w->opened_by);
+	return w->loan || w->started_by[0] || (who && who->agent);
+}
+
+/* A client's connection, not its title, tells us it is a viewer.
+ * Never forward a close to the Mac. Managed widgets come back by
+ * themselves. A hand-placed window still needs a decision. */
+static bool local(struct qoo_toplevel *w) {
+	return w->mapped && !(w->widget && (w->hands || w->comes_back)) &&
+		!qoo_hands_client(w->cseat->client);
+}
+
+static bool root(struct qoo_toplevel *w) {
+	if (!local(w)) return false;
+	struct qoo_toplevel *p = qoo_toplevel_parent(w);
+	return !p || !local(p);
+}
+
+static bool waits(struct qoo_toplevel *w) {
+	return root(w) && !(w->server->exiting->shown && agent(w));
+}
+
+/* Prefer the topmost question, even if the app has put up another
+ * dialog since the last time somebody looked. */
+static struct qoo_toplevel *question(struct qoo_toplevel *w) {
+	struct qoo_toplevel *other;
+	wl_list_for_each(other, &w->server->toplevels, link) {
+		if (other != w && local(other) && qoo_window_whole(other) == w) return other;
+	}
+	return w;
+}
+
+static bool known(struct qoo_cursor *c, struct qoo_toplevel *w) {
+	return c && qoo_may_find(c, w);
+}
+
+/* No document titles or paths on another person's screen or in a script. */
+static void label(struct qoo_cursor *c, struct qoo_toplevel *w, char text[160]) {
+	if (!known(c, w)) {
+		strcpy(text, "another person");
+		return;
+	}
+	const char *id = w->xdg_toplevel->app_id;
+	const char *name = id && id[0] ? qoo_app_name_for_id(w->server, id) : NULL;
+	if (!name) name = id && id[0] ? id : "An app";
+	struct qoo_person *who = qoo_person_by_id(w->server, w->opened_by);
+	if (who && who != c->who) {
+		snprintf(text, 160, "%s: ", who->name);
+	} else {
+		text[0] = '\0';
+	}
+	size_t at = strlen(text);
+	qoo_text_copy(text + at, 160 - at, name);
+}
+
+static bool can_show(struct qoo_cursor *c, struct qoo_toplevel *w) {
+	return known(c, w) && qoo_may_use(c, w);
+}
+
+static void cancel(struct qoo_server *server, const char *reason) {
+	struct qoo_exit *e = server->exiting;
+	e->stopped = g_array_new(false, false, sizeof(uint32_t));
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &server->toplevels, link) {
+		if (waits(w)) g_array_append_val(e->stopped, w->opening);
+	}
+	e->phase = CANCELLED;
+	e->reason = reason;
+	wl_event_source_timer_update(e->timer, 0);
+	qoo_reopen_thaw(server);
+}
+
+void qoo_exit_locked(struct qoo_server *server) {
+	if (server->exiting && server->exiting->phase == CLOSING) cancel(server, "locked");
+}
+
+static void commit(struct qoo_server *server) {
+	struct qoo_exit *e = server->exiting;
+	wl_event_source_timer_update(e->timer, 0);
+	e->phase = LEAVING;
+	e->reason = NULL;
+	server->restart = e->action == QOO_EXIT_RESTART;
+	wl_display_terminate(server->display);
+}
+
+void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *c) {
+	struct qoo_exit *e = c->server->exiting;
+	if (!e || e->phase != CLOSING || !w || qoo_cursor_program(c) || qoo_lent(c)) return;
+	struct qoo_toplevel *whole = qoo_window_whole(w);
+	if (waits(whole) && !agent(whole)) e->active = qoo_now_msec();
+}
+
+static int poll_windows(void *data) {
+	struct qoo_server *server = data;
+	struct qoo_exit *e = server->exiting;
+	if (e->phase != CLOSING) return 0;
+	struct qoo_cursor *c = requester(server);
+	if (server->locked || (!c && !e->script)) {
+		cancel(server, server->locked ? "locked" : "permission changed");
+		return 0;
+	}
+	uint32_t now = qoo_now_msec();
+	bool first = !e->shown && now - e->began >= e->grace;
+	e->shown |= first;
+	struct qoo_toplevel *w, *ask = NULL;
+	bool any = false;
+	wl_list_for_each(w, &server->toplevels, link) {
+		if (!waits(w)) continue;
+		any = true;
+		if (first && c && !ask && w->opened_by == c->who->id) {
+			struct qoo_toplevel *front = question(w);
+			if (front != w && can_show(c, front)) ask = front;
+		}
+	}
+	if (!any) {
+		commit(server);
+	} else if (now - e->active >= e->timeout) {
+		cancel(server, "timeout");
+	} else {
+		if (ask) qoo_desktop_visit(c, ask);
+		wl_event_source_timer_update(e->timer, e->shown ? 100 : 25);
+	}
+	return 0;
+}
+
+/* Shorter intervals allow the same clock and event path in tests. */
+static uint32_t interval(const char *name, int usual) {
+	const char *text = getenv(name);
+	int ms = text ? atoi(text) : 0;
+	return ms > 0 && ms < usual ? ms : usual;
+}
+
+const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
+		enum qoo_exit_action action, bool now) {
+	if ((!by && server->ipc_cursor) || (by && !admin(by))) return "not allowed";
+	if (server->locked && !(action == QOO_EXIT_QUIT && now)) return "the screen is locked";
+	if (action == QOO_EXIT_RESTART && !server->can_restart)
+		return "restart is available at console login and with ./dev hw";
+	struct qoo_exit *e = server->exiting;
+	if (!e) {
+		e = calloc(1, sizeof(*e));
+		if (!e) return "cannot start closing";
+		e->timer = wl_event_loop_add_timer(server->loop, poll_windows, server);
+		if (!e->timer) {
+			free(e);
+			return "cannot wait for windows";
+		}
+		server->exiting = e;
+	}
+	if (e->phase == LEAVING) return NULL;
+	if (now) {
+		e->action = action;
+		commit(server);
+		return NULL;
+	}
+	if (e->phase == CLOSING)
+		return e->action == action ? NULL : "already closing for another action";
+
+	struct qoo_cursor *c = by ? by : qoo_cursor_by_id(server, 1);
+	g_clear_pointer(&e->stopped, g_array_unref);
+	*e = (struct qoo_exit){
+		.phase = CLOSING, .action = action, .timer = e->timer, .script = !by,
+		.by = c ? c->id : 0, .serial = c ? c->serial : 0, .person = c && c->who ? c->who->id : 0,
+		.generation = e->generation + 1,
+		.grace = interval("QOO_EXIT_GRACE_MS", 2000),
+		.timeout = interval("QOO_EXIT_TIMEOUT_MS", 60000),
+	};
+	struct qoo_toplevel *w;
+	bool saved = false;
+	wl_list_for_each(w, &server->toplevels, link) {
+		if (!root(w)) continue;
+		if (!saved && !qoo_reopen_freeze(server)) {
+			cancel(server, "could not save the session");
+			return e->reason;
+		}
+		saved = true;
+		/* Closing a widget through its cross removes it from the desktop.
+		 * Leave an existing question in front for its owner to answer. */
+		if (!w->widget && question(w) == w) qoo_toplevel_close(w, NULL);
+	}
+	e->began = e->active = qoo_now_msec();
+	poll_windows(server);
+	return NULL;
+}
+
+void qoo_exit_status(struct qoo_server *server, FILE *out) {
+	struct qoo_exit *e = server->exiting;
+	enum phase phase = e ? e->phase : IDLE;
+	fputs("{\"ok\":true,\"quit\":{\"state\":", out);
+	qoo_json_string(out, phase == IDLE ? "idle" : phase == LEAVING ? "quitting" :
+		phase == CANCELLED ? "cancelled" : "waiting");
+	if (e && e->reason) {
+		fputs(",\"reason\":", out);
+		qoo_json_string(out, e->reason);
+	}
+	fputs(",\"windows\":[", out);
+	if (phase == CLOSING || phase == CANCELLED) {
+		struct qoo_cursor *c = requester(server);
+		struct qoo_toplevel *w;
+		bool first = true;
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (!waits(w)) continue;
+			if (phase == CANCELLED) {
+				guint i = 0;
+				while (i < e->stopped->len && g_array_index(e->stopped, uint32_t, i) != w->opening) i++;
+				if (i == e->stopped->len) continue;
+			}
+			char name[160];
+			label(c, w, name);
+			if (!first) fputc(',', out);
+			qoo_json_string(out, name);
+			first = false;
+		}
+	}
+	fputs("]}}", out);
+}
+
+void qoo_exit_finish(struct qoo_server *server) {
+	if (!server->exiting) return;
+	wl_event_source_remove(server->exiting->timer);
+	g_clear_pointer(&server->exiting->stopped, g_array_unref);
+	free(server->exiting);
+	server->exiting = NULL;
+	server->exiting = NULL;
+}
