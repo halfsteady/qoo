@@ -1120,6 +1120,7 @@ struct qoo_shade_around {
 	int width, height, round[4];
 	struct wlr_box seen; // the part of it that there is, from the corner of what casts it
 	double scale;
+	double dense; // on a screen of somebody's own: how many of its points are one (else 0)
 	float opacity;
 };
 

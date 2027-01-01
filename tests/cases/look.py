@@ -1,9 +1,10 @@
 """How windows look: their edges, their corners, the shadow around them, and the settings
 for that."""
 import os
+import time
 
 from support import (
-    wait_for, near, shot_image, settled, put, Told, Own, frame_of, titled, right_click, sheet,
+    Session, wait_for, near, shot_image, settled, put, Told, Own, frame_of, titled, right_click, sheet,
     same, stopped,
 )
 
@@ -123,6 +124,83 @@ def test_no_line_between_a_window_and_its_shadow(s):
                 lighter = [k for k in range(len(a)) if a[k] > b[k] + 3]
                 assert not lighter, (scale, (left, top), side, len(lighter), len(a), a[lighter[0]], b[lighter[0]])
     s.alive()
+
+
+def walk(image, box, dense, top):
+    """Along each side of what is at `box`, close to it and further out, its shadow only gets darker
+    to the middle of that side, and only lighter from there on. Where it does not: (side, how far
+    out, where, the values around there). There is none above `top`."""
+    x, y, right, bottom = (round(v * dense) for v in (box[0], box[1], box[0] + box[2], box[1] + box[3]))
+    image, out, wrong = image.getchannel(0), 24 * dense, []
+    first, last = max(y - out, round(top * dense)), min(bottom + out, image.height)
+    for off in range(1, 20 * dense):
+        for side, line, start, middle in (
+                ("left", (x - off, first, x - off + 1, last), first, (y + bottom) // 2),
+                ("right", (right + off - 1, first, right + off, last), first, (y + bottom) // 2),
+                ("top", (x - out, y - off, right + out, y - off + 1), x - out, (x + right) // 2),
+                ("bottom", (x - out, bottom + off - 1, right + out, bottom + off), x - out, (x + right) // 2)):
+            if side == "top" and y - off < first:
+                continue
+            values = list(image.crop(line).getdata())
+            for i in range(1, len(values)):
+                step = values[i] - values[i - 1]
+                if step > 0 if start + i <= middle else step < 0:
+                    wrong.append((side, off, start + i, values[max(i - 3, 0):i + 3]))
+    return wrong
+
+
+def test_no_seam_in_a_shadow(s):
+    """A shadow is laid down in pieces, and where two of them meet there is nothing to be seen of
+    that: around a window and around a menu, however many points there are to one, on a monitor as
+    on a screen of somebody's own."""
+    from PIL import Image
+    light = os.path.join(s.dir, "light.png")
+    Image.new("RGB", (1000, 700), (250, 249, 245)).save(light)
+
+    def session(dense):
+        q = Session(f"{s.name}-q", env={"QOO_ANIMATIONS": "off",
+                                        "QOO_HEADLESS_SIZE": f"{1000 * dense}x{700 * dense}"})
+        q.cmd("output", "HEADLESS-1", "scale", dense)
+        q.cmd("set", "wallpaper", text=light)
+        wins = [q.spawn_window(1, f"foot -o cursor.blink=no -o resize-delay-ms=0 -w 420x200 -T {name} -e cat")["id"]
+                for name in ("one", "two")]
+        for window, y in zip(wins, (90, 410)):
+            q.cmd("place", window, 520, y)
+        return q, wins
+
+    def look(q, cursor, image, windows, dense, where):
+        top = q.cmd("panel")["height"]
+        menu = sheet(q, cursor)
+        for what, box in [*windows, ("menu", [menu[k] for k in ("x", "y", "width", "height")])]:
+            wrong = walk(image, box, dense, top)
+            assert not wrong, (where, dense, what, len(wrong), wrong[0])
+
+    q, wins = session(1)
+    try:
+        alex = Own(q, "Alex", "1000x700")
+        q.cmd("move", 1, 20, 660)
+        for alex.dense in (1, 2, 3):
+            q.cmd("audience", alex.id, "size", f"1000x700@{alex.dense}")
+            right_click(q, alex.cursor, *alex.item("desktop", 1))
+            alex.cmd("move", 60, 660)
+            settled(q)
+            time.sleep(.3)
+            look(q, alex.cursor, alex.picture(), [(w["title"], [w[k] for k in ("x", "y", "width", "height")])
+                                                  for w in alex.see()["windows"]], alex.dense, "own screen")
+            q.cmd("sheet", alex.cursor, "close")
+    finally:
+        q.close()
+    for dense in (1, 2, 3):
+        q, wins = session(dense)
+        try:
+            button = next(i for i in q.cmd("panel")["items"] if i["kind"] == "desktop" and i["id"] == 1)
+            right_click(q, 1, button["x"] + 8, button["y"] + 12)
+            q.cmd("move", 1, 20, 660)
+            settled(q)
+            time.sleep(.3)
+            look(q, 1, screen(q, "HEADLESS-1"), [(str(w), frame_of(q.windows()[w])) for w in wins], dense, "monitor")
+        finally:
+            q.close()
 
 
 def test_a_shadow_stays_on_its_screen(s):

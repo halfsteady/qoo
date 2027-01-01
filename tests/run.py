@@ -135,7 +135,7 @@ from cases.spice import (
 from cases.look import (
     test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
     test_no_line_between_a_window_and_its_shadow, test_a_low_window_with_corners_of_its_own,
-    test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
+    test_no_seam_in_a_shadow, test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
     test_a_window_that_hangs_is_dimmed_evenly, test_title_bars_while_it_fills_the_screen,
     test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
     test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,
@@ -566,7 +566,7 @@ TESTS = [
     test_an_apps_own_bar_on_a_screen_of_ones_own, test_gtk_apps_and_the_title_bar,
     test_a_shadow_around_a_window, test_round_corners, test_an_apps_own_round_corners,
     test_no_line_between_a_window_and_its_shadow, test_a_low_window_with_corners_of_its_own,
-    test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
+    test_no_seam_in_a_shadow, test_a_shadow_stays_on_its_screen, test_nothing_is_left_of_a_note,
     test_a_window_that_hangs_is_dimmed_evenly, test_title_bars_while_it_fills_the_screen,
     test_how_high_a_title_bar_is, test_title_buttons_at_the_left, test_how_strong_a_colour_is,
     test_letters_in_one_colour, test_where_a_window_would_go, test_no_shadow_on_the_bar,

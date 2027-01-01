@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audience.h"
 #include "shell.h"
 
 #define STRIP 512
@@ -209,11 +210,16 @@ static void lay(struct qoo_shade_around *shade, int *n, const struct piece *piec
 	if (!buffer) {
 		return;
 	}
+	/* (Were it made larger there, its edge would be mixed with what is past it, which is
+	 * nothing: a light line wherever two pieces meet.) */
+	struct wlr_buffer *fine = qoo_buffer_fine(buffer, shade->dense);
+	buffer = fine ? fine : buffer;
 	double sx = (double)buffer->width / whole.width, sy = (double)buffer->height / whole.height;
 	struct wlr_fbox src = {part.x * sx, part.y * sy, part.width * sx, part.height * sy};
 	if (node->buffer != buffer) {
 		wlr_scene_buffer_set_buffer(node, buffer);
 	}
+	wlr_buffer_unlock(fine);
 	wlr_scene_buffer_set_source_box(node, &src);
 	wlr_scene_buffer_set_dest_size(node, part.width, part.height);
 	wlr_scene_buffer_set_opacity(node, shade->opacity);
@@ -389,6 +395,18 @@ static struct lift *lift_of(struct wlr_scene_buffer *node) {
 	return addon ? wl_container_of(addon, lift, addon) : NULL;
 }
 
+/* How many points of the picture are one of what is drawn there, on a screen of somebody's
+ * own. Anywhere else what qoo draws has as many as it takes (0). */
+static double dense_at(struct qoo_server *server, struct wlr_scene_tree *root) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &server->audiences, link) {
+		if (audience->scene && &audience->scene->tree == root) {
+			return audience->dense;
+		}
+	}
+	return 0;
+}
+
 /* It is as large as that is by now, where that is, and as much to be seen. */
 static void lift_follow(struct qoo_server *server, struct lift *lift) {
 	struct wlr_scene_buffer *node = lift->node;
@@ -414,6 +432,11 @@ static void lift_follow(struct qoo_server *server, struct lift *lift) {
 		}
 	}
 	bool first = !lift->shade.tree;
+	double dense = dense_at(server, root);
+	if (lift->shade.dense != dense) {
+		lift->shade.dense = dense;
+		lift->shade.scale = 0; // (so it is drawn again)
+	}
 	qoo_shade_set(&lift->shade, in, seen ? lift->kind : QOO_SHADE_NONE, box.width, box.height,
 		round, &below);
 	if (first && lift->shade.tree) {

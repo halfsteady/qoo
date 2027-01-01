@@ -141,6 +141,7 @@
 - Switching consoles and back keeps display changes made with `qooctl output` or *wdisplays*.
 - With several people’s terminals in one process and bash as `/bin/sh`, typing in one terminal could open a window for the wrong person. The window now belongs to the person who typed.
 - The first app after restarting qoo opens immediately. It could take almost two minutes when apps were open at shutdown.
+- On a sharp screen of your own, as in a browser on a phone or a good laptop, the shadow of a menu no longer has pale lines across it and beside the menu.
 
 ### Earlier changes since 0.6.0
 
