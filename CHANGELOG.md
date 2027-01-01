@@ -71,6 +71,7 @@
 
 ### People, widgets and sharing
 
+- **Share a window with one press.** *Share…* begins with the people who are here. Choose *Grey box*, *View only* or *Click & type* beside a name, or below them for everyone else. *More* has each permission by itself, as before.
 - **Let people join from a browser with one switch.** Turn on *Settings → Qooers → People can join from a browser*, or press *Invite…* in *Qooers*. They sign in with Tailscale and you let them in, as with `qoo-share --door --tailnet`. qoo shows the address to give them, or what is still missing. It stays on across restarts, follows a new address and begins again if a part of it ends. It is off until an admin at the machine turns it on. Turning it off ends all sharing of this session.
 - **Sharing works without Docker.** `qoo-share` then uses the machine’s own wayvnc and noVNC, for example in a virtual machine. Without Docker it never opens a screen to your tailnet without a sign-in.
 - **Claude Code and Codex can ask for a pointer of their own.** Add `qoo-mcp` to them once. The first time they use the desktop in a session, qoo asks you. They look, click and type beside you, with the permissions every agent has.
