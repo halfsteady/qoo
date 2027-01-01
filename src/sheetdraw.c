@@ -1295,7 +1295,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 				SIDEBAR_W - 20, text_color);
 		}
 		/* On a phone there may be no Escape key. */
-		const char *close = sheet->touch ? "Close" : "Esc closes";
+		const char *close = sheet->touch ? "Close" : sheet->inner[0] ? "Esc goes back" : "Esc closes";
 		int title_x = sheet->narrow ? 100 : sheet->cx + 12, title_h = th;
 		qoo_text_size(FONT_SMALL, close, 0, &tw, &th);
 		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
