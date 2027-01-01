@@ -1105,6 +1105,9 @@ def test_home():
 
         q.again()
         h.come()
+        # Alex's three can all be back before either of Kim's two.
+        for widget in (clock, other, nowhere):
+            q.window(widget)
         w = h.at_home(note, h.alex)
         assert (w["x"], w["y"]) == (520, 340) and w["opened_by"] == h.alex.who, w
         assert h.kept(note)["home"] == kept["home"], h.kept(note)
@@ -1211,8 +1214,8 @@ def test_home_quit():
         q.again()
         h.come()
         assert h.at_home(note, h.alex)["opened_by"] == h.alex.who
-        assert h.titles(h.alex) == ["Sticky note"]
         assert q.window(clock)["shared"]["everyone"] == "nothing", q.window(clock)
+        assert h.titles(h.alex) == ["Sticky note"]
         h.kim.cmd("desktop", 2)
         assert not h.titles(h.kim) and not h.kim.cmd("widgets")["widgets"]
 
@@ -2590,6 +2593,8 @@ def test_what_was_changed_stays():
             f.write("// as it was\n")
         q.stop()
         q.serve()
+        for widget in (first, two, third, ours, fourth):
+            q.window(widget)
         source = lambda id: q.call(op="source", id=id)["source"].strip()
         for id in (first, two, third):
             assert source(id) == HEARS.strip(), (id, source(id)[:200])
@@ -2918,6 +2923,7 @@ def test_history_numbers():
         wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
         q.stop()
         q.serve()
+        q.window(one)
         two = q.call(op="ask", text="the second", by=1)["id"]
         wait_for(lambda: chrome(q, two) == "trial", lambda: q.run("list"), timeout=12)
         q.run("keep", one)
@@ -3115,6 +3121,7 @@ def test_settings():
                 assert name == "key" or key.encode() not in open(os.path.join(folder, name), "rb").read(), f"the key is in {name}"
         assert key not in open(q.log).read() and key[-4:] not in open(q.log).read(), "the key is in the log"
         q.serve() # (and it is as it was set)
+        q.window(one)
         assert q.run("settings")["settings"]["model"] == "claude-opus-5-6" and len(q.run("history")["history"]) == len(said["history"])
 
         # One that is not accepted is said to be that; and it can be taken out.
@@ -3377,6 +3384,8 @@ def test_agents_add():
         q.hub.terminate()
         q.hub.wait(10)
         q.serve()
+        q.window(todo["id"])
+        q.window(id)
         wait_for(lambda: [(x["yours"], sorted(x["can"])) for x in well("list")["widgets"]] == [(True, ["close", "move", "see", "type"])] * 2, lambda: f"to know its own: {well('list')}")
         # Its share ends, and the widgets stay. The next has the same name, and may do with them what qoo says, no more.
         q.cmd("unshare", share["id"])
@@ -3394,6 +3403,8 @@ def test_agents_add():
         assert q.run("back", id)["ok"], "what it took away can be brought back"
         # And after everything has been started anew they are there, and nobody's in particular.
         q.again()
+        q.window(todo["id"])
+        q.window(id)
         wait_for(lambda: len(q.run("list")["widgets"]) == 2, "them to be back")
         share, well, no, raw = an_agent(q, "windows=own", "Robin @ there")
         wait_for(lambda: [(x["yours"], x["can"]) for x in well("list")["widgets"]] == [(False, ["see"])] * 2, lambda: f"them to be there: {well('list')}")
@@ -3943,7 +3954,9 @@ def test_knows():
             json.dump(about, f)
         os.unlink(f"{q.dir}/data/on/{id}/data.json") if os.path.exists(f"{q.dir}/data/on/{id}/data.json") else None
         q.serve()
+        q.window(id)
         wait_for(lambda: asks(q, id) == ["qoo"], lambda: q.run("list"))
+        wait_for(lambda: question(q), "a question")
         time.sleep(1)
         assert not q.data(id).get("seen"), q.data(id)
         q.shot("asks-qoo")
@@ -4214,6 +4227,7 @@ export default () => { %s; return <Text>a</Text>; }
         with open(f"{q.dir}/data/on/{id}/about.json", "w") as f:
             json.dump(about, f)
         q.serve()
+        q.window(id)
         assert len(q.about(id)["name"]) <= 40 and "\u202e" not in q.about(id)["name"], q.about(id)
         w = wait_for(lambda: question(q), "a question")
         time.sleep(0.3)
@@ -4253,6 +4267,7 @@ export default function Computer() { const s = useSystem(), [host, setHost] = us
         with open(f"{q.dir}/data/on/{id}/about.json", "w") as f:
             json.dump(about, f)
         q.serve()
+        q.window(id)
         wait_for(lambda: q.data(id).get("host") == "This computer", lambda: q.data(id))
 
 
