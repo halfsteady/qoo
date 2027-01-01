@@ -24,6 +24,10 @@
 # A virtual screen is how one person works on this machine's monitor while
 # another works beside them on a desktop of their own.
 #
+# What shows the screen to others runs in a container of the image qoo-dev. On a
+# machine without Docker it is wayvnc and noVNC as they are installed there. Then
+# --tailnet goes with --door and a sign-in, and not without.
+#
 # There is no password. By default only this machine itself can connect
 # (reach it through an SSH tunnel); --tailnet opens it to your tailnet.
 # With --door as well, Tailscale says who somebody is: you are an admin, anybody
@@ -47,6 +51,45 @@ fail() {
 	exit 1
 }
 
+# What shows a screen to others: a container with that name, or without Docker (HERE) a
+# group of processes, led by a shell that has the name as its last word.
+HERE=
+command -v docker >/dev/null 2>&1 || HERE=1
+NOVNC=/usr/share/novnc
+viewer_there() { # (also one that has ended, and is not put away yet)
+	if [ -n "$HERE" ]; then
+		[ -f "$RUNTIME/$PREFIX-$1.viewer" ]
+	else
+		[ -n "$(docker ps -aq --filter "name=^$PREFIX-$1\$")" ]
+	fi
+}
+viewer_runs() {
+	if [ -n "$HERE" ]; then
+		LEADER=$(cat "$RUNTIME/$PREFIX-$1.viewer" 2>/dev/null) &&
+			[ "$(tr '\0' '\n' 2>/dev/null <"/proc/$LEADER/cmdline" | tail -n 1)" = "$PREFIX-$1" ]
+	else
+		[ "$(docker inspect -f '{{.State.Running}}' "$PREFIX-$1" 2>/dev/null)" = true ]
+	fi
+}
+# It is gone when this says so.
+viewer_end() {
+	if [ -z "$HERE" ]; then
+		docker rm -f "$PREFIX-$1" >/dev/null 2>&1 && return 0
+		# A viewer that ended by itself is already gone.
+		remaining=$(docker ps -aq --filter "name=^$PREFIX-$1\$") && [ -z "$remaining" ]
+		return
+	fi
+	if viewer_runs "$1"; then
+		kill -TERM "-$LEADER" 2>/dev/null || true
+		for i in $(seq 50); do
+			kill -0 "-$LEADER" 2>/dev/null || break
+			[ "$i" != 50 ] || kill -KILL "-$LEADER" 2>/dev/null || true
+			sleep 0.1
+		done
+	fi
+	rm -f "$RUNTIME/$PREFIX-$1.viewer" "$RUNTIME/$PREFIX-$1.ctl"
+}
+
 # Which virtual screens were made to be shared at that port, and are there still. They
 # are written down, each with which qoo it is a screen of: the container can have ended by
 # itself, and that qoo too. (Its label says it as well, for one from before that was so.)
@@ -59,7 +102,7 @@ added_for() {
 		[ -z "$QOO" ] || while read -r one of; do
 			[ "$of" != "$QOO" ] || printf '%s ' "$one"
 		done <"$RUNTIME/$PREFIX-$1.screen"
-	else
+	elif [ -z "$HERE" ]; then
 		docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$PREFIX-$1" 2>/dev/null || true
 	fi
 }
@@ -91,10 +134,7 @@ unsaid() {
 # for one that is to be kept ($2).
 end() {
 	added=$(added_for "$1")
-	if ! docker rm -f "$PREFIX-$1" >/dev/null 2>&1; then
-		# A viewer that ended by itself is already gone.
-		remaining=$(docker ps -aq --filter "name=^$PREFIX-$1\$") && [ -z "$remaining" ] || return 1
-	fi
+	viewer_end "$1" || return 1
 	unsaid "$1"
 	left=
 	for one in $added; do
@@ -109,18 +149,18 @@ if [ "${1:-}" = stop ]; then
 	rm -f "$LOGIN" "$STARTING"
 	exec 8>>"$RUNTIME/$PREFIX.lock"
 	flock -w 10 8 || fail "still waiting for sharing to stop"
-	failed=
-	viewers=$(docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}') || failed=1
+	failed= viewers=
+	[ -n "$HERE" ] || viewers=$(docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}') || failed=1
 	for port in $({
 		printf '%s\n' "$viewers"
 		# The viewer can be gone while its gate and invitation remain.
 		ls "$RUNTIME" | sed "s/^qoo-gate-$WAYLAND_DISPLAY-/$PREFIX-/"
-	} | sed -n "s/^$PREFIX-\([0-9][0-9]*\)\(\.screen\)\{0,1\}\$/\1/p" | sort -u); do
+	} | sed -n "s/\.viewer\$//; s/^$PREFIX-\([0-9][0-9]*\)\(\.screen\)\{0,1\}\$/\1/p" | sort -u); do
 		end "$port" || { unsaid "$port"; failed=1; }
 	done
 	# (What says who comes ends when its file does.)
 	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*
-	docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
+	[ -n "$HERE" ] || docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
 	[ -z "$failed" ] || fail "Docker could not confirm that all viewers stopped"
 	echo "no screens are shared now"
 	exit 0
@@ -196,7 +236,15 @@ fi
 WEB=$((PORT + 180))
 
 # What it takes, before anything is begun, or ended that is there now.
-if ! VIEWER=$(docker image inspect -f '{{index .Config.Labels "qoo.viewer"}}' "$IMAGE" 2>/dev/null); then
+VIEWER=
+if [ -n "$HERE" ]; then
+	[ -z "$TAILNET" ] || [ -n "$SIGNIN" ] ||
+		fail "without Docker nobody comes by the tailnet who does not sign in (--door --tailnet)"
+	GETS="(sudo apt install --no-install-recommends wayvnc novnc)"
+	command -v wayvnc >/dev/null 2>&1 || fail "there is no Docker here, and no wayvnc $GETS"
+	[ -f "$NOVNC/core/rfb.js" ] || fail "there is no Docker here, and no noVNC $GETS"
+	[ -n "$DOOR" ] || command -v websockify >/dev/null 2>&1 || fail "there is no Docker here, and no websockify $GETS"
+elif ! VIEWER=$(docker image inspect -f '{{index .Config.Labels "qoo.viewer"}}' "$IMAGE" 2>/dev/null); then
 	docker info >/dev/null 2>&1 || fail "Docker does not answer: is it running, and may you use it?"
 	fail "there is no image $IMAGE on this machine (./dev image makes it)"
 fi
@@ -216,7 +264,7 @@ else
 	for one in "$SELF/qoo-door" "$PAGE/index.html" "$PAGE/page.js" "$PAGE/page.css"; do
 		[ -f "$one" ] || fail "qoo-door is not here, or not all of it: there is no $one"
 	done
-	[ "${VIEWER:-0}" -ge 2 ] 2>/dev/null ||
+	[ -n "$HERE" ] || [ "${VIEWER:-0}" -ge 2 ] 2>/dev/null ||
 		fail "the image $IMAGE is from before this version of qoo (./dev image makes it anew)"
 fi
 MAC_VIEWER= MAC_STATE=
@@ -235,7 +283,8 @@ if [ -n "$SIGNIN" ]; then
 		fail "nobody could be let in: $(printf '%s\n' "$WRONG" | tail -1)"
 fi
 # (One of this session at that port makes room for the new one.)
-OLD=$(docker ps -aq --filter "name=^$PREFIX-$PORT\$")
+OLD=
+! viewer_there "$PORT" || OLD=1
 OLD_GATE=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT
 gate_runs() {
 	pid=$(cat "$OLD_GATE/pid" 2>/dev/null) && grep -qF -- "$OLD_GATE/on" "/proc/$pid/cmdline" 2>/dev/null
@@ -261,14 +310,18 @@ for at in sys.argv[4:]:
         time.sleep(0.1)' "$CHECK" "$STARTING" "$@" 2>&1
 }
 VNC_AT="127.0.0.1:$PORT $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT")"
+[ -z "$HERE" ] || [ -z "$SIGNIN" ] || VNC_AT=
 WEB_AT="127.0.0.1:$WEB ${TS:+$TS:$WEB}"
 # (What the one that runs has itself is no other program's: its viewer, and its gate,
 # which can go on without that. This one may want more than those. Of one that has just
 # been stopped, they are free in a moment.)
 HELD=
-[ -z "$OLD" ] || [ -z "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ] ||
+if [ -n "$HERE" ]; then
+	! viewer_runs "$PORT" || HELD="127.0.0.1:$PORT $(gate_runs || echo "127.0.0.1:$WEB")"
+elif [ -n "$OLD" ] && [ -n "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ]; then
 	HELD=$(docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' \
 		"$PREFIX-$PORT" 2>/dev/null || true)
+fi
 ! gate_runs || HELD="$HELD $(tr '\0' '\n' <"/proc/$pid/cmdline" | sed -n '/^--listen$/{n;p;}' | tr '\n' ' ')"
 NEED=
 for at in $VNC_AT $WEB_AT; do
@@ -320,7 +373,7 @@ stop_mac() {
 undo() {
 	rm -f "$STARTING"
 	[ -z "$READY" ] || return 0
-	[ -z "$NAME" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
+	[ -z "$NAME" ] || viewer_end "$PORT" || true
 	if [ -n "$GATE_PID" ]; then
 		kill "$GATE_PID" 2>/dev/null || true
 		wait "$GATE_PID" 2>/dev/null || true
@@ -425,7 +478,7 @@ if [ -n "$DOOR" ]; then
 		GATE_PID=$!
 		echo "$GATE_PID" >"$GATE/pid"
 		# Docker can prepare the network while the gate opens its ports.
-		if ! docker network inspect "$PREFIX-net" >/dev/null 2>&1; then
+		if [ -z "$HERE" ] && ! docker network inspect "$PREFIX-net" >/dev/null 2>&1; then
 			NET=$PREFIX-net
 			docker network create -o com.docker.network.bridge.enable_icc=false \
 				"$NET" >/dev/null || fail "could not make a network for it"
@@ -468,21 +521,53 @@ fi
 
 same_session
 NAME=$PREFIX-$PORT
-# shellcheck disable=SC2086
-docker run -d --rm --init --log-driver json-file --log-opt max-size=5m --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
-	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="${ADDED:-$KEPT}" \
-	"$IMAGE" sh -c "$SERVE" 8>&- >/dev/null ||
-	fail "could not start the viewer's container"
-# It is there when both of them listen, 5900 and what the browser comes to.
+if [ -n "$HERE" ]; then
+	# The same, as it is installed here. It ends with what it is for (the gate, or qoo
+	# itself), and all of it at once. Where people sign in there is no VNC port: nobody
+	# on this machine needs one.
+	UNTIL=${GATE:+$GATE/on} GATE_LOG=${LOG:-} LOG=/dev/null
+	[ -n "$SIGNIN" ] || LISTEN="--listen 127.0.0.1:$WEB"
+	VNC='wayvnc -C /dev/null -S "$CTL" -o "$SCREEN" -f 60 127.0.0.1 "$PORT"'
+	SERVE='python3 -B "$DOOR" $LISTEN --page "$PAGE" --novnc "$NOVNC" --main "$SCREEN" $NAMES --while "$UNTIL"'
+	if [ -n "$SIGNIN" ]; then
+		keep_log door.log door
+		SERVE="$SERVE; exit"
+	elif [ -n "$DOOR" ]; then
+		SERVE="$VNC & $SERVE; kill \$!"
+	else
+		SERVE='PYTHONPATH="$SELF" PYTHONDONTWRITEBYTECODE=1 websockify --web "$NOVNC" \
+			--auth-plugin qoo_origin.OwnPage --auth-source "$NAMES" "127.0.0.1:$WEB" "127.0.0.1:$PORT" & '"$VNC; kill \$!"
+	fi
+	SCREEN="$SCREEN" PORT="$PORT" WEB="$WEB" SELF="$SELF" CTL="$RUNTIME/$NAME.ctl" NOVNC="$NOVNC" UNTIL="${UNTIL:-$SOCKET}" \
+		DOOR="${DOOR:+$SELF/qoo-door}" PAGE="${PAGE:-}" NAMES="${NAMES:-}" LISTEN="$LISTEN" \
+		QOO_SHARE_LOG="${GATE:+1}" XDG_RUNTIME_DIR="$RUNTIME" QOO_SOCKET="$SOCKET" \
+		setsid sh -c "$SERVE" "$NAME" 8>&- 1<>"$LOG" 2>&1 </dev/null &
+	echo $! >"$RUNTIME/$NAME.viewer"
+	LOG=$GATE_LOG
+else
+	# shellcheck disable=SC2086
+	docker run -d --rm --init --log-driver json-file --log-opt max-size=5m --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
+		-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="${ADDED:-$KEPT}" \
+		"$IMAGE" sh -c "$SERVE" 8>&- >/dev/null ||
+		fail "could not start the viewer's container"
+fi
+# It is there when both of them listen: VNC, and what the browser comes to.
+VNC_PORT=170C WEB_PORT=17C0
+[ -z "$HERE" ] || VNC_PORT=$(printf %04X "$PORT") WEB_PORT=$(printf %04X "$WEB")
 listens() {
-	docker exec "$NAME" grep -q "$1" /proc/net/tcp /proc/net/unix 2>/dev/null
+	if [ -n "$HERE" ]; then
+		grep -q "$1" /proc/net/tcp /proc/net/unix 2>/dev/null
+	else
+		docker exec "$NAME" grep -q "$1" /proc/net/tcp /proc/net/unix 2>/dev/null
+	fi
 }
-[ -n "$SIGNIN" ] && BROWSER="$GATE/door" || BROWSER=':17C0 .* 0A '
+[ -n "$SIGNIN" ] && BROWSER="$GATE/door" || BROWSER=":$WEB_PORT .* 0A "
+[ -n "$HERE" ] && [ -n "$SIGNIN" ] && VIEWER=$BROWSER || VIEWER=":$VNC_PORT .* 0A "
 LISTENING=
 for i in $(seq 50); do
 	same_session
-	listens ':170C .* 0A ' && listens "$BROWSER" && LISTENING=1 && break
-	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || break
+	listens "$VIEWER" && listens "$BROWSER" && LISTENING=1 && break
+	viewer_runs "$PORT" || break
 	sleep 0.2
 done
 [ -n "$LISTENING" ] ||
@@ -523,13 +608,15 @@ if [ -n "$SIGNIN" ] && [ -z "$MAC_STATE" ]; then
 	if [ -n "$MACS" ]; then MAC_STATE=${MAC_STATE}on; else MAC_STATE=${MAC_STATE}off; fi
 fi
 [ -z "$DOOR" ] || timeout 5 qooctl address "$HTTP://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} ${MAC_STATE:+macs-$MAC_STATE} >/dev/null 2>&1 || true
-AT="$HOST:$PORT   (no password)"
-[ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
+AT="
+  VNC viewer:  $HOST:$PORT   (no password)"
+[ -z "$SIGNIN" ] || AT="
+  VNC viewer:  localhost:$PORT   (from this machine only: no password)"
+[ -z "$HERE" ] || [ -z "$SIGNIN" ] || AT=
 cat <<MSG
 $SCREEN is shared.
 
-  Browser:     $HTTP://$HOST:$WEB$WHERE
-  VNC viewer:  $AT${MACS:+
+  Browser:     $HTTP://$HOST:$WEB$WHERE$AT${MACS:+
   Your Macs:   $HTTP://$HOST:$WEB/mac}
 
   qoo-share stop    stop sharing
