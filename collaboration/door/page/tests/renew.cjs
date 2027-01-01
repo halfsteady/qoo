@@ -58,7 +58,7 @@ async function renew(page, test) {
     }
     if (at === first || at === next) {
       if (test === 'missing' && at === next) return route.fulfill({ status: 404 });
-      if (test === 'missing viewer') {
+      if (test === 'missing viewer' || test === 'viewer again') {
         const source = fs.readFileSync(path.join(root, 'page.js'), 'utf8');
         return route.fulfill({ contentType: 'text/javascript',
           body: source.replace("const viewerBundle = ''", "const viewerBundle = '" + bundle + "'") });
@@ -77,6 +77,7 @@ async function renew(page, test) {
     }
     if (at.startsWith('/novnc/')) modules.push(at);
     if (at === bundle) return route.fulfill({ status: 404 });
+    if (at === '/novnc/core/rfb.js' && test === 'viewer again' && modules.length === 2) return route.abort();
     if (at === '/novnc/core/rfb.js') return route.fulfill({ contentType: 'text/javascript', body: mock });
     if (at === '/page.css') return route.fulfill({ path: path.join(root, 'page.css') });
     return route.fulfill({ status: 404 });
@@ -126,10 +127,21 @@ async function renew(page, test) {
     await page.locator('#join button').waitFor();
     assert.deepEqual(modules, []);
   }
+  if (test === 'viewer again') {
+    // The line is gone for a moment: nothing of the viewer comes. Trying again asks for it again.
+    await page.click('#join button');
+    await page.waitForFunction(() => document.querySelector('#notice').textContent);
+    assert.deepEqual(modules, [bundle, '/novnc/core/rfb.js']);
+    await page.locator('#join button').waitFor();
+  }
   if (test === 'account') await page.fill('#account', 'Unsent name');
   await check(() => page.click(named ? '#yours button' : screen === 'main' ? '#main' : '#join button'), 1);
   if (test === 'missing viewer') {
     assert.deepEqual(modules, [bundle, '/novnc/core/rfb.js']);
+    return;
+  }
+  if (test === 'viewer again') {
+    assert(modules.length > 2, modules.join());
     return;
   }
   if (test === 'typing') {
@@ -313,7 +325,7 @@ async function chooser(browser) {
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
     await chooser(browser);
-    for (const test of ['named', 'changing', 'old gateway', 'same', 'wake', 'missing', 'missing viewer', 'blocked storage',
+    for (const test of ['named', 'changing', 'old gateway', 'same', 'wake', 'missing', 'missing viewer', 'viewer again', 'blocked storage',
       'typing', 'clipboard', 'account', 'fullscreen', 'changed reader', 'removed', 'revoked',
       'admin', 'expired', 'stale HTML', 'hidden during update']) {
       const page = await browser.newPage(test === 'account' ?

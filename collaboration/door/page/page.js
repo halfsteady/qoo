@@ -1741,7 +1741,10 @@ function showScreenLabel(session) {
 const viewerBundle = '';
 let viewerReady;
 function viewer() {
-  if (!viewerReady) viewerReady = viewerBundle ? import(viewerBundle).catch(viewerFiles) : viewerFiles();
+  if (!viewerReady) {
+    viewerReady = viewerBundle ? import(viewerBundle).catch(viewerFiles) : viewerFiles();
+    viewerReady.catch(() => { viewerReady = null; }); // Whoever tries again asks for it again.
+  }
   return viewerReady;
 }
 
