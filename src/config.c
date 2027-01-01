@@ -32,8 +32,6 @@
  *                                # /etc/xdg/autostart is left alone
  *   share_clipboard = on         # in a virtual machine, with the computer that shows it;
  *                                # or off
- *   mac_handoff = off            # or on: in one on a Mac, windows of that Mac have "Use on
- *                                # this Mac"
  *   joining = off                # or on: people can come in from a browser, signed in
  *                                # to Tailscale (see qoo-share)
  *
@@ -90,7 +88,6 @@ static const struct {
 	{"fullscreen", "QOO_FULLSCREEN"},
 	{"autostart_apps", "QOO_AUTOSTART_APPS"},
 	{"share_clipboard", "QOO_SHARE_CLIPBOARD"},
-	{"mac_handoff", "QOO_MAC_HANDOFF"},
 	{"joining", "QOO_JOINING"},
 };
 
@@ -115,6 +112,21 @@ static char *expand_home(const char *value) {
 		return path;
 	}
 	return strdup(value);
+}
+
+/* "Use windows on this Mac" is off whenever qoo starts (handoff.c). What is written somewhere does
+ * not count for it: any program could have written that. Is this about it? */
+static bool never_kept(const char *where, const char *key, const char *value) {
+	static bool told;
+	if (strcmp(key, "mac_handoff")) {
+		return false;
+	}
+	if (value && !strcmp(value, "on") && !told) {
+		wlr_log(WLR_INFO, "%s: \"Use windows on this Mac\" is off all the same. Whoever is at that "
+			"Mac turns it on in Settings, each time qoo has started", where);
+		told = true;
+	}
+	return true;
 }
 
 static void config_line(struct qoo_server *server, const char *path, int number,
@@ -161,6 +173,9 @@ static void config_line(struct qoo_server *server, const char *path, int number,
 			entry->command = strdup(value);
 			wl_list_insert(server->autostart.prev, &entry->link);
 		}
+		return;
+	}
+	if (never_kept(path, key, value)) {
 		return;
 	}
 	for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
@@ -500,9 +515,6 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_joining_changed(server);
 	} else if (!strcmp(key, "share_clipboard")) {
 		qoo_cliplink_changed(server);
-	} else if (!strcmp(key, "mac_handoff")) {
-		qoo_handoff_cancel(server);
-		qoo_handoff_follow(server);
 	}
 }
 
@@ -555,6 +567,9 @@ static void settings_load(struct qoo_server *server) {
 		}
 		*equals = '\0';
 		char *key = trim(text), *value = trim(equals + 1);
+		if (never_kept(path, key, value)) {
+			continue;
+		}
 		qoo_setting_put(server, key, value);
 		const char *env = setting_env(key);
 		if (env) {
@@ -617,6 +632,8 @@ void qoo_config_say(struct qoo_server *server) {
 void qoo_config_load(struct qoo_server *server) {
 	wl_list_init(&server->output_rules);
 	wl_list_init(&server->autostart);
+	never_kept("QOO_MAC_HANDOFF", "mac_handoff", getenv("QOO_MAC_HANDOFF"));
+	never_kept("QOO_DEFAULT_MAC_HANDOFF", "mac_handoff", setting_default("mac_handoff"));
 	settings_load(server);
 	config_read(server);
 	settings_fill();

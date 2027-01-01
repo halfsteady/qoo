@@ -1939,6 +1939,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, "usage: set KEY [VALUE]");
 			return;
 		}
+		if (!strcmp(key, "mac_handoff")) {
+			/* (No setting that is kept. It lets somebody change what is in front on another
+			 * computer: handoff.c.) */
+			if (rest[0] && strcmp(rest, "off")) {
+				reply_error(out, "that is switched on in Settings, by whoever is at that Mac");
+				return;
+			}
+			qoo_handoff_switch_off(server);
+			fputs("{\"ok\":true}", out);
+			return;
+		}
 		if (rest[0] && !qoo_setting_known(key)) {
 			reply_error(out, "there is no setting of that name");
 			return;
@@ -1948,11 +1959,6 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_output *output = screen ? qoo_output_by_name(server, screen) : NULL;
 		const char *refused = output && rest[0] ? qoo_output_configure(output, rest) :
 			rest[0] ? qoo_layouts_refused(key, rest) : NULL;
-		if (!refused && !strcmp(key, "mac_handoff") && strcmp(rest, "off") && !qoo_handoff_on()) {
-			/* (It lets somebody change what is in front on another computer. And to forget
-			 * that it is off may be to go by a config file that has it on.) */
-			refused = "that is switched on in Settings, by whoever is at that Mac";
-		}
 		if (refused) {
 			reply_error(out, refused);
 			return;

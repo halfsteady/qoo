@@ -788,6 +788,7 @@ what you want to change. Admins have these pages.
   *Often used apps first*, *Reopen apps*, *Screenshot*, *Lock the screen*
   and *Monitor sleep*. *Share the clipboard*, *Use windows on this Mac* and
   *Start with qoo* appear when available. *Your shortcuts* is personal.
+  *Use windows on this Mac* is never saved: it is off whenever qoo starts.
 - *Appearance* controls [how windows look](#how-windows-look), movement,
   pointer size, the clock and background. Change *Speed* or enable *Reduce
   motion* to fade in place. Choose a style or a PNG or JPEG. qoo lists
@@ -905,8 +906,6 @@ for your own apps, picture and screen after replacing the sample names.
     # autostart = waybar           # one line per program
     autostart_apps = on
     share_clipboard = on         # virtual machines
-    mac_handoff = off            # on: windows of the Mac around it get a button
-                                 # (what that takes for granted: mac/README.md)
     joining = off                # browser access with Tailscale sign-in
 
 Screen choices apply independently. A saved scale still allows a mode

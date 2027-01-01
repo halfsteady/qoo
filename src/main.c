@@ -85,8 +85,6 @@ static void usage(const char *argv0) {
 		"  QOO_JOINING=on            people can come in from a browser, with a sign-in\n"
 		"  QOO_SHARE_CLIPBOARD=off   in a virtual machine: a clipboard apart from the computer's\n"
 		"                            that shows it\n"
-		"  QOO_MAC_HANDOFF=on        in a virtual machine on a Mac: windows of that Mac can be\n"
-		"                            used on the Mac itself\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
 		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",

@@ -77,18 +77,21 @@ a real Mac or in UTM yet, and needs a host that can do it.
 key comes from, and takes only those of the virtual machine's own window for yours. So
 nobody in a browser or on a screen of their own can do this, no agent, and nothing at the
 control socket. But a program that runs as the same person as qoo and means to cheat can do
-more than that: call itself `qoo-mac`, say, or write the file in which qoo keeps its settings,
-which counts from the next start. The name of that program, its mount namespace and the six
-digits below do not prove that one request is yours. Where that is not good enough, leave it
-off; and the Mac must not bring windows to the front by itself ("automatic focus") for any
-other machine.
+more than that: call itself `qoo-mac`, say. The name of that program, its mount namespace and
+the six digits below do not prove that one request is yours. Where that is not good enough,
+leave it off; and the Mac must not bring windows to the front by itself ("automatic focus")
+for any other machine.
 
 It is off on both sides until somebody switches it on. In qoo that is *Settings → General →
-Use windows on this Mac*, for an admin at that Mac. Switching it on takes the mouse or the
-keyboard of the virtual machine's window, from opening Settings to that row. With
-`qoo-spice` running only the keyboard will do: press *Super+,* (*Cmd+,* with a Mac's
-shortcuts), go down to the row with the arrow keys, and press *Return*. Off is always
-possible, also with `qooctl set mac_handoff off`.
+Use windows on this Mac*, for an admin at that Mac, and it holds until qoo ends. **Each time
+qoo starts it is off again.** qoo saves it nowhere, and does not go by a `mac_handoff = on` in
+its settings, in your config file or in the environment (`QOO_MAC_HANDOFF`): any program could
+have put that there. A line in qoo's log says so.
+
+Switching it on takes the mouse or the keyboard of the virtual machine's window, from opening
+Settings to that row. With `qoo-spice` running only the keyboard will do: press *Super+,*
+(*Cmd+,* with a Mac's shortcuts), go down to the row with the arrow keys, and press *Return*.
+Off is always possible, also with `qooctl set mac_handoff off`.
 
 - **With the mouse**, click the button. This works while the pointer is the virtual
   machine's own. With `qoo-spice` running it comes by way of that program, and qoo does not

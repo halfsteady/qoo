@@ -19,7 +19,8 @@
  *     alone is the app's. And nothing else is held, or done, until that.
  *
  * Whoever switches all of this on does it in the same way (qoo_handoff_switch_on). Else it would
- * come down to a click in Settings, and any program can have one made.
+ * come down to a click in Settings, and any program can have one made. It is written down nowhere,
+ * and is off again when qoo starts: a program could write that as well.
  *
  * It is told where its picture is on the screen, too. So not every program finds this.
  */
@@ -94,6 +95,7 @@ static struct wl_list all = {&all, &all}, managers = {&managers, &managers};
 static struct wl_global *global;
 static struct wl_event_source *timer;
 static struct wl_event_source *sure, *switches; // to see whether it was a click, at the end
+static bool chosen;  // somebody at that window has switched it on, since qoo started
 static bool enabled; // as the programs know it
 
 /* What somebody is at: they hold it down, or have armed it. */
@@ -151,13 +153,8 @@ struct qoo_output *qoo_handoff_output(struct qoo_server *server) {
 	return real && qoo_window_hands(server) ? found : NULL;
 }
 
-static bool wanted(void) {
-	const char *said = getenv("QOO_MAC_HANDOFF");
-	return said && !strcmp(said, "on");
-}
-
 static bool usable(struct qoo_server *server) {
-	return wanted() && (!server->session || server->session->active) && qoo_handoff_output(server);
+	return chosen && (!server->session || server->session->active) && qoo_handoff_output(server);
 }
 
 /* Is it in use on the Mac? Then nothing that is done to it here gets anywhere. */
@@ -829,6 +826,18 @@ bool qoo_handoff_switch_on(struct qoo_launcher *launcher) {
 	return true;
 }
 
+static void switched(struct qoo_server *server, bool on) {
+	switching.device = 0;
+	chosen = on;
+	qoo_handoff_cancel(server);
+	qoo_handoff_follow(server);
+}
+
+/* (Anybody who is here, and any program, can have that.) */
+void qoo_handoff_switch_off(struct qoo_server *server) {
+	switched(server, false);
+}
+
 static int is_switched(void *data) {
 	struct qoo_server *server = data;
 	struct qoo_cursor *cursor = switching.device ? qoo_cursor_by_id(server, switching.cursor) : NULL;
@@ -838,7 +847,7 @@ static int is_switched(void *data) {
 			device->cursor == cursor && cursor->serial == switching.serial &&
 			server->locks == switching.locks && !server->locked && qoo_cursor_at_machine(cursor) &&
 			qoo_cursor_admin(cursor)) {
-		qoo_setting_set(server, "mac_handoff", "on");
+		switched(server, true);
 		if (qoo_settings_shown(cursor)) {
 			sheet_catch_up(cursor->launcher->sheet);
 		}
@@ -1050,7 +1059,7 @@ static void manager_bind(struct wl_client *client, void *data, uint32_t version,
 
 /* Its switch: settings.c, and above. */
 bool qoo_handoff_on(void) {
-	return wanted();
+	return chosen;
 }
 
 void qoo_handoff_init(struct qoo_server *server) {

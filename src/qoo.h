@@ -2637,6 +2637,7 @@ void qoo_handoff_init(struct qoo_server *server);
 void qoo_handoff_finish(void);
 bool qoo_handoff_on(void);
 bool qoo_handoff_switch_on(struct qoo_launcher *launcher);
+void qoo_handoff_switch_off(struct qoo_server *server);
 bool qoo_handoff_lets(struct qoo_server *server, const struct wl_client *client,
 	const struct wl_global *what);
 struct qoo_output *qoo_handoff_output(struct qoo_server *server);

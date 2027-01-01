@@ -4189,12 +4189,13 @@ def test_mac_app_not_signed(s):
 
 # ---- a window that is used on the Mac itself ------------------------------------------------
 
-AT_THE_MAC = {"QOO_TEST_LOCAL_INPUT": "1", "QOO_MAC_HANDOFF": "on"}
+AT_THE_MAC = {"QOO_TEST_LOCAL_INPUT": "1"}
 
 
-def at_the_mac(s, *options, viewer=None, features=fakemac.HANDOFF):
-    """This machine is in a window of that Mac: its mouse and its keyboard, and qoo-mac."""
-    tablet, keys = cliplink.hands(s)
+def at_the_mac(s, *options, viewer=None, features=fakemac.HANDOFF, on=True):
+    """This machine is in a window of that Mac: its mouse and its keyboard, and qoo-mac. Is "Use windows on this Mac"
+    switched on with them?"""
+    tablet, keys = handoff.hands_on(s) if on else cliplink.hands(s)
     mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
     mac.features = features
     s.macs = getattr(s, "macs", []) + [mac]
@@ -4708,7 +4709,7 @@ test_mac_lost_while_a_window_is_used_there.env = AT_THE_MAC
 def test_mac_before_that_is_switched_on(s):
     """It is off unless somebody at the machine switches it on. The Mac is told nothing until then, and from then on
     it goes for the windows that are there already."""
-    mac, tablet, keys = at_the_mac(s)
+    mac, tablet, keys = at_the_mac(s, on=False)
     w = opened(s, mac, 11, 1, title="Shopping", w=600, h=400, color=BLUE)
     mac.match("042317")
     s.type(1, "a")
@@ -4726,7 +4727,7 @@ def test_mac_before_that_is_switched_on(s):
     assert not mac.wrong, mac.wrong
 
 
-test_mac_before_that_is_switched_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+test_mac_before_that_is_switched_on.env = AT_THE_MAC
 
 
 def test_mac_switched_off_while_a_window_is_used_there(s):
@@ -4838,7 +4839,7 @@ def test_mac_that_says_hello_first(s):
     """The first Qoo Mac Host says hello as soon as somebody is there, before it reads anything; through a door,
     once it has heard from here. So nobody may wait for the other's. It knows nothing of using windows there, and
     whether that is switched on in qoo makes no difference to what it hears."""
-    cliplink.hands(s)
+    handoff.hands_on(s)
     s.cmd("output", s.cmd("outputs")["outputs"][0]["name"], "scale", 2)
     hellos, s.macs = [], []
     for on, first in (True, True), (True, False), (False, True):

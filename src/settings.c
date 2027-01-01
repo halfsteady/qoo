@@ -223,7 +223,7 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	}
 	if (qoo_cursor_at_machine(sheet->launcher->cursor) && qoo_machine_shown(server)) {
 		row = add_switch(sheet, "mac_handoff", "Use windows on this Mac", qoo_handoff_on(), "on", "off");
-		snprintf(row->value, sizeof(row->value), "They get a button");
+		snprintf(row->value, sizeof(row->value), "They get a button. Off after a restart");
 		if (sheet->for_hands && !qoo_handoff_on()) {
 			char how[200];
 			snprintf(how, sizeof(how), "qoo cannot tell that this was somebody at the Mac. Press %s+, "
@@ -774,8 +774,9 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		/* (The row carries what a click turns the setting to.) */
 		if (!strcmp(row->ref, "joining")) {
 			qoo_joining_press(sheet->launcher, row->check, false);
-		} else if (!strcmp(row->ref, "mac_handoff") && strcmp(row->hint, "off")) {
-			/* (Anybody who is here, and any program, can have it off. On it takes a hand.) */
+		} else if (!strcmp(row->ref, "mac_handoff") && !strcmp(row->hint, "off")) {
+			qoo_handoff_switch_off(server);
+		} else if (!strcmp(row->ref, "mac_handoff")) { // (on: that takes a hand)
 			sheet->for_hands = !qoo_handoff_switch_on(sheet->launcher);
 			if (sheet->for_hands && sheet_rebuild(sheet->launcher)) {
 				int width, height; // (what there is to do instead comes after that row)

@@ -1,16 +1,17 @@
 """A window of a Mac that is used on that Mac itself: src/handoff.c, and src/match.c."""
+import contextlib
 import os
 import shutil
 import subprocess
 import time
 
 from support import (
-    Guest, Own, Session, Told, Wire, click_row, lend, near, no_admin, person, plugged, refused, row_in_view, settled, sheet,
-    sheet_row, shot_image, titled, wait_for,
+    Guest, Own, Session, Told, Wire, click_row, lend, near, no_admin, person, plugged, read, refused, row_in_view, settled,
+    sheet, sheet_row, shot_image, titled, wait_for,
 )
 from cases.cliplink import SPICE, VM, hands, press
 
-ON = {"QOO_TEST_LOCAL_INPUT": "1", "QOO_MAC_HANDOFF": "on"}
+HERE = {"QOO_TEST_LOCAL_INPUT": "1"}
 NONE, OFFERED, WAITING, AWAY = range(4)
 BLUE = (40, 70, 200)
 KEY_A, SHIFT, HELD_SHIFT = 30, 42, 1
@@ -145,10 +146,6 @@ def go_to_switch(s, keys):
     raise AssertionError(f"no such row: {told}")
 
 
-def is_on(s):
-    return s.cmd("settings")["settings"].get("mac_handoff") == "on"
-
-
 def switch_on(s, keys):
     """As an admin at this machine does, with the keyboard of that window."""
     open_settings(s, keys)
@@ -160,11 +157,18 @@ def switch_on(s, keys):
     wait_for(lambda: not sheet(s), "Settings to close")
 
 
+def hands_on(s):
+    """hands(), and that is switched on with them: it never is by itself."""
+    tablet, keys = hands(s)
+    switch_on(s, keys)
+    return tablet, keys
+
+
 def test_where_a_macs_window_is(s):
     """The program that shows it is told where its picture is on the screen: once it is at rest, and only while
     all of it is there as it is. It hears at once that this is no longer so, and nothing while only
     the picture changes."""
-    wires = hands(s)  # (they are there for as long as this is)
+    wires = hands_on(s)  # (they are there for as long as this is)
     app = Shower(s)
     assert app.there() == "on"
     film = app.film()
@@ -240,13 +244,13 @@ def test_where_a_macs_window_is(s):
     s.alive()
 
 
-test_where_a_macs_window_is.env = {**ON, "QOO_LOCK_PASSWORD": "test"}
+test_where_a_macs_window_is.env = {**HERE, "QOO_LOCK_PASSWORD": "test"}
 
 
 def test_use_a_window_on_the_mac(s):
     """Whoever is at the window of this machine presses "Use on this Mac". The program hears that, once, with who
     it was and where. Nothing else happens: no window goes to the front, and the app hears of no click."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film(state=NONE)
     other = app.new("other", "size=400x200")
@@ -323,14 +327,14 @@ def test_use_a_window_on_the_mac(s):
     assert not app.asked("tiny")
 
 
-test_use_a_window_on_the_mac.env = ON
+test_use_a_window_on_the_mac.env = HERE
 
 
 def test_who_cannot_use_a_window_on_the_mac(s):
     """Only the mouse of that window itself will do. Not one that a program has made, whatever it calls itself,
     and though it moves the same cursor: not qoo-spice's tablet, nor a pointer without a name, nor another mouse
     that is plugged in. Nobody from elsewhere, no agent, and nothing that is said at the control socket."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film()
     s.cmd("place", film, 300, 200)
@@ -430,13 +434,13 @@ def test_who_cannot_use_a_window_on_the_mac(s):
     works(s, app, tablet, film)
 
 
-test_who_cannot_use_a_window_on_the_mac.env = ON
+test_who_cannot_use_a_window_on_the_mac.env = HERE
 
 
 def test_a_click_for_the_mac_comes_to_nothing(s):
     """Between when the button goes down and when it is let go of everything stays as it is, or it was no
     click. It is not made up for, neither then nor later."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film()
     other = app.film("other", size=(300, 200))
@@ -512,7 +516,7 @@ def test_a_click_for_the_mac_comes_to_nothing(s):
     s.alive()
 
 
-test_a_click_for_the_mac_comes_to_nothing.env = {**ON, "QOO_LOCK_PASSWORD": "test"}
+test_a_click_for_the_mac_comes_to_nothing.env = {**HERE, "QOO_LOCK_PASSWORD": "test"}
 
 
 def row_at(s):
@@ -523,19 +527,21 @@ def row_at(s):
 
 def test_who_switches_that_on(s):
     """It is off by itself. An admin at the machine turns it on in Settings, with that window's own keyboard or its
-    mouse, and nobody does it from elsewhere. Turning it off is no such matter."""
+    mouse, and nobody does it from elsewhere. Turning it off is no such matter. None of it is written down."""
     tablet, keys = hands(s)
     app = Shower(s)
     assert app.there() == "off"
-    for words in ("on",), ():  # (to forget that it is off may be to have it on)
-        told = s.q.cmd("set", "mac_handoff", *words)
+    for word in "on", "yes":
+        told = s.q.cmd("set", "mac_handoff", word)
         assert not told["ok"] and "in Settings" in told["error"], told
+    s.cmd("set", "mac_handoff")
     app.do("number", "-", "042317")
     assert how(s) is None
     app.listen()
     switch_on(s, keys)
     wait_for(lambda: app.heard("handoffs") == ["handoffs on"], "it to hear of that")
     works(s, app, tablet, app.film())
+    assert "mac_handoff" not in s.cmd("settings")["settings"]
     app.listen()
     s.cmd("set", "mac_handoff")
     wait_for(lambda: app.heard("handoffs") == ["handoffs off"] and not app.place(), "it to hear of that, too")
@@ -572,7 +578,7 @@ def test_who_switches_that_on(s):
     assert not app.heard("handoffs")
 
 
-test_who_switches_that_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+test_who_switches_that_on.env = HERE
 
 
 class AtTheSwitch:
@@ -632,7 +638,7 @@ class AtTheSwitch:
 
     def yes(self, what):
         """It is on; and then off again, for the next."""
-        wait_for(lambda: is_on(self.s), what)
+        wait_for(lambda: self.app.heard("handoffs"), what)
         self.s.cmd("sheet", 1, "close")
         self.s.cmd("set", "mac_handoff", "off")
         wait_for(lambda: self.app.heard("handoffs") == ["handoffs on", "handoffs off"], "that to count")
@@ -645,7 +651,7 @@ class AtTheSwitch:
         for what in does:
             what()
         self.linger()
-        assert not is_on(self.s) and not self.app.heard("handoffs"), self.app.heard("handoffs")
+        assert not self.app.heard("handoffs"), self.app.heard("handoffs")
         said = [r.get("label") or "" for r in sheet(self.s)["rows"]] if sheet(self.s) else []
         self.s.cmd("sheet", 1, "close")
         self.by_hand()
@@ -725,7 +731,71 @@ def test_no_program_switches_that_on(s):
     at.yes("the keyboard to do it")
 
 
-test_no_program_switches_that_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+test_no_program_switches_that_on.env = HERE
+
+
+def test_that_is_off_whenever_qoo_starts(s):
+    """It is for as long as this qoo runs. Nothing is written of it; and what a program may have written somewhere, in
+    the file of what was chosen, in the config file or in the environment, does not have it on. The log says so, once."""
+    from run import OUT
+    kept = os.path.join(s.dir, "kept")
+    env = {**HERE, "QOO_SETTINGS": kept, "QOO_CAN_RESTART": "1"}
+
+    @contextlib.contextmanager
+    def started(name, lines=0, config=None, **more):
+        """Another qoo, in which it is off until a hand at that window has switched it on."""
+        with contextlib.closing(Session(f"{s.name}-{name}", env={**env, **more}, config=config)) as q:
+            tablet, keys = hands(q)
+            app = Shower(q)
+            assert app.there() == "off"
+            app.do("hands", "-", 2)
+            app.new("film", "size=600x400")
+            app.do("part", "film-picture", "film", 0, 0, 600, 400, "2846c8")
+            app.do("handoff", "film", "film-picture")
+            app.do("state", "film", OFFERED)
+            app.do("number", "-", "042317")
+            film = titled(q, "film")["id"]
+            x, y = button(q, film)
+            time.sleep(LINGER)
+            assert not app.place() and how(q) is None and near(q.pixel("off", x - 50, y), BLUE)
+            switch_on(q, keys)
+            works(q, app, tablet, film)
+            app.do("number", "-", "042317")
+            wait_for(lambda: how(q) == "up", "the number")
+            log = read(os.path.join(OUT, f"{q.name}.log"))
+            said = [line for line in log.splitlines() if "Use windows on this Mac" in line]
+            assert len(said) == lines and "unknown setting" not in log, said
+            yield q
+            assert "handoff" not in read(kept), read(kept)
+
+    def ends(q, *now):
+        assert q.cmd("quit", "restart", *now)
+        assert q.proc.wait(timeout=10) == 85
+
+    with started("first") as q:
+        q.cmd("set", "clock", "12")
+        ends(q, "now")
+    with started("again") as q:
+        # (An app is asked to close first, and does.)
+        q.spawn_window(1, "foot")
+        ends(q)
+    with open(kept, "a") as f:
+        f.write("mac_handoff = on\n")
+    with started("written", 1) as q:
+        q.cmd("set", "clock", "24")
+        ends(q, "now")
+    with started("config", 1, config="mac_handoff = on\n") as q:
+        ends(q, "now")
+    with started("environment", 1, QOO_MAC_HANDOFF="on") as q:
+        ends(q, "now")
+    with open(kept, "a") as f:
+        f.write("mac_handoff = on\n")
+    with started("all", 1, config="mac_handoff = on\n", QOO_MAC_HANDOFF="on", QOO_DEFAULT_MAC_HANDOFF="on") as q:
+        q.cmd("set", "clock", "12")
+        ends(q, "now")
+    # (That it is off is how it is: no word about that.)
+    with started("no", config="mac_handoff = off\n", QOO_MAC_HANDOFF="off") as q:
+        pass
 
 
 def test_no_other_mouse_switches_that_on(s):
@@ -772,7 +842,7 @@ def test_no_other_mouse_switches_that_on(s):
     assert not page or "mac_handoff" not in [r["id"] for r in page["rows"]]
 
 
-test_no_other_mouse_switches_that_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+test_no_other_mouse_switches_that_on.env = HERE
 
 
 def test_switching_that_on_takes_a_moment(s):
@@ -816,13 +886,12 @@ def test_switching_that_on_takes_a_moment(s):
     no(by_hand, at.hand_moves, at.hand_clicks, goes, at.linger, is_back)
 
 
-test_switching_that_on_takes_a_moment.env = {"QOO_TEST_LOCAL_INPUT": "1", "QOO_LOCK_PASSWORD": "test",
-                                             "QOO_HANDOFF_SURE_MS": "700"}
+test_switching_that_on_takes_a_moment.env = {**HERE, "QOO_LOCK_PASSWORD": "test", "QOO_HANDOFF_SURE_MS": "700"}
 
 
 def test_who_is_told_where_a_macs_window_is(s):
     """Only the program that shows such windows, and none that an agent has started. It is told of its own."""
-    wires = hands(s)
+    wires = hands_on(s)
     assert Shower(s, "told-client").there() == "none"
     assert Shower(s, "qoo-mac-too").there() == "none"
     for how_much in ("windows=all",), ():
@@ -844,13 +913,13 @@ def test_who_is_told_where_a_macs_window_is(s):
     wait_for(lambda: app.heard("handoffs") == ["handoffs off"] and not app.place(), "that to be over")
 
 
-test_who_is_told_where_a_macs_window_is.env = ON
+test_who_is_told_where_a_macs_window_is.env = HERE
 
 
 def test_a_window_in_use_on_the_mac(s):
     """It is dimmed, and says so. Nobody can click in it here; but it can be moved and closed as any other. An agent
     is told why."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film()
     s.cmd("place", film, 300, 200)
@@ -888,7 +957,7 @@ def test_a_window_in_use_on_the_mac(s):
     wait_for(lambda: near(s.pixel("off", x + 50, y + 300), BLUE), "it to be as it was")
 
 
-test_a_window_in_use_on_the_mac.env = ON
+test_a_window_in_use_on_the_mac.env = HERE
 
 
 def how(s):
@@ -899,7 +968,7 @@ def how(s):
 def test_a_number_to_compare(s):
     """It is there for whoever is at the glass, for a minute at most, and only as long as everything is as it was.
     It takes no clicks. Nobody else can take it away, and nobody is told which one it is."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     under = app.new("under", "size=900x600")
     s.cmd("place", under, 350, 150)
@@ -958,13 +1027,13 @@ def test_a_number_to_compare(s):
     assert "042317" not in said and "042 317" not in said and "999999" not in said
 
 
-test_a_number_to_compare.env = {**ON, "QOO_LOCK_PASSWORD": "test", "QOO_MATCH_MS": "4000"}
+test_a_number_to_compare.env = {**HERE, "QOO_LOCK_PASSWORD": "test", "QOO_MATCH_MS": "4000"}
 
 
 def test_a_number_is_in_no_picture(s):
     """Not in one that a program takes of that screen, not in a screenshot, not in what an agent sees, and not on the
     screen of somebody else. It is not there meanwhile, whoever is at the glass is told why, and it comes back."""
-    wires = hands(s)  # (they are there for as long as this is)
+    wires = hands_on(s)  # (they are there for as long as this is)
     app = Shower(s)
     app.new("under", "size=900x600")
     share, agent = lend(s, "windows=all", "claude")
@@ -1016,13 +1085,13 @@ def test_a_number_is_in_no_picture(s):
     wait_for(lambda: how(s) == "up", "it once nobody looks", 5)
 
 
-test_a_number_is_in_no_picture.env = ON
+test_a_number_is_in_no_picture.env = HERE
 
 
 def test_a_number_while_pictures_come_and_go(s):
     """Somebody starts to look at this screen in the middle of it, stops, and does so again: the first picture they get
     has it no more, and neither has any other. It is there no longer for that, and nothing of it is left then."""
-    wires = hands(s)  # (they are there for as long as this is)
+    wires = hands_on(s)  # (they are there for as long as this is)
     app = Shower(s)
     app.new("under", "size=900x600")
     ports = iter(range(5950, 5970))
@@ -1063,7 +1132,7 @@ def test_a_number_while_pictures_come_and_go(s):
         assert how(s) is None, "it came back"
 
 
-test_a_number_while_pictures_come_and_go.env = {**ON, "QOO_MATCH_MS": "12000"}
+test_a_number_while_pictures_come_and_go.env = {**HERE, "QOO_MATCH_MS": "12000"}
 
 
 def arm(keys):
@@ -1097,7 +1166,7 @@ def returns(s, app, keys, film, cursor=1):
 def test_use_a_window_on_the_mac_by_keyboard(s):
     """Whoever has no mouse that will do presses Super+U, and then Return: that is one press of the control, in the
     middle of it. No other Return is, and every other one is the app's."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film()
     s.cmd("place", film, 300, 200)
@@ -1162,13 +1231,13 @@ def test_use_a_window_on_the_mac_by_keyboard(s):
         assert other and at - x - 20 <= other[0] and other[-1] <= at - x + 50, (at - x, other)
 
 
-test_use_a_window_on_the_mac_by_keyboard.env = ON
+test_use_a_window_on_the_mac_by_keyboard.env = HERE
 
 
 def test_a_key_for_the_mac_comes_to_nothing(s):
     """Whatever comes between Super+U and the end of that Return makes it nothing: and it has to be the keyboard of
     that window itself, all the time."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film()
     other = app.film("other")
@@ -1327,13 +1396,13 @@ def test_a_key_for_the_mac_comes_to_nothing(s):
     returns(s, app, again, film)
 
 
-test_a_key_for_the_mac_comes_to_nothing.env = {**ON, "QOO_LOCK_PASSWORD": "test"}
+test_a_key_for_the_mac_comes_to_nothing.env = {**HERE, "QOO_LOCK_PASSWORD": "test"}
 
 
 def test_what_lies_over_use_on_this_mac(s):
     """What is to be pressed is seen when it is, and until it counts. It does not matter whether what lies over it
     would take a click. With the keyboard it is all of it that has to be seen."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     film = app.film()
     two = s.new_cursor("two")
@@ -1442,13 +1511,13 @@ def test_what_lies_over_use_on_this_mac(s):
 
 
 LATER = 1.0
-test_what_lies_over_use_on_this_mac.env = {**ON, "QOO_HANDOFF_SURE_MS": "700"}
+test_what_lies_over_use_on_this_mac.env = {**HERE, "QOO_HANDOFF_SURE_MS": "700"}
 
 
 def test_what_is_carried_over_use_on_this_mac(s):
     """A window that a mouse carries is put where it is once for a picture. Whether it lies over what is to be pressed
     goes by where it is now, between two pictures too: of this screen there is one in a second."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     mouse = plugged(s, "Plain Mouse", 5)
     app = Shower(s)
     film = app.film()
@@ -1500,13 +1569,13 @@ def test_what_is_carried_over_use_on_this_mac(s):
     assert mouse.sync()
 
 
-test_what_is_carried_over_use_on_this_mac.env = {**ON, "QOO_HANDOFF_SURE_MS": "300"}
+test_what_is_carried_over_use_on_this_mac.env = {**HERE, "QOO_HANDOFF_SURE_MS": "300"}
 
 
 def test_use_on_this_mac_while_qoo_is_to_end(s):
     """The note about what has to be closed first is over it like anything else. The windows of the Mac are not asked
     to close; and once qoo stays, all of it is as it was."""
-    tablet, keys = hands(s)
+    tablet, keys = hands_on(s)
     app = Shower(s)
     app.do("hands", "-", 2)
     film = app.film(size=(300, 90))
@@ -1556,7 +1625,7 @@ def test_use_on_this_mac_while_qoo_is_to_end(s):
     stays()
 
 
-test_use_on_this_mac_while_qoo_is_to_end.env = {**ON, "QOO_EXIT_GRACE_MS": "80"}
+test_use_on_this_mac_while_qoo_is_to_end.env = {**HERE, "QOO_EXIT_GRACE_MS": "80"}
 
 
 def test_what_the_kernel_says_of_it(s):
@@ -1600,9 +1669,9 @@ STAT(stat64, stat64)
 """)
     subprocess.run(["cc", "-Wall", "-shared", "-fPIC", "-o", made + ".so", made + ".c", "-ldl"], check=True)
     asan = os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"
-    q = Session(s.name + "-told", env={**ON, "LD_PRELOAD": made + ".so", "ASLEEP": asleep, "ASAN_OPTIONS": asan})
+    q = Session(s.name + "-told", env={**HERE, "LD_PRELOAD": made + ".so", "ASLEEP": asleep, "ASAN_OPTIONS": asan})
     try:
-        tablet, keys = hands(q)
+        tablet, keys = hands_on(q)
         os.mkdir(os.path.join(q.dir, "box"))
         os.mkdir(os.path.join(q.dir, "other"))
         assert Shower(q, "box/qoo-mac").there() == "none"
@@ -1632,9 +1701,9 @@ STAT(stat64, stat64)
     if subprocess.run([*box, "true"], capture_output=True).returncode:
         print("    (no program may have a mount namespace of its own here: that was the pretended one alone)")
         return
-    wires = hands(s)  # (they are there for as long as this is)
+    wires = hands_on(s)  # (they are there for as long as this is)
     assert Shower(s).there() == "on"
     assert Shower(s, "boxed/qoo-mac", box=" ".join(box)).there() == "none"
 
 
-test_what_the_kernel_says_of_it.env = ON
+test_what_the_kernel_says_of_it.env = HERE
