@@ -98,6 +98,7 @@
 
 ### Fixes in this update
 
+- **A screen shared with `qoo-share` can only be opened from its own page.** Without `--door`, any page open in a browser on this machine could connect to it. `./dev demo` checks this too. With `--door`, and for `./dev host`, this was already so.
 - **A screenshot is for whoever took it.** The small picture on *Screenshot saved* is grey in the pictures of agents and others who may not see everything. And one taken while somebody swipes between desktops no longer shows a window that is hidden from the person who takes it.
 - Saying *It is mine* to a second mouse could end the session if a program had typed with that pointer.
 - When an agent’s share ends while it holds a key, nobody else’s keys are let go of.

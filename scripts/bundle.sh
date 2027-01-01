@@ -17,6 +17,7 @@ cp /src/scripts/qoo-apart "$D/bin/qoo-apart"
 cp /src/scripts/qoo-door "$D/bin/qoo-door"
 cp /src/scripts/qoo-gate "$D/bin/qoo-gate"
 cp /src/scripts/qoo_log.py "$D/bin/qoo_log.py"
+cp /src/scripts/qoo_origin.py "$D/bin/qoo_origin.py"
 mkdir -p "$D/share/qoo/door"
 for file in index.html page.css page.js mac.html mac.css mac.js; do
 	cp "/src/collaboration/door/page/$file" "$D/share/qoo/door/"

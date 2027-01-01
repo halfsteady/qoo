@@ -1634,7 +1634,7 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
         self.fake, self.run, tools = (os.path.join(self.top, n) for n in ("fake", "run", "tools"))
         for d in ("fake/containers", "fake/nets", "fake/screens", "run", "tools", "scripts", "dist/bin", "collaboration/door/page"):
             os.makedirs(os.path.join(self.top, d))
-        for name in ("host.sh", "qoo-share", "qoo-gate", "qoo-door", "qoo_log.py"):
+        for name in ("host.sh", "qoo-share", "qoo-gate", "qoo-door", "qoo_log.py", "qoo_origin.py"):
             shutil.copy(os.path.join(ROOT, "scripts", name), os.path.join(self.top, "scripts", name))
         for path, text in ((tools + "/docker", self.DOCKER),
                            (tools + "/tailscale", '#!/bin/sh\ncase "$1" in ip) cat "$FAKE/address" ;; *) cat "$FAKE/status" 2>/dev/null || echo "{}" ;; esac\n'),
