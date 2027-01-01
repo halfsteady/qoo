@@ -71,6 +71,7 @@ struct sheet_row {
 	enum row_kind kind;
 	char id[48];
 	char label[640];
+	char title[640];  // of a window, under what its app is called
 	const char *paragraph; // long, static entries in About
 	char value[256];  // the text at the right, or what a field holds
 	char hint[72];    // shown in an empty field

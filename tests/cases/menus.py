@@ -828,12 +828,12 @@ def test_a_list_changes_where_nobody_sees_it(s):
     for r, row in ((away[-1], "one that is out of sight"), (seen[1], "one that is in sight")):
         for n in range(3):
             frame = look()
-            app.do("call", r["label"], f"{r['label']}_{n}")  # (that is what it is called to us)
-            titled(s, f"{r['label']} {n}")
+            app.do("call", r["title"], f"{r['title']}_{n}")  # (that is what it is called to us)
+            titled(s, f"{r['title']} {n}")
             told = agent.raw(f"guard frame={frame} scroll-at {cid} {point(seen[0])[0]} {point(seen[0])[1]} 0")
             assert told["ok"], (row, n, told)
     # Nor when one goes that is out of sight in the list, and everywhere else.
-    assert rows()[-1]["value"] == "minimized" and not rows()[-1]["visible"], rows()[-1]
+    assert rows()[-1]["value"] == "Minimized" and not rows()[-1]["visible"], rows()[-1]
     frame, n = look(), len(rows())
     app.do("hide", "w0")
     wait_for(lambda: len(rows()) == n - 1, "the list to be shorter")
@@ -846,7 +846,7 @@ def test_a_list_changes_where_nobody_sees_it(s):
     assert refused(told, "stale_ref") and "menu" in told["error"], told
     # The one that was in the picture is the one there is.
     frame, target = look(), next(r for r in rows() if r["visible"])
-    app.do("call", target["label"].split(" ")[0], "at_last")
+    app.do("call", target["title"].split(" ")[0], "at_last")
     titled(s, "at last")
     told = agent.raw(f"guard frame={frame} click {cid} {point(target)[0]} {point(target)[1]}")
     assert told["ok"] and s.cursors()[cid]["focus"] == int(target["id"].split("-")[1]), (told, target)
@@ -1584,9 +1584,10 @@ def test_a_bar_with_little_room(s):
     alex.cmd("click", *alex.item("windows"))
     told = inside(sheet(s, alex.cursor))
     assert [r["id"] for r in told["rows"]] == [f"window-{ids[n]}" for n in (6, 5, 4, 3, 2, 0)], told
-    assert [r["label"] for r in told["rows"]] == [f"number {n}" for n in (6, 5, 4, 3, 2, 0)], told
+    assert [(r["label"], r["title"]) for r in told["rows"]] == \
+        [("Terminal", f"number {n}") for n in (6, 5, 4, 3, 2, 0)], told
     assert [(r["value"], r["enabled"], "tail" in r) for r in told["rows"]] == [("", True, True),
-        ("minimized", True, True), ("", True, True), ("", True, True), ("view only", False, False),
+        ("Minimized", True, True), ("", True, True), ("", True, True), ("View only", False, False),
         ("", True, True)], told
     click(f"window-{ids[2]}")  # (that does nothing)
     assert sheet(s, alex.cursor) and not s.cursors()[alex.cursor]["focus"]
@@ -1610,7 +1611,7 @@ def test_a_bar_with_little_room(s):
     assert "tail" in sheet_row(s, f"window-{ids[6]}", alex.cursor)
     s.cmd("person", alex.who, "window", ids[6], "see")
     row = wait_for(lambda: (lambda r: not r["enabled"] and r)(sheet_row(s, f"window-{ids[6]}", alex.cursor)), "it to say so")
-    assert row["value"] == "view only" and "tail" not in row, row
+    assert row["value"] == "View only" and "tail" not in row, row
     click(f"window-{ids[6]}")
     assert s.cursors()[alex.cursor]["focus"] == ids[5] and sheet(s, alex.cursor)
     s.cmd("sheet", alex.cursor, "close")
@@ -1793,7 +1794,7 @@ def test_a_main_screen_with_little_room(s):
     i = next(i for i in agent.cmd("panel")["items"] if i["kind"] == "windows")
     agent.cmd("click", share["cursor"], i["x"] + 20, i["y"] + 15)
     told = sheet(s, share["cursor"])
-    assert [r["label"] for r in told["rows"]] == ["letter"], told
+    assert [r["title"] for r in told["rows"]] == ["letter"], told
     s.cmd("unshare", share["id"])
     s.cmd("focus", 1, a)
     assert s.cursors()[1]["focus"] == a

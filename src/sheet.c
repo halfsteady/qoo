@@ -154,8 +154,11 @@ uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
 		row.cell = -1; // (where the pointer is)
 		if (list) {
 			memset(row.label, 0, sizeof(row.label));
+			memset(row.title, 0, sizeof(row.title));
 			memset(row.app, 0, sizeof(row.app));
-			if (sheet->menu == MENU_RUNNING) memset(row.value, 0, sizeof(row.value));
+			if (sheet->menu == MENU_RUNNING || sheet->menu == MENU_WINDOWS) {
+				memset(row.value, 0, sizeof(row.value));
+			}
 		} else if (sheet->kind == SHEET_MENU && sheet->menu == MENU_SOUND) {
 			/* (Louder, or the next song: a press is for the same thing.) */
 			memset(row.label, 0, sizeof(row.label));
@@ -1359,6 +1362,10 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		if (row->kind == ROW_FIELD) qoo_field_describe(launcher, out, row->id);
 		fputs(",\"label\":", out);
 		qoo_json_string(out, row->notice ? sheet_notice_label(sheet, row) : sheet_label(row));
+		if (row->title[0]) {
+			fputs(",\"title\":", out);
+			qoo_json_string(out, row->title);
+		}
 		fputs(",\"value\":", out);
 		if (row->levels == LEVELS_OWN && !row->nchoices) {
 			char value[sizeof(row->hint) + sizeof(row->value) + 8];

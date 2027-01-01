@@ -1,6 +1,7 @@
 /* The rows of each menu, and checks made again when a row is used. */
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "sheet.h"
 #include "sound.h"
@@ -601,6 +602,24 @@ static void add_layout_row(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	}
 }
 
+/* How much of a window's title there is to say under the name of its app, which is not said
+ * twice: nothing of one that is only that, and not " - Mousepad" at the end of another. */
+static size_t title_under(const char *title, const char *app) {
+	static const char *const between[] = {" - ", " — ", " – "};
+	size_t all = strlen(title), name = strlen(app);
+	if (!strcasecmp(title, app)) {
+		return 0;
+	}
+	for (size_t i = 0; i < sizeof(between) / sizeof(between[0]); i++) {
+		size_t rest = name + strlen(between[i]);
+		if (all > rest && !strcasecmp(title + all - name, app) &&
+				!strncmp(title + all - rest, between[i], rest - name)) {
+			return all - rest;
+		}
+	}
+	return all;
+}
+
 /* What the bar has no room for (panel.c): the desktops of a screen, */
 static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
@@ -710,22 +729,26 @@ static bool build_window_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	int n = output ? qoo_panel_list(by, output, windows, QOO_LISTED_MAX) : 0;
 	sheet->here = -1;
 	for (int i = 0; i < n; i++) {
+		const char *app_id = windows[i]->xdg_toplevel->app_id, *title = windows[i]->xdg_toplevel->title;
+		const char *app = qoo_app_name_in_apps(by->server, app_id);
 		char id[48];
 		snprintf(id, sizeof(id), "window-%u", windows[i]->id);
 		sheet->here = by->focus == windows[i] ? sheet->nrows : sheet->here;
-		struct sheet_row *row = sheet_add_item(sheet, id, qoo_toplevel_title(windows[i]),
+		struct sheet_row *row = sheet_add_item(sheet, id, app ? app : qoo_toplevel_title(windows[i]),
 			ACT_LIST_WINDOW);
-		const char *app_id = windows[i]->xdg_toplevel->app_id;
+		if (app && title) {
+			g_autofree char *under = g_strndup(title, title_under(title, app));
+			qoo_text_copy(row->title, sizeof(row->title), under);
+		}
 		row->window = windows[i]->id;
 		row->disabled = !qoo_may_touch(by, windows[i]);
 		snprintf(row->app, sizeof(row->app), "%s", app_id && app_id[0] ? app_id : "?");
+		snprintf(row->value, sizeof(row->value), "%s", row->disabled ? "View only" :
+			windows[i]->minimized ? "Minimized" : by->focus == windows[i] ? "Active" : "");
 		if (row->disabled) {
-			snprintf(row->value, sizeof(row->value), "view only");
 			continue;
-		} else if (windows[i]->minimized) {
-			snprintf(row->value, sizeof(row->value), "minimized");
 		}
-		snprintf(row->tail, sizeof(row->tail), "More");
+		snprintf(row->tail, sizeof(row->tail), "Actions");
 		row->tail_action = ACT_LIST_MENU;
 		row->plain_tail = true;
 	}

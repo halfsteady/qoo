@@ -1398,7 +1398,7 @@ def windows_in_turn(s, phone=None):
             tap(phone, "windows")
             rows = sheet(s, cursor)["rows"]
             assert [r["id"] for r in rows] == [f"window-{w}" for w in reversed(places)], rows
-            assert [r["id"] for r in rows if r["value"] == "minimized"] == (
+            assert [r["id"] for r in rows if r["value"] == "Minimized"] == (
                 [f"window-{away}"] if away else [])
             phone.cmd("key", "Escape")
             assert not sheet(s, cursor) and s.cursors()[cursor]["focus"] == focus

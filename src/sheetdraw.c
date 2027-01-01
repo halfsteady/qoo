@@ -27,6 +27,8 @@
 #define CROSS_W 28
 #define METERS_H 46
 #define NOTICE_ICON 26
+#define WINDOW_H 52 // its app, and under that its title
+#define WINDOW_ICON 28
 #define CHOICE_H 46 // what there is to choose from, beside what it is about
 #define CHOICE_TALL 60 // or under it
 #define CHOICE_TOUCH 96 // and with what is said of it, where it is likely to be touched
@@ -47,6 +49,7 @@
 
 static const float text_color[4] = {0.93f, 0.94f, 0.96f, 1.0f};
 static const float dim_color[4] = {0.60f, 0.63f, 0.69f, 1.0f};
+static const float soft_color[4] = {0.79f, 0.81f, 0.86f, 1.0f};
 static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
 static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
@@ -246,6 +249,9 @@ static bool below(const struct sheet_row *row) {
 }
 
 static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
+	if (row->action == ACT_LIST_WINDOW) { // (all alike, whatever there is to say of each)
+		return WINDOW_H;
+	}
 	int one = sheet->touch ? ITEM_TALL :
 		sheet->kind == SHEET_SETTINGS && !row->one && !below(row) ? FIELD_H : ITEM_H;
 	/* (What an agent is doing is all there, if on a line of its own.) */
@@ -765,7 +771,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		qoo_text_size(font, row->choice[cell], box.width - 4, &tw, &th);
 		qoo_text_draw(cr, font, row->choice[cell], x + box.x + (box.width - tw) / 2.0,
 			y + box.y + (box.height - th) / 2.0, box.width - 4, on ? text_color :
-			never ? dim_color : (const float[]){0.79f, 0.81f, 0.86f, 1});
+			never ? dim_color : soft_color);
 	}
 	if (row->tail[0]) {
 		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height,
@@ -918,6 +924,29 @@ static void draw_back_pictures(cairo_t *cr, struct qoo_sheet *sheet) {
 	}
 }
 
+/* A window in the list: what its app is called, and under that its title and how it is. The
+ * title is what gives way, but not to "Active", which its ground says as well. */
+static void draw_window(cairo_t *cr, const struct sheet_row *row, double x, double y, int room,
+		bool selected) {
+	const float *under = selected ? soft_color : dim_color;
+	char how[sizeof(row->value) + 8];
+	int th, small, title = 0, state = 0;
+	snprintf(how, sizeof(how), "%s%s", row->title[0] && row->value[0] ? " · " : "", row->value);
+	qoo_text_size(FONT, "Ag", 0, NULL, &th);
+	qoo_text_size(FONT_SMALL, "Ag", 0, NULL, &small);
+	if (row->title[0]) qoo_text_size(FONT_SMALL, row->title, 0, &title, NULL);
+	if (how[0]) qoo_text_size(FONT_SMALL, how, 0, &state, NULL);
+	if (title + state > room && !strcmp(row->value, "Active")) state = 0;
+	double top = y + (row->h - th - (title || state ? small + 1 : 0)) / 2.0, end = x;
+	qoo_text_name(cr, FONT, row->label, x, top, room, row->disabled ? dim_color : text_color);
+	if (title) { // (one point more: what it measures is rounded)
+		end += qoo_text_name(cr, FONT_SMALL, row->title, x, top + th + 1, room - state + 1, under);
+	}
+	if (state) {
+		qoo_text_draw(cr, FONT_SMALL, how, end, top + th + 1, room, under);
+	}
+}
+
 static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double x, double y) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -1017,12 +1046,13 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		lx += 20;
 	}
 	if (row->app[0]) {
+		int size = row->action == ACT_LIST_WINDOW ? WINDOW_ICON : 20;
 		cairo_push_group(cr);
 		qoo_icon_draw(cr, qoo_icon_for_app_id(launcher->cursor->server, row->app),
-			row->label, lx, y + (row->h - 20) / 2.0, 20);
+			row->label, lx, y + (row->h - size) / 2.0, size);
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, row->disabled ? 0.45 : 1);
-		lx += 30;
+		lx += size + 10;
 	}
 	if (row->mark) {
 		cairo_new_path(cr);
@@ -1133,8 +1163,12 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		qoo_text_block(cr, FONT_SMALL, row->value, lx, y + 25, (int)(right - lx), 12, dim_color);
 		return;
 	}
+	if (row->action == ACT_LIST_WINDOW) {
+		draw_window(cr, row, lx, y, (int)(right - lx), selected);
+		return;
+	}
 	/* Window titles and desktop names may only differ at the end. */
-	bool name = row->action == ACT_LIST_WINDOW || row->action == ACT_RUN_GO ||
+	bool name = row->action == ACT_RUN_GO ||
 		(row->action == ACT_DESK_GO && (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES));
 	if (row->label_h) {
 		if (name) {
