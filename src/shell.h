@@ -250,6 +250,7 @@ struct qoo_found { // a window that is open, among what was searched for
 #define QOO_SHORTCUTS 48
 struct qoo_shortcut {
 	const char *action;
+	const char *elsewhere; // the same for who is not at such a window just now (trying.c), or NULL
 	char keys[48];
 	bool now; // it would do something where they are
 };

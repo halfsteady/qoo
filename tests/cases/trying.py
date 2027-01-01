@@ -12,6 +12,7 @@ from cases.inputs import LOCAL, Keys, page, selected
 
 LIST = "Not in the list of qoo’s shortcuts"
 NOT_NOW = "  ·  not possible just now"
+TO_THE_MAC = "Readies “Use on this Mac” in a Mac’s window"
 WINDOW = "Plugged in by the window that shows this machine"
 BROWSER = "From a program connected to qoo, like a browser"
 
@@ -118,7 +119,7 @@ def test_trying_a_macs_keys(s):
     s.cmd("focus", 1, window)
     trying(s)
     for chord, says in {
-            "ctrl+super+u": ("Ctrl+Cmd+U", LIST), "super+q": ("Cmd+Q", "Close window"),
+            "ctrl+super+u": ("Ctrl+Cmd+U", TO_THE_MAC + NOT_NOW), "super+q": ("Cmd+Q", "Close window"),
             "super+space": ("Cmd+Space", "Search windows and apps"),
             "ctrl+super+left": ("Ctrl+Cmd+Left", "Snap to half the screen"),
             "ctrl+super+up": ("Ctrl+Cmd+Up", "Maximize or restore"),
@@ -519,6 +520,9 @@ def test_trying_from_afar(s):
             now["moved"][0].endswith("Mouse Number 2") and now["pressed"][0].startswith("Left button of Extra"), now
         s.screenshot(size)
         assert all(r["visible"] for r in sheet(s, cursor)["rows"]), sheet(s, cursor)
+        long.tap("alt+u")  # (of what there is to say about a key, this takes the most room)
+        assert told(s, cursor)["key"] == ("Alt+U", TO_THE_MAC + NOT_NOW), told(s, cursor)
+        s.screenshot(f"{size}-mac")
         s.cmd("launcher", cursor, "close")
     s.alive()
 

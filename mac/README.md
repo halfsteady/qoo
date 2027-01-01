@@ -99,7 +99,8 @@ Off is always possible, also with `qooctl set mac_handoff off`.
   yet, with or without clipboard sharing.)
 - **With the keyboard**, press *Super+U* in that window, let go of it, and press *Return*.
   This works either way. With a Mac's shortcuts it is *Ctrl+Cmd+U* for now: whether UTM lets
-  that through has not been tried.
+  that through has not been tried. *Settings → Mouse and keyboard → Try your keys and mouse…*
+  in qoo shows whether it arrives.
 
 The button has to be in sight, with the keyboard all of it. Anything else that you do before
 it is done calls it off: another key, a key that is still held, the wheel, the mouse that goes

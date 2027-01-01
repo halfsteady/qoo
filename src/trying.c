@@ -224,8 +224,9 @@ static void say_does(struct qoo_trying *now, struct qoo_cursor *by, bool mac, ui
 		found = listed(all, n, held, key);
 	} while (!found && second_way(by->server, mac, &mods, key, sizeof(key)));
 	if (found) {
-		snprintf(now->does, sizeof(now->does), "%s%s", found->action,
-			found->now ? "" : "  ·  not possible just now");
+		/* (Settings is what they are in here: "this window" would be that.) */
+		snprintf(now->does, sizeof(now->does), "%s%s", found->elsewhere ? found->elsewhere :
+			found->action, found->now ? "" : "  ·  not possible just now");
 	} else {
 		/* (Some have more than one way, and not each of those is in it: this much is true.) */
 		snprintf(now->does, sizeof(now->does), "Not in the list of qoo’s shortcuts");

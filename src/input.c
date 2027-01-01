@@ -579,6 +579,7 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		bool show;
 		const char *action, *keys, *mac; // (mackeys.c)
 		bool bare; // a key of its own, without Mod
+		const char *elsewhere;
 	} rows[] = {
 		{live, "Search windows and apps", "Space", "Cmd+Space"},
 		{live && qoo_may_open(cursor), "Open a terminal", "Enter", "Ctrl+Cmd+Enter"},
@@ -605,7 +606,8 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{window, "Toggle always on top", "P", "Ctrl+Cmd+P"},
 		{window && w->sticky, "Stop showing on every desktop", "Shift+P", "Ctrl+Cmd+Shift+P"},
 		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q", "Cmd+Q"},
-		{live && qoo_handoff_can(cursor), "Use this window on the Mac", "U", "Ctrl+Cmd+U"},
+		{live && qoo_handoff_can(cursor), "Use this window on the Mac", "U", "Ctrl+Cmd+U",
+			.elsewhere = "Readies “Use on this Mac” in a Mac’s window"},
 		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9", "Ctrl+Option+Cmd+1…9"},
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
 			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
@@ -630,6 +632,7 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		out[n].now = rows[i].show;
 		out[n].action = rows[i].action;
+		out[n].elsewhere = rows[i].elsewhere;
 		if (mac || rows[i].bare) {
 			snprintf(out[n++].keys, sizeof(out[0].keys), "%s", mac ? rows[i].mac : rows[i].keys);
 		} else {
