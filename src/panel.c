@@ -129,22 +129,26 @@ static struct panel_item *panel_add_item(struct qoo_panel *panel, enum panel_ite
 	return item;
 }
 
+enum clock_detail { TIME_ONLY, WITH_DATE, WITH_WEEKDAY };
+
 /* "Mon 21 Dec  16:05", or as Settings has it: a 12-hour clock, no date. */
-static void clock_text(struct qoo_server *server, char *buf, size_t size, bool brief) {
+static void clock_text(struct qoo_server *server, char *buf, size_t size, enum clock_detail detail) {
 	time_t now = time(NULL);
 	struct tm tm;
 	localtime_r(&now, &tm);
 	const char *hours = getenv("QOO_CLOCK");
 	const char *date = getenv("QOO_CLOCK_DATE");
 	bool twelve = hours && !strcmp(hours, "12");
-	bool dated = !brief && (!date || strcmp(date, "off"));
-	strftime(buf, size, dated ? (twelve ? "%a %-d %b  %-I:%M %p" : "%a %-d %b  %H:%M") :
-		(twelve ? "%-I:%M %p" : "%H:%M"), &tm);
+	if (date && !strcmp(date, "off")) detail = TIME_ONLY;
+	const char *format = detail == WITH_WEEKDAY ? (twelve ? "%a %-d %b  %-I:%M %p" : "%a %-d %b  %H:%M") :
+		detail == WITH_DATE ? (twelve ? "%-d %b  %-I:%M %p" : "%-d %b  %H:%M") :
+		(twelve ? "%-I:%M %p" : "%H:%M");
+	strftime(buf, size, format, &tm);
 }
 
 /* No more than the time, as it is in the bar. */
 void qoo_clock_brief(struct qoo_server *server, char *buf, size_t size) {
-	clock_text(server, buf, size, true);
+	clock_text(server, buf, size, TIME_ONLY);
 }
 
 /* The windows on the desktop this screen is showing, in the order they
@@ -314,7 +318,13 @@ static void draw_house(cairo_t *cr, double x, double y, bool full) {
 static int desktop_button(struct qoo_panel *panel, struct qoo_output *output, int d, bool listed,
 		int most, char *label, size_t size, int *text_width) {
 	bool home = home_button(output, d);
-	if (d < 0) { // (they are on none of these just now)
+	if (d < 0 && !most && output) {
+		int count = 0;
+		for (int i = 0; i < output->ndesktops; i++) {
+			if (!panel->own || qoo_desktop_open_to(output, i, panel->own)) count++;
+		}
+		snprintf(label, size, "%d", count);
+	} else if (d < 0) { // (they are on none of these just now)
 		snprintf(label, size, output ? "Desktops" : "");
 	} else if (home && panel->own && qoo_home_owner(output) != panel->own->who) {
 		qoo_text_copy(label, size, qoo_home_owner_name(output));
@@ -329,9 +339,9 @@ static int desktop_button(struct qoo_panel *panel, struct qoo_output *output, in
 	return button_width(panel, width + (listed ? 16 : 0));
 }
 
-/* Would they take more than this? */
-static bool desktops_crowd(struct qoo_panel *panel, struct qoo_output *home, bool others,
-		int room, bool listed) {
+/* Room for the desktop buttons, including the gaps. */
+static int desktops_width(struct qoo_panel *panel, struct qoo_output *home, bool others,
+		bool listed) {
 	struct qoo_output *at = panel->output;
 	char label[160];
 	int all = 0, tw;
@@ -355,7 +365,7 @@ static bool desktops_crowd(struct qoo_panel *panel, struct qoo_output *home, boo
 		all += (at->home && at != home ? desktop_button(panel, at, 0, true, PANEL_NAME_W, label,
 			sizeof(label), &tw) : PANEL_HOMES_W) + 6;
 	}
-	return all > room;
+	return all;
 }
 
 static void cursor_devices(struct qoo_cursor *cursor, bool *mouse,
@@ -409,7 +419,7 @@ static int draw_place(cairo_t *cr, struct qoo_panel *panel, struct qoo_output *o
 	int full = output ? desktop_button(panel, output, d, listed, most, label, sizeof(label), &tw) :
 		PANEL_HOMES_W;
 	int sign = output && d >= 0 && output->planes[d].on ? 14 : 0, house = home ? PANEL_HOUSE_W : 0;
-	if (!most) { // Only the house and the arrow fit. The zoom button is beside them.
+	if (!most) { // Only the house or the count fits beside the arrow.
 		full = PANEL_TOUCH_W;
 		sign = 0;
 	}
@@ -450,7 +460,7 @@ static int draw_place(cairo_t *cr, struct qoo_panel *panel, struct qoo_output *o
 		cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.85 : 0.50);
 		draw_infinite(cr, x + dw - sign - 1.5 + 5, h / 2.0);
 	}
-	if (most) {
+	if (most || d < 0) {
 		int room = dw - sign - house - 8;
 		if (tw > room) tw = room;
 		int text = x + house + (dw - house - sign - tw) / 2;
@@ -928,11 +938,11 @@ static void panel_render(struct qoo_panel *panel) {
 	int after = (plane ? PANEL_ZOOM_W : 0) + (all_at_once ? 24 + 8 : narrow ? 4 : 8);
 	int edge = narrow ? 8 : 14, clock_tw;
 	char clock[64];
-	clock_text(server, clock, sizeof(clock), true);
+	qoo_clock_brief(server, clock, sizeof(clock));
 	qoo_text_size(PANEL_FONT, clock, 0, &clock_tw, NULL);
 	int clock_w = button_width(panel, clock_tw);
 	int name_w = PANEL_NAME_W;
-	bool listed = narrow, single = narrow, timed = true;
+	bool listed = narrow, single = narrow, timed = true, count_only = false;
 	int titles = need;
 	/* So many of the signs, and what they take. (Without the bell, its list is behind the
 	 * clock, with a dot.) */
@@ -970,12 +980,42 @@ static void panel_render(struct qoo_panel *panel) {
 		int places = room;
 		if (touch && n) {
 			titles = n * (PANEL_WINDOW_TITLE + PANEL_GAP) - PANEL_GAP;
-			if (titles > w / 3) titles = w / 3;
-			places -= titles - need;
+			places -= (titles > w / 3 ? w / 3 : titles) - need;
 		}
-		listed = desktops_crowd(panel, home, others, places < w / 2 ? places : w / 2, false);
+		int span = desktops_width(panel, home, others, false);
+		listed = span > (places < w / 2 ? places : w / 2);
+		if (listed) span = desktops_width(panel, home, others, true);
 		/* Even the homes may have to go in the list, as on a phone. */
-		single = touch && listed && (home || others) && desktops_crowd(panel, home, others, room, true);
+		single = touch && listed && (home || others) && span > room;
+
+		/* Keep the bar still when a title changes. Budget by window count, giving
+		 * up the weekday, the word Desktops and finally the date, in that order. */
+		if (!fit && !single) {
+			int some = (n < 3 ? n : 3) * (PANEL_WINDOW_MIN + PANEL_GAP);
+			if (some < titles) some = titles;
+			int space = room + need + clock_w - span - some;
+			for (enum clock_detail detail = WITH_WEEKDAY; detail >= WITH_DATE; detail--) {
+				char dated[64];
+				clock_text(server, dated, sizeof(dated), detail);
+				qoo_text_size(PANEL_FONT, dated, 0, &tw, NULL);
+				int width = button_width(panel, tw);
+				if (width > space && detail == WITH_DATE && touch && n && listed &&
+						panel->desks && panel->desks != panel->output) {
+					char label[160];
+					int len;
+					space += desktop_button(panel, panel->desks, -1, true, name_w,
+						label, sizeof(label), &len) - PANEL_TOUCH_W;
+					count_only = true;
+				}
+				if (width <= space) {
+					snprintf(clock, sizeof(clock), "%s", dated);
+					clock_tw = tw;
+					clock_w = width;
+					break;
+				}
+				if (!touch || !n) break;
+			}
+		}
 	}
 
 	/* The desktops: the one showing is lit, ones with windows on them are marked with a
@@ -994,8 +1034,8 @@ static void panel_render(struct qoo_panel *panel) {
 			x += 4; // (they are of another kind)
 		}
 		if (listed && !single && desks) {
-			x += draw_place(cr, panel, desks, desks == output ? on : -1, PANEL_DESKTOPS, x, name_w,
-				ty) + 2;
+			x += draw_place(cr, panel, desks, desks == output ? on : -1, PANEL_DESKTOPS, x,
+				count_only ? 0 : name_w, ty) + 2;
 		}
 		for (int d = 0; desks && !listed && d < desks->ndesktops; d++) {
 			if (panel->own ? qoo_desktop_open_to(desks, d, panel->own) :
@@ -1046,19 +1086,6 @@ zoom:
 
 	/* Right side, laid out from the edge inwards: clock, then cursors. */
 	int right = w - edge;
-	if (!narrow && !fit) { // with the date, if that is not the room of a window's button
-		char dated[64];
-		int some = (n < 3 ? n : 3) * (PANEL_WINDOW_MIN + PANEL_GAP);
-		clock_text(server, dated, sizeof(dated), false);
-		qoo_text_size(PANEL_FONT, dated, 0, &tw, NULL);
-		int dated_w = button_width(panel, tw);
-		if (some < titles) some = titles;
-		if (right - dated_w - edge - signs_w - PANEL_PILL_LEAST - 12 - some >= x) {
-			snprintf(clock, sizeof(clock), "%s", dated);
-			clock_tw = tw;
-			clock_w = dated_w;
-		}
-	}
 	if (fit) {
 		right -= clock_w;
 		qoo_rounded_rect(cr, right, by, clock_w, bh, 7);

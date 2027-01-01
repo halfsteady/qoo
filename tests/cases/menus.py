@@ -2570,3 +2570,38 @@ def test_open_an_app_on_a_phone(s):
     ben.cmd("view", "back")
     assert not ben.cmd("view")["near"]
     s.alive()
+
+
+def test_tablet_bar_makes_room_for_titles(s):
+    """The window count budgets the bar. Long titles do not change those budgets."""
+    alex = Own(s, "Morgan", "820x1180", home=True, touch=True)
+    app = Told(s, alex.cursor)
+
+    def widths():
+        items = alex.cmd("panel")["items"]
+        return {k: [i["width"] for i in items if i["kind"] == k] for k in ("window", "clock", "desktops")}
+
+    for _ in range(5):
+        s.cmd("desktop-add", screen_name(s))
+    roomy = widths()
+    app.new("Calendar")
+    app.new("Drafts")
+    app.new("Notebook")
+    compact = widths()
+    assert len(compact["window"]) == 3 and min(compact["window"]) >= 104, compact
+    assert compact["clock"] and compact["clock"] < roomy["clock"], (roomy, compact)
+    assert compact["desktops"] == [40], compact
+    app.do("hide", "Drafts")
+    wait_for(lambda: len(widths()["window"]) == 2, "two buttons")
+    app.new("A-very-long-document-title")
+    assert widths() == compact
+    # Allow for different weekday and month lengths. The date returns before
+    # the word Desktops, and the weekday only when both of those fit.
+    stages = []
+    for width in range(820, 1101, 10):
+        s.cmd("audience", alex.id, "size", f"{width}x760+touch")
+        bar = widths()
+        stage = (bar["clock"] > compact["clock"], bar["desktops"] > [40], bar["clock"] == roomy["clock"])
+        if not stages or stages[-1] != stage:
+            stages.append(stage)
+    assert stages == [(False, False, False), (True, False, False), (True, True, False), (True, True, True)]
