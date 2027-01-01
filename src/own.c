@@ -527,7 +527,7 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	qoo_panel_update(cursor->server);
 }
 
-/* At a phone, bring up what they started. Back lasts until another launch,
+/* At a phone, bring up what they started. Undo fit lasts until another launch,
  * so neither focusing a window nor a dialog appearing is enough. */
 void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	struct qoo_audience *audience = own_of(cursor);

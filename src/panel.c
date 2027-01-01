@@ -33,12 +33,16 @@
 #define PANEL_WINDOW_MIN 56
 #define PANEL_WINDOW_TITLE 140 // room for a title before grouping touch buttons
 #define PANEL_LIST_W 44  // the button of the windows that have none
+#define PANEL_LIST_TEXT 28 // in it, what there is beside how many they are,
+#define PANEL_LIST_ICON 30 // or before the title of a single one,
+#define PANEL_LIST_MORE 21 // and after that
 #define PANEL_WORDED 480 // less, and "Apps" is a picture only (if there are windows)
 #define PANEL_MENU_W 40  // the button of a window's menu, there
 #define PANEL_TITLE_LEAST 64 // of a window's name, before "3 windows" is only "3"
 #define PANEL_GAP 5      // between those of windows
 #define PANEL_ZOOM_W 52  // how big things are on an infinite desktop
 #define PANEL_HOUSE_W 17 // before the name of a desktop of somebody's own
+#define PANEL_INFINITE_W 14 // after that of an infinite one
 #define PANEL_HOMES_W 48 // the button of those that others have
 #define PANEL_NAME_W 96  // the most that is said of a desktop's name,
 #define PANEL_NAME_LEAST 48 // and what it has before there is a clock
@@ -99,6 +103,9 @@ struct qoo_panel {
 	double ty;  // how far down its words are
 	char clock[64]; // what the time was when all of it was drawn
 	uint64_t rest;  // and what else there was to tell (rest_of)
+	char says[24];  // how many are in the list of windows, as its button says it,
+	uint32_t names; // or the single one that it calls by its title
+	bool plain; // there is no room for the sign of an infinite desktop
 	bool again; // it is to be drawn again
 };
 
@@ -260,6 +267,22 @@ static void draw_more(cairo_t *cr, double x, double y) {
 	cairo_stroke(cr);
 }
 
+/* More than one window, 14 by 11: before how many, where there is no room for the word. */
+static void draw_windows(cairo_t *cr, double x, double y) {
+	cairo_new_path(cr);
+	qoo_rounded_rect(cr, x + 0.6, y + 3, 9.8, 7.4, 1.6);
+	cairo_move_to(cr, x + 0.6, y + 5.4);
+	cairo_line_to(cr, x + 10.4, y + 5.4);
+	cairo_move_to(cr, x + 3.6, y + 3);
+	cairo_line_to(cr, x + 3.6, y + 0.6);
+	cairo_line_to(cr, x + 13.4, y + 0.6);
+	cairo_line_to(cr, x + 13.4, y + 7.8);
+	cairo_line_to(cr, x + 10.4, y + 7.8);
+	cairo_set_source_rgba(cr, color_text[0], color_text[1], color_text[2], 0.85);
+	cairo_set_line_width(cr, 1.2);
+	cairo_stroke(cr);
+}
+
 /* A window put away: down to the low dash of its minimize button. */
 static void draw_minimized(cairo_t *cr, double x, double y) {
 	cairo_save(cr);
@@ -317,6 +340,10 @@ static void draw_house(cairo_t *cr, double x, double y, bool full) {
 	cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
 }
 
+static bool infinite_sign(struct qoo_panel *panel, struct qoo_output *output, int d) {
+	return output && d >= 0 && output->planes[d].on && !panel->plain;
+}
+
 /* What is on the button of a desktop, and how wide that is, with no more than
  * `most` for its name. */
 static int desktop_button(struct qoo_panel *panel, struct qoo_output *output, int d, bool listed,
@@ -339,7 +366,7 @@ static int desktop_button(struct qoo_panel *panel, struct qoo_output *output, in
 	/* A number gets a square; a name gets the room it needs. */
 	int width = d < 0 || home || output->desktop_names[d][0] || output->desktop_owner[d] ?
 		(*text_width > most ? most : *text_width) + 16 : 24;
-	width += (home ? PANEL_HOUSE_W : 0) + (d >= 0 && output->planes[d].on ? 14 : 0);
+	width += (home ? PANEL_HOUSE_W : 0) + (infinite_sign(panel, output, d) ? PANEL_INFINITE_W : 0);
 	return button_width(panel, width + (listed ? 16 : 0));
 }
 
@@ -422,7 +449,7 @@ static int draw_place(cairo_t *cr, struct qoo_panel *panel, struct qoo_output *o
 	char label[160] = "";
 	int full = output ? desktop_button(panel, output, d, listed, most, label, sizeof(label), &tw) :
 		PANEL_HOMES_W;
-	int sign = output && d >= 0 && output->planes[d].on ? 14 : 0, house = home ? PANEL_HOUSE_W : 0;
+	int sign = infinite_sign(panel, output, d) ? PANEL_INFINITE_W : 0, house = home ? PANEL_HOUSE_W : 0;
 	if (!most) { // Only the house or the count fits beside the arrow.
 		full = PANEL_TOUCH_W;
 		sign = 0;
@@ -508,11 +535,10 @@ static void underline(cairo_t *cr, struct qoo_cursor *cursor, double x, int bott
 	cairo_fill(cr);
 }
 
-/* The button of the list of windows: of the one they are in, or how many. */
-static void list_button(cairo_t *cr, struct qoo_panel *panel,
-		struct qoo_toplevel *in, const char *count, int x, int width, double ty) {
-	int h = panel->box.height, by = PANEL_INSET, bh = h - 2 * by, tw;
-	qoo_rounded_rect(cr, x, by, width, bh, 7);
+/* The button of the list of windows, in their colour if they are in one of those. */
+static void list_button(cairo_t *cr, struct qoo_panel *panel, bool in, int x, int width) {
+	int h = panel->box.height;
+	qoo_rounded_rect(cr, x, PANEL_INSET, width, h - 2 * PANEL_INSET, 7);
 	bool hot = panel_hot(panel, PANEL_WINDOWS, 0);
 	if (in) {
 		const float *color = panel->own->color;
@@ -522,19 +548,24 @@ static void list_button(cairo_t *cr, struct qoo_panel *panel,
 	}
 	cairo_fill(cr);
 	draw_more(cr, x + width - 11, h / 2.0);
-	qoo_text_size(PANEL_FONT, count, 0, &tw, NULL);
-	int end = width - 19 - tw;
-	if (!in || end >= 28) { // (or there is only room for the icon)
-		qoo_text_draw(cr, PANEL_FONT, count, x + end, ty, 0, in ? color_dim : color_text);
-	}
-	if (in) {
-		const char *title = qoo_toplevel_title(in);
-		qoo_window_icon(cr, in, x + 6, h / 2.0 - 9, 18);
-		if (end - 36 > 16) {
-			qoo_text_name(cr, PANEL_FONT, title, x + 30, ty, end - 36, color_text);
-		}
-	}
 	panel_add_item(panel, PANEL_WINDOWS, 0, x, 0, width, h);
+}
+
+static void count_windows(struct qoo_panel *panel, int n, int *width) {
+	snprintf(panel->says, sizeof(panel->says), n == 1 ? "%d window" : "%d windows", n);
+	qoo_text_size(PANEL_FONT, panel->says, 0, width, NULL);
+}
+
+/* What that button needs on a narrow screen to say "3 windows", or the beginning of the title
+ * of a single one that they are in. */
+static int list_width(struct qoo_panel *panel, struct qoo_toplevel *in, int n) {
+	int tw;
+	if (in && n == 1) {
+		qoo_text_size(PANEL_FONT, qoo_toplevel_title(in), PANEL_TITLE_LEAST, &tw, NULL);
+		return PANEL_LIST_ICON + tw + PANEL_LIST_MORE;
+	}
+	count_windows(panel, n, &tw);
+	return tw + PANEL_LIST_TEXT;
 }
 
 /* On a narrow screen: the list, and the menu of the window they are in. */
@@ -557,18 +588,34 @@ static void windows_narrow(cairo_t *cr, struct qoo_panel *panel,
 	if (n == 0) {
 		return;
 	}
-	char count[24];
 	int width = right - x < PANEL_WINDOW_MAX ? right - x : PANEL_WINDOW_MAX, tw;
-	snprintf(count, sizeof(count), n == 1 ? "%d window" : "%d windows", n);
-	qoo_text_size(PANEL_FONT, count, 0, &tw, NULL);
-	/* (Beside the name of the one they are in a number says little. It has the room it
-	 * needs first, but not all there is.) */
-	bool brief = in ? width - 19 - tw - 36 < PANEL_TITLE_LEAST : tw + 30 > width;
-	if (brief) {
-		snprintf(count, sizeof(count), "%d", n);
+	if (in && n == 1) {
+		int room = width - PANEL_LIST_ICON - PANEL_LIST_MORE;
+		panel->names = in->id;
+		list_button(cr, panel, true, right - width, width);
+		qoo_window_icon(cr, in, right - width + 6, h / 2.0 - 9, 18);
+		if (room > 16) { // (or there is only room for the icon)
+			qoo_text_name(cr, PANEL_FONT, qoo_toplevel_title(in), right - width + PANEL_LIST_ICON, ty,
+				room, color_text);
+		}
+		return;
 	}
-	width = in ? width : (brief ? PANEL_LIST_W : tw + 30);
-	list_button(cr, panel, in, count, right - width, width, ty);
+	count_windows(panel, n, &tw);
+	int sign = 0;
+	if (tw + PANEL_LIST_TEXT > width) {
+		snprintf(panel->says, sizeof(panel->says), "%d", n);
+		qoo_text_size(PANEL_FONT, panel->says, 0, &tw, NULL);
+		sign = tw + PANEL_LIST_TEXT + 18 <= width ? 18 : 0;
+	}
+	if (!in) { // (no wider than what it says)
+		width = sign + tw + PANEL_LIST_TEXT;
+		if (width < PANEL_LIST_W) width = PANEL_LIST_W;
+	}
+	x = right - width;
+	list_button(cr, panel, in, x, width);
+	x += (width - 16 - sign - tw) / 2;
+	if (sign) draw_windows(cr, x, h / 2.0 - 5.5);
+	qoo_text_draw(cr, PANEL_FONT, panel->says, x + sign, ty, 0, color_text);
 }
 
 /* Whose notifications the bell of this bar counts: theirs on a screen of somebody's own,
@@ -858,6 +905,10 @@ static bool homes_for_admins(struct qoo_server *server) {
 	return false;
 }
 
+static const char *near_says(uint32_t near) {
+	return near ? "Undo fit" : "Fit";
+}
+
 static uint64_t with(uint64_t all, uint64_t one) {
 	return (all ^ one) * 0x100000001b3u + 1;
 }
@@ -991,9 +1042,11 @@ static struct qoo_cursor *latest_listed(struct qoo_panel *panel, struct qoo_topl
  * there. */
 static uint64_t rest_entry(cairo_t *cr, struct qoo_panel *panel, struct qoo_toplevel **windows,
 		int shown, int n, int x, double ty) {
-	char more[16];
-	snprintf(more, sizeof(more), shown && n - shown < 100 ? "+%d" : "%d", n - shown);
-	list_button(cr, panel, NULL, more, x, PANEL_LIST_W, ty);
+	int tw;
+	snprintf(panel->says, sizeof(panel->says), shown && n - shown < 100 ? "+%d" : "%d", n - shown);
+	qoo_text_size(PANEL_FONT, panel->says, 0, &tw, NULL);
+	list_button(cr, panel, false, x, PANEL_LIST_W);
+	qoo_text_draw(cr, PANEL_FONT, panel->says, x + PANEL_LIST_W - 19 - tw, ty, 0, color_text);
 	struct qoo_cursor *latest = latest_listed(panel, windows, shown, n);
 	if (latest) {
 		underline(cr, latest, x + 8, panel->box.height - PANEL_INSET, PANEL_LIST_W - 16);
@@ -1032,6 +1085,9 @@ static void panel_render(struct qoo_panel *panel) {
 		return;
 	}
 	panel->nitems = 0;
+	panel->says[0] = '\0';
+	panel->names = 0;
+	panel->plain = false;
 	clock_text(server, panel->clock, sizeof(panel->clock), false);
 	panel->rest = rest_of(panel);
 	bar_ground(cr, w, h);
@@ -1083,8 +1139,8 @@ static void panel_render(struct qoo_panel *panel) {
 	/* (Where the clock would be. On a small screen: a phone has one. And the way back
 	 * is there however wide it is, for who has turned their phone.) */
 	uint32_t near = panel->own ? qoo_own_near(panel->own) : 0;
-	const char *fit = near ? "Back" : narrow && in && panel->own &&
-		qoo_own_near_can(panel->own, in) ? "Fit" : NULL;
+	const char *fit = near || (narrow && in && panel->own && qoo_own_near_can(panel->own, in)) ?
+		near_says(near) : NULL;
 	struct panel_item *zoom = NULL;
 	bool plane = !panel->view && qoo_plane_on(panel->output, panel_desktop(panel));
 	bool all_at_once = !panel->own && !narrow; // (the button of the overview)
@@ -1105,27 +1161,48 @@ static void panel_render(struct qoo_panel *panel) {
 	}
 	if (fit) {
 		snprintf(clock, sizeof(clock), "%s", fit);
-		qoo_text_size(PANEL_FONT, near ? fit : "Back", 0, &clock_w, NULL); // (as wide, both)
+		qoo_text_size(PANEL_FONT, "Undo fit", 0, &clock_w, NULL); // (as wide, both: it is one spot)
 		clock_w = button_width(panel, clock_w + 16);
 		edge = 6;
 	}
 	if (narrow) {
+		/* What goes if there is too little room: the bell and the clock (a phone has one of its
+		 * own), the end of the desktop's name, the word in "3 windows", and only then the sign
+		 * of an infinite desktop and the button that says how large things are on it. A house
+		 * says enough by itself. */
+		struct qoo_output *at = panel->output;
+		int d = panel_desktop(panel);
+		bool house = touch && home_button(at, d);
 		char label[160];
 		int room = w - x - after - need - 2 * edge - clock_w - 2;
-		int full = desktop_button(panel, panel->output, panel_desktop(panel), true, name_w,
-			label, sizeof(label), &tw);
+		int full = desktop_button(panel, at, d, true, name_w, label, sizeof(label), &tw);
 		int has = tw < name_w ? tw : name_w; // (what there is to take from)
-		int least = full - has + PANEL_NAME_LEAST;
-		int bell = button_width(panel, signs[0].width);
+		int least = full - has + (has < PANEL_NAME_LEAST ? has : PANEL_NAME_LEAST);
+		int bell = button_width(panel, signs[0].width) + (touch ? 0 : 2);
 		nsigns = !fit && room - bell >= full ? 1 : 0;
-		if (room < full && room < least && !fit) {
-			timed = false; // (a phone has a clock of its own)
+		if (nsigns) {
+			room -= bell;
+		} else if (room < least && !fit) {
+			timed = false;
 			room += clock_w + edge;
 		}
-		name_w = room >= full ? name_w : has - (full - room) > 8 ? has - (full - room) : 8;
-		if (touch && room < full - has + 8 && home_button(panel->output, panel_desktop(panel))) {
-			name_w = 0;
+		if (room < least && infinite_sign(panel, at, d)) {
+			panel->plain = true;
+			full -= PANEL_INFINITE_W;
+			least -= PANEL_INFINITE_W;
 		}
+		if (house) least = PANEL_TOUCH_W;
+		if (room < least && plane) {
+			plane = false;
+			after -= PANEL_ZOOM_W;
+			room += PANEL_ZOOM_W;
+		}
+		int says = n ? list_width(panel, in, n) - PANEL_LIST_W : 0, spare = room - least;
+		if (says > 0 && spare > 0 && (spare >= says || (in && n == 1))) {
+			room -= says < spare ? says : spare;
+		}
+		int left = has - (full - room);
+		name_w = room >= full ? name_w : house && left < PANEL_NAME_LEAST ? 0 : left > 8 ? left : 8;
 	} else {
 		int room = w - x - after - need - 2 * edge - signs_w - clock_w - PANEL_PILL_LEAST - 12;
 		/* Keep one tap per desktop while the windows still have room for
@@ -1412,7 +1489,7 @@ zoom:
 
 done:
 	/* Where there was no room for the bell: a dot at the clock. Leave all hit boxes
-	 * unchanged. When Fit or Back takes the clock's place, mark the list instead. */
+	 * unchanged. When Fit or Undo fit takes the clock's place, mark the list instead. */
 	if (!nsigns && panel->own && qoo_notices_new(panel->own)) {
 		enum panel_item_kind where = timed && !fit ? PANEL_CLOCK : PANEL_DESKTOPS;
 		for (int i = 0; i < panel->nitems; i++) {
@@ -2942,6 +3019,14 @@ static void write_new(FILE *out, struct qoo_panel *panel) {
 	fprintf(out, ",\"new\":%d,\"quiet\":%s", all, quiet ? "true" : "false");
 }
 
+/* And the button of the list of windows. (A program is not told of how many there are that it
+ * may not see.) */
+static void write_windows(FILE *out, struct qoo_panel *panel) {
+	struct qoo_toplevel *named = panel->names ? qoo_toplevel_by_id(panel->server, panel->names) : NULL;
+	fputs(",\"says\":", out);
+	qoo_json_string(out, named ? qoo_toplevel_title(named) : panel->says);
+}
+
 static void write_layout(FILE *out, struct qoo_panel *panel) {
 	bool differ;
 	struct qoo_device *kb = layout_of(panel, &differ);
@@ -2961,6 +3046,10 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 			fprintf(out, "%s{\"kind\":\"%s\",\"id\":%u,\"x\":%d,\"y\":%d,"
 				"\"width\":%d,\"height\":%d", i ? "," : "", kinds[item->kind],
 				item->id, item->box.x, item->box.y, item->box.width, item->box.height);
+			if (item->kind == PANEL_NEAR) {
+				fprintf(out, ",\"says\":\"%s\"", near_says(qoo_own_near(own)));
+			}
+			if (item->kind == PANEL_WINDOWS) write_windows(out, panel);
 			if (item->id && item->output && item->output->home && (item->kind == PANEL_HOME ||
 					item->kind == PANEL_HOMES || item->kind == PANEL_DESKTOPS)) {
 				struct qoo_person *owner = qoo_home_owner(item->output);
@@ -3004,6 +3093,7 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 				kinds[item->kind], item->id, item->box.x, item->box.y,
 				item->box.width, item->box.height, output->wlr_output->name);
 			if (item->kind == PANEL_BELL && !server->ipc_cursor) write_new(out, panel);
+			if (item->kind == PANEL_WINDOWS && !server->ipc_cursor) write_windows(out, panel);
 			if (item->kind == PANEL_SOUND) write_level(out);
 			if (item->kind == PANEL_LAYOUT) write_layout(out, panel);
 			fputc('}', out);

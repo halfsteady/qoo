@@ -1178,7 +1178,7 @@ def test_panel_after_an_app_arrives(s):
     """A resting bar learns a late icon without somebody opening Apps."""
     from PIL import Image
     s.cmd("move", 1, 600, 400)
-    alex = Own(s, "Alex", "390x844")
+    alex = Own(s, "Alex", "390x844", home=True)
     window = Told(s, 1, "org.example.Writer").new("Untitled")
     Told(s, alex.cursor, "org.example.Writer").new("Other")
     panel_item(s, "window", window)
@@ -1730,7 +1730,7 @@ def test_the_bar_on_a_phone_turned_sideways(s):
     tap(alex, "near", w)
     assert not alex.cmd("view")["near"]
 
-    # Back lasts until a new launch. Only the short screen opens in Fit.
+    # Undo fit lasts until a new launch. Only the short screen opens in Fit.
     s.cmd("audience", alex.id, "size", "915x435")
     wide = Told(s, c).new("Wide")
     assert not alex.cmd("view")["near"]

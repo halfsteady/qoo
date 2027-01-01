@@ -541,7 +541,7 @@ async function run(page, phone) {
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '2');
   assert.equal(await page.innerText('#state'), 'My view');
   await visible('#feedback');
-  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Back.*Apps → Mine/);
+  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Undo fit.*Apps → Mine/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
     const top = document.querySelector('#keys').hidden ? '#bar' : '#keys';
