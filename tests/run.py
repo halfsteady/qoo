@@ -172,7 +172,8 @@ from cases.handoff import (
     test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac, test_a_number_to_compare,
     test_a_number_is_in_no_picture, test_a_number_while_pictures_come_and_go,
     test_use_a_window_on_the_mac_by_keyboard, test_a_key_for_the_mac_comes_to_nothing,
-    test_what_lies_over_use_on_this_mac, test_what_the_kernel_says_of_it,
+    test_what_lies_over_use_on_this_mac, test_what_is_carried_over_use_on_this_mac,
+    test_use_on_this_mac_while_qoo_is_to_end, test_what_the_kernel_says_of_it,
 )
 from cases.spice import (
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
@@ -1055,7 +1056,8 @@ TESTS = [
     test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac, test_a_number_to_compare,
     test_a_number_is_in_no_picture, test_a_number_while_pictures_come_and_go,
     test_use_a_window_on_the_mac_by_keyboard, test_a_key_for_the_mac_comes_to_nothing,
-    test_what_lies_over_use_on_this_mac, test_what_the_kernel_says_of_it,
+    test_what_lies_over_use_on_this_mac, test_what_is_carried_over_use_on_this_mac,
+    test_use_on_this_mac_while_qoo_is_to_end, test_what_the_kernel_says_of_it,
     test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_the_size_of_the_screen_for_the_other_computer,
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,

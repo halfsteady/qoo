@@ -1445,6 +1445,120 @@ LATER = 1.0
 test_what_lies_over_use_on_this_mac.env = {**ON, "QOO_HANDOFF_SURE_MS": "700"}
 
 
+def test_what_is_carried_over_use_on_this_mac(s):
+    """A window that a mouse carries is put where it is once for a picture. Whether it lies over what is to be pressed
+    goes by where it is now, between two pictures too: of this screen there is one in a second."""
+    tablet, keys = hands(s)
+    mouse = plugged(s, "Plain Mouse", 5)
+    app = Shower(s)
+    film = app.film()
+    front = app.new("SSD-front", "size=300x200")
+    s.cmd("place", film, 500, 400)
+    x, y = button(s, film)
+    s.cmd("place", front, x + 300, y - 100)
+    two = s.new_cursor("two")
+    mouse.move(20, 700)
+    assert mouse.sync()
+    s.cmd("attach", next(d["id"] for d in s.cmd("devices")["devices"] if d["called"] == "Plain Mouse"), two)
+    screen(s, "mode", "1600x900@1")
+    left, top, _, _ = content(s, front)
+    at = left + 120, top - 12  # (on its title)
+    aside, over = (at[0] + 30, at[1]), (at[0] - 400, at[1])
+
+    def carry(to):
+        mouse.move(*to)
+        assert mouse.sync()
+
+    carry(at)
+    mouse.button(1)
+    carry(aside)
+    assert content(s, front)[0] == left + 30, content(s, front)
+    down, up = lambda: tablet.button(1), lambda: tablet.button(0)
+    armed, held, free = lambda: arm(keys), lambda: keys.key(RETURN, 1), lambda: keys.key(RETURN, 0)
+    for does in (down, up), (armed, held, free):
+        for when in range(len(does) + 1):
+            s.cmd("focus", 1, film)
+            s.cmd("focus", two, front)  # (which has it in front)
+            tablet.move(x, y)
+            assert tablet.sync()
+            rests(s, app, film)
+            time.sleep(1.1)  # (so the next picture is at once, and the one after that in a second)
+            carry((aside[0] + 1, aside[1]))
+            time.sleep(0.05)
+            app.listen()
+            for i, what in enumerate((*does, lambda: None)):
+                if i == when:
+                    carry(over)
+                what()
+                assert tablet.sync() and keys.sync()
+            time.sleep(0.5)
+            assert not app.heard("asked"), (len(does), when)
+            assert content(s, front)[0] < x < content(s, front)[0] + 300
+            carry(aside)
+            works(s, app, tablet, film)
+    mouse.button(0)
+    assert mouse.sync()
+
+
+test_what_is_carried_over_use_on_this_mac.env = {**ON, "QOO_HANDOFF_SURE_MS": "300"}
+
+
+def test_use_on_this_mac_while_qoo_is_to_end(s):
+    """The note about what has to be closed first is over it like anything else. The windows of the Mac are not asked
+    to close; and once qoo stays, all of it is as it was."""
+    tablet, keys = hands(s)
+    app = Shower(s)
+    app.do("hands", "-", 2)
+    film = app.film(size=(300, 90))
+    own = Told(s, 1, "letter")
+    own.new("letter")
+    s.cmd("place", titled(s, "letter")["id"], 100, 100)
+    note = lambda: s.cursors()[1].get("exit_note")
+
+    def ends():
+        assert s.cmd("quit")["quit"]["state"] == "waiting"
+        return wait_for(note, "the note about closing")
+
+    def stays():
+        b = next(b for b in note()["buttons"] if b["label"] == "Not now")
+        click(tablet, b["x"] + b["width"] // 2, b["y"] + b["height"] // 2)
+        wait_for(lambda: not note(), "qoo to stay")
+
+    told = ends()
+    stays()
+    # So that its button is below the words of that note.
+    frame = content(s, film)[0] - s.windows()[film]["x"], content(s, film)[1] - s.windows()[film]["y"]
+    s.cmd("place", film, told["x"] + told["width"] // 2 - 150 - frame[0], told["y"] + 12 - frame[1])
+    x, y = button(s, film)
+    assert told["x"] < x - 90 and x + 90 < told["x"] + told["width"] and told["y"] < y - 11, (told, x, y)
+    for does in (lambda: click(tablet, x, y), lambda: (arm(keys), press(keys, RETURN))):
+        s.cmd("focus", 1, film)
+        works(s, app, tablet, film)
+        ends()
+        app.listen()
+        does()
+        quiet(app)
+        stays()
+    s.cmd("focus", 1, film)
+    rests(s, app, film)
+    app.listen()
+    arm(keys)
+    ends()
+    press(keys, RETURN)
+    quiet(app)
+    stays()
+    works(s, app, tablet, film)
+    assert own.said().count("close letter") == 4 and not [line for line in app.said() if line.startswith("close")]
+    # What is beside the note can be used meanwhile.
+    s.cmd("place", film, 300, 400)
+    ends()
+    works(s, app, tablet, film)
+    stays()
+
+
+test_use_on_this_mac_while_qoo_is_to_end.env = {**ON, "QOO_EXIT_GRACE_MS": "80"}
+
+
 def test_what_the_kernel_says_of_it(s):
     """What looks like qoo-mac and is in a box of its own is not taken for it: there, that name can be anybody's. And
     a machine that was asleep has let go of every button and key by itself."""

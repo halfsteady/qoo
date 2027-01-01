@@ -318,6 +318,7 @@ static void look_over(struct wlr_scene_node *node, int x, int y, bool own, struc
  * keyboard all of it? It does not matter whether what is over it would take a click. */
 static bool seen(struct qoo_handoff *h, const struct wlr_box *box) {
 	struct qoo_server *server = h->server;
+	qoo_cursors_catch_up(server); // (a window that a mouse carries may be over it by now)
 	struct look look = {.at = &h->node->node, .own = &h->toplevel->tree->node,
 		.hands = &server->layer_overlay->node, .server = server, .box = *box};
 	look_over(&server->scene->tree.node, 0, 0, false, &look);
