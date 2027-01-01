@@ -294,16 +294,18 @@ async function shared(browser) {
 async function widths(browser) {
   // (The first is upright, and has as little room for its two rows.)
   for (const [width, height, keyboard] of [[320, 568, 260], [568, 320, 150], [640, 360, 170], [667, 375, 200], [932, 430, 200]]) {
-    const { page, errors, at, picture, type } = await open(browser, { viewport: { width, height } });
+    const { page, errors, at, picture, heard, type } = await open(browser, { viewport: { width, height } });
     const before = await picture();
     await type();
     await page.setViewportSize({ width, height: height - keyboard });
+    assert((await heard('typing')).includes('typing'));
     at(.5, 'LibreOffice Writer');
     const now = await picture();
     assert(now.width === width && now.height === before.height, width + ': ' + JSON.stringify(now));
     assert(now.room === before.room - keyboard || (width === 320 && now.room < 240), width + ': ' + JSON.stringify(now));
     const [good, which] = await controls(page);
     assert(good && which.endsWith('touch clipboard type-done'), width + ': ' + which);
+    if (width < 620) assert.equal(await page.innerText('#into'), 'LibreOffice Writer');
     if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-strip-' + width + '.png') });
     assert.deepEqual(errors, []);
     await page.close();

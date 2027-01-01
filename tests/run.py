@@ -54,6 +54,7 @@ from support import (
 )
 from cases.typing import (
     test_where_they_type,
+    test_where_they_type_if_all_is_drawn,
     test_what_they_type_stays_in_sight,
     test_what_they_type_in,
 )
@@ -577,6 +578,7 @@ TESTS = [
     test_field_layout,
     test_field_paste_one_line_in_settings, test_field_try_layout,
     test_where_they_type,
+    test_where_they_type_if_all_is_drawn,
     test_what_they_type_stays_in_sight,
     test_what_they_type_in,
     test_field_in_apps,

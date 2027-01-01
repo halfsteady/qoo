@@ -828,6 +828,12 @@ struct qoo_gesture {
 
 /* One independent pointer + keyboard focus. */
 /* Where in a window somebody types, as far as can be seen from here (typing.c). */
+#define QOO_TYPING_PARTS 4
+struct qoo_rows { // what each row of points was like, in a part of the window
+	const struct wlr_surface *surface; // (only to know it by)
+	int count;
+	uint64_t *sum;
+};
 struct qoo_typing {
 	uint32_t window;
 	uint32_t at, keys; // when the last key went to it, and how many have
@@ -836,6 +842,7 @@ struct qoo_typing {
 	double y;   // from the top of its frame, in points of its own
 	double far; // or there, if that is seen for the next key as well (0: nowhere)
 	uint32_t far_key;
+	struct qoo_rows rows[QOO_TYPING_PARTS];
 };
 
 struct qoo_cursor {
@@ -2263,6 +2270,7 @@ struct qoo_cursor *qoo_visit_typing(struct qoo_cursor *cursor);
 
 void qoo_typing_pressed(struct qoo_cursor *cursor, const struct qoo_hit *hit);
 void qoo_typing_key(struct qoo_cursor *cursor);
+void qoo_typing_forget(struct qoo_cursor *cursor);
 void qoo_typing_drawn(struct qoo_server *server, struct wlr_surface *surface);
 void qoo_typing_write(struct qoo_cursor *cursor, FILE *out);
 bool qoo_typing_shown(struct qoo_cursor *cursor);

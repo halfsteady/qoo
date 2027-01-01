@@ -41,9 +41,10 @@
  *     round NAME R                 draw it with corners that are so round
  *     clear NAME [empty]           draw it see-through, with no region or an empty one
  *     viewport NAME                from the next frame, fit twice as many pixels each way
- *     spot NAME X Y W H RRGGBB [frame]  draw that much of it in another colour, and
- *                                  say that only that is new. With frame, report
- *                                  when it is time to draw the next one
+ *     spot NAME X Y W H RRGGBB [frame|whole]  draw that much of it in another colour,
+ *                                  and say that only that is new. With frame, report
+ *                                  when it is time to draw the next one; with whole,
+ *                                  say that all of it is new, as some apps always do
  *     plain NAME                   draw all of it, without any of those
  *     torn NAME                    draw it, and take its memory away before anybody looks
  *     geometry NAME X Y W H        the part of the surface that is the window
@@ -1358,7 +1359,7 @@ static void obey(struct wl_display *display, char *line) {
 			it->frames = 1;
 			request_frame(it);
 		}
-		paint(it, 1, -1, XRGB);
+		paint(it, 1, !strcmp(word[7], "whole") ? 0 : -1, XRGB);
 	} else if (!strcmp(word[0], "plain")) {
 		it->nspot = 0;
 		draw(it);
