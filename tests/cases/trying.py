@@ -5,7 +5,7 @@ import time
 from PIL import Image
 
 from support import (
-    wait_for, sheet, click_row, no_admin, person, plugged, lend, screen_name, shot_image, at_desk_visit,
+    wait_for, sheet, sheet_row, click_row, no_admin, person, plugged, lend, screen_name, shot_image, at_desk_visit,
     Desk, Own, Told, Typist,
 )
 from cases.inputs import LOCAL, Keys, page, selected
@@ -340,6 +340,89 @@ def no_longer_theirs(s):
 
 
 test_trying_keeps_out_of_the_way.env = LOCAL
+
+
+def test_trying_and_text_fields(s):
+    """A field that somebody was in has none of it: not what is typed here, nor what edits, copies and pastes there, nor
+    a paste that is still on its way, nor a key that is held since before. And then it has its keys again."""
+    me = Typist(s, 100, 800)
+    assert me.cursor == 1
+    clip = lambda cursor=1: s.cmd("clip", cursor).get("text")
+    field = lambda: sheet_row(s, "try")
+    page(s)
+    click_row(s, "try")
+    for chord in "a", "b", "left", "ctrl+a", "ctrl+c":
+        me.tap(chord)
+    assert (field()["value"], field()["caret"], field()["anchor"]) == ("ab", 2, 0), field()
+    assert clip() == "ab"
+    click_row(s, "trying")
+    assert told(s)["key"][0] == "Press a key" and "caret" not in str(sheet(s)), sheet(s)
+    for chord, name in {"ctrl+a": "Ctrl+A", "ctrl+x": "Ctrl+X", "ctrl+v": "Ctrl+V", "super+v": "Super+V", "c": "C",
+                        "backspace": "Backspace", "left": "Left", "shift+home": "Shift+Home", "delete": "Delete",
+                        "ctrl+u": "Ctrl+U", "down": "Down", "tab": "Tab", "enter": "Enter"}.items():
+        me.tap(chord)
+        assert told(s) and told(s)["key"][0] == name, (chord, told(s))
+        assert sheet(s)["selected"] == -1 and "caret" not in str(sheet(s)), (chord, sheet(s))
+    s.type(1, "q")  # (what a program types is no different)
+    assert told(s)["key"][0] == "Q" and clip() == "ab", told(s)
+    me.tap("enter")
+    # Somebody else searches meanwhile.
+    far = Typist(s, 1500, 800)
+    s.cmd("launcher", far.cursor, "open")
+    for chord in "r", "e", "d", "ctrl+a", "ctrl+c", "left", "x":
+        far.tap(chord)
+    there = sheet(s, far.cursor)
+    assert (there["query"], there["caret"]) == ("xred", 1) and clip(far.cursor) == "red", there
+    assert told(s)["key"][0] == "Enter" and clip() == "ab", told(s)
+    s.cmd("launcher", far.cursor, "close")
+    # Back there the keys are for that again; and so they are in Apps.
+    me.tap("esc")
+    assert told(s) is None and selected(s) == "trying", sheet(s)
+    click_row(s, "try")
+    for chord in "ctrl+a", "c", "d", "ctrl+a", "ctrl+x", "ctrl+v":
+        me.tap(chord)
+    wait_for(lambda: field()["value"] == "cd", "the paste")
+    assert clip() == "cd"
+    me.tap("esc")
+    s.cmd("launcher", 1, "open")
+    for chord in "l", "k", "left", "o":
+        me.tap(chord)
+    assert sheet(s)["query"] == "lok", sheet(s)
+    # A key that is down as this opens: it would go on, and Left would lead back.
+    for name in "left", "backspace":
+        page(s)
+        click_row(s, "try")
+        me.tap("a")
+        me.down(name)
+        click_row(s, "trying")
+        assert told(s)["key"][0] == "Press a key" and told(s)["held"][0] == f"Held down: {name.capitalize()}", told(s)
+        time.sleep(0.8)
+        assert told(s) and told(s)["key"][0] == "Press a key", (name, sheet(s))
+        me.up(name)
+        assert told(s)["held"][0] == "Nothing is held down", told(s)
+    # What is to be pasted comes once this is open.
+    s.cmd("launcher", 1, "close")
+    writer = Told(s, 1)
+    window = writer.new("from")
+    writer.do("slowly", "from")
+    s.cmd("focus", 1, window)
+    me.tap("b")
+    writer.do("copy", "from", "caf")
+    page(s)
+    click_row(s, "try")
+    writer.listen()
+    me.tap("ctrl+v")
+    wait_for(lambda: writer.heard("sending"), "the first part of the paste")
+    click_row(s, "trying")
+    writer.do("rest", "from", "é")
+    time.sleep(0.3)
+    assert told(s)["key"][0] == "Press a key" and "caf" not in str(sheet(s)), sheet(s)
+    me.tap("esc")
+    assert selected(s) == "trying" and field()["value"] == "", sheet(s)
+    s.alive()
+
+
+test_trying_and_text_fields.env = LOCAL
 
 
 def test_trying_ends_with_the_lock(s):

@@ -363,6 +363,8 @@ static void add_held(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 void sheet_build_trying(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	if (!sheet->trying && (sheet->trying = calloc(1, sizeof(*sheet->trying)))) {
 		open_pages++;
+		/* (One that is down yet, in a text field say, is not to go on repeating in here.) */
+		wl_event_source_timer_update(sheet->launcher->repeat_timer, 0);
 	}
 	static const struct qoo_trying nothing;
 	const struct qoo_trying *now = sheet->trying ? sheet->trying : &nothing;
