@@ -115,6 +115,7 @@
 
 ### Fixes in this update
 
+- In *Settings*, a click right after typing in a text field is for the row you clicked. It could land on the one beside it when saving what you typed moved the list, such as another picture in *Appearance*.
 - If personal desktops can’t be read, or can’t be saved for a minute, qoo says so. It keeps trying to save them by itself.
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.

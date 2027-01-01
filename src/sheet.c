@@ -514,6 +514,7 @@ bool qoo_sheet_slide(struct qoo_launcher *launcher, double lx, double ly, bool b
 				qoo_sheet_render(launcher);
 				return true;
 			}
+			index = -1; // (the rows may be new ones)
 		}
 		if (index >= 0 && slider_at(sheet, &sheet->rows[index], px - launcher->x)) {
 			snprintf(sheet->sliding, sizeof(sheet->sliding), "%s", sheet->rows[index].id);
@@ -550,7 +551,14 @@ bool qoo_sheet_wheel(struct qoo_launcher *launcher, int steps) {
 void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	double x = lx - launcher->x, y = ly - launcher->y;
-	/* What was being typed is kept first; the rows may then be new ones. */
+	/* What was being typed is kept first. That can take a row away or bring one, and the
+	 * click is for the row that was there as they clicked. */
+	int index = sheet_row_at(launcher, x, y), top = 0;
+	char id[sizeof(launcher->sheet->rows[0].id)] = "";
+	if (index >= 0) {
+		snprintf(id, sizeof(id), "%s", launcher->sheet->rows[index].id);
+		top = launcher->sheet->rows[index].y - launcher->sheet->scroll;
+	}
 	if (!sheet_commit(launcher)) {
 		return;
 	}
@@ -567,7 +575,15 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 		sheet_set_page(launcher, page);
 		return;
 	}
-	int index = sheet_row_at(launcher, x, y);
+	index = sheet_row_at(launcher, x, y);
+	if (strcmp(id, index >= 0 ? sheet->rows[index].id : "")) {
+		for (index = id[0] ? sheet->nrows - 1 : -1; index >= 0; index--) {
+			if (!strcmp(sheet->rows[index].id, id)) {
+				y += sheet->rows[index].y - sheet->scroll - top;
+				break;
+			}
+		}
+	}
 	if (index < 0 || !sheet_row_selectable(&sheet->rows[index])) {
 		return;
 	}
@@ -598,7 +614,7 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	} else if (row->kind == ROW_FIELD) {
 		sheet_show(launcher, index);
 		qoo_sheet_render(launcher); // typing goes here now
-		if (qoo_field_point(launcher, lx, ly, false)) qoo_sheet_render(launcher);
+		if (qoo_field_point(launcher, lx, launcher->y + y, false)) qoo_sheet_render(launcher);
 	} else {
 		sheet_run(launcher, row->action, row);
 	}

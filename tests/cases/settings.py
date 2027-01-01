@@ -14,6 +14,53 @@ from support import (
 )
 
 
+def test_a_click_is_for_the_row_that_was_there(s):
+    """A click saves what was being typed in a field. That can bring a line or take one away, and
+    the click is still for what was under the pointer, not for what has come there."""
+    from PIL import Image
+    pictures = os.path.join(s.dir, "Pictures")
+    os.makedirs(pictures)
+    for name in ("one", "two", "three", "four", "five"):
+        Image.new("RGB", (64, 36), (90, 90, 90)).save(os.path.join(pictures, f"{name}.png"))
+    now = lambda: s.cmd("settings")["settings"]["wallpaper"]
+    said = lambda: next((r for r in sheet(s)["rows"] if "could not read" in r["label"]), None)
+    at = lambda row: (row["x"] + row["width"] // 2, row["y"] + row["height"] // 2)
+
+    def typed(path):
+        click_row(s, "wallpaper")
+        s.cmd("key", 1, "ctrl+a")
+        s.type(1, path)
+
+    def click(row):
+        s.cmd("move", 1, *at(row))
+        s.cmd("button", 1, "left")
+    s.cmd("sheet", 1, "settings", "appearance")
+    rows = {r["label"]: r["id"] for r in sheet(s)["rows"] if r["id"].startswith("picture-")}
+    assert len(rows) == 5, rows
+    # A file that is not there: a line says so, and all below it moves down.
+    for name in ("two.png", "five.png", "one.png"):
+        typed("~/Pictures/none.png")
+        row = row_in_view(s, rows[name])
+        assert row["visible"] and not said(), row
+        click(row)
+        assert now().endswith(f"/Pictures/{name}"), (name, now())
+    # It is there again: the line goes, and all below it moves up.
+    for name in ("two.png", "five.png"):
+        typed("~/Pictures/none.png\n")
+        assert said() and now() == "~/Pictures/none.png", now()
+        typed("~/Pictures/four.png")
+        click(row_in_view(s, rows[name]))
+        assert not said() and now().endswith(f"/Pictures/{name}"), (name, now())
+    # What they clicked has gone: then it was for nothing else.
+    typed("~/Pictures/none.png\n")
+    typed("~/Pictures/four.png")
+    line = said()
+    s.cmd("move", 1, line["x"] + 60, line["y"] + line["height"] - 6)
+    s.cmd("button", 1, "left")
+    assert not said() and now() == "~/Pictures/four.png", now()
+    s.alive()
+
+
 def test_settings_remove_keys(s):
     """Reach Remove from a field, and leave it without removing anything."""
     key = lambda name: s.cmd("key", 1, name)
