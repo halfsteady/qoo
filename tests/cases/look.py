@@ -557,6 +557,17 @@ def test_background_of_a_turned_phone(s):
     for size in ("480x800", "800x480"):
         s.cmd("audience", phone.id, "size", size)
         wait_for(lambda: near(seen(), (30, 30, 200)), "the new file")
+    # Resizing uses the decoded original. The screen keeps its own picture after that goes.
+    held = lambda: s.cmd("stats")["wallpaper"]["bytes"]
+    assert held() == 640 * 640 * 4
+    wait_for(lambda: held() == 0, "the decoded wallpaper to go")
+    assert near(seen(), (30, 30, 200))
+    paint((30, 200, 30))
+    s.cmd("audience", phone.id, "size", "820x480")
+    wait_for(lambda: near(seen(), (30, 200, 30)), "the file to be read again at the next size")
+
+
+test_background_of_a_turned_phone.env = {"QOO_TEST_WALLPAPER_MS": "1500"}
 
 
 def test_no_shadow_on_the_bar(s):

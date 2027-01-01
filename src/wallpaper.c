@@ -250,17 +250,31 @@ static struct {
 	cairo_surface_t *image;
 	char *path;
 	struct timespec changed;
-	int limit;
+	int limit, keep_ms;
+	struct wl_event_source *timer;
 } source;
+
+/* Only the decoded original. The scaled copies are already counted in drawn. */
+size_t qoo_wallpaper_source_bytes(void) {
+	return source.image ? (size_t)cairo_image_surface_get_stride(source.image) *
+		(size_t)cairo_image_surface_get_height(source.image) : 0;
+}
 
 static void source_drop(void) {
 	if (!source.image) return;
+	if (source.timer) wl_event_source_remove(source.timer);
 	cairo_surface_destroy(source.image);
 	free(source.path);
-	source.image = NULL;
+	memset(&source, 0, sizeof(source));
 }
 
-static bool paint_image(cairo_t *cr, const char *path, struct timespec changed, int w, int h) {
+static int source_expired(void *data) {
+	source_drop();
+	return 0;
+}
+
+static bool paint_image(struct qoo_server *server, cairo_t *cr, const char *path,
+		struct timespec changed, int w, int h) {
 	int want = (int)((w > h ? w : h) * qoo_draw_scale());
 	if (source.image && (strcmp(source.path, path) ||
 			source.changed.tv_sec != changed.tv_sec || source.changed.tv_nsec != changed.tv_nsec ||
@@ -282,6 +296,9 @@ static bool paint_image(cairo_t *cr, const char *path, struct timespec changed, 
 		source.path = strdup(path);
 		source.changed = changed;
 		source.limit = limit;
+		const char *test = server->session ? NULL : getenv("QOO_TEST_WALLPAPER_MS");
+		source.keep_ms = test && atoi(test) > 0 ? atoi(test) : 10000;
+		source.timer = wl_event_loop_add_timer(server->loop, source_expired, NULL);
 	}
 	cairo_surface_t *image = source.image;
 	double iw = cairo_image_surface_get_width(image);
@@ -293,6 +310,10 @@ static bool paint_image(cairo_t *cr, const char *path, struct timespec changed, 
 	cairo_set_source_surface(cr, image, 0, 0);
 	cairo_paint(cr);
 	cairo_restore(cr);
+	/* Only keep the original while new sizes are being drawn. */
+	if (!source.timer || wl_event_source_timer_update(source.timer, source.keep_ms) < 0) {
+		source_drop();
+	}
 	return true;
 }
 
@@ -399,7 +420,7 @@ static struct background *background_for(struct qoo_server *server, struct qoo_o
 		.path = strdup(path), .changed = about.st_mtim, .style = style,
 		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock,
 		.of = all_of(server, output, width, height) ? output : NULL};
-	if (!path[0] || !paint_image(cr, path, about.st_mtim, width, height)) {
+	if (!path[0] || !paint_image(server, cr, path, about.st_mtim, width, height)) {
 		oldest->failed = path[0] != '\0';
 		paint_generated(cr, width, height, &backdrops[style]);
 		dither(surface);

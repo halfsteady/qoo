@@ -91,6 +91,7 @@ void qoo_mini_refresh(struct qoo_mini *mini);
 void qoo_mini_destroy(struct qoo_mini *mini);
 
 /* wallpaper.c */
+size_t qoo_wallpaper_source_bytes(void);
 void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
 	double y, int width, int height);
 

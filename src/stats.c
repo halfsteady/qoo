@@ -268,13 +268,14 @@ void qoo_stats_describe(struct qoo_server *server, bool leaks, FILE *out) {
 	struct timespec cpu;
 	clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
 	fprintf(out, "{\"ok\":true,\"drawn_by\":\"%s\",\"ms\":%.3f,\"cpu_ms\":%.3f,\"heap\":%zu,\"pictures\":{\"n\":%d,"
-		"\"bytes\":%zu},\"drawn\":{\"n\":%d,\"bytes\":%zu,\"made\":%llu},\"nodes\":%d,\"clients\":%d,"
+		"\"bytes\":%zu},\"drawn\":{\"n\":%d,\"bytes\":%zu,\"made\":%llu},"
+		"\"wallpaper\":{\"bytes\":%zu},\"nodes\":%d,\"clients\":%d,"
 		"\"objects\":%d,\"files\":%d,\"windows\":%d,\"cursors\":%d,\"audiences\":%d,"
 		"\"connections\":%d,\"kinds\":{", qoo_paints(server->renderer) ? "processor" : "card",
 		(double)qoo_now_usec() / 1e3,
 		(double)cpu.tv_sec * 1e3 + (double)cpu.tv_nsec / 1e6, heap(), qoo_pictures_held.n,
 		qoo_pictures_held.bytes, qoo_drawn_held.n, qoo_drawn_held.bytes,
-		(unsigned long long)qoo_drawn_held.made, scene, clients, objects.all,
+		(unsigned long long)qoo_drawn_held.made, qoo_wallpaper_source_bytes(), scene, clients, objects.all,
 		files(), wl_list_length(&server->toplevels), wl_list_length(&server->cursors), own,
 		wl_list_length(&server->ipc_clients));
 	for (int i = 0; i < objects.kinds; i++) {
