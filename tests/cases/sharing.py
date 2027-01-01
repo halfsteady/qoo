@@ -1896,6 +1896,23 @@ def test_a_qoo_within_a_qoo_is_not_joined(s):
         q.close()
 
 
+def test_off_means_that_nobody_can_come_in(s):
+    """Also by what somebody has begun by hand, at another port; and Settings say so."""
+    q = Joined(s, "off")
+    try:
+        other = next(p for p in range(27000, 28000, 7) if all(Serving.free(p + n) for n in (0, 180)))
+        done = subprocess.run(["sh", ROOT + "/scripts/qoo-share", "--port", str(other), "HEADLESS-1"], env=q.env,
+                              capture_output=True, text=True, timeout=40)
+        assert done.returncode == 0 and not Serving.free(other), done.stderr
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert any("ends all sharing of this session, also what was begun by hand" in row["label"] for row in sheet(q)["rows"]), sheet(q)
+        q.cmd("set", "joining", "off")
+        wait_for(lambda: Serving.free(other) and Serving.free(other + 180) and not os.path.exists(q.gate), "the end of both", 20)
+        wait_for(lambda: not q.cmd("address")["address"], "no address")
+    finally:
+        q.close()
+
+
 def test_a_killed_qoo_is_shared_no_more(s):
     """Nobody can tidy up after itself when it is killed. What it had started sees to that."""
     q = Joined(s, "killed")

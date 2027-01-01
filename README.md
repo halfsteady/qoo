@@ -587,7 +587,8 @@ Qooers → People can join from a browser*, or *Invite…* in *Qooers*. It is of
 at the machine turns it on. The address to give to others is there, or what is missing
 for it, such as `sudo tailscale up`. This does what `qoo-share --door --tailnet` does, with the
 same sign-in, now and each time qoo starts, and follows a new Tailscale address. Turning it
-off ends the visit of everybody who came that way. From a script: `qooctl set joining on`
+off ends all sharing of this session, as `qoo-share stop` does, also what was begun by hand, and
+whoever came by it has to leave. From a script: `qooctl set joining on`
 (or `off`), and `qooctl address` says how it stands. It works without Docker too, with wayvnc and
 noVNC installed.
 

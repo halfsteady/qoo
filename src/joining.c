@@ -5,11 +5,11 @@
  * and the way in to it, where Tailscale says who somebody is. scripts/qoo-at-login has it do
  * that as soon as this machine has an address there, and again when that is another one. So
  * all there is here is the switch (`joining`): on, that is started, now and each time qoo
- * starts; off, it is stopped, and whoever came that way is gone.
+ * starts; off, all sharing of this session is stopped, and whoever came by it is gone.
  *
  * How it goes is for them to say, by `address` on the control socket: where others can come
  * in, or why they cannot yet. Sharing that somebody has begun without the switch (at login,
- * or by hand) is said there too, and is stopped by it all the same.
+ * or by hand) is stopped by it all the same: where it says "off", nobody can come in.
  */
 #include <signal.h>
 #include <stdio.h>

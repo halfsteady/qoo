@@ -567,9 +567,9 @@ static void joining_setting(struct qoo_sheet *sheet, struct qoo_server *server, 
 	if (trouble) {
 		sheet_add_text(sheet, trouble);
 	} else if (on) {
-		char line[300];
-		snprintf(line, sizeof(line), "At %s. If you turn it off, whoever came that way has to leave.",
-			server->address);
+		char line[400];
+		snprintf(line, sizeof(line), "At %s. Turning it off ends all sharing of this session, also what "
+			"was begun by hand, and whoever came by it has to leave.", server->address);
 		sheet_add_text(sheet, line);
 	} else {
 		sheet_add_text(sheet, "They sign in with Tailscale, and you let them in. Each has a pointer "
