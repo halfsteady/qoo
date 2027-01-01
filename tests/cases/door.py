@@ -781,7 +781,8 @@ time.sleep(60)
         while not one.message()[1].endswith(bytes(100)):
             pass
         for _ in range(5):
-            one.send(2, bytes(3000))
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # (that end can be there already)
+                one.send(2, bytes(3000))
         assert "stopped" in one.reason() and one.code == 1012, (one.code, one.why)
         wait_for(lambda: not started_by(door), "it to be gone")
         for screen in s.cmd("audiences")["audiences"]:  # (somebody saw it, so it would stay a while)
