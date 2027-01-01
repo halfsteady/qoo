@@ -13,6 +13,7 @@
  * Bindings and the control socket can reassign any device afterwards.
  */
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -1146,10 +1147,8 @@ static void held_changed(struct qoo_device *device, struct qoo_cursor *cursor) {
 	}
 }
 
-static void keyboard_handle_key(struct wl_listener *listener, void *data) {
-	struct qoo_device *device = wl_container_of(listener, device, key);
+static void key_came(struct qoo_device *device, struct wlr_keyboard_key_event *event) {
 	struct qoo_server *server = device->server;
-	struct wlr_keyboard_key_event *event = data;
 	struct wlr_keyboard *kb = device->keyboard;
 	if (!kb->keymap || !kb->xkb_state) {
 		return;
@@ -1262,6 +1261,14 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		return;
 	}
 	key_to_app(device, cursor, event);
+}
+
+static void keyboard_handle_key(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, key);
+	struct qoo_server *server = device->server;
+	server->acting = device;
+	key_came(device, data);
+	server->acting = NULL;
 }
 
 static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
@@ -1390,6 +1397,7 @@ static struct qoo_cursor *pointer_wake(struct qoo_device *device) {
 	struct qoo_cursor *cursor = device->cursor;
 	cursor->pointer_seq = ++device->server->seq;
 	cursor->last_pointer = device;
+	device->server->acting = device; // (until all of it is done)
 	qoo_hw_by_hand(cursor, device);
 	return cursor;
 }
@@ -1403,6 +1411,8 @@ static void pointer_handle_wake_motion(struct wl_listener *listener, void *data)
 	wlr_cursor_move(cursor->wlr_cursor, device->wlr_device, event->delta_x,
 		event->delta_y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	qoo_launcher_went(cursor, hypot(event->delta_x, event->delta_y));
+	cursor->server->acting = NULL;
 }
 
 static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
@@ -1417,17 +1427,21 @@ static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, device->wlr_device, event->x,
 		event->y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	qoo_launcher_went(cursor, QOO_LAUNCHER_AIMED);
+	cursor->server->acting = NULL;
 }
 
 static void pointer_handle_wake_button(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, wake_button);
 	struct wlr_pointer_button_event *event = data;
+	struct qoo_server *server = device->server;
 	struct qoo_cursor *cursor = pointer_wake(device);
 	if (!qoo_pointer_activity(event->pointer, event) &&
 			!qoo_handoff_button(cursor, device, event->button,
 				event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
 		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 	}
+	server->acting = NULL;
 }
 
 /* Scrolling before the first motion counts without assigning a cursor. */
@@ -1458,6 +1472,9 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = device->cursor;
 
 	qoo_handoff_device(device, true);
+	if (device->server->acting == device) {
+		device->server->acting = NULL;
+	}
 	if (device->watching && device->output) {
 		qoo_sleep_hold(device->output->data, false);
 	}

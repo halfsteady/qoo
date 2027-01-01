@@ -629,6 +629,7 @@ struct qoo_server {
 	struct wl_list doors;  // qoo_door.link: where their programs come in
 	struct qoo_door *door_coming; // set only while one does
 	uint32_t epoch;        // different every time qoo starts
+	struct qoo_device *acting; // whose event is being dealt with (NULL: a program's, or none)
 	uint32_t token_rev;    // the share revision that tokens being made carry
 	struct qoo_output *ipc_fence; // the one screen the running command may see
 	struct qoo_cursor *ipc_cursor; // the lent cursor the running command acts as
@@ -1913,6 +1914,8 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 	struct qoo_shadow *view, double lx,
 	double ly);
 void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly);
+#define QOO_LAUNCHER_AIMED 16 // a mouse that went so far is where somebody wants it
+void qoo_launcher_went(struct qoo_cursor *cursor, double far);
 void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly);
 void qoo_launcher_scroll(struct qoo_cursor *owner, int rows);
 void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out);
@@ -2633,6 +2636,7 @@ struct wl_global;
 void qoo_handoff_init(struct qoo_server *server);
 void qoo_handoff_finish(void);
 bool qoo_handoff_on(void);
+bool qoo_handoff_switch_on(struct qoo_launcher *launcher);
 bool qoo_handoff_lets(struct qoo_server *server, const struct wl_client *client,
 	const struct wl_global *what);
 struct qoo_output *qoo_handoff_output(struct qoo_server *server);
@@ -2787,6 +2791,7 @@ void qoo_devices_cursor_gone(struct qoo_cursor *cursor);
 bool qoo_machine_shown(struct qoo_server *server);
 bool qoo_device_of_window(const struct qoo_device *device);
 bool qoo_device_there(const struct qoo_device *device);
+uint32_t qoo_hand(struct qoo_cursor *cursor);
 bool qoo_window_hands(struct qoo_server *server);
 bool qoo_cursor_at_machine(struct qoo_cursor *cursor);
 const char *qoo_device_called(struct qoo_device *device);

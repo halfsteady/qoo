@@ -1789,9 +1789,13 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	/* The shell first: launchers, notifications, the panel. */
 	if (hit.part == QOO_HIT_LAUNCHER) {
 		if (hit.launcher_owner == cursor && button == BTN_LEFT && cursor->buttons_down == 1) {
-			cursor->launcher->pressed = true;
-			cursor->launcher->sliding = false;
-			cursor->launcher->slide_y = ly;
+			struct qoo_launcher *launcher = cursor->launcher;
+			uint32_t hand = qoo_hand(cursor);
+			launcher->by_hand = launcher->by_hand && hand;
+			launcher->pressed_by = launcher->went < QOO_LAUNCHER_AIMED ? 0 : hand;
+			launcher->pressed = true;
+			launcher->sliding = false;
+			launcher->slide_y = ly;
 		}
 		return; // someone else's launcher is theirs alone
 	}
@@ -1983,6 +1987,9 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 	qoo_handoff_disturb(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
 	qoo_active(cursor);
+	if (cursor->launcher && !qoo_hand(cursor)) {
+		cursor->launcher->went = 0;
+	}
 	if (cursor->pick) {
 		return;
 	}
@@ -2104,6 +2111,8 @@ static void cursor_note_device(struct qoo_cursor *cursor,
 static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, motion);
 	struct wlr_pointer_motion_event *event = data;
+	struct qoo_server *server = cursor->server;
+	server->acting = event->pointer->base.data;
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
 	qoo_trying_mouse(event->pointer->base.data, 0);
@@ -2113,7 +2122,9 @@ static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	cursor->by_mouse = true;
 	qoo_cursor_update_pointer(cursor, event->time_msec);
 	cursor->by_mouse = false;
+	qoo_launcher_went(cursor, hypot(event->delta_x, event->delta_y));
 	qoo_reopen_ask(cursor);
+	server->acting = NULL;
 }
 
 static void cursor_handle_motion_absolute(struct wl_listener *listener,
@@ -2121,6 +2132,8 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	struct qoo_cursor *cursor =
 		wl_container_of(listener, cursor, motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+	struct qoo_server *server = cursor->server;
+	server->acting = event->pointer->base.data;
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
 	qoo_device_absolute(event->pointer->base.data);
@@ -2131,19 +2144,23 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	cursor->by_mouse = true;
 	qoo_cursor_update_pointer(cursor, event->time_msec);
 	cursor->by_mouse = false;
+	qoo_launcher_went(cursor, QOO_LAUNCHER_AIMED);
 	qoo_reopen_ask(cursor);
+	server->acting = NULL;
 }
 
 static void cursor_handle_button(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, button);
 	struct wlr_pointer_button_event *event = data;
+	struct qoo_server *server = cursor->server;
+	server->acting = event->pointer->base.data;
 	cursor_note_device(cursor, event->pointer);
-	/* (From here on nobody knows any more which mouse it was.) */
 	if (!qoo_pointer_activity(event->pointer, event) &&
 			!qoo_handoff_button(cursor, event->pointer->base.data, event->button,
 				event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
 		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 	}
+	server->acting = NULL;
 }
 
 static void cursor_handle_axis(struct wl_listener *listener, void *data) {
@@ -2152,9 +2169,12 @@ static void cursor_handle_axis(struct wl_listener *listener, void *data) {
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
+	struct qoo_server *server = cursor->server;
 	double far = qoo_mouse_scroll(event->pointer); // (mice.c)
+	server->acting = event->pointer->base.data;
 	qoo_cursor_axis(cursor, event->time_msec, event->orientation, event->delta * far,
 		(int32_t)lround(event->delta_discrete * far), event->source, event->relative_direction);
+	server->acting = NULL;
 }
 
 static void cursor_handle_frame(struct wl_listener *listener, void *data) {

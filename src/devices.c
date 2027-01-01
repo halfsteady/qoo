@@ -311,6 +311,14 @@ bool qoo_device_there(const struct qoo_device *device) {
 	return device->plug->node && node_of(device) == device->plug->node;
 }
 
+/* The mouse or the keyboard of that window which has this cursor do what it does now, and is
+ * there. 0: it is no such thing. A program has it do that, or a guest, or nobody. */
+uint32_t qoo_hand(struct qoo_cursor *cursor) {
+	const struct qoo_device *device = cursor->server->acting;
+	return qoo_device_of_window(device) && device->cursor == cursor && qoo_device_there(device) ?
+		device->id : 0;
+}
+
 /* Is there one of those, this moment? (That there was one says enough for what is to come back
  * to somebody, and nothing of who is there now.) */
 bool qoo_window_hands(struct qoo_server *server) {

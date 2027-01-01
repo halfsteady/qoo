@@ -18,6 +18,9 @@
  *   - With the keyboard it takes a key of qoo's own first, which says so on the window. Return
  *     alone is the app's. And nothing else is held, or done, until that.
  *
+ * Whoever switches all of this on does it in the same way (qoo_handoff_switch_on). Else it would
+ * come down to a click in Settings, and any program can have one made.
+ *
  * It is told where its picture is on the screen, too. So not every program finds this.
  */
 #include <libgen.h>
@@ -35,6 +38,7 @@
 
 #include "qoo-hands-v1-protocol.h"
 #include "shell.h"
+#include "sheet.h"
 
 #define REST_MS 120   // it has been where it is for so long when that is said
 #define ARMED_MS 6000 // so long Return is for this, after the key for it
@@ -89,7 +93,7 @@ struct manager {
 static struct wl_list all = {&all, &all}, managers = {&managers, &managers};
 static struct wl_global *global;
 static struct wl_event_source *timer;
-static struct wl_event_source *sure; // to see whether it was a click, at the end
+static struct wl_event_source *sure, *switches; // to see whether it was a click, at the end
 static bool enabled; // as the programs know it
 
 /* What somebody is at: they hold it down, or have armed it. */
@@ -106,6 +110,11 @@ static struct {
 	double at_x, at_y; // (in the picture)
 	uint32_t until;
 } hand;
+
+/* Who is switching it on: the same, until that is certain. */
+static struct {
+	uint32_t device, cursor, serial, locks; // (device: 0, nobody)
+} switching;
 
 /* The button that went down on it: that it comes up is not to be heard of either, whatever
  * has become of it meanwhile. */
@@ -620,6 +629,7 @@ void qoo_handoff_device(struct qoo_device *device, bool gone) {
 	if (hand.of && hand.device == device) {
 		qoo_handoff_cancel(device->server);
 	}
+	switching.device = switching.device == device->id ? 0 : switching.device;
 	if (gone && swallowed.device == device) {
 		swallowed.device = NULL;
 	}
@@ -787,6 +797,52 @@ bool qoo_handoff_key(struct qoo_cursor *cursor, struct qoo_device *device, uint3
 	/* (Whatever becomes of it, a Return that was meant for this is not for the app.) */
 	qoo_handoff_cancel(cursor->server);
 	return its && (sym == XKB_KEY_Return || sym == XKB_KEY_Escape) && !modified(cursor);
+}
+
+/* ---- who switches it on ------------------------------------------------------- */
+
+/* The keys go to the row that was chosen with them, in Settings that nobody else has opened or
+ * done anything in; or the mouse of that window was moved there, and clicks. (Not that the
+ * pointer, or the row, came to be there.) What another program passes on from that window
+ * (tools/qoo-spice) is not enough for this either: it stays on. */
+static bool by_hand(struct qoo_launcher *launcher, uint32_t id) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_device *device = id ? qoo_device_by_id(cursor->server, id) : NULL;
+	return device && launcher->by_hand && launcher->sheet && qoo_cursor_at_machine(cursor) &&
+		qoo_cursor_admin(cursor) && (device->kind == QOO_DEVICE_KEYBOARD ?
+			launcher->sheet->picked_by == id : launcher->pressed_by == id);
+}
+
+/* False: it was nobody who may. True: it is on in a moment, if it was. */
+bool qoo_handoff_switch_on(struct qoo_launcher *launcher) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	uint32_t id = qoo_hand(cursor);
+	if (!switches || !by_hand(launcher, id)) {
+		return false;
+	}
+	switching.device = id;
+	switching.cursor = cursor->id;
+	switching.serial = cursor->serial;
+	switching.locks = cursor->server->locks;
+	wl_event_source_timer_update(switches, sure_ms());
+	return true;
+}
+
+static int is_switched(void *data) {
+	struct qoo_server *server = data;
+	struct qoo_cursor *cursor = switching.device ? qoo_cursor_by_id(server, switching.cursor) : NULL;
+	struct qoo_device *device = cursor ? qoo_device_by_id(server, switching.device) : NULL;
+	switching.device = 0;
+	if (device && qoo_device_of_window(device) && qoo_device_there(device) &&
+			device->cursor == cursor && cursor->serial == switching.serial &&
+			server->locks == switching.locks && !server->locked && qoo_cursor_at_machine(cursor) &&
+			qoo_cursor_admin(cursor)) {
+		qoo_setting_set(server, "mac_handoff", "on");
+		if (qoo_settings_shown(cursor)) {
+			sheet_catch_up(cursor->launcher->sheet);
+		}
+	}
+	return 0;
 }
 
 /* ---- the programs that show a Mac's windows --------------------------------- */
@@ -991,7 +1047,7 @@ static void manager_bind(struct wl_client *client, void *data, uint32_t version,
 	}
 }
 
-/* Its switch: only an admin turns it on, and at this machine (settings.c). */
+/* Its switch: settings.c, and above. */
 bool qoo_handoff_on(void) {
 	return wanted();
 }
@@ -999,6 +1055,7 @@ bool qoo_handoff_on(void) {
 void qoo_handoff_init(struct qoo_server *server) {
 	timer = wl_event_loop_add_timer(server->loop, tick, server);
 	sure = wl_event_loop_add_timer(server->loop, is_sure, server);
+	switches = wl_event_loop_add_timer(server->loop, is_switched, server);
 	global = wl_global_create(server->display, &qoo_handoff_manager_v1_interface, 1, server,
 		manager_bind);
 }
@@ -1011,5 +1068,9 @@ void qoo_handoff_finish(void) {
 	if (sure) {
 		wl_event_source_remove(sure);
 		sure = NULL;
+	}
+	if (switches) {
+		wl_event_source_remove(switches);
+		switches = NULL;
 	}
 }

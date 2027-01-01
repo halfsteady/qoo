@@ -108,6 +108,7 @@ static void popup_counts(struct qoo_launcher *launcher, bool there) {
 	struct wlr_box was = launcher->drawn;
 	uint32_t was_in = launcher->drawn_in;
 	launcher->pressed = false; // the popup moved under the press
+	launcher->went = 0;
 	launcher->drawn = now;
 	launcher->drawn_in = in;
 	if (cursor->glass) {
@@ -186,6 +187,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	if (does != launcher->does) {
 		launcher->does = does;
 		if (!launcher->sliding) launcher->pressed = false; // no longer the same choice
+		launcher->went = qoo_hand(launcher->cursor) ? launcher->went : 0;
 		launcher->cursor->menu_gen++;
 	}
 	popup_counts(launcher, true);
@@ -1120,6 +1122,7 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 /* Apply one key. Returns false if the launcher closed as a result. */
 static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
+	launcher->by_hand = launcher->by_hand && qoo_hand(launcher->cursor);
 	if (launcher->sheet) {
 		return qoo_sheet_key(launcher, sym, text);
 	} else if (launcher->qooers) {
@@ -1198,9 +1201,12 @@ void qoo_launcher_insert(struct qoo_launcher *launcher, const char *text) {
 
 static int launcher_handle_repeat(void *data) {
 	struct qoo_launcher *launcher = data;
+	struct qoo_server *server = launcher->cursor->server;
+	server->acting = launcher->repeat_by ? qoo_device_by_id(server, launcher->repeat_by) : NULL;
 	if (launcher_apply(launcher, launcher->repeat_sym, launcher->repeat_text)) {
 		wl_event_source_timer_update(launcher->repeat_timer, launcher->repeat_every);
 	}
+	server->acting = NULL;
 	return 0;
 }
 
@@ -1246,6 +1252,7 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 			(!launcher->qooers || qoo_qooers_repeats(launcher, sym))) {
 		launcher->repeat_keycode = event->keycode;
 		launcher->repeat_sym = sym;
+		launcher->repeat_by = qoo_hand(cursor);
 		snprintf(launcher->repeat_text, sizeof(launcher->repeat_text), "%s", text);
 		int delay = 450;
 		launcher->repeat_every = 40;
@@ -1269,6 +1276,8 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	}
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
 	launcher->cursor = cursor;
+	launcher->by_hand = qoo_hand(cursor);
+	qoo_cursor_glass(cursor, &launcher->at_x, &launcher->at_y);
 	cursor->focus_gen++; // its keys go here now
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
@@ -1565,9 +1574,22 @@ static int launcher_tile_at(struct qoo_launcher *launcher, double lx, double ly)
 	return -1;
 }
 
+/* A mouse has moved this cursor so far. (One that says where to, and not how far, is all there
+ * is to where the pointer is.) */
+void qoo_launcher_went(struct qoo_cursor *cursor, double far) {
+	if (cursor->launcher && qoo_hand(cursor)) {
+		cursor->launcher->went += far;
+	}
+}
+
 /* Pointer moved over owner's launcher: highlight the row under it. */
 void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 	struct qoo_launcher *launcher = owner->launcher;
+	if (lx != launcher->at_x || ly != launcher->at_y) {
+		launcher->at_x = lx;
+		launcher->at_y = ly;
+		launcher->went = qoo_hand(owner) ? launcher->went : 0;
+	}
 	if (launcher->sheet) {
 		qoo_sheet_motion(launcher, lx, ly);
 		return;

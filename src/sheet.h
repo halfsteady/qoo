@@ -134,6 +134,8 @@ struct qoo_sheet {
 	struct sheet_row rows[SHEET_MAX_ROWS];
 	int nrows;
 	int selected, hover;
+	uint32_t picked_by; // the keyboard of this machine that went to the selected row, or 0
+	bool for_hands;     // what was to be done here takes that keyboard, or that mouse
 	int changes; // highlights, an index or one section of About
 	bool general_loaded; // the programs found when General opened
 	struct qoo_starter *starters;

@@ -1948,8 +1948,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_output *output = screen ? qoo_output_by_name(server, screen) : NULL;
 		const char *refused = output && rest[0] ? qoo_output_configure(output, rest) :
 			rest[0] ? qoo_layouts_refused(key, rest) : NULL;
-		if (!refused && !strcmp(key, "mac_handoff") && rest[0] && strcmp(rest, "off")) {
-			/* (It lets somebody change what is in front on another computer.) */
+		if (!refused && !strcmp(key, "mac_handoff") && strcmp(rest, "off") && !qoo_handoff_on()) {
+			/* (It lets somebody change what is in front on another computer. And to forget
+			 * that it is off may be to go by a config file that has it on.) */
 			refused = "that is switched on in Settings, by whoever is at that Mac";
 		}
 		if (refused) {

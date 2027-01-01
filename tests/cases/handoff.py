@@ -5,8 +5,8 @@ import subprocess
 import time
 
 from support import (
-    Guest, Own, Session, Told, Wire, click_row, lend, near, no_admin, person, plugged, refused, settled, sheet, sheet_row,
-    shot_image, titled, wait_for,
+    Guest, Own, Session, Told, Wire, click_row, lend, near, no_admin, person, plugged, refused, row_in_view, settled, sheet,
+    sheet_row, shot_image, titled, wait_for,
 )
 from cases.cliplink import SPICE, VM, hands, press
 
@@ -143,6 +143,10 @@ def go_to_switch(s, keys):
             return
         press(keys, DOWN)
     raise AssertionError(f"no such row: {told}")
+
+
+def is_on(s):
+    return s.cmd("settings")["settings"].get("mac_handoff") == "on"
 
 
 def switch_on(s, keys):
@@ -511,14 +515,21 @@ def test_a_click_for_the_mac_comes_to_nothing(s):
 test_a_click_for_the_mac_comes_to_nothing.env = {**ON, "QOO_LOCK_PASSWORD": "test"}
 
 
+def row_at(s):
+    """The middle of that switch."""
+    row = row_in_view(s, "mac_handoff")
+    return row["x"] + row["width"] // 2, row["y"] + row["height"] // 2
+
+
 def test_who_switches_that_on(s):
-    """It is off by itself. An admin at the machine turns it on in Settings, and nobody does it from elsewhere.
-    Turning it off is no such matter."""
+    """It is off by itself. An admin at the machine turns it on in Settings, with that window's own keyboard or its
+    mouse, and nobody does it from elsewhere. Turning it off is no such matter."""
     tablet, keys = hands(s)
     app = Shower(s)
     assert app.there() == "off"
-    told = s.q.cmd("set", "mac_handoff", "on")
-    assert not told["ok"] and "in Settings" in told["error"], told
+    for words in ("on",), ():  # (to forget that it is off may be to have it on)
+        told = s.q.cmd("set", "mac_handoff", *words)
+        assert not told["ok"] and "in Settings" in told["error"], told
     app.do("number", "-", "042317")
     assert how(s) is None
     app.listen()
@@ -526,14 +537,30 @@ def test_who_switches_that_on(s):
     wait_for(lambda: app.heard("handoffs") == ["handoffs on"], "it to hear of that")
     works(s, app, tablet, app.film())
     app.listen()
-    s.cmd("set", "mac_handoff", "off")
+    s.cmd("set", "mac_handoff")
     wait_for(lambda: app.heard("handoffs") == ["handoffs off"] and not app.place(), "it to hear of that, too")
+    # With the mouse of that window.
+    app.listen()
+    open_settings(s, keys)
+    click(tablet, *row_at(s))
+    wait_for(lambda: app.heard("handoffs") == ["handoffs on"], "that to count")
+    # Off it goes for anybody who gets that far.
+    s.cmd("sheet", 1, "settings", "general")
+    click_row(s, "mac_handoff")
+    wait_for(lambda: app.heard("handoffs") == ["handoffs on", "handoffs off"], "that to count")
+    app.listen()
+    s.cmd("set", "mac_handoff", "off")
     # Somebody with a screen of their own is not at that Mac: there is no such switch there, and no such page for
     # one who is no admin.
     alex = Own(s, "Alex")
     s.cmd("person", alex.who, "admin", "on")
     alex.cmd("sheet", "settings", "general")
     assert "mac_handoff" not in [r["id"] for r in sheet(s, alex.cursor)["rows"]]
+    bea = Guest(s)
+    assert "never an admin" in s.q.cmd("person", person(s, bea.cursor), "admin", "on")["error"]
+    s.q.cmd("sheet", bea.cursor, "settings", "general")
+    page = sheet(s, bea.cursor)
+    assert not page or "mac_handoff" not in [r["id"] for r in page["rows"]]
     s.cmd("sheet", 1, "settings", "general")
     row = sheet_row(s, "mac_handoff")
     s.screenshot("general")
@@ -542,10 +569,255 @@ def test_who_switches_that_on(s):
     if page and page["kind"] == "settings":
         s.cmd("click", 1, row["x"] + row["width"] // 2, row["y"] + 10)
     time.sleep(LINGER)
-    assert app.heard("handoffs") == ["handoffs off"]
+    assert not app.heard("handoffs")
 
 
 test_who_switches_that_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+
+
+class AtTheSwitch:
+    """The ways to "Use windows on this Mac": by hand, with the mouse and the keyboard of that window, and by what
+    a program says at the control socket."""
+
+    def __init__(self, s, sure=0.2):
+        self.s, self.sure = s, sure  # (how long it takes at most until it is on)
+        self.tablet, self.keys = hands(s)
+        self.app = Shower(s)
+        self.app.listen()
+
+    def by_hand(self):
+        open_settings(self.s, self.keys)
+
+    def by_program(self):
+        self.s.cmd("sheet", 1, "settings", "general")
+
+    def hand_moves(self):
+        self.tablet.move(*row_at(self.s))
+        assert self.tablet.sync()
+
+    def hand_presses(self):
+        self.tablet.button(1)
+        assert self.tablet.sync()
+
+    def hand_lets_go(self):
+        self.tablet.button(0)
+        assert self.tablet.sync()
+
+    def hand_clicks(self):
+        self.hand_presses()
+        self.hand_lets_go()
+
+    def hand_goes(self):
+        go_to_switch(self.s, self.keys)
+
+    def hand_returns(self):
+        press(self.keys, RETURN)
+
+    def program_moves(self):
+        self.s.cmd("move", 1, *row_at(self.s))
+
+    def program_clicks(self):
+        self.s.cmd("button", 1, "left")
+
+    def program_goes(self):
+        for _ in range(40):
+            told = sheet(self.s)
+            if told["selected"] >= 0 and told["rows"][told["selected"]]["id"] == "mac_handoff":
+                return
+            self.s.cmd("key", 1, "Down")
+        raise AssertionError(f"no such row: {told}")
+
+    def linger(self):
+        time.sleep(self.sure)
+
+    def yes(self, what):
+        """It is on; and then off again, for the next."""
+        wait_for(lambda: is_on(self.s), what)
+        self.s.cmd("sheet", 1, "close")
+        self.s.cmd("set", "mac_handoff", "off")
+        wait_for(lambda: self.app.heard("handoffs") == ["handoffs on", "handoffs off"], "that to count")
+        self.app.listen()
+
+    def no(self, opens, *does):
+        """It stays off; and not for another reason: a click of that mouse does it, after all. Does it say what there is
+        to do instead?"""
+        opens()
+        for what in does:
+            what()
+        self.linger()
+        assert not is_on(self.s) and not self.app.heard("handoffs"), self.app.heard("handoffs")
+        said = [r.get("label") or "" for r in sheet(self.s)["rows"]] if sheet(self.s) else []
+        self.s.cmd("sheet", 1, "close")
+        self.by_hand()
+        self.hand_moves()
+        self.hand_clicks()
+        self.yes("the mouse of that window to do it")
+        return any("press Return" in label for label in said)
+
+
+def test_no_program_switches_that_on(s):
+    """Settings can be opened, and clicked in, by what is said at the control socket. None of it turns this on: not by
+    itself, nor by having the person there do the last of it."""
+    at = AtTheSwitch(s)
+    no, by_hand, by_program = at.no, at.by_hand, at.by_program
+    # All of it by a program: and it says what there is to do.
+    assert no(by_program, at.program_moves, at.program_clicks)
+    assert no(by_hand, at.program_moves, at.program_clicks)
+    assert not no(by_hand)
+    no(by_hand, lambda: s.cmd("click", 1, *row_at(s)))
+    no(by_hand, lambda: s.cmd("drag", 1, *row_at(s), *row_at(s)))
+    for key in "Return", "space":
+        no(by_program, at.program_goes, lambda: s.cmd("key", 1, key))
+        no(by_hand, at.program_goes, lambda: s.cmd("key", 1, key))
+    no(by_hand, at.program_goes, lambda: s.type(1, "\n"))
+    # The last of it is by whoever is there, for another reason perhaps.
+    no(by_program, at.program_goes, at.hand_returns)
+    no(by_hand, at.program_goes, at.hand_returns)
+    no(by_hand, at.program_moves, at.hand_returns)
+    no(by_program, at.hand_goes, at.hand_returns)
+    no(by_hand, at.hand_goes, lambda: s.cmd("key", 1, "Down"), lambda: s.cmd("key", 1, "Up"), at.hand_returns)
+    no(by_hand, at.program_moves, at.hand_clicks)
+    no(by_program, at.hand_moves, at.hand_clicks)
+    # It is opened anew under their hands.
+    no(by_hand, by_program, at.hand_goes, at.hand_returns)
+    # Half of a click each.
+    no(by_hand, at.hand_moves, lambda: s.cmd("button", 1, "left", "down"), at.hand_lets_go)
+    no(by_hand, at.hand_moves, at.hand_presses, lambda: s.cmd("button", 1, "left", "up"), at.hand_lets_go)
+
+    # There is one more row before it, and where it will be without that is somebody's pointer, or their keys.
+    def place():
+        return [r["id"] for r in sheet(s)["rows"]].index("mac_handoff"), row_at(s)
+
+    by_hand()
+    upper = place()
+    (x, y), tablet = upper[1], at.tablet
+    s.cmd("sheet", 1, "close")
+
+    def more():
+        s.cmd("set", "terminal", "there-is-no-such-one")
+        by_hand()
+        assert place()[0] > upper[0] and place()[1][1] > y
+
+    def no_more():
+        s.cmd("set", "terminal")
+        wait_for(lambda: place() == upper, "it to go up")
+
+    def to_its_place():
+        while sheet(s)["selected"] < upper[0]:
+            press(at.keys, DOWN)
+        assert sheet(s)["selected"] == upper[0]
+
+    no(more, lambda: (tablet.move(x, y), tablet.sync()), no_more, at.hand_clicks)
+    no(more, lambda: (tablet.move(x, y), tablet.sync()), at.hand_presses, no_more, at.hand_lets_go)
+    no(more, to_its_place, no_more, at.hand_returns)
+
+    # A mouse that says only how far it went is a little off, by itself or as somebody presses it.
+    no(by_hand, at.program_moves, lambda: (tablet.nudge(1, 0), tablet.sync()), at.hand_clicks)
+    no(by_hand, at.program_moves, at.hand_presses, lambda: (tablet.nudge(1, 0), tablet.sync()), at.hand_lets_go)
+    by_hand()
+    s.cmd("move", 1, x - 40, y - 5)
+    tablet.nudge(40, 5)
+    at.hand_clicks()
+    at.yes("one that went there to do it")
+    by_hand()
+    at.hand_goes()
+    at.hand_returns()
+    at.yes("the keyboard to do it")
+
+
+test_no_program_switches_that_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+
+
+def test_no_other_mouse_switches_that_on(s):
+    """Nor do other mice and keyboards on that cursor: what a program passes on from that window, one that a program has
+    made, and others that are plugged in."""
+    at = AtTheSwitch(s)
+    no, by_hand = at.no, at.by_hand
+    nameless = Wire(os.path.join(s.runtime, "wayland-0"))
+    nameless.mouse()
+    spice = plugged(s, "qoo SPICE pointer", 3, bus=6, maker=SPICE, made=True)
+    mice = [spice, plugged(s, "QEMU QEMU USB Tablet", 4, bus=6, maker=VM, made=True), plugged(s, "Plain Mouse", 5), nameless]
+    keyboards = [plugged(s, "Some Keyboard", 6, keys=True),
+                 plugged(s, "QEMU QEMU USB Keyboard", 7, maker=VM, keys=True, made=True)]
+    for mouse in mice:
+        mouse.move(500, 700)
+        assert mouse.sync()
+    for keys in keyboards:
+        press(keys)
+    for device in s.cmd("devices")["devices"]:
+        if device["cursor"] != 1:
+            s.cmd("attach", device["id"], 1)
+    for mouse in mice:
+        goes = lambda: (mouse.move(*row_at(s)), mouse.sync())
+        assert no(by_hand, lambda: click(mouse, *row_at(s)))
+        no(by_hand, goes, at.hand_returns)
+        no(by_hand, goes, lambda: (mouse.button(1), mouse.sync()), at.hand_clicks, lambda: (mouse.button(0), mouse.sync()))
+    for keys in keyboards:
+        no(by_hand, at.hand_goes, lambda: press(keys, RETURN))
+        no(by_hand, lambda: go_to_switch(s, keys), lambda: press(keys, RETURN))
+        no(by_hand, lambda: go_to_switch(s, keys), at.hand_returns)
+        no(lambda: open_settings(s, keys), at.hand_goes, at.hand_returns)
+    # That window's pointer comes by way of qoo-spice, and is over the list while the keyboard does it: that is fine.
+    by_hand()
+    spice.move(*row_at(s))
+    assert spice.sync()
+    press(at.keys, DOWN)
+    at.hand_goes()
+    at.hand_returns()
+    at.yes("the keyboard to do it")
+    # While their cursor is on loan there is no such switch on it, not even for themselves.
+    s.cmd("share", 1, "helper")
+    at.by_program()
+    page = sheet(s)
+    assert not page or "mac_handoff" not in [r["id"] for r in page["rows"]]
+
+
+test_no_other_mouse_switches_that_on.env = {"QOO_TEST_LOCAL_INPUT": "1"}
+
+
+def test_switching_that_on_takes_a_moment(s):
+    """It is on once it is certain that it was them: the mouse or the keyboard is still there then, their cursor was lent
+    to nobody, and the screen was not locked."""
+    at = AtTheSwitch(s, sure=1.0)
+    no, by_hand = at.no, at.by_hand
+
+    def lent():
+        s.cmd("share", 1, "helper")
+
+    def no_more_lent():
+        at.linger()
+        for share in s.cmd("shares")["shares"]:
+            s.cmd("unshare", share["id"])
+
+    no(by_hand, at.hand_goes, lent, at.hand_returns, no_more_lent)
+    no(by_hand, at.hand_goes, at.hand_returns, lent, no_more_lent)
+    lock, unlock = lambda: s.cmd("lock"), lambda: s.type(1, "test\n")
+    no(by_hand, at.hand_goes, at.hand_returns, lock, at.linger, unlock)
+    no(by_hand, at.hand_goes, at.hand_returns, lock, unlock)
+
+    # It is pulled out with the button or the key down, or right after that.
+    def other_mouse():
+        at.tablet.line.close()
+        at.linger()
+        at.tablet = plugged(s, "QEMU QEMU USB Tablet", 1, maker=VM)
+
+    def other_keyboard():
+        at.keys.line.close()
+        at.linger()
+        at.keys = plugged(s, "QEMU QEMU USB Keyboard", 2, maker=VM, keys=True)
+        press(at.keys)
+
+    no(by_hand, at.hand_moves, at.hand_presses, other_mouse)
+    no(by_hand, at.hand_moves, at.hand_clicks, other_mouse)
+    no(by_hand, at.hand_goes, at.hand_returns, other_keyboard)
+    gone = os.path.join(s.runtime, "qoo-pulled-out")  # (see qoo_device_there)
+    goes, is_back = lambda: open(gone, "w").close(), lambda: os.unlink(gone)
+    no(by_hand, at.hand_moves, at.hand_presses, goes, at.hand_lets_go, is_back)
+    no(by_hand, at.hand_moves, at.hand_clicks, goes, at.linger, is_back)
+
+
+test_switching_that_on_takes_a_moment.env = {"QOO_TEST_LOCAL_INPUT": "1", "QOO_LOCK_PASSWORD": "test",
+                                             "QOO_HANDOFF_SURE_MS": "700"}
 
 
 def test_who_is_told_where_a_macs_window_is(s):
