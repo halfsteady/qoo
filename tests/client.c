@@ -28,6 +28,7 @@
  *     menu-to NAME TOKEN X Y W H   have it come out there from now on, and be that large
  *     shut NAME                    close that menu for good, as most apps do (hide keeps it)
  *     panel NAME LAYER             a panel that can be typed in, on that layer
+ *     hide-pointer NAME           ask for no pointer over this window
  *     hide NAME, show NAME         take a window away, and bring it back
  *     pings off|on                 hold the answer to a ping, or send it
  *     drop NAME                    end it for good: nothing of it is left
@@ -142,7 +143,8 @@ static struct wl_data_device *clipboard;
 static struct wl_data_offer *copied; // what there is to paste
 static struct surface *surfaces, *pointed, *typing;
 static const char *app_id = "client";
-static uint32_t last_serial, remembered;
+static uint32_t last_serial, remembered, entered;
+static struct wl_pointer *mouse;
 static int at_x, at_y; // the pointer, in what it is on
 static FILE *out;
 
@@ -768,6 +770,8 @@ static void carry(struct surface *from, uint32_t serial);
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *wl, wl_fixed_t x, wl_fixed_t y) {
 	pointed = by_wl(wl);
+	mouse = pointer;
+	entered = serial;
 	at_x = wl_fixed_to_int(x);
 	at_y = wl_fixed_to_int(y);
 	say("enter %s", name_of(pointed));
@@ -1320,6 +1324,8 @@ static void obey(struct wl_display *display, char *line) {
 			*at = ' ';
 		}
 		xdg_toplevel_set_title(it->toplevel, word[2]);
+	} else if (!strcmp(word[0], "hide-pointer") && it == pointed && mouse) {
+		wl_pointer_set_cursor(mouse, entered, NULL, 0, 0);
 	} else if (!strcmp(word[0], "hide")) {
 		wl_surface_attach(it->wl, NULL, 0, 0);
 		wl_surface_commit(it->wl);

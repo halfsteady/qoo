@@ -977,6 +977,7 @@ struct qoo_cursor {
 	struct wl_listener app_image_commit, app_image_destroy;
 	uint32_t by_hand;                 // when a mouse of this machine moved it last, or 0
 	struct wlr_scene_buffer *tag;     // little name tag that follows the arrow
+	bool quiet;                       // the full-screen app hides this person's pointer
 	bool tag_off;                     // ... but not now: it is on the move (hwcursor.c)
 	struct wl_event_source *tag_timer;
 	double tag_x, tag_y;              // where the pointer was when it was put there
