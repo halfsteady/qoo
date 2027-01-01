@@ -85,7 +85,15 @@ class Session:
     def serve(self, *how):
         self.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "serve", *how], env=self.env, stderr=open(self.log, "a"))
         if not how:
-            wait_for(lambda: self.run("list").get("ok"), "the hub")
+            wait_for(self.answers_now, "the hub")
+
+    def answers_now(self):
+        """(Not by the command, which starts one itself when none answers: if that one is the faster,
+        ours ends, and what the other says goes to another file.)"""
+        try:
+            return self.call(op="list").get("ok")
+        except (OSError, ValueError):
+            return False
 
     def stop(self):
         if self.hub.poll() is None:
@@ -1284,11 +1292,11 @@ def test_home_forgotten():
 
         def waits():
             new = Own(q.s, "Alex", home=True)
+            n = q.window(id) # (after a restart it may take a moment)
             for who in (new, h.kim):
                 assert not h.titles(who) and not found(who), (h.titles(who), found(who))
             assert found(sam) == {"Sticky note": "A desktop left behind"}, found(sam)
             assert [n["where"] for n in q.cmd("widgets", 1)["widgets"]] == ["A desktop left behind"], "that is an admin's screen"
-            n = q.window(id)
             assert n["home"] == 0 and n["archive"] and q.files(id) == ["home.json"], n
             assert h.kept(id)["home"] == kept and not any(q.cmd("desktops")["screens"][0]["windows"]), h.kept(id)
             return n["id"]

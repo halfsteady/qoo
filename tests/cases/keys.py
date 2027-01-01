@@ -342,6 +342,7 @@ def typist(s, app, *where, **more):
 def struck(app, act):
     """The keys that an app hears of while that is done, and what is held with each: [(46, 4)].
     Each of them has to come up again, and with nothing held in the end."""
+    app.do("remember", "one")  # (a key from before may still be on its way up)
     app.listen()
     act()
     def end():
