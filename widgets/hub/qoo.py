@@ -26,6 +26,13 @@ class Qoo:
             line += " " + str(text).replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "")
         if "\n" in line:
             raise ValueError("a command is one line")
+        # To its end, also if whoever wanted it has gone by then: of half a question the next one
+        # would get the answer.
+        task = asyncio.ensure_future(self.asked(line))
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return await asyncio.shield(task)
+
+    async def asked(self, line):
         async with self.lock:
             for again in (False, True):
                 if self.ended: # even closing a window by ID would be about another qoo now
@@ -37,12 +44,18 @@ class Qoo:
                     reply = await asyncio.wait_for(self.come.readline(), 5)
                     if reply:
                         return json.loads(reply)
-                except (OSError, ValueError, asyncio.TimeoutError):
+                except asyncio.TimeoutError: # (it may still do it: not twice)
+                    self.drop()
+                    break
+                except (OSError, ValueError):
                     pass
-                if self.to:
-                    self.to.close()
-                self.to = None
+                self.drop()
         return {"ok": False, "error": "qoo does not answer"}
+
+    def drop(self):
+        if self.to:
+            self.to.close()
+        self.to = None
 
     async def copy(self, by, text):
         """Onto somebody's clipboard, in as many pieces as it takes."""

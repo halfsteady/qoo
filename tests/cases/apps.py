@@ -333,7 +333,7 @@ test_often_used_apps.env = ONLY_OURS
 # ---- the terminal ------------------------------------------------------------
 
 @contextlib.contextmanager
-def with_terminals(name, *programs, lists=None, env=None, settings=None):
+def with_terminals(name, *programs, lists=None, env=None, settings=None, starts=None):
     """A qoo on a machine that has just these terminals. Each says how it was started, and is foot."""
     tools = tempfile.mkdtemp(prefix="qoo-terminals-")
     config = os.path.join(tools, "config")
@@ -345,6 +345,10 @@ def with_terminals(name, *programs, lists=None, env=None, settings=None):
     if lists:
         with open(os.path.join(config, "xdg-terminals.list"), "w") as f:
             f.write(lists)
+    for id, text in (starts or {}).items():
+        os.makedirs(os.path.join(config, "autostart"), exist_ok=True)
+        with open(os.path.join(config, "autostart", id + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={id}\n{text}\n")
     s = Session(name, env={**ONLY_OURS, "PATH": tools, "XDG_CONFIG_HOME": config, "QOO_TERMINAL": None,
                            "DISPLAY": None, **(env or {})}, settings=settings)
     s.tools = tools
@@ -355,6 +359,21 @@ def with_terminals(name, *programs, lists=None, env=None, settings=None):
     finally:
         s.close()
         shutil.rmtree(tools)
+
+
+def test_what_starts_in_a_terminal(s):
+    """A program that starts with qoo and needs a terminal has the one there is, told in its own
+    way. Without any that is said, and what needs none starts all the same."""
+    top = {"top": "Exec=top -d 1\nTerminal=true"}
+    for terminal, says in (("foot", "foot -e sh -c top -d 1"), ("kitty", "kitty -- sh -c top -d 1"),
+                           ("ghostty", "ghostty --gtk-single-instance=false -e sh -c top -d 1")):
+        with with_terminals(f"starts-{terminal}", terminal, starts=top) as q:
+            wait_for(q.started, "the terminal")
+            assert q.started() == [f"{says}|{q.dir}"], q.started()
+    with with_terminals("starts-none", starts={**top, "plain": "Exec=/usr/bin/touch plain"}) as q:
+        wait_for(lambda: os.path.exists(f"{q.dir}/plain"), "what needs none")
+        said = wait_for(q.notifications, "qoo to say so")
+        assert [n["summary"] for n in said] == ["There is no terminal here"], said
 
 
 def install(tools, program):

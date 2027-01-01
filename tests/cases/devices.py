@@ -124,6 +124,7 @@ def test_a_second_mouse_that_is_mine(s):
         keys.key(30, 1), keys.key(30, 0)
         assert keys.sync() and len(driven(s)[2]) == 2, driven(s)
         window = s.spawn_window(2, "foot -T theirs")["id"]
+        s.cmd("key", 2, "a")  # (a program types as that one, too: that goes with it)
         me, them = person(s, 1), s.windows()[window]["opened_by"]
         assert me != them
         card, = asked(s)

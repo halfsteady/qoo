@@ -98,6 +98,12 @@
 
 ### Fixes in this update
 
+- **A screenshot is for whoever took it.** The small picture on *Screenshot saved* is grey in the pictures of agents and others who may not see everything. And one taken while somebody swipes between desktops no longer shows a window that is hidden from the person who takes it.
+- Saying *It is mine* to a second mouse could end the session if a program had typed with that pointer.
+- When an agent’s share ends while it holds a key, nobody else’s keys are let go of.
+- An app that asks for a picture can no longer freeze every screen when the session bus hangs.
+- Programs that start with qoo in a terminal now do so with every terminal, not only with those that take `-e`. If there is none, qoo says so.
+- A widget that goes while it waits for qoo no longer leaves its answer to the next one.
 - With *Mac* shortcuts, holding *Cmd* over a link in Ghostty or VS Code lights it up at once, and a click opens it. The mouse had to move first.
 - When a shortcut takes you to another window, the app there no longer believes that the shortcut's last key is still held down.
 - After you close a menu with Escape, the wheel scrolls what is under the pointer straight away. It did nothing until the mouse moved.

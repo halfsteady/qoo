@@ -444,6 +444,7 @@ static void notify_emit_action(struct notify_bus *bus, uint32_t id) {
 		sd_bus_emit_signal(bus->bus, "/org/freedesktop/Notifications",
 			"org.freedesktop.Notifications", "ActionInvoked", "us", id,
 			"default");
+		wl_event_source_fd_update(bus->source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
 	}
 #endif
 }
@@ -1639,7 +1640,14 @@ uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const cha
 	return toast ? id : 0;
 }
 
-/* Cover questions about windows and messages from apps this viewer cannot see. */
+/* Is there a picture on it that somebody took, and this viewer is not that one? What they
+ * could see may not be for everybody, also if it has gone from the screen since. */
+static bool others_picture(struct qoo_cursor *cursor, const struct toast *toast) {
+	return toast->picture && toast->source != cursor->serial && !qoo_cursor_admin(cursor);
+}
+
+/* Cover questions about windows, messages from apps this viewer cannot see, and the pictures
+ * that others took. */
 void qoo_notify_private(struct qoo_cursor *cursor, pixman_region32_t *hidden) {
 	struct qoo_server *server = cursor->server;
 	if (!server->notify) {
@@ -1647,7 +1655,7 @@ void qoo_notify_private(struct qoo_cursor *cursor, pixman_region32_t *hidden) {
 	}
 	struct toast *toast;
 	wl_list_for_each(toast, &server->notify->toasts, link) {
-		if (toast->node->node.enabled && (toast->window_request ||
+		if (toast->node->node.enabled && (toast->window_request || others_picture(cursor, toast) ||
 				!client_visible(cursor, toast->client, toast->last_opening, false, NULL))) {
 			struct wlr_box b = toast->there;
 			pixman_region32_union_rect(hidden, hidden, b.x, b.y, b.width, b.height);
@@ -2101,6 +2109,17 @@ static int notify_bus_ready(int fd, uint32_t mask, void *data) {
 	wl_event_source_fd_update(bus->source, WL_EVENT_READABLE |
 		(r & POLLOUT ? WL_EVENT_WRITABLE : 0));
 	return 0;
+}
+
+/* Something was sent on that bus, and not from within notify_bus_ready. What does not go out at
+ * once goes when there is room: a bus that reads nothing is not waited for. */
+void qoo_notify_bus_sent(struct qoo_server *server, sd_bus *on) {
+	struct notify_bus *bus;
+	wl_list_for_each(bus, &server->notify->buses, link) {
+		if (bus->bus == on && bus->source) {
+			wl_event_source_fd_update(bus->source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
+		}
+	}
 }
 
 /* Become the notification service on a bus: the session bus (path NULL), or

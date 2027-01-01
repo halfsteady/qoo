@@ -491,12 +491,13 @@ void qoo_devices_give(struct qoo_cursor *from, struct qoo_cursor *to, bool windo
 		}
 	}
 	qoo_access_after(server);
-	struct qoo_device *device, *next;
-	wl_list_for_each_safe(device, next, &server->devices, link) {
-		/* (`from` may have gone with the one before.) */
+	struct qoo_device *device;
+again: // (`from` may have gone with the one before, and the keyboard of its programs with it)
+	wl_list_for_each(device, &server->devices, link) {
 		if (!device->synthetic && !device->guest && device->cursor &&
 				device->cursor->serial == serial) {
 			qoo_device_assign(device, to);
+			goto again;
 		}
 	}
 }

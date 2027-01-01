@@ -1465,6 +1465,38 @@ def test_home_page():
         assert not os.path.exists(f"{q.dir}/data/browser/told") and not browsers()
 
 
+def test_half_asked():
+    """Somebody who asks qoo for something and is gone before the answer: the next one has the
+    answer to their own question, and nothing is asked twice because it takes long."""
+    import asyncio
+    sys.path.insert(0, os.path.join(ROOT, "widgets", "hub"))
+    import qoo
+    asked = []
+
+    async def answers(reader, writer):
+        while line := (await reader.readline()).decode().strip():
+            asked.append(line)
+            await asyncio.sleep(6 if line == "slow" else 0.2)
+            try:
+                writer.write(json.dumps({"ok": True, "to": line}).encode() + b"\n")
+            except OSError:
+                return
+
+    async def all_of_it():
+        os.environ["QOO_SOCKET"] = os.path.join(OUT, f"half-{os.getpid()}.sock")
+        server = await asyncio.start_unix_server(answers, os.environ["QOO_SOCKET"])
+        there = qoo.Qoo()
+        for wait in (0, 0.05, 0.1):
+            gone = asyncio.ensure_future(there.cmd("first"))
+            await asyncio.sleep(wait)
+            gone.cancel()
+            assert (await there.cmd("second"))["to"] == "second"
+        assert not (await there.cmd("slow"))["ok"] and asked.count("slow") == 1, asked
+        assert (await there.cmd("third"))["to"] == "third"
+        server.close()
+    asyncio.run(all_of_it())
+
+
 def test_fast():
     """Keys and presses that come faster than it is drawn: each finds what the one before it did."""
     with Session("fast") as q:

@@ -609,7 +609,7 @@ struct qoo_shot_job *qoo_shot_clean(struct qoo_cursor *cursor, struct qoo_output
 		qoo_audience_refresh(audience);
 	} else {
 		all = output->box;
-		if (qoo_anim_busy(output)) { // (what is on its way out may not be for them)
+		if (qoo_anim_busy(output) || output->slide) { // (what is on its way out may not be for them)
 			qoo_anim_settle(server, output);
 		}
 		qoo_panel_flush(server);

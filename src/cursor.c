@@ -2193,6 +2193,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 
+	qoo_synth_release(cursor); // (while it is still this one's: nobody else lets go of anything)
 	qoo_pick_end(cursor);
 	qoo_devices_cursor_gone(cursor);
 	qoo_visit_let_go(cursor);

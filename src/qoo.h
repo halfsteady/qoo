@@ -2166,6 +2166,7 @@ void qoo_screen_closed(struct qoo_server *server, uint32_t note);
 void qoo_screen_ask_gone(struct qoo_picked *picked);
 struct sd_bus;
 void qoo_portal_open(struct qoo_server *server, struct sd_bus *bus);
+void qoo_notify_bus_sent(struct qoo_server *server, struct sd_bus *bus);
 void qoo_portal_close(void);
 
 /* visit.c: a desktop of somebody's own, on a monitor */

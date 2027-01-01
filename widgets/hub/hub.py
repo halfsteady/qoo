@@ -221,7 +221,7 @@ class Runner:
         if all_ and r.get("acted") and not r.get("all", True):
             await self.hub.qoo.cmd("notify", by, text="That is not yours to decide\nYou may use this widget, and not change it.")
             return False
-        return r.get("acted", True)
+        return r.get("acted", not os.path.exists(qoo.path())) # (no answer, where there is qoo: no)
 
     around = AROUND # what somebody can press in it that is for us
 

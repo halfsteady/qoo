@@ -143,7 +143,7 @@ static int reply(sd_bus_message *call, uint32_t said, const char *key, const cha
 	}
 	if (r >= 0) r = sd_bus_message_close_container(m);
 	if (r >= 0) r = sd_bus_send(NULL, m, NULL);
-	if (r >= 0) r = sd_bus_flush(sd_bus_message_get_bus(call));
+	if (r >= 0) qoo_notify_bus_sent(serves, sd_bus_message_get_bus(call));
 	sd_bus_message_unref(m);
 	return r;
 }

@@ -9,6 +9,7 @@ import threading
 import time
 
 from support import (
+    Typist,
     ROOT, qooctl, wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, may, pick,
     switch, reset, click_row, qooers, chosen_of, desktops, near, shot_image, middle, lend, screen_name,
     Told, titled, usable, refused, level, Own,
@@ -1295,6 +1296,32 @@ def test_an_agent_is_put_out_of_a_panel(s):
     assert not app.heard("key", "enter", "button"), app.heard("key", "enter", "button")
     s.cmd("click", 1, icons["x"] + 50, icons["y"] + 50)  # (a person's click is)
     wait_for(lambda: "button icons up" in app.heard("button"), "the person's click")
+    s.alive()
+
+
+def test_a_share_ends_with_a_key_down(s):
+    """What an agent holds down comes up in its own window when its share ends. Somebody at a
+    keyboard goes on holding what they hold."""
+    app = Told(s, 1)
+    app.new("mine")
+    me = Typist(s, 400, 300)
+    s.cmd("focus", me.cursor, titled(s, "mine")["id"])
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    its = Told(s, cid, "its", agent=agent)
+    its.new("its")
+    wait_for(lambda: s.cursors()[cid]["focus"] == titled(s, "its")["id"], "it to be in its window")
+    app.listen()
+    its.listen()
+    me.down("b")
+    assert agent.cmd("key", cid, "a", "down")["ok"]
+    wait_for(lambda: app.heard("key") == ["key mine down"] and its.heard("key") == ["key its down"], "both keys")
+    s.cmd("unshare", share["id"])
+    wait_for(lambda: cid not in s.cursors(), "its pointer to go")
+    time.sleep(0.3)
+    assert app.heard("key") == ["key mine down"], app.heard("key")
+    me.up("b")
+    wait_for(lambda: app.heard("key") == ["key mine down", "key mine up"], "theirs to come up")
     s.alive()
 
 

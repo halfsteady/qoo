@@ -297,7 +297,7 @@ struct begin {
 
 static void start_all(struct qoo_server *server, struct qoo_cursor *cursor) {
 	struct qoo_starter *starters;
-	int n = qoo_starters(server, &starters);
+	int n = qoo_starters(server, &starters), without = 0;
 	for (int i = 0; i < n; i++) {
 		struct qoo_starter *starter = &starters[i];
 		if (starter->off) {
@@ -307,18 +307,35 @@ static void start_all(struct qoo_server *server, struct qoo_cursor *cursor) {
 			wlr_log(WLR_INFO, "autostart: %s is running already", starter->id);
 			continue;
 		}
-		char *id = g_shell_quote(starter->id), *exec = g_shell_quote(starter->exec);
-		char *cmd = starter->terminal ?
-			g_strdup_printf("export QOO_AUTOSTARTED=%s; exec %s -e sh -c %s", id,
-				server->terminal_cmd, exec) :
-			g_strdup_printf("export QOO_AUTOSTARTED=%s; %s", id, starter->exec);
+		char *line = NULL, *alone = NULL;
+		if (starter->terminal) {
+			char *exec = g_shell_quote(starter->exec);
+			char *command = g_strdup_printf("sh -c %s", exec);
+			line = qoo_terminal_run(server, cursor, command);
+			alone = line ? qoo_terminal_alone(line) : NULL;
+			g_free(command);
+			g_free(exec);
+			if (!line) {
+				wlr_log(WLR_ERROR, "autostart: there is no terminal for %s", starter->id);
+				without++;
+				continue;
+			}
+		}
+		char *id = g_shell_quote(starter->id);
+		char *cmd = g_strdup_printf("export QOO_AUTOSTARTED=%s; %s%s", id, line ? "exec " : "",
+			alone ? alone : line ? line : starter->exec);
 		wlr_log(WLR_INFO, "autostart: %s", starter->id);
 		qoo_spawn_app(server, cursor, cmd, starter->id);
 		g_free(cmd);
-		g_free(exec);
 		g_free(id);
+		free(alone);
+		free(line);
 	}
 	qoo_starters_free(starters, n);
+	if (without) {
+		qoo_notify_show(server, cursor, "There is no terminal here",
+			"What starts with qoo in one was not started. Install a terminal, such as Ghostty or foot.");
+	}
 }
 
 static int begin_check(void *data) {

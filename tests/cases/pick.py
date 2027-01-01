@@ -4,13 +4,17 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 
 from support import (
     ROOT, answer, wait_for, find_rows, Session, Own, Told, Image_open, expect_file, in_picture,
-    lend, near, person, put, qooctl, red_terminal, screen_name, settled, shot_image, titled, RED, tap, sheet, click_row,
+    lend, near, person, put, qooctl, red_terminal, screen_name, settled, shot_image, shot_pixel, titled, RED, tap, sheet, click_row,
 )
+
+
+COVERED = (0x33, 0x38, 0x45)  # what somebody sees of what is not for them
 
 
 def files(s):
@@ -289,6 +293,59 @@ def test_a_picture_has_only_what_they_may_see(s):
     s.alive()
 
 
+def test_a_picture_is_for_who_took_it(s):
+    """What was taken is shown in small for a while. In the pictures of somebody who may not see
+    what is on it that is grey, like the window itself. Who took it has it, and so has an admin."""
+    red = red_terminal(s, 1, "600x400")
+    share, agent = lend(s, "apart=off", "claude")
+    ann = s.new_cursor("Ann")
+    for cursor in (ann, share["cursor"]):
+        s.cmd("person", person(s, cursor), "admin", "off")
+    s.cmd("person", person(s, share["cursor"]), "window", red, "nothing")
+    name = screen_name(s)
+
+    def small(by, n):
+        return shot_pixel(by("shot", "screen", name), n["x"] + 40, n["y"] + 40)
+    w = s.windows()[red]
+    s.cmd("move", ann, w["x"] + 300, w["y"] + 200)
+    for cursor in (1, ann):
+        s.cmd("screenshot", cursor, "window", red)
+        n = note(s, "Screenshot saved and copied")
+        assert near(small(s.cmd, n), RED), "it is not where this test looks"
+        assert small(agent.cmd, n) == COVERED, "an agent has it that may not see the window"
+        # Also when the window has gone, and when it is for everybody by then.
+        s.cmd("minimize", red)
+        assert small(agent.cmd, n) == COVERED
+        s.cmd("focus", 1, red)
+        s.cmd("dismiss", n["id"])
+        assert not s.notifications()
+    s.alive()
+
+
+def test_a_picture_while_the_desktops_are_held(s):
+    """Somebody has three fingers on the desktops, which are pulled aside: what is not for who
+    takes a picture then is not in it."""
+    red = red_terminal(s, 1, "600x400")
+    ann = s.new_cursor("Ann")
+    who = person(s, ann)
+    s.cmd("person", who, "admin", "off")
+    s.cmd("person", who, "window", red, "nothing")
+    w = s.windows()[red]
+    s.cmd("move", ann, w["x"] + 300, w["y"] + 200)
+    settled(s)
+    s.cmd("swipe", 1, "begin")
+    s.cmd("swipe", 1, "by", -150, 0)
+    assert any(near(c, RED) for _, c in Image_open(s.screenshot("held")).getcolors(1 << 20)), "nothing is held"
+    s.cmd("key", ann, "shift+Print")
+    note(s, "Screenshot saved and copied")
+    assert not any(near(c, RED) for _, c in Image_open(files(s)[0]).getcolors(1 << 20)), "she has what she may not see"
+    s.cmd("swipe", 1, "end")
+    s.alive()
+
+
+test_a_picture_while_the_desktops_are_held.env = {"QOO_ANIMATIONS": "on"}
+
+
 def test_a_picture_without_a_viewer(s):
     """On a minimal installation the banner says where the picture is, without trying xdg-open."""
     s.cmd("move", 1, 100, 100)
@@ -538,6 +595,36 @@ def test_an_app_asks_for_a_picture(s):
 
 
 test_an_app_asks_for_a_picture.dbus = True
+
+
+def test_an_answer_to_a_bus_that_hangs(s):
+    """The session's bus does not read any more, and there is no room for one more word to it. An
+    app that asked for a picture is answered all the same, and nobody's screen waits for that."""
+    from cases.sound import Player, players
+    Player(s, "music", title="A song", artist="Somebody", status="Playing")
+    wait_for(lambda: players(s), "what plays")
+    app = subprocess.Popen(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.impl.portal.desktop.qoo", "--object-path",
+         "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.impl.portal.Screenshot.Screenshot",
+         "/org/freedesktop/portal/desktop/request/1_1/t1", "", "", "{}"],
+        env=s.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    asked = wait_for(lambda: next((n for n in s.notifications() if n.get("buttons")), None), "the question")
+    bus = s.helpers[0].pid
+    os.kill(bus, signal.SIGSTOP)
+    try:
+        for _ in range(12000):
+            s.cmd("media", "play-pause")
+        at = time.monotonic()
+        answer(s, 1, asked, "refuse")
+        assert not s.notifications()
+        assert time.monotonic() - at < 3, "everybody waited for it"
+    finally:
+        os.kill(bus, signal.SIGCONT)
+    assert app.communicate(timeout=10)[0].strip() == "(uint32 1, @a{sv} {})"
+    s.alive()
+
+
+test_an_answer_to_a_bus_that_hangs.dbus = True
 
 
 def test_an_app_wants_to_share_a_screen(s):
