@@ -3767,8 +3767,13 @@ def question(q, w=None):
 
 
 def answer(q, yes, by=1):
-    w = wait_for(lambda: question(q), "a question")
-    time.sleep(1.2) # (it can have been read)
+    # (It has to stay for long enough to be read. It goes, and comes again, when the widget is put elsewhere.)
+    place = lambda: {k: w[k] for w in [question(q)] if w for k in ("id", "x", "y", "width", "height")}
+    for _ in range(6):
+        w = wait_for(place, "a question")
+        time.sleep(1.2)
+        if place() == w:
+            break
     q.cmd("move", by, w["x"] + w["width"] - (45 if yes else 105), w["y"] + w["height"] - 26)
     q.cmd("button", by, "left", "click")
 
