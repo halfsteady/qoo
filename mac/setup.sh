@@ -90,25 +90,38 @@ Host $NAME
 	ForwardAgent no
 EOF
 } | put "$CONFIG/mac.ssh"
-(umask "$WAS"; exec "$QOO_MAC" --command "$COMMAND" --menu "$NAME")
+entry() { (umask "$WAS"; exec "$QOO_MAC" --command "$COMMAND" --menu "$NAME"); }
 line() { printf '%s\n' "restrict,command=\"exec \\\"$1\\\" --stdio\" $(cat "$KEY.pub")"; }
 if [ -n "${PLACE:-}" ]; then
-	echo
-	echo "Now ssh asks for the password of $USER_THERE on the Mac: once, and it is not kept."
-	# Of the two lines the one for where the app is, unless it is there already. (A login shell
-	# need not be one that reads this. And what has no end of line yet gets one.)
-	{ line "$HOST_PROGRAM"; line "${ELSE:-$HOST_PROGRAM}"; } |
-	ssh -F "$CONFIG/mac.ssh" -o BatchMode=no -o PubkeyAuthentication=no -- "$NAME" "exec sh -c '
-		umask 077
-		IFS= read -r line && IFS= read -r other && cd && mkdir -p .ssh || exit 1
-		[ -x \"\$HOME$APP\" ] || [ ! -x \"$APP\" ] || line=\$other
-		f=.ssh/authorized_keys
-		[ ! -s \$f ] || [ -z \"\$(tail -c 1 \$f)\" ] || echo >>\$f
-		grep -qxF -e \"\$line\" \$f 2>/dev/null || printf \"%s\\n\" \"\$line\" >>\$f'" ||
-		die "the line for ~/.ssh/authorized_keys is not at the Mac. Once more, or put it there yourself:
-$(line "$HOST_PROGRAM")"
+	# (Is it there from before, and does it start something? 255 is ssh's own word, 126 and 127
+	# are the shell's: the app is not where the line says.)
+	came=0
+	timeout 20 ssh -F "$CONFIG/mac.ssh" -- "$NAME" </dev/null >/dev/null 2>&1 || came=$?
+	case $came in 126|127|255)
+		echo
+		echo "Now ssh asks for the password of $USER_THERE on the Mac: once, and it is not kept."
+		echo "It puts a line there that lets this machine start Qoo Mac Host, and nothing else."
+		echo "(To see that line and put it there yourself, leave the password empty.)"
+		# Of the two lines the one for where the app is, in place of one for this key from before.
+		# (A login shell need not be one that reads this. And what has no end of line gets one.)
+		{ line "$HOST_PROGRAM"; line "${ELSE:-$HOST_PROGRAM}"; } |
+		ssh -F "$CONFIG/mac.ssh" -o BatchMode=no -o PubkeyAuthentication=no -- "$NAME" "exec sh -c '
+			umask 077
+			IFS= read -r line && IFS= read -r other && cd && mkdir -p .ssh || exit 1
+			[ -x \"\$HOME$APP\" ] || [ ! -x \"$APP\" ] || line=\$other
+			f=.ssh/authorized_keys key=\${line##* ssh-ed25519 }
+			{ [ ! -e \$f ] || grep -vF -e \"\${key%% *}\" \$f || [ \$? = 1 ]; } >\$f.qoo &&
+				printf \"%s\\n\" \"\$line\" >>\$f.qoo && cat \$f.qoo >\$f && rm \$f.qoo'" ||
+			die "the line is not at the Mac. In Terminal there, put it into ~/.ssh/authorized_keys:
+
+$(line "$HOST_PROGRAM")
+
+Then start this once more: it finds the line, and asks for no password."
+	esac
+	entry >/dev/null # (not before: it would be there, and get nowhere)
 	exit 0
 fi
+entry
 [ "${QUIET:-}" ] || cat <<EOF
 
 At the Mac, this one line in ~/.ssh/authorized_keys lets this key start the host

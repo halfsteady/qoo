@@ -2493,10 +2493,11 @@ for word; do [ "$word" != PubkeyAuthentication=no ] || key=; last=$word; done
 export HOME="$THERE"
 cd
 if [ -z "$key" ]; then
+	echo asked >>passwords
 	[ ! -e wrong-password ] || { echo "Permission denied" >&2; exit 255; }
 	exec sh -c "$last"
 fi
-line=$(grep -F "$(cat "$KEY.pub")" .ssh/authorized_keys | head -n 1)
+line=$(grep -F "$(cut -d ' ' -f 2 "$KEY.pub")" .ssh/authorized_keys 2>/dev/null | head -n 1)
 [ -n "$line" ] || { echo "Permission denied (publickey)" >&2; exit 255; }
 line=${line#restrict,command=\"} line=${line%\" ssh-ed25519 *}
 exec sh -c "$(printf '%s' "$line" | sed 's/\\"/"/g')"
@@ -2552,6 +2553,7 @@ echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
     line = ('restrict,command="exec \\"$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host\\" --stdio" '
             "ssh-ed25519 AAAAmine qoo Mac windows")
     assert code == 1 and line in text and run.read(keys) == "ssh-ed25519 AAAAother somebody", text
+    assert not os.path.exists(data), "an entry that gets nowhere"
     os.unlink(f"{there}/wrong-password")
 
     # The app is not there yet. What there was of keys is as it was, and ours once.
@@ -2559,19 +2561,27 @@ echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
         code, text = setup("alex\nyes\n")
         assert code == 0 and "SHA256:pretend" in text and "add apps and switch them on" in text, text
         assert run.read(keys).splitlines() == ["ssh-ed25519 AAAAother somebody", line], run.read(keys)
-    # Nobody's files but ours are for others to read or not; and how to get there is as it should be.
+    assert os.listdir(f"{there}/.ssh") == ["authorized_keys"], os.listdir(f"{there}/.ssh")
     ssh = run.read(f"{config}/mac.ssh")
     assert "HostName _gateway" in ssh and "User alex" in ssh and ssh.count("Host mac\n") == 1, ssh
     assert "StrictHostKeyChecking yes" in ssh and key in run.read(f"{config}/mac.known_hosts")
     assert len(entry()) == 1 and '"--command=super"' in entry()[0] and '"mac"' in entry()[0], entry()
 
     # And now it is, and shares something.
+    # (It was put elsewhere, and the line for it is one that somebody has put there.)
     host = "Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host"
+    with open(keys, "w") as f:
+        f.write(line.replace("$HOME/", "/nowhere/") + "\nssh-ed25519 AAAAother somebody\n")
     tool(f"{there}/{host}", PRETEND_SSH.format(said=f"{there}/said", mac=mac.path, status=1))
     assert setup("", "alex@mac.example")[0] == 1, "nobody compared the key"
     code, text = setup("yes\n", "alex@mac.example")
     assert code == 0 and "It works" in text and "  Notes\n" in text, text
-    assert run.read(f"{there}/said") == "--stdio\n", run.read(f"{there}/said")
+    assert run.read(keys).splitlines() == ["ssh-ed25519 AAAAother somebody", line], run.read(keys)
+    # Once it starts something there is no password to ask for.
+    asked = run.read(f"{there}/passwords")
+    code, text = setup("yes\n", "alex@mac.example")
+    assert code == 0 and "It works" in text and "password" not in text and run.read(f"{there}/passwords") == asked, text
+    assert set(run.read(f"{there}/said").split()) == {"--stdio"}, run.read(f"{there}/said")
     assert "HostName mac.example" in run.read(f"{config}/mac.ssh")
     mac.windows[11] = fakemac.Window(mac, 11, 1, "Page", w=300, h=200, color=GREEN)
     command = re.search("^Exec=(.*)$", entry()[0], re.M)[1]

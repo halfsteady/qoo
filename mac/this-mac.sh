@@ -27,7 +27,9 @@ First, at the Mac:
 
 TEXT
 if [ -z "$WHO" ]; then
-	printf 'Your user name at the Mac (whoami says it in Terminal there): '
+	# (A short line to answer on: a terminal that is still finding its size breaks a long one.)
+	echo "Who are you at the Mac? In Terminal there, whoami says it."
+	printf 'User name: '
 	read -r WHO || echo
 	[ -n "$WHO" ] || { echo "Nothing was changed."; exit 1; }
 fi
@@ -41,12 +43,13 @@ if apps=$(timeout 30 "$QOO_MAC" --list "$NAME" 2>"$CONFIG/mac.said"); then
 	printf '%s\n' "${apps:-nothing yet}" | cut -f 1 | sed 's/^/  /'
 	echo "They are in Apps, Mac windows."
 else
-	sed 's/^/  /' "$CONFIG/mac.said"
 	cat <<TEXT
-
-The way to the Mac is made, and now it is for the Mac to share something: in
+The way to the Mac is made. Now it is for the Mac to share something: in
 Qoo Mac Host add apps and switch them on. Then in its menu, at the top of the
 Mac's screen: Qoo, More, Share My Apps via SSH. After that: Apps, Mac windows.
+
+For now this came back:
 TEXT
+	sed 's/^/  /' "$CONFIG/mac.said"
 fi
 rm -f "$CONFIG/mac.said"
