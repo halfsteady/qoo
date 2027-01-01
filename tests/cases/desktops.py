@@ -986,6 +986,19 @@ def test_the_overview_with_somebody_elsewhere(s):
 test_the_overview_with_somebody_elsewhere.env = {"QOO_OVERVIEW_IDLE_MS": "1000"}
 
 
+def test_the_button_of_the_overview(s):
+    """It is lit for as long as all desktops are to be seen, however that came."""
+    s.cmd("move", 1, 700, 500)
+    x, y = panel_item(s, "overview")
+    settled(s)
+    # (Something of what is behind the bar shows through, and that is dimmed meanwhile.)
+    shown = lambda: sum(shot_pixel(s.cmd("shot", "screen", screen_name(s)), x - 9, y))
+    plain = shown()
+    for what in ("on", "off"):
+        s.cmd("overview", 1, what)
+        wait_for(lambda: (shown() > plain + 45) == (what == "on"), f"the button with the overview {what}", 3)
+
+
 def test_overview_and_screens(s):
     """The view of all desktops belongs to one screen, and goes with it."""
     s.terminal(1, os.path.join(s.dir, "a.txt"))

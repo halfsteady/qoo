@@ -862,11 +862,11 @@ static uint64_t with(uint64_t all, uint64_t one) {
 	return (all ^ one) * 0x100000001b3u + 1;
 }
 
-/* What a bar tells without being asked to: on which desktop each of them is, and that all
- * desktops are to be seen. (No bar is drawn for a pointer that goes to another screen, nor when
- * those are opened: it tells of that when it is drawn for something else.) */
+/* What a bar tells without being asked to: on which desktop each of them is. (No bar is drawn
+ * for a pointer that goes to another screen: it tells of that when it is drawn for something
+ * else.) */
 static uint64_t rest_of(struct qoo_panel *panel) {
-	uint64_t rest = panel->output && panel->output->overview;
+	uint64_t rest = 0;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &panel->server->cursors, link) {
 		struct qoo_output *at = NULL;

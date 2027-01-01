@@ -936,6 +936,7 @@ static struct qoo_overview *overview_new(struct qoo_cursor *cursor,
 	wl_list_for_each(each, &server->cursors, link) {
 		qoo_cursor_update_pointer(each, qoo_now_msec()); // (off the windows)
 	}
+	qoo_panel_update(server); // (its button there is lit)
 	return ov;
 }
 
