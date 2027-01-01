@@ -3342,7 +3342,9 @@ def test_agents_kept_out():
             f = c.makefile("rw")
             start = '{"as": "%s", "id": "%s", "op": ' % (share["token"], note)
             for odd in ('"read", "wait": NaN}', '"read", "wait": "soon"}', '"read", "wait": -1}', '"read", "wait": [1]}', '"put", "store": {"a": NaN}}',
-                        '"put", "store": {"a": 1e999}}', '"put", "settings": {"a": -Infinity}}', '"put", "store": {"": 1}}', '"put", "store": {"a": %s1%s}}' % ("[" * 100000, "]" * 100000),
+                        '"put", "store": {"a": 1e999}}', '"put", "settings": {"a": -Infinity}}', '"put", "store": {"": 1}}',
+                        '"put", "store": {"a": %s1%s}}' % ("[" * 100000, "]" * 100000),
+                        '"put", "settings": {"a": %s1%s}}' % ('{"b":[' * 65, ']}' * 65),
                         '"put", "store": {"a": "%s"}}' % ("x" * (1 << 20)), '"put"}', '"new", "source": "\\ud800"}', '"add", "id": "note", "settings": 5}', '[]}', '{"a": 1}}', '"read"', "[]", "5", ""):
                 f.write((odd if odd in ("[]", "5", "") else start + odd) + "\n")
                 f.flush()
