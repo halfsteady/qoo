@@ -984,7 +984,7 @@ static bool size_set(struct qoo_audience *audience, int width, int height, int d
 
 static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 		struct qoo_person *who, const char *name, bool input, bool own, struct qoo_visit *visit,
-		int width, int height, int dense) {
+		int width, int height, int dense, bool coarse) {
 	struct qoo_server *server = output->server;
 	struct qoo_audience *audience = calloc(1, sizeof(*audience));
 	audience->server = server;
@@ -997,6 +997,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	audience->own = own;
 	audience->visit = visit;
 	audience->visiting = visit != NULL;
+	audience->coarse = coarse;
 	audience->width = width;
 	audience->height = height;
 	audience->dense = dense;
@@ -1052,7 +1053,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 /* A home, for an admin at a monitor (visit.c). */
 struct qoo_audience *qoo_audience_visit(struct qoo_visit *visit, struct qoo_output *home,
 		int desktop, struct qoo_person *who, int width, int height, int dense) {
-	return audience_new(home, desktop, who, who->name, true, true, visit, width, height, dense);
+	return audience_new(home, desktop, who, who->name, true, true, visit, width, height, dense, false);
 }
 
 /* The desktops of a screen are numbered another way from now on, or (by 0)
@@ -1237,6 +1238,7 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 	} else {
 		fputs("null", out);
 	}
+	if (audience->coarse) fputs(",\"touch\":true", out);
 	fprintf(out, ",\"bound\":%s,\"strict\":%s,\"watching\":%d,\"width\":%d,"
 		"\"height\":%d,\"dense\":%d,\"others\":\"%s\",\"windows\":{",
 		audience->keeper ? "true" : "false", audience->strict ? "true" : "false",
@@ -1518,14 +1520,15 @@ void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 }
 
 /* Their screen has another size from now on. Returns why not, or NULL. */
-const char *qoo_audience_resize(struct qoo_audience *audience, int width, int height, int dense) {
+const char *qoo_audience_resize(struct qoo_audience *audience, int width, int height,
+		int dense, bool coarse) {
 	if (!qoo_view_room(audience->server, width * dense, height * dense, audience->wlr_output)) {
 		return QOO_NO_ROOM;
 	}
 	if (!size_set(audience, width, height, dense)) {
 		return "their screen could not be made that big";
 	}
-	qoo_own_resize(audience, width, height, dense);
+	qoo_own_resize(audience, width, height, dense, coarse);
 	wlr_scene_rect_set_size(audience->ground, width, height);
 	qoo_audience_wallpaper(audience);
 	return NULL;
@@ -1534,9 +1537,9 @@ const char *qoo_audience_resize(struct qoo_audience *audience, int width, int he
 /* ---- being told ------------------------------------------------------------- */
 
 #define USAGE "usage: audience new|new-bound|new-strict [input=on] OUTPUT DESKTOP [NAME] | " \
-	"audience new|new-bound screen=WIDTHxHEIGHT[@DENSE] NAME | " \
-	"audience new|new-bound person=ID screen=WIDTHxHEIGHT[@DENSE] | " \
-	"audience ID size WIDTHxHEIGHT[@DENSE] | " \
+	"audience new|new-bound screen=WIDTHxHEIGHT[@DENSE][+touch] NAME | " \
+	"audience new|new-bound person=ID screen=WIDTHxHEIGHT[@DENSE][+touch] | " \
+	"audience ID size WIDTHxHEIGHT[@DENSE][+touch] | " \
 	"audience ID end | " \
 	"audience ID window WINDOW|others hidden|box|shown|use | " \
 	"audience ID view home|fit|X Y ZOOM | audience ID see"
@@ -1553,11 +1556,15 @@ static bool size_part(const char **at, char after, int *value) {
 	return true;
 }
 
-static bool size_of(const char *word, int *width, int *height, int *dense) {
+static bool size_of(const char *word, int *width, int *height, int *dense, bool *coarse) {
+	const char *suffix = strchr(word, '+');
+	if (suffix && strcmp(suffix, "+touch")) return false;
+	*coarse = suffix != NULL;
+	char end = suffix ? '+' : '\0';
 	*dense = 1;
 	return size_part(&word, 'x', width) && (strchr(word, '@') ?
-		size_part(&word, '@', height) && size_part(&word, '\0', dense) :
-		size_part(&word, '\0', height)) && *dense >= 1 && *dense <= 3 &&
+		size_part(&word, '@', height) && size_part(&word, end, dense) :
+		size_part(&word, end, height)) && *dense >= 1 && *dense <= 3 &&
 		*width >= 320 && *width <= 7680 / *dense &&
 		*height >= 240 && *height <= 4320 / *dense;
 }
@@ -1569,7 +1576,8 @@ static bool size_of(const char *word, int *width, int *height, int *dense) {
 static const char *own_screen(struct qoo_server *server, bool bound, const char *size,
 		const char *signed_as, const char *name, FILE *out) {
 	int width, height, dense;
-	if (!size_of(size, &width, &height, &dense)) {
+	bool coarse;
+	if (!size_of(size, &width, &height, &dense, &coarse)) {
 		return SIZES;
 	}
 	struct qoo_person *who;
@@ -1629,7 +1637,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 			desktop = qoo_output_front(any);
 		}
 		audience = on ? audience_new(on, desktop, who, who->name, true, true, NULL, width,
-			height, dense) : NULL;
+			height, dense, coarse) : NULL;
 		if (!audience) {
 			return !on ? "there is no screen now" : server->view_no_room ?
 				QOO_NO_ROOM : "a picture for them could not be made";
@@ -1678,7 +1686,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		who->level = QOO_NOTHING;
 		who->most = input ? QOO_USE | QOO_OPEN : QOO_SEE;
 		struct qoo_audience *audience = audience_new(output, desktop, who, rest, input,
-			false, NULL, output->box.width, output->box.height, 1);
+			false, NULL, output->box.width, output->box.height, 1, false);
 		if (!audience) {
 			return server->view_no_room ? QOO_NO_ROOM :
 				"a picture for them could not be made";
@@ -1704,11 +1712,12 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		audience_end(audience);
 	} else if (!strcmp(what, "size")) {
 		int width, height, dense;
-		if (!audience->own || !size_of(qoo_next_word(&rest), &width, &height, &dense)) {
+		bool coarse;
+		if (!audience->own || !size_of(qoo_next_word(&rest), &width, &height, &dense, &coarse)) {
 			return audience->own ? SIZES : "theirs is as big as the screen it is a picture of";
 		}
 		const char *why = audience->visiting ? "that is as big as the monitor it is on" :
-			qoo_audience_resize(audience, width, height, dense);
+			qoo_audience_resize(audience, width, height, dense, coarse);
 		if (why) {
 			return why;
 		}

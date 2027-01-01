@@ -73,6 +73,61 @@ test_settings_remove_keys.settings = (
     "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
 
 
+def test_touch_sheet_sizes(s):
+    """A tablet keeps the wide Settings page and leaves room to tap, even after a resize."""
+    sam = Own(s, "Sam", "820x1114@2", home=True, touch=True)
+    c = sam.cursor
+    s.cmd("person", sam.who, "admin", "on")
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    s.cmd("desktop-infinite", f"home:{sam.who}", 1, "off")
+    window = s.spawn_window(c, "foot -T Notebook -w 300x180")["id"]
+
+    def check():
+        now = sheet(s, c)
+        for tab in now.get("pages", []):
+            assert min(tab["width"], tab["height"]) >= 40, tab
+        for row in now["rows"]:
+            if row["kind"] in ("choice", "field", "item", "snap"):
+                assert row["height"] >= 40, row
+            for box in row.get("cells", []) + ([row["tail"]] if "tail" in row else []):
+                assert min(box["width"], box["height"]) >= 40, box
+                for at, size in (("x", "width"), ("y", "height")):
+                    assert row[at] <= box[at] <= row[at] + row[size] - box[size], row
+        return now
+
+    sam.cmd("sheet", "settings", "general")
+    tablet = check()
+    mod = sheet_row(s, "mod", c)
+    assert all(p["x"] + p["width"] <= mod["x"] for p in tablet["pages"])
+    assert mod["cells"][0]["x"] > mod["x"] + 150, mod  # choices beside the label
+    # Same size and density, now with a mouse. Keep the unfinished field through both changes.
+    click_row(s, "terminal", c)
+    s.type(c, "foot")
+    s.cmd("audience", sam.id, "size", "820x1114@2")
+    assert sheet(s, c)["pages"][0]["height"] == 32
+    assert sheet_row(s, "mod", c)["cells"][0]["height"] == 24
+    s.cmd("audience", sam.id, "size", "820x1114@2+touch")
+    check()
+    assert sheet_row(s, "terminal", c)["value"] == "foot"
+    sam.cmd("key", "Escape")
+    sam.cmd("sheet", "person", robin)
+    check()
+    level = sheet_row(s, "level", c)
+    assert level["cells"][0]["y"] >= level["y"] + 40, level  # below the label and its hint
+
+    for size in ("820x1114@2+touch", "390x844@2", "390x320@2", "750x330@2"):
+        s.cmd("audience", sam.id, "size", size)
+        sam.cmd("sheet", "settings", "general")
+        check()
+        sam.cmd("sheet", "window", window)
+        check()
+        snaps = sheet_row(s, "snap", c)["cells"]
+        assert len({cell["y"] for cell in snaps}) == 2, snaps
+        sam.cmd("sheet", "running")
+        check()
+        assert "tail" in sheet_row(s, f"window-{window}", c)
+
+
 def test_settings_paging(s):
     """After paging with the keyboard the selection is still in sight."""
     alex = Own(s, "Alex", "390x844")

@@ -950,6 +950,81 @@ def test_a_bar_where_another_screen_was(s):
     s.alive()
 
 
+def test_touch_bar(s):
+    """A mouse can join or leave without a resize. Only the one view changes."""
+    from PIL import ImageChops
+    share, agent = lend(s, "Lent")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 2)
+    mouse = Own(s, "Mouse", "1200x760", home=True)
+    sam = Own(s, "Sam", "1200x760", home=True)
+    for one in (mouse, sam):
+        one.cmd("move", 200, 500)
+    app = Told(s, sam.cursor)
+    floating = app.new("Paper")
+    s.cmd("place", floating, 125, 34)
+    window = app.new("Notes")
+    s.cmd("tile", window, "max")
+
+    def fitted(top):
+        w = s.windows()[window]
+        return w["y"] == top and w["height"] == 760 - top and w["width"] == 1200
+
+    def pictures():
+        time.sleep(.35)
+        # Leave out the clock at the right of the bar.
+        return [p.crop((0, 0, p.width - 180, 50)) for p in (
+            shot_image(s.cmd("shot", "screen", screen_name(s))), mouse.picture(),
+            shot_image(agent.cmd("shot", "cursor", cid)), sam.picture())]
+
+    def check(width):
+        bar = sam.cmd("panel")
+        assert bar["height"] == 44 and bar["items"], bar
+        end = 0
+        for item in sorted(bar["items"], key=lambda i: i["x"]):
+            assert item["height"] == 44 and item["width"] >= 40, item
+            assert end <= item["x"] and item["x"] + item["width"] <= width, bar
+            end = item["x"] + item["width"]
+
+    wait_for(lambda: fitted(34), "the maximized window below the mouse bar")
+    original = s.windows()[floating]
+    assert original["y"] == 34
+    before = pictures()
+    s.cmd("audience", sam.id, "size", "1200x760+touch")
+    wait_for(lambda: fitted(44), "the same window below the touch bar")
+    moved = s.windows()[floating]
+    assert moved["y"] == 44 and all(moved[k] == original[k] for k in ("x", "width", "height"))
+    check(1200)
+    after = pictures()
+    assert [bool(ImageChops.difference(a, b).getbbox()) for a, b in zip(before, after)] == [False] * 3 + [True]
+    assert s.cmd("panel")["height"] == agent.cmd("panel")["height"] == mouse.cmd("panel")["height"] == 34
+    s.cmd("fullscreen", window, "on")
+    s.cmd("audience", sam.id, "size", "1200x760")
+    wait_for(lambda: fitted(34), "the full window after plugging in a mouse")
+    assert s.windows()[floating]["y"] == 34
+    s.cmd("audience", sam.id, "size", "1200x760+touch")
+    wait_for(lambda: fitted(44), "the full window after unplugging it")
+    s.cmd("fullscreen", window, "off")
+    app.do("drop", "Paper")
+    s.cmd("audience", sam.id, "size", "820x1114+touch")
+    for count in (4, 9):
+        if count == 9:
+            for _ in range(5):
+                s.cmd("desktop-add", screen_name(s))
+        check(820)
+        items = sam.cmd("panel")["items"]
+        kinds = [i["kind"] for i in items]
+        assert kinds.count("desktop") == (4 if count == 4 else 0), items
+        assert ("desktops" in kinds) == (count == 9), items
+        assert any(i["kind"] == "window" and i["width"] >= 140 for i in items), items
+    for size in ("640x800+touch", "390x778", "844x324", "320x640"):
+        s.cmd("audience", sam.id, "size", size)
+        check(int(size.split("x")[0]))
+    # Below the former bar, but still on Apps.
+    sam.cmd("click", sam.item("apps")[0], 41)
+    assert sam.cmd("launcher")["launcher"]["y"] >= 44
+
+
 def test_a_bar_that_is_drawn_again(s):
     """When a window is called something else, or a pointer is on a button, the bars that
     say so are drawn again, and no others: each is what it would be if all of them were."""
@@ -1360,7 +1435,7 @@ def test_the_bar_says_if_there_are_apps(s):
         time.sleep(0.3)
         it = next(i for i in s.cmd("panel", alex.cursor)["items"] if i["kind"] == "apps")
         assert it["x"] + it["width"] <= alex.item("desktops", 1)[0]
-        part = alex.picture().convert("L").crop((it["x"], 4, it["x"] + it["width"], 30))
+        part = alex.picture().convert("L").crop((it["x"], 4, it["x"] + it["width"], it["height"] - 4))
         return it["width"], part.getextrema()[1]
     alex.cmd("move", 300, 600)
     named, bright = button()
@@ -1378,7 +1453,7 @@ def test_the_bar_says_if_there_are_apps(s):
     s.cmd("person", alex.who, "level", "all")
     s.spawn_window(1, "foot -T one -W 30x8")
     small, _ = button()
-    assert small < 40, small  # (there is other need of the room now)
+    assert small == 40, small  # the label goes, leaving the full tap target
     s.cmd("audience", alex.id, "size", "600x320")
     assert button()[0] == named
     s.alive()
@@ -1538,7 +1613,7 @@ def test_move_and_share_on_a_phone(s):
     w = Told(s, c).new("Notes")
     s.cmd("desktop-name", screen_name(s), 1, "Project")
     button = next(i for i in alex.cmd("panel")["items"] if i["kind"] == "menu")
-    assert button["width"] >= 38 and button["height"] == 34, button
+    assert button["width"] >= 40 and button["height"] == 44, button
     tap(alex, "menu", w)
 
     def first():
@@ -2037,7 +2112,7 @@ def test_what_is_open_stays_when_the_screen_turns(s):
     def inside(w, h):
         told = now()
         assert told and told["x"] >= 8 and told["x"] + told["width"] <= w - 8 and \
-            told["y"] >= 34 + 8 and told["y"] + told["height"] <= h - 8, (w, h, told)
+            told["y"] >= alex.cmd("panel")["height"] + 8 and told["y"] + told["height"] <= h - 8, (w, h, told)
         return told
     alex.cmd("click", *alex.item("apps"))
     told = inside(390, 750)
@@ -2047,11 +2122,11 @@ def test_what_is_open_stays_when_the_screen_turns(s):
     s.cmd("key", alex.cursor, "Down")
     picked = told["results"][1]
     assert {"Qooers", "Settings"} <= own and "Desktops" not in own and not own & set(told["results"]), told
-    for w, h in ((390, 330), (390, 240), (750, 390), (390, 750)):
+    for w, h in ((390, 340), (390, 330), (390, 240), (750, 390), (390, 750)):
         turn(w, h)
         told = inside(w, h)
         assert told["results"][told["selected"]] == picked and own == {t["name"] for t in told["tiles"]} | own & set(told["results"]), (w, h, told)
-        assert bool(told["tiles"]) == (h > 300) and all(8 <= t["x"] and t["x"] + t["width"] <= w - 8 for t in told["tiles"]), (w, h, told)
+        assert bool(told["tiles"]) == (h >= 338) and all(8 <= t["x"] and t["x"] + t["width"] <= w - 8 for t in told["tiles"]), (w, h, told)
     s.cmd("type", alex.cursor, "n")  # (more than four have one, and no more than there is room for)
     for _ in range(3):
         s.cmd("key", alex.cursor, "Down")

@@ -1046,7 +1046,7 @@ void qoo_banner_moved(struct qoo_cursor *by, struct qoo_toplevel *w) {
 void qoo_banners_layout(struct qoo_audience *a) {
 	struct wlr_box area = {.width = a->width, .height = a->height};
 	a->banners_hidden = a->cursor->launcher != NULL;
-	int y = a->server->panel_height + TOAST_MARGIN;
+	int y = qoo_own_bar(a->cursor) + TOAST_MARGIN;
 	for (int i = 0; i < a->nbanners;) {
 		struct banner *b = a->banners + i;
 		int width = a->width - 2 * TOAST_MARGIN;

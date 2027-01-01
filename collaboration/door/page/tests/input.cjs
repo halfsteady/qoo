@@ -255,23 +255,28 @@ async function phoneMouse(page, main, input, click, seen, renew) {
 
 async function wideMouse(page, click, sizes) {
   const display = page.locator('#display');
-  const check = async (width, height, delay = 450) => {
+  const check = async (width, height, touch = false, delay = 450) => {
     await page.waitForTimeout(delay);
     assert.equal((await display.boundingBox()).height, height);
-    assert.deepEqual(sizes.splice(0), ['size ' + width + 'x' + height + '@1']);
+    assert.deepEqual(sizes.splice(0), ['size ' + width + 'x' + height + '@1' + (touch ? '+touch' : '')]);
   };
   assert.equal((await display.boundingBox()).height, 800);
   await page.evaluate(() => plug(false));
-  await check(1280, 734);
+  await check(1280, 734, true);
   await page.evaluate(() => plug(true));
   await check(1280, 800);
   await page.setViewportSize({ width: 880, height: 800 });
+  await check(880, 734);
+  // The toolbar stays docked at this width. Only the primary pointer changes.
+  await page.evaluate(() => plug(false));
+  await check(880, 734, true);
+  await page.evaluate(() => plug(true));
   await check(880, 734);
   await page.setViewportSize({ width: 1280, height: 800 });
   await check(1280, 800);
   await page.waitForSelector('#quick');
   await page.click('#quick');
-  await check(1280, 734, 900);
+  await check(1280, 734, false, 900);
   await page.keyboard.press('Escape');
   await check(1280, 800);
 
@@ -433,12 +438,15 @@ async function run(page, main, phone = false) {
   const input = [], probes = [], lines = [], errors = [], sizes = [], areas = [], requests = [];
   if (phone === 'wide') await page.addInitScript(() => {
     const media = window.matchMedia.bind(window);
-    const mouse = new EventTarget();
+    const mouse = new EventTarget(), coarse = new EventTarget();
     window.plug = present => {
       mouse.matches = present;
+      coarse.matches = !present;
       mouse.dispatchEvent(new Event('change'));
+      coarse.dispatchEvent(new Event('change'));
     };
-    window.matchMedia = query => query === '(any-pointer: fine)' ? mouse : media(query);
+    window.matchMedia = query => query === '(any-pointer: fine)' ? mouse :
+      query === '(pointer: coarse)' ? coarse : media(query);
     plug(true);
   });
   const here = { ok: true, people: [], main: true };
@@ -474,6 +482,7 @@ async function run(page, main, phone = false) {
   });
   await page.routeWebSocket('**/*', ws => {
     assert.equal(new URL(ws.url()).searchParams.get('screen'), main ? 'main' : 'own');
+    if (main || phone === 'wide') assert(!new URL(ws.url()).searchParams.has('touch'));
     lines.push(ws);
     screen(ws, input, probes, sizes, areas, requests, phone === 'keyboard');
   });
@@ -484,7 +493,7 @@ async function run(page, main, phone = false) {
   }, hidden);
   const reply = message => lines.at(-1).send(JSON.stringify(message));
   const answer = (id = probes.at(-1)) => reply({ to: 'here', ok: true, id,
-    ...(main ? { screen: 'main' } : { screen: 'own', visit: 'first', key: 'test' }) });
+    ...(main ? { screen: 'main' } : { screen: 'own', visit: 'first', key: 'test', touchSizes: true }) });
   const wake = async () => {
     const before = probes.length;
     await seen(false);

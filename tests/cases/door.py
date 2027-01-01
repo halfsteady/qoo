@@ -1041,9 +1041,11 @@ def test_whose_size_it_is(s):
     is behind the other when it comes back; one that only came by another way is not."""
     door, port = the_door(s, "--stay", "3")
     come = lambda size, more="": Browser(port, f"screen=own&name=Alex&{size}{more}")
-    now = lambda: [(x["width"], x["height"], x["dense"]) for x in s.cmd("audiences")["audiences"]]
+    now = lambda: [(x["width"], x["height"], x["dense"], x.get("touch", False))
+                   for x in s.cmd("audiences")["audiences"]]
 
-    def is_(size, what):
+    def is_(size, what, touch=False):
+        size = (*size, touch)
         wait_for(lambda: now() == [size], f"{what}: {now()}")
         time.sleep(0.2)
         assert now() == [size], (what, now())
@@ -1053,22 +1055,28 @@ def test_whose_size_it_is(s):
         while (said := one.message())[0] != 1:
             pass
         return json.loads(said[1])["key"]
-    desk = come("width=1200&height=700")
-    is_((1200, 700, 1), "the first")
-    phone = come("width=390&height=750&scale=3")
+    desk = come("width=1200&height=700&touch=1")
+    is_((1200, 700, 1), "a wide touch screen", touch=True)
+    desk.send(1, b"size 1200x700@1")
+    is_((1200, 700, 1), "a mouse joined without a resize")
+    phone = come("width=390&height=750&scale=3&touch=1")
     is_((1200, 700, 1), "the first still")
-    phone.send(1, b"size 750x390@3")
+    phone.send(1, b"size 750x390@3+touch")
     is_((1200, 700, 1), "nor is it another when that is turned")
     desk.send(1, b"away")
-    is_((750, 390, 3), "the one that is left")
+    is_((750, 390, 3), "the one that is left", touch=True)
     desk.send(1, b"size 1100x650")
-    is_((750, 390, 3), "and it stays so")
+    is_((750, 390, 3), "and it stays so", touch=True)
+    phone.send(1, b"size 750x390@3")
+    is_((750, 390, 3), "the mouse at the phone")
+    phone.send(1, b"size 750x390@3+touch")
+    is_((750, 390, 3), "back to touch at the same size", touch=True)
     phone.send(1, b"away")
     is_((1100, 650, 1), "the other again")
     desk.send(1, b"away")
     is_((1100, 650, 1), "nobody: as it was")
-    phone.send(1, b"size 390x750@3")
-    is_((390, 750, 3), "the first to be back")
+    phone.send(1, b"size 390x750@3+touch")
+    is_((390, 750, 3), "the first to be back", touch=True)
     desk.send(1, b"size 1200x700")
     # Its line is dead, and nobody knows yet. It is the same page, and turned meanwhile.
     was = key(phone)
@@ -1126,7 +1134,7 @@ def test_a_line_that_is_asked_about(s):
     alex, robin = come(), come("Robin")
     first = here(alex)
     assert first["ok"] and first["to"] == "here" and first["screen"] == "own" and first["visit"]
-    assert first["homeHint"] is True
+    assert first["homeHint"] is True and first["touchSizes"] is True
     assert here(alex) == here(alex, "x" * 32) == first
     assert here(robin)["visit"] != first["visit"]
     # The hint describes each new connection, even when the screen is already in use.

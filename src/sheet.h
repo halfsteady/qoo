@@ -8,6 +8,7 @@
 #define MENU_WIDTH 272
 #define MENU_WIDE 352 // (one that says who may do what)
 #define ITEM_H 32
+#define SLIDER_END 9 // beyond the track, on either side
 #define METER_GAP "  ·  " // between what a row of meters says
 #define CHOICES 6
 
@@ -139,7 +140,8 @@ struct qoo_sheet {
 	int cx, cy, cw, ch; // where the rows go, inside the sheet
 	bool narrow;        // and there is no room for anything beside them,
 	bool stacked;       // or in them for what there is to choose beside its name
-	bool touch;         // a narrow screen, or a phone held sideways
+	bool own_touch;     // their own screen takes touch-sized controls
+	bool touch;         // also on any screen as small as a phone
 	int page_h, page_y; // the names of the pages: how high each is, where the first is,
 	int page_across;    // and how many are side by side
 	int ax, ay;         // where a menu was asked for

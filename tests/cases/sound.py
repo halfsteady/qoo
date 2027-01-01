@@ -447,6 +447,20 @@ def test_sound_sheet(s):
         alex.cmd("button", "left", "up")
         assert output(q)[0] == 75
 
+        # The first 40 points mute, including where the slider used to catch a tap.
+        for size in ("390x700@2", "820x1114@2+touch"):
+            q.cmd("audience", alex.id, "size", size)
+            row = sheet_row(q, "volume", alex.cursor)
+            x, y = row["x"], middle(row)[1]
+            assert row["height"] >= 40
+            muted = not row["off"]
+            alex.cmd("click", x + 39, y)
+            assert output(q) == (75, muted), (size, row, output(q))
+            alex.cmd("click", x + 40, y)
+            assert output(q) == (0, muted), (size, row, output(q))
+            alex.cmd("click", *track(q, "volume", 75, alex.cursor))
+            assert output(q) == (75, False), (size, row, output(q))
+
 
 def test_who_may_change_the_sound(s):
     """Whoever is at the machine, admin or not, and admins elsewhere. Not who is elsewhere and is

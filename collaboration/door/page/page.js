@@ -988,21 +988,25 @@ function finer() {
   return navigator.maxTouchPoints > 0 && Number(density()) > 2.5; // (which the door rounds to three)
 }
 
+// Size qoo's controls for the primary pointer. A second pointer can
+// still let the browser toolbar float, as decided separately above.
+const coarsePointer = matchMedia('(pointer: coarse)');
 function screenSize(mount) {
   const width = mount.clientWidth, height = mount.clientHeight;
   const scale = finer() && !highRes.checked ? '2' : density();
-  return { width, height, scale, wire: width + 'x' + height + '@' + scale };
+  return { width, height, scale, touch: coarsePointer.matches, wire: width + 'x' + height + '@' + scale };
 }
 
 function watchSize(session, mount, openingSize) {
-  let last = openingSize.wire, query, scale, timer;
+  let last = openingSize, touchSizes = false, query, scale, timer;
   function sendSize() {
     if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
-    const { width, height, wire } = screenSize(mount);
+    const { width, height, wire, touch } = screenSize(mount);
     if (session.showTips) windowTip(width);
-    if (!width || !height || wire === last) return;
-    session.socket.send('size ' + wire);
-    last = wire;
+    if (!width || !height || (wire === last?.wire && (!touchSizes || touch === last.touch))) return;
+    const coarse = touchSizes && touch;
+    session.socket.send('size ' + wire + (coarse ? '+touch' : ''));
+    last = { wire, touch: coarse };
   }
   function schedule() {
     if (active !== session) return;
@@ -1020,6 +1024,13 @@ function watchSize(session, mount, openingSize) {
     query.onchange = checkDensity;
     schedule();
   }
+  // Older doors ignore the extra opening parameter but reject the suffix.
+  // Recheck in case the pointer changed before the first here reply.
+  session.useTouchSizes = () => {
+    touchSizes = true;
+    schedule();
+  };
+  coarsePointer.addEventListener('change', schedule);
   const observer = new ResizeObserver(schedule);
   observer.observe(mount);
   checkDensity();
@@ -1043,6 +1054,7 @@ function watchSize(session, mount, openingSize) {
     clearInterval(fallback);
     clearTimeout(timer);
     query.onchange = null;
+    coarsePointer.removeEventListener('change', schedule);
     observer.disconnect();
   };
 }
@@ -1513,6 +1525,7 @@ function hereReply(session, reply) {
   if (session.own && typeof reply.key === 'string') previous.key = reply.key;
   // The first picture of a new Home already says how to start.
   if (session.own && session.showTips === undefined) {
+    if (reply.touchSizes === true) session.useTouchSizes();
     session.showTips = !reply.homeHint;
     if (session.showTips && !session.check) windowTip($('display').clientWidth);
   }
@@ -1828,6 +1841,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       if (choice.create) url.searchParams.set('new', choice.create);
       else if (choice.as) url.searchParams.set('as', choice.as);
       for (const key of ['width', 'height', 'scale']) url.searchParams.set(key, openingSize[key]);
+      if (openingSize.touch) url.searchParams.set('touch', '1');
       if (choice.key) url.searchParams.set('again', choice.key);
     }
     // Keep the raw socket's close reason. noVNC's disconnect event reports
