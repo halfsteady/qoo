@@ -1758,6 +1758,7 @@ whether the card was still displaying the previous frame.
     src/cliplink.c   one clipboard with the computer that shows this one in a window, and
                      how big the screen is that it shows
     src/handoff.c    windows of the Mac around this machine: where they are, and who goes over to them
+    src/match.c      a number on this machine's own screen, to compare with the one on that Mac
     src/drag.c       dragging from one app to another across their private seats
 
 ### Windows and desktops

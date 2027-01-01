@@ -168,7 +168,8 @@ from cases.cliplink import (
 from cases.handoff import (
     test_where_a_macs_window_is, test_use_a_window_on_the_mac, test_who_cannot_use_a_window_on_the_mac,
     test_a_click_for_the_mac_comes_to_nothing, test_who_switches_that_on,
-    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac,
+    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac, test_a_number_to_compare,
+    test_a_number_is_in_no_picture,
 )
 from cases.spice import (
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
@@ -1047,7 +1048,8 @@ TESTS = [
     test_whose_clipboard_the_other_computer_has, test_only_in_a_window_of_another_computer,
     test_where_a_macs_window_is, test_use_a_window_on_the_mac, test_who_cannot_use_a_window_on_the_mac,
     test_a_click_for_the_mac_comes_to_nothing, test_who_switches_that_on,
-    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac,
+    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac, test_a_number_to_compare,
+    test_a_number_is_in_no_picture,
     test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_the_size_of_the_screen_for_the_other_computer,
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,

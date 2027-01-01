@@ -1,4 +1,4 @@
-"""A window of a Mac that is used on that Mac itself: src/handoff.c."""
+"""A window of a Mac that is used on that Mac itself: src/handoff.c, and src/match.c."""
 import os
 import shutil
 import time
@@ -486,6 +486,8 @@ def test_who_switches_that_on(s):
     assert app.there() == "off"
     told = s.q.cmd("set", "mac_handoff", "on")
     assert not told["ok"] and "in Settings" in told["error"], told
+    app.do("number", "-", "042317")
+    assert how(s) is None
     app.listen()
     switch_on(s)
     wait_for(lambda: app.heard("handoffs") == ["handoffs on"], "it to hear of that")
@@ -582,3 +584,131 @@ def test_a_window_in_use_on_the_mac(s):
 
 
 test_a_window_in_use_on_the_mac.env = ON
+
+
+def how(s):
+    """Is there a number to compare on the screen: None, "up", or "hidden"?"""
+    return s.cmd("outputs")["outputs"][0].get("number")
+
+
+def test_a_number_to_compare(s):
+    """It is there for whoever is at the glass, for a minute at most, and only as long as everything is as it was.
+    It takes no clicks. Nobody else can take it away, and nobody is told which one it is."""
+    tablet, keys = hands(s)
+    app = Shower(s)
+    under = app.new("under", "size=900x600")
+    s.cmd("place", under, 350, 150)
+
+    def up(digits="042317"):
+        app.do("number", "-", digits)
+        wait_for(lambda: how(s) == "up", "the number", 5)
+
+    up()
+    app.listen()
+    click(tablet, 800, 450)
+    wait_for(lambda: len(app.heard("button")) == 2, "a click on what is under it")
+    app.do("number", "-")
+    assert how(s) is None
+    up()
+    up("999999")  # (in its place)
+    two = Shower(s)
+    two.do("number", "-")
+    assert how(s) == "up"
+
+    def goes(what, back=lambda: None):
+        up()
+        what()
+        wait_for(lambda: how(s) is None, "it to go", 3)
+        back()
+        time.sleep(LINGER)
+        assert how(s) is None, "it came back"
+
+    goes(lambda: s.cmd("lock"), lambda: s.type(1, "test\n"))
+    goes(lambda: s.cmd("set", "mac_handoff", "off"), lambda: switch_on(s))
+    goes(lambda: s.cmd("output-add", "1024x768", "more"), lambda: s.cmd("output-remove", "more"))
+    up()
+    screen(s, "scale", "2")  # (it has its place on that, too)
+    time.sleep(LINGER)
+    assert how(s) == "up"
+    screen(s, "scale", "1")
+    s.cmd("lock")
+    app.do("number", "-", "042317")
+    assert how(s) is None
+    s.type(1, "test\n")
+    time.sleep(LINGER)
+    assert how(s) is None, "one from while it was locked"
+    up()
+    wait_for(lambda: how(s) is None, "its time to be over", 6)  # (see QOO_MATCH_MS)
+    up()
+    app.do("leave-it", "-")
+    wait_for(lambda: how(s) is None, "it to go with who wanted it", 2)
+    two.do("number", "-", "042317")
+    wait_for(lambda: how(s) == "up", "the other one's")
+    s.cmd("close", under)
+    for what in ("outputs", "windows", "layers", "notifications", "tips", "panel", "cursors", "devices", "people"):
+        said = str(s.q.cmd(*((what, 1) if what == "panel" else (what,))))
+        assert "042317" not in said and "042 317" not in said, what
+    with open(s.log.name) as log:
+        said = log.read()
+    assert "042317" not in said and "042 317" not in said and "999999" not in said
+
+
+test_a_number_to_compare.env = {**ON, "QOO_LOCK_PASSWORD": "test", "QOO_MATCH_MS": "4000"}
+
+
+def test_a_number_is_in_no_picture(s):
+    """Not in one that a program takes of that screen, not in a screenshot, not in what an agent sees, and not on the
+    screen of somebody else. It is not there meanwhile, whoever is at the glass is told why, and it comes back."""
+    wires = hands(s)  # (they are there for as long as this is)
+    app = Shower(s)
+    app.new("under", "size=900x600")
+    share, agent = lend(s, "windows=all", "claude")
+    alex = Own(s, "Alex")
+    bea = Guest(s)
+    spot = (560, 340, 1040, 560)  # (where it is, and a little more)
+    bare = None
+
+    def grim():
+        from PIL import Image
+        with Image.open(s.screenshot("taken")) as image:
+            return image.convert("RGB")
+
+    takes = {
+        "a program": grim,
+        "a picture of the screen": lambda: shot_image(s.cmd("shot", "screen", "HEADLESS-1")),
+        "a picture for a cursor": lambda: shot_image(s.cmd("shot", "cursor", 1)),
+        "what an agent sees": lambda: shot_image(agent.cmd("shot", "cursor", share["cursor"])),
+        "a screen of somebody's own": alex.picture,
+        "what a guest sees": lambda: shot_image(s.cmd("shot", "audience", bea.id)),
+    }
+    for who, take in takes.items():
+        shots = []
+        for digits in (None, "042317", "888888"):
+            app.do("number", "-", *([digits] if digits else []))
+            if digits:
+                wait_for(lambda: how(s) == "up", f"the number, before {who}", 5)
+            shots.append(take().crop(spot))
+            if digits and who in ("a program", "a picture of the screen"):
+                assert how(s) == "hidden", who
+        bare, one, other = (shot.tobytes() for shot in shots)
+        assert one == other, f"which number it is can be seen: {who}"
+        if who == "a program":
+            assert one != bare, "nothing says why it is not there"
+            shots[1].save(os.path.join(os.path.dirname(s.log.name), f"{s.name}-instead.png"))
+        elif who in ("a screen of somebody's own", "what a guest sees"):
+            assert one == bare, f"{who}: there is something of it"
+    # Somebody looks at this screen all the time: then it is not there for as long as they do.
+    app.do("number", "-")
+    viewer = s.vnc_server(5944)
+    for digits in "042317", "888888":
+        viewer.frame()
+        app.do("number", "-", digits)
+        for _ in range(4):
+            viewer.frame()
+            assert how(s) == "hidden"
+    viewer.close()
+    s.helpers[-1].terminate()  # (it goes on for a while without anybody)
+    wait_for(lambda: how(s) == "up", "it once nobody looks", 5)
+
+
+test_a_number_is_in_no_picture.env = ON

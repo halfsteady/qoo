@@ -75,11 +75,12 @@
     <enum name="error">
       <entry name="surface" value="0" summary="no window of this program, or one that has this"/>
       <entry name="state" value="1" summary="no such state"/>
+      <entry name="digits" value="2" summary="a number to compare is six digits, and no more"/>
     </enum>
 
     <request name="destroy" type="destructor">
       <description summary="the program wants no more of this">
-        Its qoo_handoff_v1 stay.
+        A number that it has up goes. Its qoo_handoff_v1 stay.
       </description>
     </request>
     <request name="get_handoff">
@@ -89,12 +90,23 @@
       <arg name="picture" type="object" interface="wl_surface"
         summary="the surface in it that shows the window of the Mac, all of it and nothing else"/>
     </request>
+    <request name="show_number">
+      <description summary="a number to compare with the one on the Mac">
+        Somebody at the Mac wants to be certain which window there shows this machine. qoo
+        shows the number, large, on the one screen that is in that window, and in no picture
+        that is taken of that screen: while anybody takes some it is not there. It goes after a
+        minute, when the screen is locked, when `enabled` is not so any more, and when the
+        next one comes. If it cannot be shown now it is forgotten.
+      </description>
+      <arg name="digits" type="string" summary="six of them, from 0 to 9"/>
+    </request>
+    <request name="hide_number"/>
 
     <event name="enabled">
       <description summary="whether any of this is to be">
         Comes at once, and with each change. Yes (1): this machine is shown by another one, on
         one screen, and an admin has switched this on. Before that, and after No (0), no window is
-        anywhere (see `placed`), and nobody can press anything.
+        anywhere (see `placed`), nobody can press anything, and no number is shown.
       </description>
       <arg name="yes" type="uint"/>
     </event>

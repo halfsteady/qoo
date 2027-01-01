@@ -278,6 +278,7 @@ void qoo_handoff_follow(struct qoo_server *server) {
 	wl_list_for_each(h, &all, link) {
 		follow(h);
 	}
+	qoo_match_follow(server);
 }
 
 /* The same once all of it is done. (What is behind something else can go elsewhere without a new
@@ -749,10 +750,28 @@ static void get_handoff(struct wl_client *client, struct wl_resource *resource, 
 	follow(h);
 }
 
+static void show_number(struct wl_client *client, struct wl_resource *resource,
+		const char *digits) {
+	struct qoo_server *server = wl_resource_get_user_data(resource);
+	if (strlen(digits) != 6 || strspn(digits, "0123456789") != 6) {
+		wl_resource_post_error(resource, QOO_HANDOFF_MANAGER_V1_ERROR_DIGITS,
+			"that is no number of six digits");
+		return;
+	}
+	if (enabled && usable(server) && !server->locked) {
+		qoo_match_show(server, resource, digits);
+	}
+}
+
+static void hide_number(struct wl_client *client, struct wl_resource *resource) {
+	qoo_match_hide(wl_resource_get_user_data(resource), resource);
+}
+
 static const struct qoo_handoff_manager_v1_interface manager_impl = {.destroy = destroy,
-	.get_handoff = get_handoff};
+	.get_handoff = get_handoff, .show_number = show_number, .hide_number = hide_number};
 
 static void manager_gone(struct wl_resource *resource) {
+	struct qoo_server *server = wl_resource_get_user_data(resource);
 	struct manager *manager, *next;
 	wl_list_for_each_safe(manager, next, &managers, link) {
 		if (manager->resource == resource) {
@@ -760,6 +779,7 @@ static void manager_gone(struct wl_resource *resource) {
 			free(manager);
 		}
 	}
+	qoo_match_hide(server, resource);
 }
 
 static void manager_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {

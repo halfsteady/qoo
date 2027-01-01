@@ -2649,6 +2649,14 @@ void qoo_handoff_cancel(struct qoo_server *server);
 void qoo_handoff_disturb(struct qoo_cursor *cursor);
 void qoo_handoff_device(struct qoo_device *device, bool gone);
 
+/* match.c */
+void qoo_match_show(struct qoo_server *server, void *owner, const char digits[6]);
+void qoo_match_hide(struct qoo_server *server, void *owner);
+void qoo_match_follow(struct qoo_server *server);
+void qoo_match_settle(struct qoo_output *output);
+void qoo_match_cover(struct qoo_output *output);
+void qoo_match_output_gone(struct qoo_output *output);
+const char *qoo_match_how(const struct qoo_output *output);
 
 /* cursor.c */
 struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,

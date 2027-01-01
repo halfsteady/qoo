@@ -42,6 +42,7 @@ bool qoo_output_changed(struct qoo_output *output) {
 bool qoo_output_draw(struct qoo_output *output) {
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
 		output->server->scene, output->wlr_output);
+	qoo_match_settle(output);
 	if (!scene_output || !wlr_scene_output_needs_frame(scene_output)) {
 		return true;
 	}
@@ -198,6 +199,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = output->server;
 	qoo_picks_drop(server, output);
 	output->going = true; // (nothing starts to move on it from here)
+	qoo_match_output_gone(output);
 	qoo_screen_gone(output);
 	qoo_anim_output_gone(output);
 	/* Out of the desktop first: while it is part of it, a window being
@@ -633,6 +635,9 @@ void qoo_output_describe(struct qoo_server *server, FILE *out) {
 		fputs("]", out);
 		if (output->hw_can) { // (whose pointer the monitor draws itself)
 			fprintf(out, ",\"hardware_pointer\":%u", output->hw ? output->hw->id : 0);
+		}
+		if (qoo_match_how(output)) {
+			fprintf(out, ",\"number\":\"%s\"", qoo_match_how(output));
 		}
 		fputs(output->sleeping ? ",\"sleeping\":true}" : "}", out);
 	}

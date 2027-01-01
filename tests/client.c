@@ -62,6 +62,7 @@
  *     handoff NAME PART            that part of the window shows one of a Mac's, which can be
  *                                  used there: says "placed NAME ...", "unplaced NAME", "asked ..."
  *     state NAME N                 how it is with that (QOO_HANDOFF_V1_STATE)
+ *     number - DIGITS              have a number shown that is compared with a Mac's; none: no more
  *     leave-it -                   let go of all that
  *     name NAME                    name that window to other programs: says the handle
  *     of NAME HANDLE               it is a dialog of the window with that handle
@@ -1322,6 +1323,12 @@ static void obey(struct wl_display *display, char *line) {
 		hands_ask(wl_display_get_registry(display), (uint32_t)atoi(word[2]));
 	} else if (!strcmp(word[0], "handoffs")) {
 		if (!handoffs) say("handoffs none");
+	} else if (!strcmp(word[0], "number") && handoffs) {
+		if (*word[2]) {
+			qoo_handoff_manager_v1_show_number(handoffs, word[2]);
+		} else {
+			qoo_handoff_manager_v1_hide_number(handoffs);
+		}
 	} else if (!strcmp(word[0], "leave-it") && handoffs) {
 		qoo_handoff_manager_v1_destroy(handoffs);
 		handoffs = NULL;
