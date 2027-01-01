@@ -2033,5 +2033,6 @@ function visibility() {
 }
 document.addEventListener('visibilitychange', visibility);
 window.addEventListener('pageshow', event => { if (event.persisted) visibility(); });
+$('opening')?.remove();
 $('startup')?.remove();
 refresh();

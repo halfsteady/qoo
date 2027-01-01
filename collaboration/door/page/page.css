@@ -26,7 +26,7 @@
   --navy: #0c1b3d;
 }
 * { box-sizing: border-box }
-[hidden], .symbols { display: none !important }
+[hidden], .symbols, #opening { display: none !important }
 body, ul, h1, h2, p { margin: 0 }
 body {
   background: radial-gradient(ellipse at 80% 20%, #598af114, transparent 56%),

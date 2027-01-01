@@ -230,6 +230,22 @@ async function run(page, phone) {
     failures.push(url.href);
     return route.abort();
   };
+  // Even when the stylesheet is still on its way, the page says why we are waiting.
+  const slow = await page.context().browser().newPage();
+  await slow.route('**/*', serve);
+  let ready;
+  const waiting = new Promise(resolve => { ready = resolve; });
+  await slow.route('**/page.css', async route => { await waiting; await route.fallback(); });
+  await slow.goto(base, { waitUntil: 'commit' });
+  try {
+    await slow.waitForSelector('#opening', { timeout: 3000 });
+    await slow.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length,
+      null, { timeout: 3000 });
+    assert.equal(await slow.innerText('#opening'), 'Opening qoo…');
+  } finally { ready(); }
+  await slow.waitForSelector('#main');
+  assert(await slow.isHidden('#opening'));
+  await slow.close();
   const local = await page.context().browser().newPage();
   await local.route('**/*', serve);
   await local.routeWebSocket('**/*', ws => ws.send(Buffer.from('ready')));
