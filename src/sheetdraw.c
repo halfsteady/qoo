@@ -13,6 +13,7 @@
 #define SIDEBAR_TWO 248 // where they are in two columns
 #define PAD 8
 #define TITLE_H 34
+#define PAGES_TOP 46 // below the Settings title and Close
 #define ITEM_TALL 40 // room for a finger
 #define FIELD_H 38   // and whatever else is on one line of a page of Settings
 #define LABEL_H 18 // the name of a field, or what is said of somebody, above it
@@ -113,7 +114,7 @@ static int side_width(const struct qoo_sheet *sheet) {
 
 /* Where the name of a page is: down the side or, where there is no room for
  * that, in rows across the top. False: it is not there for them. */
-bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
+static bool page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
 	struct qoo_cursor *cursor = sheet->launcher->cursor;
 	int n = 0;
 	for (int p = 0; p < page; p++) {
@@ -122,8 +123,18 @@ bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
 	int across = sheet->page_across, h = sheet->page_h;
 	int w = sheet->narrow ? sheet->cw / across : (side_width(sheet) - 14) / across;
 	*box = (struct wlr_box){(sheet->narrow ? sheet->cx : 10) + n % across * w,
-		(sheet->narrow ? 46 : sheet->page_y) + n / across * h, w, h};
+		sheet->page_y + n / across * h, w, h};
 	return sheet_page_for(cursor, page);
+}
+
+/* Only the part still below the title can be pressed. */
+bool sheet_page_box(struct qoo_sheet *sheet, int page, struct wlr_box *box) {
+	if (!page_box(sheet, page, box)) return false;
+	if (sheet->narrow && box->y < PAGES_TOP) {
+		box->height -= PAGES_TOP - box->y;
+		box->y = PAGES_TOP;
+	}
+	return box->height > 0;
 }
 
 /* Is what there is to choose from beside what it is about, and not under it? */
@@ -265,7 +276,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 			pages += sheet_page_for(cursor, p);
 		}
 		sheet->page_h = sheet->touch ? ITEM_TALL : ITEM_H;
-		sheet->page_y = 50;
+		sheet->page_y = sheet->narrow ? PAGES_TOP : 50;
 		sheet->page_across = sheet->narrow ? 3 : 1;
 		if (sheet->touch && !sheet->narrow && pages * ITEM_TALL > h - 54) {
 			/* A phone held sideways: their names need the room of the title too. If a
@@ -284,12 +295,10 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		}
 		sheet->cx = sheet->narrow ? 6 : side_width(sheet) + 14;
 		int lines = (pages + sheet->page_across - 1) / sheet->page_across;
-		sheet->cy = sheet->narrow ? 54 + lines * sheet->page_h : 50;
+		sheet->cy = sheet->narrow ? PAGES_TOP + lines * sheet->page_h + 8 : 50;
 		sheet->cw = w - sheet->cx - 14;
 		sheet->stacked = phone || sheet->cw < CHOICE_ROOM + LABEL_ROOM;
 		sheet->ch = h - sheet->cy - 12;
-		/* At 240 high, borrow from the bottom margin for the last few points. */
-		if (sheet->own_touch && sheet->ch < ITEM_TALL) sheet->ch = ITEM_TALL;
 	} else {
 		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : sheet->menu == MENU_NOTICES ||
 			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND ? MENU_WIDE : MENU_WIDTH;
@@ -400,6 +409,20 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 		}
 		y += row->h;
 	}
+	/* With a keyboard up even one labelled control may not fit. In that
+	 * case the page names scroll with the rows, leaving Close in place. */
+	if (sheet->kind == SHEET_SETTINGS && sheet->narrow) {
+		for (int i = 0; i < sheet->nrows; i++) {
+			struct sheet_row *row = &sheet->rows[i];
+			if (row->h <= sheet->ch || !sheet_row_selectable(row)) continue;
+			int before = sheet->cy - PAGES_TOP;
+			for (int j = 0; j < sheet->nrows; j++) sheet->rows[j].y += before;
+			y += before;
+			sheet->ch += before;
+			sheet->cy = PAGES_TOP;
+			break;
+		}
+	}
 	sheet->content_h = y;
 	if (sheet->kind != SHEET_SETTINGS) {
 		int room = area.height - 16 - sheet->cy - PAD;
@@ -415,6 +438,7 @@ void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 	int max_scroll = sheet->content_h - sheet->ch;
 	if (sheet->scroll > max_scroll) sheet->scroll = max_scroll;
 	if (sheet->scroll < 0) sheet->scroll = 0;
+	if (sheet->kind == SHEET_SETTINGS && sheet->cy == PAGES_TOP) sheet->page_y -= sheet->scroll;
 	if (sheet_foot_height(sheet)) {
 		sheet->rows[sheet->nrows - 1].y = sheet->scroll + sheet->ch - CARD_FOOT;
 	}
@@ -1200,16 +1224,20 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		}
 		qoo_text_draw(cr, FONT_SMALL, close, w - tw - (sheet->touch ? 23 : 20),
 			(46 - th) / 2.0 + (sheet->touch ? 1 : 2), 0, sheet->touch ? text_color : faint_color);
+		cairo_save(cr);
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
 		if (sheet->narrow) {
-			cairo_rectangle(cr, 12, sheet->cy - 5, w - 24, 1);
+			cairo_rectangle(cr, 0, PAGES_TOP, w, h - PAGES_TOP);
+			cairo_clip(cr);
+			int top = sheet->cy == PAGES_TOP ? sheet->page_y + sheet->rows[0].y : sheet->cy;
+			cairo_rectangle(cr, 12, top - 5, w - 24, 1);
 		} else {
 			cairo_rectangle(cr, side_width(sheet) + 4, 12, 1, h - 24);
 		}
 		cairo_fill(cr);
 		for (int p = 0; p < PAGE_COUNT; p++) {
 			struct wlr_box box;
-			if (!sheet_page_box(sheet, p, &box)) {
+			if (!page_box(sheet, p, &box)) {
 				continue;
 			}
 			if (p == sheet->page) {
@@ -1226,6 +1254,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 				box.y + (box.height - th) / 2.0, box.width - 16,
 				p == sheet->page ? text_color : dim_color);
 		}
+		cairo_restore(cr);
 	} else if (sheet->back) {
 		qoo_text_draw(cr, "Sans Bold 15", sheet->title, PAD + 8, PAD + 8,
 			w - 2 * PAD - 16, text_color);

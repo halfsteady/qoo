@@ -140,7 +140,7 @@ bool sheet_rebuild(struct qoo_launcher *launcher) {
 uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
 	static struct sheet_row row;
 	const int at[] = {sheet->kind, sheet->menu, sheet->page, sheet->cx, sheet->cy,
-		sheet->cw, sheet->ch, sheet->touch};
+		sheet->cw, sheet->ch, sheet->touch, sheet->page_y};
 	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_WINDOWS ||
 		sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_HOMES || sheet->menu == MENU_RUNNING);
 	uint64_t does = mixed(0xcbf29ce484222325u, at, sizeof(at));
@@ -573,8 +573,11 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 		}
 	} else if (row->kind == ROW_CHOICE) {
 		row->cell = choice_at(sheet, row, x, y);
+		if (sheet->kind == SHEET_SETTINGS) sheet_show(launcher, index);
 		if (row->cell >= 0 || (row->levels == LEVELS_OWN && !row->nchoices)) {
 			sheet_run(launcher, row->action, row);
+		} else if (sheet->kind == SHEET_SETTINGS) {
+			qoo_sheet_render(launcher); // the label was tapped
 		}
 	} else if (row->kind == ROW_SLIDER) {
 		if (slider_at(sheet, row, x)) {
@@ -583,6 +586,7 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 			sheet_run(launcher, row->action, row); // (the picture before it)
 		}
 	} else if (row->kind == ROW_FIELD) {
+		sheet_show(launcher, index);
 		qoo_sheet_render(launcher); // typing goes here now
 	} else {
 		sheet_run(launcher, row->action, row);

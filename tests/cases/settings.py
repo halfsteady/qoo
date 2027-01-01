@@ -128,6 +128,38 @@ def test_touch_sheet_sizes(s):
         assert "tail" in sheet_row(s, f"window-{window}", c)
 
 
+def test_setting_label_stays_with_control(s):
+    """The keyboard leaves room for the name of the field or choice being used."""
+    sam = Own(s, "Sam", "390x750", home=True, touch=True)
+    s.cmd("person", sam.who, "admin", "on")
+    c = sam.cursor
+    sam.cmd("sheet", "settings", "desktops")
+    desk = "desk-HEADLESS-1-1"
+    click_row(s, desk, c)
+    s.type(c, "Studio")
+    for width in (390, 320, 750):
+        for height in (240, 260, 299, 300, 330):
+            s.cmd("audience", sam.id, "size", f"{width}x{height}+touch")
+            row = sheet_row(s, desk, c)
+            assert row["visible"] and row["value"] == "Studio", (width, height, row)
+
+    s.cmd("audience", sam.id, "size", "390x240+touch")
+    sam.cmd("sheet", "settings", "general")
+    tabs = sheet(s, c)["pages"]
+    assert len(tabs) == 8 and all(p["height"] >= 40 for p in tabs)
+    first = sheet_row(s, "shortcuts", c)
+    sam.cmd("click", first["x"] + 25, first["y"] + 12)  # only the label is in view
+    assert sheet_row(s, "shortcuts", c)["visible"]
+    for key in ("Tab", "Up"):
+        sam.cmd("key", key)
+        now = sheet(s, c)
+        assert now["selected"] >= 0 and now["rows"][now["selected"]]["visible"], now["selected"]
+    assert sheet_row(s, "shortcuts", c)["visible"]
+    sam.cmd("scroll-at", first["x"] + 25, first["y"] + 12, -12)
+    sam.cmd("click", *middle(next(p for p in tabs if p["id"] == "desktops")))
+    assert sheet(s, c)["page"] == "desktops"
+
+
 def test_settings_paging(s):
     """After paging with the keyboard the selection is still in sight."""
     alex = Own(s, "Alex", "390x844")
