@@ -1519,7 +1519,6 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	if (cursor) {
 		qoo_pick_end(cursor);
 	}
-	bool was_touch = touch_view(audience);
 	double all[4] = {0};
 	struct wlr_box frame;
 	struct qoo_toplevel *toplevel, *seen = NULL;
@@ -1556,10 +1555,6 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		cursor->guest_x = fmin(cursor->guest_x, width - 1);
 		cursor->guest_y = fmin(cursor->guest_y, height - 1);
 		qoo_panel_own(cursor, audience->over, width);
-		if (was_touch != touch_view(audience) && cursor->launcher) {
-			/* Even with the bar switched off, every open page needs its new targets. */
-			cursor->launcher->area.width = 0;
-		}
 		qoo_launcher_refit(cursor);
 		if (sharper) {
 			qoo_launcher_redraw(cursor);

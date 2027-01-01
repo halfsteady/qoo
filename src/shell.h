@@ -242,6 +242,7 @@ struct qoo_launcher {
 	int reserved_height; // the full patch behind a shorter private menu
 	int rows; // of apps, that there is room for
 	struct wlr_box area; // what it was fitted into
+	bool touch; // the targets it was fitted with
 	struct qoo_sheet *sheet;
 	struct qoo_qooers *qooers;
 	struct qoo_switcher *switcher;
