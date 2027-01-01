@@ -1406,7 +1406,7 @@ def test_a_picture_no_bigger_than_asked_for(s):
     for words in (("shot", "cursor", cid, "most=800", path), ("shot", "cursor", 1, "most=800"), ("shot", "most=800", "cursor", 1),
                   ("shot", "cursor", cid, "most=800", "most=900")):
         assert refused(agent.cmd(*words)), words
-    for wrong in ("most=", "most=3", "most=-4", "most=x"):
+    for wrong in ("most=", "most=3", "most=-4", "most=x", "most=800junk", "most=+800", "most=8e2", "most=4294967312"):
         assert not agent.cmd("shot", "cursor", cid, wrong)["ok"], wrong
     assert s.cmd("shot", "screen", "HEADLESS-1", "most=320", path)["width"] == 320 and os.path.exists(path)
     s.alive()

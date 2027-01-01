@@ -972,9 +972,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		while (*rest == ' ') rest++;
 		int most = 0;
 		if (!strncmp(rest, "most=", 5)) {
-			most = atoi(qoo_next_word(&rest) + 5);
+			const char *number = qoo_next_word(&rest) + 5;
+			size_t digits = strspn(number, "0123456789");
+			most = number[digits] || digits > 6 ? 0 : atoi(number);
 			if (most < 16) {
-				reply_error(out, "most=N wants a number, 16 or more");
+				reply_error(out, "most=N wants a number, 16 to 999999");
 				return;
 			}
 			while (*rest == ' ') rest++;
