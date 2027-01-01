@@ -856,6 +856,22 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	p->n = 1;
 	y += 40;
 	const char *address = server->address;
+	/* (Not with a link that somebody may have from elsewhere, and nothing here knows of.) */
+	if (!address[0] && qoo_joining_offered(server)) {
+		const char *trouble = qoo_joining_trouble(server);
+		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "closed", "Nobody can come in yet", x, y, w, 24);
+		y = qoo_page_text(app, PANE_PAGE, trouble ? trouble : "Turn this on, and people can join from a "
+			"browser, each with a pointer and a keyboard of their own. They sign in with Tailscale, and "
+			"you let them in.", x, y + 26, w) + 14;
+		if (!qoo_joining_may(app->launcher->cursor)) {
+			qoo_page_text(app, PANE_PAGE, "An admin at the machine itself can change that.", x, y, w);
+			return;
+		}
+		p = qoo_page_button(app, PANE_PAGE, DO_JOINING, "joining", trouble ? "Turn it off" : "Turn it on",
+			trouble ? PLAIN : STRONG, x, y, qoo_page_button_width(app, trouble ? "Turn it off" : "Turn it on"));
+		qoo_text_copy(p->note, sizeof(p->note), trouble ? "off" : "on");
+		return;
+	}
 	bool signs = address[0] ? server->address_signs : qoo_people_owned(server);
 	const char *const steps[][2] = {
 		{address[0] ? "1.  They open this in a browser" : "1.  Send them the link you use yourself",
@@ -2125,6 +2141,11 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	case DO_COPY:
 		qoo_clip_set(by, p.note);
 		snprintf(app->copied, sizeof(app->copied), "%.199s", p.note);
+		break;
+	case DO_JOINING:
+		if (qoo_joining_may(by)) {
+			qoo_setting_set(server, "joining", p.note);
+		}
 		break;
 	case DO_ALONE: {
 		struct qoo_device *device = qoo_device_by_id(server, p.window);

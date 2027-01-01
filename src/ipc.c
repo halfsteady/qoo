@@ -1954,26 +1954,38 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		write_cursor(out, cursor);
 		fputc('}', out);
 	} else if (!strcmp(cmd, "address")) {
-		/* address [URL [signin] | none]: where this can be joined with a browser (to be
-		 * shown to whoever wants to invite somebody), for as long as qoo runs. */
+		/* address [URL [signin] | none | failed WHY]: where this can be joined with a
+		 * browser (to be shown to whoever wants to invite somebody), for as long as qoo
+		 * runs; or why it cannot be yet. */
 		char *url = qoo_next_word(&rest);
+		bool failed = !strcmp(url, "failed");
+		if (failed) {
+			url = "none";
+		}
 		size_t plain = 0;
 		while (url[plain] > ' ' && url[plain] < 0x7f) {
 			plain++;
 		}
 		if (url[0] && strcmp(url, "none") && ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
 				url[plain] || plain >= sizeof(server->address))) {
-			reply_error(out, "usage: address [URL [signin] | none] (http:// or https://)");
+			reply_error(out, "usage: address [URL [signin] | none | failed WHY] (http:// or https://)");
 			return;
 		} else if (url[0]) {
 			snprintf(server->address, sizeof(server->address), "%s", strcmp(url, "none") ? url : "");
-			server->address_signs = !strcmp(qoo_next_word(&rest), "signin");
+			qoo_text_copy(server->address_why, sizeof(server->address_why), failed ? rest : "");
+			server->address_signs = !failed && !strcmp(qoo_next_word(&rest), "signin");
 			snprintf(server->address_macs, sizeof(server->address_macs), "%s",
 				server->address_signs ? qoo_next_word(&rest) : "");
 		}
 		fputs("{\"ok\":true,\"address\":", out);
 		qoo_json_string(out, server->address);
-		fprintf(out, ",\"signin\":%s}", server->address_signs ? "true" : "false");
+		fprintf(out, ",\"signin\":%s", server->address_signs ? "true" : "false");
+		const char *why = qoo_joining_trouble(server);
+		if (why) {
+			fputs(",\"why\":", out);
+			qoo_json_string(out, why);
+		}
+		fputc('}', out);
 	} else if (!strcmp(cmd, "sheet")) {
 		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | running |
 		 * sound | notifications | desktop OUTPUT N |

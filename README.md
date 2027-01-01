@@ -136,6 +136,10 @@ example, if it's `HDMI-A-1`, choose one of these for
 
 `qoo-share stop` ends all screen shares for this session.
 
+Without Docker, `qoo-share` uses wayvnc and noVNC as they are installed on the machine
+(`sudo apt install --no-install-recommends wayvnc novnc`). What it starts then runs as you,
+and `--tailnet` works only together with `--door` and its sign-in.
+
 ### 3. From a script or an agent
 
 In the terminal where you started the demo, create a cursor.
@@ -556,6 +560,15 @@ On Linux with Docker, Python and Tailscale, run `./dev image` once and after
 updates, then `./dev host`. **Apps in this session can read your real files.**
 Someone allowed to open a terminal can run commands as you. Check
 [permissions](#who-may-do-what) before inviting anyone.
+
+**Or turn it on in a session that runs already**, on the machine's own screen: *Settings →
+Qooers → People can join from a browser*, or *Invite…* in *Qooers*. It is off until an admin
+at the machine turns it on. The address to give to others is there, or what is missing
+for it, such as `sudo tailscale up`. This does what `qoo-share --door --tailnet` does, with the
+same sign-in, now and each time qoo starts, and follows a new Tailscale address. Turning it
+off ends the visit of everybody who came that way. From a script: `qooctl set joining on`
+(or `off`), and `qooctl address` says how it stands. It works without Docker too, with wayvnc and
+noVNC installed.
 
 Open the printed link (normally `http://<this-machine>:6082/`) from another
 device signed in to Tailscale as you. On the host itself use a VNC viewer at
@@ -1432,6 +1445,8 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
                                  # and /etc/xdg/autostart
     share_clipboard = on         # in a virtual machine, with the computer that
                                  # shows it; or off
+    joining = off                # or on: people can join from a browser, signed
+                                 # in to Tailscale
 
 `qoo -h` lists common environment variables. The environment
 wins over what Settings kept, which wins over the config file, so
@@ -2013,6 +2028,7 @@ refused, it was not done yet with the one before.
     src/audience.c   a desktop as somebody else sees it
     src/audience.h   what a viewer sees, shared by audience.c and own.c
     src/guest.c      the pointer and keys of somebody who may use windows there
+    src/joining.c    the switch for coming in from a browser
     src/own.c        a screen of somebody's own: where they look from, its bar
     src/capture.c    copying just what changed on a viewer's screen for VNC
 

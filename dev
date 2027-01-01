@@ -57,10 +57,15 @@ bundle)
 	;;
 hw)
 	shift
+	previous=
 	while :; do
 		status=0
-		QOO_CAN_RESTART=1 sh scripts/hw.sh "$@" || status=$?
+		# (Browsers that come back after a restart are told which session this one follows.)
+		read -r current </proc/sys/kernel/random/uuid || current=
+		QOO_SCREEN_SESSION=$current QOO_RESTARTED_FROM=$previous \
+			QOO_CAN_RESTART=1 sh scripts/hw.sh "$@" || status=$?
 		[ "$status" = 85 ] || exit "$status" # Restart qoo
+		previous=$current
 	done
 	;;
 host)

@@ -1,4 +1,5 @@
 """Settings, appearance, key bindings and the Lend page."""
+import contextlib
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ import time
 from support import (
     ROOT, qooctl, wait_for, read, expect_file, sheet, sheet_row, person, press, may, pick, row_in_view,
     click_row, qooers, chosen_of, desktop_names, desktops, desktops_of, near, Reopening, middle,
-    infinite, screen_name, no_admin, Own, homes, one_replacement,
+    infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend,
 )
 
 
@@ -1217,6 +1218,95 @@ def test_mac_choice(s):
 
 
 test_mac_choice.settings = "# Nothing chosen yet\n"
+
+
+def test_joining_from_a_browser(s):
+    """The switch for it starts and stops what lets people in, says how that goes, and is
+    for an admin at the machine. Nothing is started that nobody has asked for."""
+    rows = lambda q, cursor=1: {r["id"]: r for r in sheet(q, cursor)["rows"] if r["id"]}
+    lines = lambda q, cursor=1: " ".join(r["label"] for r in sheet(q, cursor)["rows"])
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert "joining" not in rows(s)  # (without the programs for it there is nothing to switch)
+    tools, log = os.path.join(s.dir, "tools"), os.path.join(s.dir, "log")
+    os.mkdir(tools)
+    for name in ("qoo-at-login", "qoo-share"):
+        with open(f"{tools}/{name}", "w") as f:
+            f.write(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
+        os.chmod(f"{tools}/{name}", 0o755)
+    env = {"PATH": tools + ":" + os.environ["PATH"], "QOO_SETTINGS": os.path.join(s.dir, "kept")}
+    ran = lambda: read(log).splitlines() if os.path.exists(log) else []
+    url = "http://desk.example:6082/"
+    with contextlib.closing(Session("joining_from_a_browser-2", env=env)) as q:
+        q.cmd("sheet", 1, "settings", "qooers")
+        row = sheet_row(q, "joining")
+        assert row["enabled"] and not row["on"] and row["value"] == "Off" and "sign in with Tailscale" in lines(q)
+        time.sleep(0.3)
+        assert ran() == [] and "why" not in q.cmd("address")
+        click_row(q, "joining")
+        wait_for(lambda: ran() == ["qoo-at-login share"], "it to be started")
+        assert sheet_row(q, "joining")["on"] and sheet_row(q, "joining")["value"] == "Not yet" and "Starting" in lines(q)
+        # Why not, and then where: by whoever was started.
+        why = "Tailscale is not signed in on this machine. In a terminal: sudo tailscale up"
+        assert q.cmd("address", "failed", why) == {"ok": True, "address": "", "signin": False, "why": why}
+        wait_for(lambda: why in lines(q), "the reason")
+        q.screenshot("not-yet")
+        q.cmd("sheet", 1, "qooers")
+        click_row(q, "invite")
+        assert {"closed", "joining"} <= set(rows(q)) and not {"step-1", "address"} & set(rows(q))
+        assert rows(q)["joining"]["label"] == "Turn it off"
+        assert "why" not in q.cmd("address", url, "signin")
+        wait_for(lambda: rows(q).get("address", {}).get("value") == url, "the address")
+        assert {"step-1", "step-2", "step-3"} <= set(rows(q)) and "closed" not in rows(q)
+        q.cmd("sheet", 1, "settings", "qooers")
+        assert sheet_row(q, "joining")["value"] == "On" and url in lines(q)
+        q.screenshot("on")
+        # Somebody who is here by a browser would shut themselves out; others do not see it.
+        alex = Own(q, "Alex", "390x844", touch=True)
+        q.cmd("person", alex.who, "admin", "on")
+        alex.cmd("sheet", "settings", "qooers")
+        box = sheet_row(q, "joining", alex.cursor)
+        assert not box["enabled"] and box["value"] == "Only at the machine itself" and box["height"] >= 40, box
+        alex.cmd("click", *middle(box))
+        alex.picture().save(q.screenshot("phone"))
+        alex.cmd("sheet", "qooers")
+        click_row(q, "invite", alex.cursor)
+        assert rows(q, alex.cursor)["address"]["value"] == url
+        no_admin(q, alex.cursor)
+        alex.cmd("sheet", "settings", "qooers")
+        assert "joining" not in rows(q, alex.cursor) and url not in lines(q, alex.cursor)
+        share, agent = lend(q, "helper")
+        for words in (("set", "joining", "off"), ("address", "failed", "x")):
+            assert not agent.cmd(*words)["ok"], words
+        assert ran() == ["qoo-at-login share"]
+        # Off. What was said of it before is not said any more.
+        click_row(q, "joining")
+        wait_for(lambda: ran()[1:] == ["qoo-share stop"], "it to be stopped")
+        q.cmd("address", "none")
+        assert "joining = off\n" in read(env["QOO_SETTINGS"]) and "why" not in q.cmd("address")
+        wait_for(lambda: sheet_row(q, "joining")["value"] == "Off", "it to be off")
+        # The other way to it: where somebody is invited.
+        q.cmd("sheet", 1, "qooers")
+        click_row(q, "invite")
+        assert rows(q)["joining"]["label"] == "Turn it on" and "step-1" not in rows(q)
+        q.screenshot("invite")
+        q.cmd("sheet", alex.cursor, "close")
+        q.cmd("person", alex.who, "admin", "on")
+        alex.cmd("sheet", "qooers")
+        click_row(q, "invite", alex.cursor)
+        assert "closed" in rows(q, alex.cursor) and "joining" not in rows(q, alex.cursor)
+        click_row(q, "joining")
+        wait_for(lambda: ran()[2:] == ["qoo-at-login share"], "it to be started again")
+        # What somebody else has begun is stopped by it, too, and that is remembered.
+        q.cmd("address", url, "signin")
+        q.cmd("set", "joining", "off")
+        wait_for(lambda: ran()[3:] == ["qoo-share stop"], "it to be stopped again")
+        q.cmd("set", "joining", "on")
+        wait_for(lambda: q.cmd("address")["address"] == url, "what is there to stay")
+    with contextlib.closing(Session("joining_from_a_browser-3", env=env)) as q:
+        wait_for(lambda: ran()[4:] == ["qoo-at-login share"], "it to be started with qoo")
+    with contextlib.closing(Session("joining_from_a_browser-4", env={**env, "PATH": os.environ["PATH"]})) as q:
+        assert "not installed" in q.cmd("address")["why"]
+    s.alive()
 
 
 def test_broken_mac_choice(s):

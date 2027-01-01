@@ -82,6 +82,7 @@ static void usage(const char *argv0) {
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
 		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
 		"  QOO_AUTOSTART_APPS=off    leave ~/.config/autostart and /etc/xdg/autostart alone\n"
+		"  QOO_JOINING=on            people can come in from a browser, with a sign-in\n"
 		"  QOO_SHARE_CLIPBOARD=off   in a virtual machine: a clipboard apart from the computer's\n"
 		"                            that shows it\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
@@ -277,6 +278,7 @@ int main(int argc, char *argv[]) {
 	unsetenv("QOO_SESSION");
 	qoo_reopen_init(&server);
 	qoo_widgets_start(&server);
+	qoo_joining_begin(&server);
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");

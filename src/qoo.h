@@ -674,6 +674,7 @@ struct qoo_server {
 	char address[200];  // where others can come in, if whoever opened that has said so
 	bool address_signs; // and they sign in there
 	char address_macs[20]; // what that share reported when it started
+	char address_why[200]; // or why nobody can come in yet, if it has said that
 	bool settings_unsaved;
 	const char *screenshot_cmd; // instead of qoo's own way (pick.c), or NULL
 
@@ -3007,6 +3008,14 @@ void qoo_cliplink_follow(struct qoo_server *server);
 void qoo_cliplink_changed(struct qoo_server *server);
 void qoo_cliplink_screens(struct qoo_server *server);
 void qoo_cliplink_finish(struct qoo_server *server);
+
+/* joining.c: coming in from a browser, switched on and off */
+bool qoo_joining_offered(struct qoo_server *server);
+bool qoo_joining_on(struct qoo_server *server);
+const char *qoo_joining_trouble(struct qoo_server *server);
+bool qoo_joining_may(struct qoo_cursor *cursor);
+void qoo_joining_begin(struct qoo_server *server);
+void qoo_joining_changed(struct qoo_server *server);
 
 /* ipc.c */
 char *qoo_next_word(char **rest);

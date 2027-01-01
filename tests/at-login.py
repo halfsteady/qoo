@@ -299,6 +299,95 @@ def restart_windows(path, home):
     q.q.sock.close()
 
 
+def switched(box, runtime, env, changes):
+    """The switch in Settings, on a machine without Docker, where ./dev hw runs qoo. Sharing
+    begins when Tailscale has an address, ends with the switch, and begins again at once."""
+    (box / "bin/docker").unlink()
+    write(box / "ip", "")
+    write(box / ".config/qoo/settings", "joining = on\n")
+    for name in ("qoo-share", "qoo-door", "qoo-gate", "qoo_log.py", "qoo-at-login"):
+        (box / "dist/bin" / name).symlink_to(box / "scripts" / name)
+        (box / "scripts" / name).chmod(0o755)
+    path = runtime / "qoo-wayland-0.sock"
+
+    def told(words="address"):
+        try:
+            return command(path, words)
+        except (OSError, ValueError):
+            return {}
+
+    def asked():
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.2", 6082, timeout=3)) as conn:
+            conn.request("GET", "/api/here", headers={"Host": "localhost:6082"})
+            return json.loads(conn.getresponse().read())
+
+    def loops():
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError):
+                said = (Path("/proc") / pid / "cmdline").read_bytes()
+                if str(box).encode() in said and b"qoo-at-login\0share" in said:
+                    found.append(pid)
+        return found
+
+    there = lambda: page() and told().get("address") == "http://127.0.0.2:6082/"
+    with (box / "console").open("w") as console:
+        process = subprocess.Popen(["sh", "dev", "hw"], env=env, cwd=box, stdin=subprocess.DEVNULL,
+                                   stdout=console, stderr=console, start_new_session=True)
+    try:
+        wait(lambda: "sudo tailscale up" in told().get("why", ""), "what is missing is not said", 8)
+        assert told()["address"] == "" and not page()
+        write(box / "ip", "127.0.0.2\n")
+        os.write(changes, b"address changed\n")
+        wait(there, "no page after the sign-in", 10)
+        assert "why" not in told() and told()["signin"] and len(loops()) == 1
+        # Nobody has come by Tailscale here, so nobody is let in.
+        assert asked()["you"] is None and "restartedFrom" not in asked()
+        # Off, on, and off and on again before anything has noticed.
+        for _ in range(2):
+            assert told("set joining off")["ok"]
+            wait(lambda: not page() and not told()["address"], "sharing goes on")
+            wait(lambda: not list(runtime.glob("*.viewer")) and not list(runtime.glob("qoo-gate-*")), "something is left")
+            assert "why" not in told()
+            assert told("set joining on")["ok"]
+            wait(there, "no page after switching it on again", 10)
+            wait(lambda: len(loops()) == 1, "more than one is at it", 3)
+        # A second one that is started for the same session (at login, say) leaves it alone.
+        viewer = next(runtime.glob("*.viewer")).read_text()
+        again = {**env, "QOO_SOCKET": str(path), "WAYLAND_DISPLAY": "wayland-0", "PATH": f"{box}/dist/bin:{env['PATH']}"}
+        assert subprocess.run([box / "scripts/qoo-at-login", "share"], env=again, timeout=5).returncode == 0
+        assert next(runtime.glob("*.viewer")).read_text() == viewer and there()
+        # A restart of qoo: it comes back by itself, and pages are told what it follows.
+        assert told("quit restart")["ok"]
+        wait(lambda: not told(), "the end of the first")
+        wait(there, "no page after the restart", 12)
+        assert len(asked()["restartedFrom"]) == 36
+        # Turned off, it stays off, also for what would share the screen at login.
+        assert told("set joining off")["ok"]
+        wait(lambda: not page(), "sharing goes on")
+        again["QOO_JOINING"] = "off"
+        assert subprocess.run([box / "scripts/qoo-at-login", "share"], env=again, timeout=5).returncode == 0 and not page()
+        assert told("quit restart")["ok"]
+        wait(lambda: not told(), "the end of the second")
+        wait(told, "the third")
+        time.sleep(1.5)
+        assert not page() and not told()["address"] and "why" not in told()
+    except Exception:
+        for f in (box / "console", runtime / "qoo-console-share.log", *runtime.glob("qoo-last-*")):
+            print(f.name, f.read_text()[-1500:] if f.is_file() else "", flush=True)
+        raise
+    finally:
+        told("quit")
+        try:
+            process.wait(4)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, 15)
+            process.wait(3)
+        wait(released, "the gate kept the port", 4)
+        for pid in loops():
+            os.kill(int(pid), 15)
+
+
 def run(case):
     with machine() as (box, runtime, env, login), contextlib.ExitStack() as stack:
         changes = os.open(box / "changes", os.O_RDWR | os.O_NONBLOCK)
@@ -310,6 +399,8 @@ def run(case):
 
         if case == "reuse":
             return reused_socket(box, runtime, env, login)
+        if case == "switch":
+            return switched(box, runtime, env, changes)
         if case == "late-docker":
             (box / "offline").touch()
         if case in ("leftover", "removing"):
@@ -538,7 +629,7 @@ def run(case):
 CASES = ("normal", "log", "restart-log", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
          "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "retry-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
-         "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw")
+         "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw", "switch")
 
 if __name__ == "__main__":
     for case in sys.argv[1:] or CASES:

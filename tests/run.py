@@ -303,7 +303,7 @@ from cases.settings import (
     test_appearance,
     test_settings_are_read_at_start, test_layer_shell_clients, test_display_settings, test_config_file,
     test_settings_page_is_careful, test_lending_is_an_admin_page, test_lending_says_yes_once,
-    test_settings_unread, test_mac_choice, test_broken_mac_choice, test_two_active_installs,
+    test_settings_unread, test_mac_choice, test_joining_from_a_browser, test_broken_mac_choice, test_two_active_installs,
     test_two_lend_at_once, test_defaults_give_way_to_settings,
 )
 from cases.lock import (
@@ -922,7 +922,7 @@ TESTS = [
     test_sign_in_while_locked, test_a_busy_view_while_locked,
     test_lock_feedback_at_one_view, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses, test_share_for_its_own_page,
-    test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_agents_say_what_they_do, test_share_logs, test_mac_choice, test_broken_mac_choice, test_sharing_with_macs, test_serving_a_session, test_sharing_without_docker, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_share_launchers, test_sharing_by_https, test_browser_door_log, test_agents_say_what_they_do, test_share_logs, test_mac_choice, test_joining_from_a_browser, test_broken_mac_choice, test_sharing_with_macs, test_serving_a_session, test_sharing_without_docker, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
     test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
