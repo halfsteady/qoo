@@ -572,14 +572,20 @@ def test_mac_keys_of_a_macs_keyboard(s):
     me.tap("o")
     wait_for(lambda: w.text == "o", "the first letter")
 
+    def up():
+        """(What comes up late would count with what is typed next.)"""
+        keys = mac.said("key", 31)
+        return keys and 2 * sum(m["down"] for m in keys) == len(keys)
+    wait_for(up, "its key to come up")
+
     def told(chord):
         mac.heard.clear()
         me.tap(chord)
         me.tap("o")
         wait_for(lambda: mac.said("key", 31, letter=ord("o"), down=0), f"what comes after {chord}")
         keys = mac.said("key", 31)[:-2]
-        down, up = ([m["key"] for m in keys if m["down"] == d] for d in (1, 0))
-        assert sorted(down) == sorted(up), (chord, keys)
+        down, back = ([m["key"] for m in keys if m["down"] == d] for d in (1, 0))
+        assert sorted(down) == sorted(back), (chord, keys)
         return [(m["key"], m["letter"], m["held"]) for m in keys if m["down"] and not 0x36 <= m["key"] <= 0x3e]
     for chord, key, letter, held in (
             ("super+c", 0x08, "c", COMMAND), ("super+shift+z", 0x06, "z", COMMAND | SHIFT), ("super+1", 0x12, "1", COMMAND),
@@ -604,6 +610,7 @@ def test_mac_keys_of_a_macs_keyboard(s):
     mac.heard.clear()
     s.cmd("key", me.cursor, "alt+c")
     wait_for(lambda: mac.said("key", 31, letter=ord("c"), down=1, held=COMMAND), "the program's Command+C")
+    wait_for(up, "its keys to come up")
     assert told("alt+left") == [(0x7b, 0, OPTION)]
     shortcuts(s, me.cursor, "qoo")
     assert told("ctrl+c") == [(0x08, ord("c"), CONTROL)]
