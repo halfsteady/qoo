@@ -46,10 +46,10 @@ def test_field_whole_letters(s):
         s.cmd("key", 1, "Delete")
         assert search(s) == ("ab", 1, 1)
         s.cmd("key", 1, "ctrl+u")
-    s.cmd("clip", 1, "set", text="m" * 125 + "e\u0301")
+    s.cmd("clip", 1, "set", text="m" * 253 + "e\u0301")
     s.cmd("key", 1, "ctrl+v")
     wait_for(lambda: search(s)[0], "the long line")
-    assert search(s) == ("m" * 125, 125, 125)
+    assert search(s) == ("m" * 253, 253, 253)
     s.cmd("key", 1, "Home")
     box = sheet(s)
     x, y = box["x"] + 18, box["y"] + 26
@@ -58,7 +58,7 @@ def test_field_whole_letters(s):
     assert anchor == 0 and 2 < caret < 10, (anchor, caret)
     s.cmd("key", 1, "End")
     s.cmd("click", 1, x + 15, y)
-    assert 65 < search(s)[1] < 125, search(s)
+    assert 193 < search(s)[1] < 253, search(s)
 
 
 def test_field_mac(s):

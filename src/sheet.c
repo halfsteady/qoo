@@ -749,6 +749,9 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_ZOOM) {
 		return sheet_zoom_here(sheet, reader);
 	}
+	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_SITE) {
+		return sheet->launcher->cursor == reader; // (they typed that, as anything in Apps)
+	}
 	if (sheet->kind == SHEET_PROMPT || sheet->kind == SHEET_SETTINGS ||
 			(sheet->kind == SHEET_MENU && (sheet->menu == MENU_BACK ||
 			sheet->menu == MENU_HOMES || sheet->menu == MENU_QOOER ||
@@ -882,7 +885,7 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 		}
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS ||
 			sheet->menu == MENU_HOMES || sheet->menu == MENU_ZOOM || sheet->menu == MENU_BACK ||
-			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND) {
+			sheet->menu == MENU_RUNNING || sheet->menu == MENU_SOUND || sheet->menu == MENU_SITE) {
 		uint64_t drawn = sheet->drawn;
 		int selected = sheet->selected, scroll = sheet->scroll;
 		there = sheet_rebuild(launcher);
@@ -899,6 +902,16 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	}
 }
 
+/* A card comes up in the middle, or a little above it. */
+static void card_show(struct qoo_sheet *sheet) {
+	struct qoo_launcher *launcher = sheet->launcher;
+	int width, height;
+	sheet_layout(launcher, &width, &height);
+	sheet->ax = launcher->area.x + (launcher->area.width - width) / 2;
+	sheet->ay = launcher->area.y + (launcher->area.height - height) * 2 / 5;
+	qoo_sheet_render(launcher);
+}
+
 /* The screen it is on has another size: it is put, and laid out, as there is
  * room now. What was typed in it stays. */
 void qoo_sheet_refit(struct qoo_launcher *launcher) {
@@ -908,7 +921,11 @@ void qoo_sheet_refit(struct qoo_launcher *launcher) {
 	if (launcher->sheet->selected >= 0) {
 		sheet_show(launcher, launcher->sheet->selected);
 	}
-	qoo_sheet_render(launcher);
+	if (sheet_foot_height(launcher->sheet)) {
+		card_show(launcher->sheet); // (in the middle again)
+	} else {
+		qoo_sheet_render(launcher);
+	}
 }
 
 /* Where its cursor was when it was opened. */
@@ -1235,6 +1252,34 @@ static int back_ready(void *data) {
 	return 0;
 }
 
+/* Enter is for the last of its buttons. */
+static void card_answer(struct qoo_sheet *sheet) {
+	sheet->selected = sheet->nrows - 1;
+	sheet->rows[sheet->selected].cell = sheet->rows[sheet->selected].nchoices - 1;
+}
+
+/* How to make an app of the site whose address is typed in Apps, in the place of that. */
+void qoo_menu_site(struct qoo_cursor *cursor) {
+	char typed[sizeof(cursor->launcher->query)];
+	strcpy(typed, cursor->launcher->query);
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (!sheet) {
+		return;
+	}
+	struct qoo_launcher *launcher = sheet->launcher;
+	sheet->menu = MENU_SITE;
+	strcpy(launcher->query, typed);
+	qoo_launcher_load_apps(launcher);
+	qoo_site_address(typed, launcher->url, sizeof(launcher->url));
+	launcher->browser = qoo_site_browser(launcher->apps);
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(cursor);
+		return;
+	}
+	card_answer(sheet);
+	card_show(sheet);
+}
+
 /* What was open before qoo restarted: again? If they have just `returned`, nobody asked
  * for this, and no key does anything until they have gone to one of the rows. */
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
@@ -1255,14 +1300,9 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 		sheet->timer = wl_event_loop_add_timer(cursor->server->loop, back_ready, sheet);
 		if (sheet->timer) wl_event_source_timer_update(sheet->timer, BACK_SETTLE_MS);
 	} else { // (Enter in Apps, and Enter again)
-		sheet->selected = sheet->nrows - 1;
-		sheet->rows[sheet->selected].cell = sheet->rows[sheet->selected].nchoices - 1;
+		card_answer(sheet);
 	}
-	int width, height;
-	sheet_layout(launcher, &width, &height);
-	sheet->ax = launcher->area.x + (launcher->area.width - width) / 2;
-	sheet->ay = launcher->area.y + (launcher->area.height - height) * 2 / 5;
-	qoo_sheet_render(launcher);
+	card_show(sheet);
 }
 
 /* It has only just come up, by itself or under a second click: a press now was meant for

@@ -33,9 +33,16 @@ static int tiles_height(const struct qoo_launcher *launcher) {
 	return launcher->ntiles ? TILE_ROWS * LAUNCHER_ROW : 0;
 }
 
+/* Below a site's rows, in the place of the last one: whose browser that is. An admin knows,
+ * and one in a container is nobody's. */
+static bool site_note(const struct qoo_launcher *launcher) {
+	return launcher->url[0] && launcher->browser && !launcher->contained && launcher->rows > 1 &&
+		(qoo_lent(launcher->cursor) || !qoo_cursor_admin(launcher->cursor));
+}
+
 /* How many rows there is room for under those. */
 static int list_rows(const struct qoo_launcher *launcher) {
-	return launcher->rows - (launcher->ntiles ? TILE_ROWS : 0);
+	return launcher->rows - (launcher->ntiles ? TILE_ROWS : 0) - site_note(launcher);
 }
 
 static int visible_rows(struct qoo_launcher *launcher) {
@@ -160,7 +167,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 		does = mix(does, launcher->beside, (size_t)launcher->nbeside * sizeof(launcher->beside[0]));
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
-			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_REOPEN - 1;
+			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_NONE;
 			does = mix(does, &row, sizeof(row));
 			if (row == LAUNCHER_WINDOW) {
 				const struct qoo_found *f = &launcher->found[at - launcher->first_window];
@@ -171,6 +178,8 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 				does = mix(does, launcher->query, strlen(launcher->query));
 			} else if (row == LAUNCHER_REOPEN) {
 				does = mix(does, &launcher->reopen, sizeof(launcher->reopen));
+			} else if (row == LAUNCHER_SITE || row == LAUNCHER_ADD) {
+				does = mix(does, launcher->url, strlen(launcher->url));
 			}
 		}
 	}
@@ -566,6 +575,31 @@ static void shortcut_draw(cairo_t *cr, const struct qoo_shortcut *row, int width
 	qoo_text_draw(cr, "Sans 11", row->action, 20, y + 12, width - 68 - tw, text_color);
 }
 
+/* What will be opened is in the row: at the right, or below if it is long. (If there is no
+ * room for all of it even then, its middle is left out.) */
+static void site_draw(struct qoo_launcher *launcher, cairo_t *cr, bool add, int x, double y) {
+	int w = launcher->width - 20, tw, th, uw, uh;
+	char line[64] = "How to add this site to Apps", name[40];
+	if (!add && launcher->browser) {
+		qoo_site_called(launcher->browser, name, sizeof(name));
+		snprintf(line, sizeof(line), "Open in %s", name);
+	} else if (!add) {
+		snprintf(line, sizeof(line), "There is no browser to open this");
+	}
+	const char *more = add ? "›" : launcher->url;
+	const float *color = launcher->browser ? text_color : dim_color;
+	qoo_text_size("Sans 11", line, 0, &tw, &th);
+	qoo_text_size("Sans 10", more, 0, &uw, &uh);
+	bool below = tw + 24 + uw > w - x;
+	qoo_site_sign(cr, x - 32, y + (LAUNCHER_ROW - 12) / 2.0, add, color);
+	qoo_text_draw(cr, "Sans 11", line, x, below ? y + 4 : y + (LAUNCHER_ROW - th) / 2.0, w - x, color);
+	if (below) {
+		qoo_text_name(cr, "Sans 9", more, x, y + 23, w - x, dim_color);
+	} else {
+		qoo_text_draw(cr, "Sans 10", more, w - uw, y + (LAUNCHER_ROW - uh) / 2.0, 0, dim_color);
+	}
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
@@ -581,7 +615,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	int rows = visible_rows(launcher);
 	launcher->height = LAUNCHER_SEARCH + tiles_height(launcher) + list_height(launcher) +
-		2 * LAUNCHER_PAD;
+		site_note(launcher) * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), launcher->width,
@@ -689,8 +723,12 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			qoo_text_draw(cr, "Sans 9", detail, name_x, ry + 23, w - (int)name_x - 20, dim_color);
 			continue;
 		}
+		if (launcher->results[index] == LAUNCHER_SITE || launcher->results[index] == LAUNCHER_ADD) {
+			site_draw(launcher, cr, launcher->results[index] == LAUNCHER_ADD, (int)name_x, ry);
+			continue;
+		}
 		if (launcher->results[index] == LAUNCHER_RUN) {
-			char line[192];
+			char line[320];
 			if (launcher->runnable) {
 				snprintf(line, sizeof(line), "Run “%s”", launcher->query);
 			} else {
@@ -735,6 +773,15 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			}
 		}
 	}
+	if (site_note(launcher)) {
+		double ny = y + list_height(launcher);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+		cairo_rectangle(cr, 12, ny + 3, w - 24, 1);
+		cairo_fill(cr);
+		th = qoo_text_block(NULL, "Sans 9", QOO_SITE_NOTE, 0, 0, w - 40, 2, NULL);
+		qoo_text_block(cr, "Sans 9", QOO_SITE_NOTE, 20, ny + 4 + (LAUNCHER_ROW - 4 - th) / 2.0, w - 40, 2,
+			dim_color);
+	}
 	if (launcher->nresults > rows) { // which part of them this is
 		double all = rows * LAUNCHER_ROW - 8, part = all * rows / launcher->nresults;
 		part = part < 24 ? 24 : part;
@@ -751,8 +798,9 @@ static void launcher_render(struct qoo_launcher *launcher) {
 }
 
 /* Would the shell find something to run in this? Where it is more than a
- * program and its arguments, that is for the shell to say. */
-static bool command_runs(const char *command) {
+ * program and its arguments, that is for the shell to say. (An address can have
+ * the same signs in it.) */
+static bool command_runs(const char *command, bool address) {
 	static const char *const words[] = {"cd", "exec", "export", "eval", "set",
 		"if", "for", "while", "case", "until", "test", "echo", "true", ".", "!"};
 	command += strspn(command, " ");
@@ -764,7 +812,7 @@ static bool command_runs(const char *command) {
 	memcpy(first, command, len);
 	first[len] = '\0';
 	if (strpbrk(first, "|&;<>()$`\"'\\*?[]{}~=#")) {
-		return true;
+		return !address;
 	}
 	for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
 		if (!strcmp(first, words[i])) {
@@ -825,11 +873,13 @@ static int browse(struct qoo_launcher *launcher) {
 /* What matches, best first. What is typed can also be run as a command, if
  * it is one: that row is the last, or the first where the text is a program's
  * name and no app's ("top" is not meant to find "Lock screen: cover the
- * desktop"). Where nothing matches at all, the row says so. */
+ * desktop"). The address of a site is for the browser, after all that matches. Where
+ * nothing matches at all, the row says so. */
 static void launcher_refilter(struct qoo_launcher *launcher) {
 	launcher->first_window = -1;
 	launcher->selected = launcher->scroll = launcher->ntiles = launcher->nbeside = 0;
 	launcher->noften = 0;
+	launcher->url[0] = '\0';
 	launcher->tile = launcher->over = -1;
 	if (launcher->shortcuts) {
 		launcher->nfound = launcher->reopen = 0;
@@ -843,12 +893,14 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 	int *rows = launcher->results;
 	int apps = !launcher->query[0] && !launcher->find_only ? browse(launcher) :
 		qoo_apps_filter(launcher->apps, launcher->query, launcher->find_only,
-			rows, LAUNCHER_MAX_RESULTS - n - 1, &score);
+			rows, LAUNCHER_MAX_RESULTS - n - 3, &score);
+	bool site = typed && !launcher->find_only &&
+		qoo_site_address(launcher->query, launcher->url, sizeof(launcher->url));
 	launcher->runnable = typed && !launcher->find_only &&
-		(launcher->contained || command_runs(launcher->query));
+		(launcher->contained || command_runs(launcher->query, site));
 	/* (What the start of an app's name, or a command, does on Enter does not depend on
 	 * what is open: the windows are under those. Anything else is about a window first.) */
-	bool run_first = launcher->runnable && score < 60;
+	bool run_first = launcher->runnable && score < 60 && !(site && launcher->contained);
 	int at = score >= 80 || run_first ? apps : 0;
 	if (n) {
 		memmove(rows + at + n, rows + at, (size_t)(apps - at) * sizeof(*rows));
@@ -858,6 +910,14 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 		launcher->first_window = at + (run_first ? 1 : 0);
 	}
 	launcher->nresults = apps + n;
+	if (site) {
+		if (!launcher->browser) launcher->browser = qoo_site_browser(launcher->apps);
+		rows[launcher->nresults++] = LAUNCHER_SITE;
+		/* (What is installed in a container would not be among the apps here.) */
+		if (launcher->browser && !launcher->contained && qoo_site_installs(launcher->browser, NULL)) {
+			rows[launcher->nresults++] = LAUNCHER_ADD;
+		}
+	}
 	launcher->reopen = !launcher->query[0] && !launcher->find_only && launcher->category < 0 ?
 		qoo_reopen_count(launcher->cursor) : 0;
 	if (launcher->reopen) {
@@ -1004,6 +1064,14 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 			return true; // (the row says so: nothing would come of it)
 		}
 		qoo_spawn(server, cursor, launcher->query);
+	} else if (picked == LAUNCHER_ADD) {
+		qoo_menu_site(cursor);
+		return false;
+	} else if (picked == LAUNCHER_SITE) {
+		if (!launcher->browser) {
+			return true; // (and that row says so too)
+		}
+		qoo_site_start(cursor, launcher->browser, launcher->url);
 	} else {
 		struct qoo_app *app = &launcher->apps->apps[picked];
 		if (app->builtin == QOO_APP_QUIT) {
@@ -1335,6 +1403,24 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	qoo_cursor_glass(cursor, &at_x, &at_y);
 	launcher_put(launcher, (int)at_x - launcher->width / 2,
 		(int)at_y - LAUNCHER_SEARCH / 2);
+}
+
+/* Back from the page about a site to what was typed, and to the row that led there. */
+void qoo_launcher_again(struct qoo_cursor *cursor) {
+	char typed[sizeof(cursor->launcher->query)];
+	strcpy(typed, cursor->launcher->query);
+	qoo_launcher_close(cursor);
+	qoo_launcher_open(cursor);
+	struct qoo_launcher *launcher = cursor->launcher;
+	if (!launcher) {
+		return;
+	}
+	strcpy(launcher->query, typed);
+	launcher_refilter(launcher);
+	for (int i = 0; i < launcher->nresults; i++) {
+		if (launcher->results[i] == LAUNCHER_ADD) launcher_select(launcher, i);
+	}
+	launcher_render(launcher);
 }
 
 /* The screen that it is on may have another size now. It stays open: a phone was
@@ -1671,7 +1757,7 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		}
 		fputc(']', out);
 	}
-	int run = -1;
+	int run = -1, site = -1, add = -1;
 	bool first = true;
 	int apps = 0;
 	fputs(",\"results\":[", out);
@@ -1682,6 +1768,10 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		if (launcher->results[i] == LAUNCHER_REOPEN && !launcher->reopen) continue;
 		if (launcher->results[i] == LAUNCHER_RUN) {
 			run = i;
+		} else if (launcher->results[i] == LAUNCHER_SITE) {
+			site = i;
+		} else if (launcher->results[i] == LAUNCHER_ADD) {
+			add = i;
 		} else if (apps++ < 21 || !launcher->query[0]) {
 			fputs(first ? "" : ",", out);
 			first = false;
@@ -1704,8 +1794,24 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}", launcher->x + box.x,
 			launcher->y + box.y, box.width, box.height);
 	}
+	/* The address that was typed: what opens it ("": nothing does), in which row, and in
+	 * which one is how to add it to Apps (-1: that browser cannot). */
+	fputs("],\"site\":", out);
+	if (site >= 0) {
+		char name[40] = "";
+		if (launcher->browser) qoo_site_called(launcher->browser, name, sizeof(name));
+		fprintf(out, "{\"row\":%d,\"add_row\":%d,\"address\":", site, add);
+		qoo_json_string(out, launcher->url);
+		fputs(",\"browser\":", out);
+		qoo_json_string(out, name);
+		fputs(",\"note\":", out);
+		qoo_json_string(out, site_note(launcher) ? QOO_SITE_NOTE : "");
+		fputc('}', out);
+	} else {
+		fputs("null", out);
+	}
 	/* What there is beside the list, and where in it each of them begins. */
-	fputs("],\"category\":", out);
+	fputs(",\"category\":", out);
 	qoo_json_string(out, launcher->nbeside ? beside_name(launcher->category) : "");
 	fputs(",\"categories\":[", out);
 	for (int i = 0; i < launcher->nbeside; i++) {

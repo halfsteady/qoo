@@ -299,7 +299,7 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	} else if (!admin && !theirs && action != ACT_DESK_GO && action != ACT_LIST_HOMES && action != ACT_OPEN_SETTINGS && action != ACT_OPEN_QOOERS && action != ACT_OPEN_MINE &&
 			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK &&
 			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_SET_SHORTCUTS && action != ACT_NONE &&
-			action != ACT_ABOUT && !sheet_inputs_may(cursor, action, &row)) {
+			action != ACT_SITE && action != ACT_ABOUT && !sheet_inputs_may(cursor, action, &row)) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from; or what they may do now, with one
@@ -389,6 +389,16 @@ bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_BACK: // (not now, or only their own if there is a choice, or all of it)
 		if (row.cell > 0) {
 			qoo_reopen_answer(cursor, row.cell == row.nchoices - 1);
+		}
+		qoo_launcher_close(cursor);
+		return false;
+	case ACT_SITE: // (back to Apps, or into the browser)
+		if (row.cell == 0) {
+			qoo_launcher_again(cursor);
+			return false;
+		}
+		if (qoo_may_open(cursor)) {
+			qoo_site_start(cursor, launcher->browser, launcher->url);
 		}
 		qoo_launcher_close(cursor);
 		return false;

@@ -69,7 +69,7 @@ static bool condition_holds(const char *condition) {
 static char *command_of(GKeyFile *file, const char *name) {
 	g_autofree char *exec = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP, "Exec", NULL);
 	if (!exec) return NULL;
-	g_autofree char *cmd = qoo_desktop_exec(exec, name);
+	g_autofree char *cmd = qoo_desktop_exec(exec, name, NULL);
 	if (!cmd[0]) return NULL;
 	g_autofree char *dir = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP, "Path", NULL);
 	if (!dir || !dir[0]) return g_steal_pointer(&cmd);

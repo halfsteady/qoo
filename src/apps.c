@@ -27,11 +27,18 @@ static char *trimmed(const char *s) {
 	return strndup(s, len);
 }
 
-/* Drop file placeholders and substitute the quoted application name for %c. */
-char *qoo_desktop_exec(const char *exec, const char *name) {
+/* The command as the shell is to have it: the quoted name for %c, and `url` as one
+ * argument where the first file or address goes, or at the end if no place is given for
+ * it. (Within quotes of its own that place is not one.) Without a URL they are dropped. */
+char *qoo_desktop_exec(const char *exec, const char *name, const char *url) {
 	GString *cmd = g_string_new(NULL);
+	g_autofree char *address = url ? g_shell_quote(url) : NULL;
+	char quote = 0;
 	for (const char *p = exec; *p; p++) {
 		if (*p != '%') {
+			if (quote ? *p == quote : *p == '"' || *p == '\'') {
+				quote = p > exec && p[-1] == '\\' ? quote : quote ? 0 : *p;
+			}
 			g_string_append_c(cmd, *p);
 		} else if (*++p == '%') {
 			g_string_append_c(cmd, '%');
@@ -40,7 +47,13 @@ char *qoo_desktop_exec(const char *exec, const char *name) {
 			g_string_append(cmd, quoted);
 		} else if (!*p) {
 			break;
+		} else if (address && !quote && strchr("uUfF", *p)) {
+			g_string_append(cmd, address);
+			g_clear_pointer(&address, g_free);
 		}
+	}
+	if (address) {
+		g_string_append_printf(cmd, " %s", address);
 	}
 	return g_strstrip(g_string_free(cmd, false));
 }
@@ -267,7 +280,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 	char *name = NULL, *generic = NULL, *comment = NULL, *icon = NULL;
 	char *wm_class = NULL, *categories = NULL;
 	g_autofree char *command = NULL, *action_command = NULL;
-	bool mac = false;
+	bool mac = false, web = false;
 	bool in_entry = false, hidden = false, terminal = false, is_app = false;
 	int in_action = 0, action = 0; // how well this group, and the one kept, fit
 	while (fgets(line, sizeof(line), f)) {
@@ -318,6 +331,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 			hidden = true;
 		} else if (!strcmp(key, "Categories") && !categories) {
 			categories = strdup(value);
+		} else if (!strcmp(key, "MimeType")) {
+			web = qoo_word_in(value, QOO_WEB, ";");
 		} else if (!strcmp(key, "X-Qoo-Mac")) {
 			mac = true;
 		}
@@ -326,8 +341,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 	}
 	fclose(f);
 	/* Name may follow Exec, even the one in a new-window action. */
-	char *exec = name && command ? qoo_desktop_exec(command, name) : NULL;
-	char *new_window = name && action_command ? qoo_desktop_exec(action_command, name) : NULL;
+	char *exec = name && command ? qoo_desktop_exec(command, name, NULL) : NULL;
+	char *new_window = name && action_command ? qoo_desktop_exec(action_command, name, NULL) : NULL;
 	enum qoo_category category = mac ? QOO_ON_A_MAC : terminal ? QOO_IN_A_TERMINAL :
 		category_of(categories ? categories : "");
 	bool emulator = categories && qoo_word_in(categories, "TerminalEmulator", ";");
@@ -343,6 +358,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path, const
 			free(comment);
 		}
 		app->exec = exec;
+		app->command = g_steal_pointer(&command);
+		app->web = web;
 		app->icon = icon;
 		app->wm_class = wm_class;
 		app->id = strdup(id);
@@ -619,6 +636,7 @@ void qoo_apps_free(struct qoo_app_list *list) {
 		free(app->name);
 		free(app->detail);
 		free(app->exec);
+		free(app->command);
 		free(app->icon);
 		free(app->id);
 		free(app->wm_class);

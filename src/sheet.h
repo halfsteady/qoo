@@ -15,7 +15,7 @@
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT, MENU_FORCE,
 	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK, MENU_HOMES,
-	MENU_RUNNING, MENU_SOUND };
+	MENU_RUNNING, MENU_SOUND, MENU_SITE };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_SCREENS, PAGE_INPUT, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
@@ -48,7 +48,7 @@ enum action {
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP, ACT_LIST_HOMES,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
-	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN, ACT_ABOUT,
+	ACT_BACK, ACT_BACK_ONE, ACT_SITE, ACT_SET_REOPEN, ACT_ABOUT,
 	ACT_NOTICE_REMOVE, ACT_QUIET, ACT_SCREENSHOT, ACT_RUNNING, ACT_RUN_GO, ACT_RUN_CLOSE,
 	ACT_SCREEN_SIZES, ACT_SCREEN_BACK, ACT_SCREEN_SIZE, ACT_SCREEN_TYPED, ACT_SCREEN_SCALE,
 	ACT_SCREEN_TURN, ACT_SCREEN_RATE, ACT_SCREEN_ON, ACT_SCREEN_KEEP,
@@ -238,6 +238,9 @@ bool sheet_build_running(struct qoo_sheet *sheet, struct qoo_cursor *by);
 /* sound.c */
 bool sheet_build_sound(struct qoo_sheet *sheet, struct qoo_cursor *by);
 bool sheet_run_sound(struct qoo_launcher *launcher, int action, const struct sheet_row *row);
+
+/* site.c */
+bool sheet_build_site(struct qoo_sheet *sheet, struct qoo_cursor *by);
 
 /* settings.c */
 const char *sheet_setting_or_env(struct qoo_server *server, const char *key,

@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -729,6 +730,37 @@ def test_an_agents_container(s):
     shutil.rmtree(APART_TOOLS)
 
 
+def test_an_agents_container_has_its_own_browser(s):
+    """A site that an agent types in Apps is for the browser in its container, and nobody's
+    sign-in is in there. What is installed in that is not in Apps: nothing is said of it."""
+    apps = os.path.join(APART_TOOLS, "applications")
+    os.makedirs(apps)
+    for name, program in (("chromium", "qoo-app chromium %U"), ("vivaldi", "vivaldi %U")):
+        with open(os.path.join(apps, name + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={name.capitalize()}\nExec={program}\n"
+                    "MimeType=x-scheme-handler/https;\n")
+    os.makedirs(os.path.join(s.dir, ".config"), exist_ok=True)
+    with open(os.path.join(s.dir, ".config", "mimeapps.list"), "w") as f:
+        f.write("[Default Applications]\nx-scheme-handler/https=vivaldi.desktop\n")
+    calls = play_docker()
+    share, agent = lend(s, "apart=on", "helper")
+    cid = share["cursor"]
+    agent.cmd("launcher", cid, "open")
+    agent.cmd("type", cid, text="example.com/?a=1&b='2'")
+    told = agent.cmd("launcher", cid)["launcher"]
+    address = "https://example.com/?a=1&b='2'"
+    assert told["site"] == {"row": 0, "add_row": -1, "address": address, "browser": "Chromium", "note": ""}, told
+    assert told["run_row"] == 1 and not calls("run")
+    agent.cmd("key", cid, "Return")
+    ran = wait_for(lambda: calls("exec"), "it to be run")[0]
+    assert ran[-3:-1] == ["sh", "-c"] and shlex.split(ran[-1]) == ["chromium", address], ran
+    s.cmd("launcher", 1, "open")
+    s.type(1, "example.com")
+    assert s.cmd("launcher", 1)["launcher"]["site"]["browser"] == "Vivaldi"  # (and the person has theirs)
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
 def test_an_agents_container_is_ended_once(s):
     """Making a container, starting things in it and ending it, all at once:
     windows outlive the loan, a launch that comes late takes nothing with it,
@@ -792,7 +824,8 @@ def test_an_agents_container_is_ended_once(s):
     shutil.rmtree(APART_TOOLS)
 
 
-test_an_agents_container.env = test_an_agents_container_is_ended_once.env = {
+test_an_agents_container.env = test_an_agents_container_has_its_own_browser.env = \
+    test_an_agents_container_is_ended_once.env = {
     "PATH": APART_TOOLS + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "XDG_DATA_DIRS": APART_TOOLS,
     "QOO_AGENT_APART": "on"}
 
