@@ -1401,6 +1401,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		client->handed = true;
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "typing")) {
+		/* What would it be typed in, and how far down their picture is that? */
+		uint32_t theirs;
+		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
+		if (!cursor) return;
+		qoo_typing_write(cursor, out);
 	} else if (!strcmp(cmd, "type")) {
 		uint32_t theirs;
 		bool looks = !strncmp(rest, "viewer=", 7);

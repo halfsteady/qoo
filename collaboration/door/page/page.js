@@ -781,6 +781,7 @@ async function copyToDevice(target, text) {
 }
 
 async function textReply(session, reply) {
+  if (reply.to === 'typing') return session.strip?.reply(reply);
   const error = typeof reply.error === 'string' ? reply.error : 'The screen could not process the text.';
   if (reply.to === 'type') {
     if (reply.ok !== true) feedback(error);
@@ -830,6 +831,10 @@ $('bar').onmousedown = event => {
   }
 };
 $('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault();
+$('type-done').onclick = () => {
+  $('typing').blur();
+  active?.rfb?.focus({ preventScroll: true });
+};
 
 // Type sends committed text on every screen. The canvas and shortcuts
 // keep noVNC's keyboard path.
@@ -848,6 +853,7 @@ function typingControls(session) {
   // Ctrl stays local until the next key, then travels as a complete chord.
   function key(symbol, code) {
     if (!canPress()) return;
+    session.strip?.typed();
     if (!ctrl) return rfb.sendKey(symbol, code);
     arm(false);
     rfb.sendKey(0xffe3, 'ControlLeft', true);
@@ -872,6 +878,7 @@ function typingControls(session) {
     }
     if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
     session.socket.send('type ' + value);
+    session.strip?.typed();
   }
   // A space gives the native keyboard something to delete on Backspace.
   const reset = () => {
@@ -880,6 +887,7 @@ function typingControls(session) {
   };
   input.onfocus = () => {
     stopFollowing();
+    rememberPicture(session);
     reset();
     keys.hidden = false;
     fitControls();
@@ -912,7 +920,10 @@ function typingControls(session) {
   input.onbeforeinput = event => {
     if (event.inputType === 'insertFromPaste') rejectPaste(event);
   };
+  // (What they write stays in the field until it is a word.)
+  input.addEventListener('compositionstart', () => $('touch').classList.add('writing'));
   input.addEventListener('compositionend', event => {
+    $('touch').classList.remove('writing');
     if (!ready()) return;
     hideTypeTip();
     text(event.data);
@@ -964,11 +975,125 @@ function fitScreen() {
   fitControls();
   screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
   screen.style.setProperty('--view-top', overlay ? viewport.offsetTop + 'px' : '');
+  fitStrip(active);
   if (keyboard && document.activeElement === $('outgoing')) $('outgoing').scrollIntoView({ block: 'center' });
   if (restored) window.scrollTo(0, 0);
 }
+
+// On its side a phone has a strip left above its keyboard that is lower than
+// any screen of qoo's. Shrinking the picture into it leaves half the width.
+// Keep the picture as it was and slide the part they type in into view.
+const LEAST_HEIGHT = 240; // as Door.size has it
+function rememberPicture(session) {
+  if (!session?.mount || $('screen').classList.contains('keyboard')) return;
+  session.before = { width: session.mount.clientWidth, height: session.mount.clientHeight };
+}
+
+function fitStrip(session) {
+  const { classList } = $('screen'), width = $('display').clientWidth;
+  if (!session.mount || !width) return;
+  const up = classList.contains('keyboard') && classList.contains('touch');
+  if (session.strip && (!up || session.strip.width !== width)) {
+    session.closingKeyboard = !up;
+    session.strip.end();
+  }
+  if (up && !session.strip && $('display').clientHeight < LEAST_HEIGHT) {
+    const before = session.before?.width === width ? session.before.height : 0;
+    session.strip = pictureStrip(session, width, Math.max(before, LEAST_HEIGHT));
+  }
+  session.strip?.fit();
+}
+
+function pictureStrip(session, width, height) {
+  const screen = $('screen'), { mount, rfb } = session;
+  let room = 0, top = 0, due; // what there is room for, and where that begins
+  let place = null, settled = null, follow = true; // of the line, in the picture
+  let app, known = read('seenStripTip'), hint = known ? '' : 'Move with two fingers';
+  function move(to) {
+    const all = mount.clientHeight;
+    top = Math.max(0, Math.min(all - room, to));
+    mount.style.transform = 'translateY(' + -Math.round(top) + 'px)';
+    screen.style.setProperty('--strip-top', top / all * 100 + '%');
+    screen.style.setProperty('--strip-part', all > room ? room / all * 100 + '%' : '0');
+  }
+  // Move as little as shows the line, with some of what is above and below.
+  function show() {
+    if (place === null) return move(top);
+    settled = place * mount.clientHeight;
+    const above = settled - Math.min(28, room * .2), below = settled + Math.min(44, room * .3) - room;
+    move(Math.max(below, Math.min(above, top)));
+  }
+  function label() {
+    $('into').textContent = hint || (app ? 'Typing in ' + app : app === null ? 'Tap where you want to type' : '');
+  }
+  function ask() {
+    clearTimeout(due);
+    due = 0;
+    // (The keyboard can also be up for the clipboard's own text.)
+    if (!$('keys').hidden && !session.paused && session.socket.readyState === WebSocket.OPEN) session.socket.send('typing');
+  }
+  // When the app has drawn it. More letters don't put that off.
+  const soon = () => { due ||= setTimeout(ask, 300); };
+  // Another window can open, or be brought to the front, by itself.
+  const poll = setInterval(ask, 2500);
+  const hinted = setTimeout(() => { hint = ''; label(); }, 5000);
+  function change(on) {
+    screen.classList.toggle('strip', on);
+    $('type-done').hidden = $('into').hidden = !on;
+    rfb.focusOnClick = !on; // a tap in the picture says where, and Done ends it
+  }
+  change(true);
+  label();
+  ask();
+  return {
+    width,
+    fit() {
+      const now = $('display').clientHeight;
+      if (now === room) return;
+      room = now;
+      mount.style.height = Math.max(height, room) + 'px';
+      show();
+    },
+    typed() {
+      follow = true;
+      soon();
+    },
+    // What they tapped stays where it is for a second tap.
+    tapped() {
+      follow = false;
+      soon();
+    },
+    // Returns what there was no more room for. Where they put the line is
+    // where it stays, until it is another one.
+    pan(by) {
+      const from = top;
+      move(top + by);
+      if (place !== null) settled = place * mount.clientHeight;
+      if (!known && top !== from) save('seenStripTip', known = '1');
+      return by - (top - from);
+    },
+    reply({ ok, in: name, at }) {
+      const other = app !== undefined && app !== name;
+      app = ok === true && typeof name === 'string' ? name : null;
+      place = ok === true && at >= 0 && at <= 1 ? at : null;
+      label();
+      if (place === null || !(follow || other)) return;
+      if (settled === null || other || Math.abs(place * mount.clientHeight - settled) > 8) show();
+    },
+    end() {
+      clearTimeout(due);
+      clearTimeout(hinted);
+      clearInterval(poll);
+      session.strip = null;
+      change(false);
+      mount.style.height = mount.style.transform = '';
+    }
+  };
+}
+
 $('screen').addEventListener('focusin', event => {
   if (active && navigator.maxTouchPoints && event.target.tagName === 'TEXTAREA' && !$('screen').classList.contains('keyboard')) {
+    if (event.target !== $('typing')) rememberPicture(active); // (Type has, before its keys were there)
     active.beforeKeyboard = document.documentElement.clientHeight;
     active.openingKeyboard = event.target === $('typing');
   }
@@ -1010,6 +1135,7 @@ function screenSize(mount) {
 function watchSize(session, mount, openingSize) {
   let last = openingSize, touchSizes = false, query, scale, timer;
   function sendSize() {
+    session.closingKeyboard = false;
     if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
     const { width, height, wire, touch } = screenSize(mount);
     if (session.showTips) windowTip(width);
@@ -1024,7 +1150,7 @@ function watchSize(session, mount, openingSize) {
     // The keys appear on focus, just before the keyboard starts resizing
     // the viewport. Allow time for that first resize on a slow device.
     const opening = session.openingKeyboard && document.activeElement === $('typing');
-    timer = setTimeout(sendSize, opening ? 750 : 300);
+    timer = setTimeout(sendSize, opening || session.closingKeyboard ? 750 : 300);
   }
   function checkDensity() {
     if (active !== session || session.paused || scale === density()) return;
@@ -1080,7 +1206,7 @@ function releaseMouse(canvas, init) {
 // switching noVNC to view-only, including a drag started by a touch gesture.
 function trackInput(session, mount) {
   const keys = session.keys = new Map();
-  let drag;
+  let drag, pulled = 0, scrolled = 0;
   mount.addEventListener('keydown', event => {
     // On Apple devices noVNC sends a whole Caps Lock tap on either
     // edge. A synthetic release would toggle it again.
@@ -1111,6 +1237,20 @@ function trackInput(session, mount) {
           session.rfb._gestureLastTapTime = null;
       }
       if (kind === 'drag' || kind === 'longpress') drag = type === 'gestureend' ? null : { clientX, clientY };
+      if (!session.strip) return;
+      if (kind !== 'twodrag') {
+        if (type === 'gestureend') session.strip.tapped();
+      } else if (type === 'gesturestart') {
+        pulled = scrolled = 0;
+      } else if (type === 'gesturemove') {
+        // Two fingers first show the rest of the picture that way, and then scroll.
+        const { magnitudeX, magnitudeY } = event.detail;
+        const left = session.strip.pan(pulled - magnitudeY);
+        pulled = magnitudeY;
+        scrolled -= left;
+        event.detail.magnitudeY = scrolled;
+        if (!left && Math.abs(magnitudeX) < 50) event.stopImmediatePropagation();
+      }
     }, true);
   }
   // The matching keyup may go to Type, a dialog or another window.
@@ -1814,7 +1954,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
   $('shared').textContent = '';
   for (const node of [$('state'), $('shared')]) node.removeAttribute('title');
   controls(true);
-  const mount = document.createElement('div');
+  const mount = session.mount = document.createElement('div');
   trackInput(session, mount);
   $('display').append(mount);
   session.deadline = setTimeout(() => lost(session, 'The screen took too long to open.'), 20000);

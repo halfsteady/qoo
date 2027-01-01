@@ -1084,6 +1084,7 @@ static void watched_commit(struct wl_listener *listener, void *data) {
 	uint32_t seq = watched->surface->current.seq;
 	watched->drawn[seq % DRAWN].seq = seq;
 	pixman_region32_copy(&watched->drawn[seq % DRAWN].where, &watched->surface->buffer_damage);
+	qoo_typing_drawn(watched->server, watched->surface);
 	watched_changed(watched);
 }
 

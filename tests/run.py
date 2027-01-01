@@ -52,6 +52,11 @@ from support import (
     at_desk_pick, at_desk_visit, app_banner, view_of, Asked, tailscale, the_door, started_by,
     certificate, Serving, items, find_rows, in_picture, watched,
 )
+from cases.typing import (
+    test_where_they_type,
+    test_what_they_type_stays_in_sight,
+    test_what_they_type_in,
+)
 from cases.fields import (
     test_field_in_apps,
     test_field_clicks,
@@ -571,6 +576,9 @@ TESTS = [
     test_field_bad_values,
     test_field_layout,
     test_field_paste_one_line_in_settings, test_field_try_layout,
+    test_where_they_type,
+    test_what_they_type_stays_in_sight,
+    test_what_they_type_in,
     test_field_in_apps,
     test_field_clicks,
     test_field_whole_letters,

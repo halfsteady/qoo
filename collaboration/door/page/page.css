@@ -356,6 +356,33 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
   #controls:has(:is(#keys, #follow):not([hidden])) #bar :is(#leave, #clipboard) { padding-inline: 5px }
 }
 
+/* A strip of the picture above the keyboard of a phone on its side. The mark
+   at the edge says which part of it that is. */
+#screen.strip #display > div { transition: transform .16s ease-out }
+#screen.strip #display::before {
+  content: ""; position: absolute; z-index: 1; pointer-events: none; right: 2px;
+  top: var(--strip-top); height: var(--strip-part); width: 4px; border-radius: 2px;
+  background: #ffffffb3; box-shadow: 0 0 0 1px #0000004d;
+}
+#screen.strip #bar { flex-wrap: nowrap; min-width: 0 }
+#screen.strip #bar :is(#state, #follow, #full, #leave) { display: none }
+#screen.strip #touch { position: relative; flex: 0 1 auto; width: 220px; min-width: 14px; padding: 0; background: none; outline: none }
+#screen.strip #touch svg { display: none }
+#screen.strip #typing { width: 100%; padding-inline: 8px }
+#screen.strip #into {
+  position: absolute; inset: 0; padding: 0 8px; pointer-events: none;
+  font-size: 13px; font-weight: 500; line-height: 42px; text-align: center; color: #c2d4f6;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#screen.strip #touch.writing #into { visibility: hidden }
+#bar #type-done { width: auto; min-height: 42px; padding: 0 14px; background: #1f6b4a }
+@container (min-width: 520px) {
+  #screen.strip #controls:has(#keys:not([hidden])) { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px }
+  #screen.strip #keys { flex: none; margin: 0; width: clamp(262px, 44vw, 368px) }
+  #screen.strip #bar { margin: 0 }
+}
+@media (prefers-reduced-motion: reduce) { #screen.strip #display > div { transition: none } }
+
 /* Leave a way back if the script never starts. */
 #startup { animation: wait-for-page 6s step-end }
 #startup a { color: inherit }
