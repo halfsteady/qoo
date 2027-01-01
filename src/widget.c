@@ -448,16 +448,21 @@ static void hand_types(struct hand *hand) {
 	}
 }
 
+/* Do this one's keys go to a widget that hears of each person by themselves? */
+bool qoo_widget_typing(struct qoo_cursor *cursor) {
+	struct qoo_toplevel *toplevel = cursor->focus;
+	struct wlr_surface *target = NULL;
+	return toplevel && toplevel->hands && qoo_cursor_typing_target(cursor, &target) &&
+		target == toplevel->xdg_toplevel->base->surface;
+}
+
 /* A key of somebody who types in one. False: it is for something else. */
 bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		const struct wlr_keyboard_key_event *event, const struct qoo_app_key *key) {
-	struct qoo_toplevel *toplevel = cursor->focus;
-	struct wlr_surface *target = NULL;
-	if (!toplevel || !toplevel->hands || !qoo_cursor_typing_target(cursor, &target) ||
-			target != toplevel->xdg_toplevel->base->surface) {
+	if (!qoo_widget_typing(cursor)) {
 		return false;
 	}
-	struct qoo_hands *hands = toplevel->hands;
+	struct qoo_hands *hands = cursor->focus->hands;
 	struct hand *hand = hand_get(hands, cursor);
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		if (event->keycode == hand->keycode) {

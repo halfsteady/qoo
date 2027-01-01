@@ -75,6 +75,57 @@ void qoo_cseat_drop_keys(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	}
 }
 
+/* Which key of Ctrl the app is to believe is down, for Command (mackeys.c). It hears of that
+ * as of any key: before what is held is said, and it comes up again when that is no longer so.
+ * What the app has been told is kept here, with the app, and not with who holds the key: it
+ * cannot stay down when somebody else types there, or the keyboard is gone. */
+void qoo_cseat_command(struct qoo_cseat *cs, uint32_t as) {
+	uint32_t was = cs->command_as;
+	if (as == was || !cs->seat->keyboard_state.focused_surface) {
+		return;
+	}
+	qoo_drag_keys(cs);
+	if (was) {
+		wlr_seat_keyboard_notify_key(cs->seat, qoo_now_msec(), was, WL_KEYBOARD_KEY_STATE_RELEASED);
+	}
+	if (as) {
+		wlr_seat_keyboard_notify_key(cs->seat, qoo_now_msec(), as, WL_KEYBOARD_KEY_STATE_PRESSED);
+	}
+	cs->command_as = as;
+}
+
+/* What is held, for whoever types there. */
+void qoo_cseat_tell_mods(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	qoo_cseat_command(cs, qoo_command_as(cursor));
+	struct wlr_keyboard_modifiers mods;
+	qoo_app_mods(cursor, &mods);
+	wlr_seat_keyboard_notify_modifiers(cs->seat, &mods);
+}
+
+/* It is this keyboard that the app hears from now on. wlroots says at once what is held on it,
+ * and says it as it is: Command would be Super there. So that is told as the app is to hear it,
+ * and of Ctrl not before the key of that (as whoever presses Ctrl was not holding it before). */
+void qoo_cseat_set_keyboard(struct qoo_cseat *cs, struct qoo_cursor *cursor, struct wlr_keyboard *kb) {
+	struct wlr_keyboard_modifiers held = kb->modifiers;
+	if (kb == qoo_cursor_keyboard(cursor) && kb != wlr_seat_get_keyboard(cs->seat)) {
+		struct wlr_keyboard_modifiers as;
+		qoo_app_mods(cursor, &as);
+		if (qoo_command_as(cursor) != cs->command_as && kb->mod_indexes[2] != XKB_MOD_INVALID) {
+			as.depressed &= ~(1u << kb->mod_indexes[2]); // (WLR_MODIFIER_CTRL)
+		}
+		kb->modifiers = as;
+	}
+	wlr_seat_set_keyboard(cs->seat, kb);
+	kb->modifiers = held;
+}
+
+/* The app is in another window of its own now, or in none: no key is down there but those that
+ * it was told of with that. */
+static void cseat_keyboard_focus(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, keyboard_focus);
+	cs->command_as = 0;
+}
+
 void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	struct qoo_server *server = cs->server;
 
@@ -102,6 +153,15 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	qoo_clip_others(cs, owner);
 	qoo_primary_focus(cs, owner);
 	if (!owner) {
+		if (cs->command_as && wlr_seat_keyboard_has_grab(cs->seat)) {
+			/* An open menu keeps the keyboard, and nobody is there to let go of it. */
+			struct wlr_keyboard *last = wlr_seat_get_keyboard(cs->seat);
+			struct wlr_keyboard_modifiers none = last ? last->modifiers :
+				(struct wlr_keyboard_modifiers){0};
+			none.depressed = 0;
+			qoo_cseat_command(cs, 0);
+			wlr_seat_keyboard_notify_modifiers(cs->seat, &none);
+		}
 		wlr_seat_keyboard_notify_clear_focus(cs->seat);
 		return;
 	}
@@ -109,7 +169,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	qoo_clip_offer(cs, owner);
 
 	struct wlr_keyboard *kb = qoo_cursor_keyboard(owner);
-	wlr_seat_set_keyboard(cs->seat, kb);
+	qoo_cseat_set_keyboard(cs, owner, kb);
 
 	uint32_t keys[WLR_KEYBOARD_KEYS_CAP];
 	size_t nkeys = 0;
@@ -120,10 +180,20 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 			keys[nkeys++] = kb->keycodes[i];
 		}
 	}
+	uint32_t as = qoo_command_as(owner);
+	if (as && nkeys < WLR_KEYBOARD_KEYS_CAP) {
+		keys[nkeys++] = as;
+	}
 	uint32_t before = wl_display_get_serial(server->display);
+	struct wlr_surface *was_in = cs->seat->keyboard_state.focused_surface;
 	struct wlr_keyboard_modifiers mods;
 	qoo_app_mods(owner, &mods);
 	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys, &mods);
+	if (cs->seat->keyboard_state.focused_surface != was_in) {
+		cs->command_as = as; // (it was told with the others)
+	} else if (cs->command_as != as) {
+		qoo_cseat_tell_mods(cs, owner); // (somebody else's hands, in the same window)
+	}
 	qoo_cseat_told(cs, owner, before, QOO_COPY_OTHER);
 }
 
@@ -288,6 +358,7 @@ static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 	}
 
 	wl_list_remove(&cs->client_destroy.link);
+	wl_list_remove(&cs->keyboard_focus.link);
 	wl_list_remove(&cs->request_set_cursor.link);
 	wl_list_remove(&cs->request_set_selection.link);
 	wl_list_remove(&cs->request_set_primary_selection.link);
@@ -323,6 +394,8 @@ static void server_client_created(struct wl_listener *listener, void *data) {
 		WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
 	wlr_seat_set_keyboard(cs->seat, &server->idle_keyboard);
 
+	cs->keyboard_focus.notify = cseat_keyboard_focus;
+	wl_signal_add(&cs->seat->keyboard_state.events.focus_change, &cs->keyboard_focus);
 	cs->request_set_cursor.notify = cseat_request_set_cursor;
 	wl_signal_add(&cs->seat->events.request_set_cursor, &cs->request_set_cursor);
 	cs->request_set_selection.notify = cseat_request_set_selection;

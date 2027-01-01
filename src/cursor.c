@@ -1205,6 +1205,18 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	qoo_frame_over(cursor, over.toplevel, over.control, cursor->mode == QOO_MODE_CONTROL);
 }
 
+/* A menu closes, and the hand that was in it keeps still (Escape, say). What is under the
+ * pointer now is to hear that it is there: else the wheel turns nothing before the mouse moves,
+ * and nothing lights up. Only for whoever was in the menu: another pointer that rests over the
+ * same app has not come back to it by that. */
+void qoo_cursor_menu_gone(struct qoo_server *server, struct wlr_surface *menu) {
+	struct qoo_cseat *cs = qoo_cseat_for_surface(server, menu);
+	struct wlr_surface *in = cs ? cs->seat->pointer_state.focused_surface : NULL;
+	if (in && cs->pointer_owner && wlr_surface_get_root_surface(in) == menu) {
+		qoo_cursor_update_pointer(cs->pointer_owner, qoo_now_msec());
+	}
+}
+
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode,
 		uint32_t edges) {

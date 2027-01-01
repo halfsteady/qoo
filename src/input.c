@@ -1059,7 +1059,7 @@ static bool key_for_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	struct wlr_keyboard *kb = device->keyboard;
 	int at = sent_of(device, event->keycode);
 	if (qoo_mac_command(device, event->keycode)) {
-		return false; // (it has no such key: it hears that Ctrl is held)
+		return false; // (it has no such key: it hears of Ctrl, when that is held)
 	} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		if (at < 0) {
 			return true;
@@ -1097,12 +1097,6 @@ static bool key_for_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	key->code = as.code;
 	key->mods = (key->mods & ~(uint32_t)HELD) | as.mods;
 	return true;
-}
-
-static void tell_mods(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
-	struct wlr_keyboard_modifiers mods;
-	qoo_app_mods(cursor, &mods);
-	wlr_seat_keyboard_notify_modifiers(cs->seat, &mods);
 }
 
 /* Something else is held now. A key that was another in the app by what was held comes up
@@ -1204,14 +1198,19 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		/* Every keyboard types the password and nothing else: no bindings,
 		 * no switching to another virtual terminal. (But for the layout: it may
 		 * have none of the letters in that password.) */
+		swallow(device, event->keycode);
 		if (!qoo_layout_chord(device, event->keycode)) {
 			qoo_lock_key(cursor, kb, event);
 		}
-		swallow(device, event->keycode);
 		return;
-	} else if (handle_binding(device, event->keycode)) {
+	} else {
+		/* (First, for what it does may be to have them type in another window: that is
+		 * told which keys are down there, and would never hear that this one comes up.) */
 		swallow(device, event->keycode);
-		return;
+		if (handle_binding(device, event->keycode)) {
+			return;
+		}
+		unswallow(device, event->keycode);
 	}
 
 	/* The binding may have moved this keyboard to another cursor. */
@@ -1225,13 +1224,13 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	}
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && qoo_overview_at(cursor)) {
 		/* All desktops are in view: the keys are for finding a way about. */
+		swallow(device, event->keycode);
 		const xkb_keysym_t *syms;
 		int nsyms = xkb_state_key_get_syms(kb->xkb_state, event->keycode + 8, &syms);
 		if (nsyms > 0) {
 			qoo_overview_key(cursor, syms[0],
 				wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_SHIFT);
 		}
-		swallow(device, event->keycode);
 		return;
 	}
 	key_to_app(device, cursor, event);
@@ -1281,14 +1280,18 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		}
 	}
 	qoo_drag_keys(cs);
-	wlr_seat_set_keyboard(cs->seat, kb);
+	qoo_cseat_set_keyboard(cs, cursor, kb);
 	uint32_t before = wl_display_get_serial(cs->server->display);
-	if (as_another && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		tell_mods(cs, cursor);
+	if (as_another ? event->state == WL_KEYBOARD_KEY_STATE_PRESSED :
+			cs->command_as != qoo_command_as(cursor)) { // (or another keyboard has Command)
+		qoo_cseat_tell_mods(cs, cursor);
+	}
+	if (cs->command_as == key.code) {
+		qoo_cseat_command(cs, 0); // (their own Ctrl now)
 	}
 	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, key.code, event->state);
 	if (as_another && event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-		tell_mods(cs, cursor);
+		qoo_cseat_tell_mods(cs, cursor);
 	}
 	qoo_cseat_told(cs, cursor, before, event->state == WL_KEYBOARD_KEY_STATE_RELEASED ?
 		QOO_COPY_RELEASE : copy_key(kb, &key) ? QOO_COPY_POSSIBLE : QOO_COPY_OTHER);
@@ -1306,12 +1309,21 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 		return;
 	}
 	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
-	if (!cs || cs->keyboard_owner != cursor || qoo_cursor_unheard(cursor)) {
+	if (!cs || qoo_cursor_unheard(cursor)) {
+		return;
+	} else if (cs->keyboard_owner != cursor) {
+		if (qoo_command_as(cursor)) { // (it takes the app's keyboard, as Ctrl and any key does)
+			qoo_cseat_sync_keyboard(cs, -1);
+		}
 		return;
 	}
 	qoo_drag_keys(cs);
-	wlr_seat_set_keyboard(cs->seat, device->keyboard);
-	tell_mods(cs, cursor);
+	qoo_cseat_set_keyboard(cs, cursor, device->keyboard);
+	uint32_t before = wl_display_get_serial(cs->server->display), was = cs->command_as;
+	qoo_cseat_tell_mods(cs, cursor);
+	if (cs->command_as != was) {
+		qoo_cseat_told(cs, cursor, before, was ? QOO_COPY_RELEASE : QOO_COPY_OTHER);
+	}
 }
 
 /* ---- pointers ---------------------------------------------------------- */

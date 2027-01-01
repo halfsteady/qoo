@@ -1609,8 +1609,9 @@ program types with `qooctl key` stays what it says. *Command* is the key that
 elsewhere is called Super or has a window on it, and *Option* is Alt.
 
 **In apps, Command does what Ctrl does elsewhere**: `Cmd+C`, `V`, `X`, `Z`, `A`, `S`,
-`F`, `T`, `N`, `W`, `R`, `P`, `Cmd+plus`, a click with `Cmd` and so on. Control
-stays Control. And beyond that:
+`F`, `T`, `N`, `W`, `R`, `P`, `Cmd+plus`, a click with `Cmd` and so on. To the app
+it is a Ctrl key that goes down and comes up, so a link in Ghostty or VS Code lights
+up as soon as `Cmd` is held. Control stays Control. And beyond that:
 
 | | |
 |---|---|
