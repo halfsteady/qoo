@@ -245,6 +245,21 @@ void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box) 
 	box->height = toplevel->content_h + titlebar_height(toplevel) + 2 * b;
 }
 
+/* When even the smallest the app allows is too tall, let someone pull
+ * up just that much. Leave twelve points of the title to pull it back by.
+ * This is for moving a floating window, never for placing a new one. */
+int qoo_toplevel_move_top(struct qoo_toplevel *toplevel, const struct wlr_box *area) {
+	int title = titlebar_height(toplevel), b = border_width(toplevel);
+	if (!title || toplevel->tile != QOO_TILE_NONE) return area->y;
+	int64_t height = toplevel->xdg_toplevel->current.min_height;
+	if (height <= 0) return area->y;
+	if (height > toplevel->content_h) height = toplevel->content_h;
+	int64_t extra = height + title + 2 * b - area->height;
+	if (extra <= 0) return area->y;
+	int most = title + b - 12;
+	return area->y - (extra < most ? (int)extra : most);
+}
+
 /* Where it floats when it is neither tiled nor full screen. */
 void qoo_toplevel_floating_box(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 	if (toplevel->tile != QOO_TILE_NONE) {
@@ -487,6 +502,11 @@ void qoo_toplevel_relook(struct qoo_toplevel *toplevel, int taller) {
 		qoo_toplevel_set_frame_box(toplevel, &frame);
 	}
 	toplevel_layout(toplevel);
+	if (taller < 0 && toplevel->ssd && toplevel->output && !toplevel->output->home &&
+			toplevel->tree->node.y < toplevel->output->usable.y &&
+			toplevel->tile == QOO_TILE_NONE && !toplevel->fullscreen) {
+		qoo_toplevel_refit(toplevel);
+	}
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
@@ -1179,8 +1199,9 @@ void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
 		if (next.y > area.y + area.height - qoo_look()->bar - QOO_BORDER) {
 			next.y = area.y + area.height - qoo_look()->bar - QOO_BORDER;
 		}
-		if (next.y < area.y) {
-			next.y = area.y;
+		int top = qoo_toplevel_move_top(toplevel, &area);
+		if (next.y < top) {
+			next.y = top;
 		}
 	}
 	if (!wlr_box_equal(&next, &frame)) {
