@@ -1838,6 +1838,84 @@ def test_the_qooers_app_when_people_go(s):
     s.alive()
 
 
+def test_qooers_people_with_the_keyboard_up(s):
+    """A page from Find reveals the whole matching name, clear of the field and footer."""
+    alex = Own(s, "Alex", "390x750", touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    names = [s.cmd("person", "new", text=f"Robin{i}")["person"]["id"] for i in range(3)]
+    for i in range(8):
+        s.cmd("person", "new", text=f"Guest {i}")
+    c = alex.cursor
+    for width in (320, 390, 750):
+        for height in (240, 250, 264, 265, 266, 270, 280, 300, 330):
+            size = f"{width}x{height}+touch"
+            s.cmd("audience", alex.id, "size", f"{width}x750+touch")
+            qooers(s, "people", c)
+            click_row(s, "find", c)
+            s.type(c, "robin")
+            s.cmd("audience", alex.id, "size", size)
+            assert sheet_row(s, "find", c)["visible"], size
+            seen = set()
+            for i in range(len(names) + 1):
+                if i:
+                    alex.cmd("key", "Page_Down")
+                rows = {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+                for who in names:
+                    row = rows[f"person-{who}"]
+                    if row["visible"]:
+                        assert row["y"] >= rows["find"]["y"] + rows["find"]["height"], size
+                        assert row["y"] + row["height"] <= rows["invite"]["y"], size
+                        seen.add(who)
+            assert seen == set(names), (size, seen)
+            s.type(c, "2")
+            assert sheet_row(s, "find", c)["visible"], size
+            alex.cmd("key", "Down")
+            assert sheet_row(s, f"person-{names[2]}", c)["visible"], size
+
+
+def test_qooers_table_with_the_keyboard_up(s):
+    """Each match can be seen in full with its column headings, even at keyboard heights."""
+    alex = Own(s, "Alex", "390x750", touch=True)
+    s.cmd("person", alex.who, "admin", "on")
+    names = [s.cmd("person", "new", text=f"Zoë {i}")["person"]["id"] for i in range(3)]
+    for i in range(8):
+        s.cmd("person", "new", text=f"Guest {i}")
+    c = alex.cursor
+
+    def rows():
+        return {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+
+    for width in (320, 390, 750):
+        s.cmd("audience", alex.id, "size", f"{width}x750+touch")
+        qooers(s, "table", c)
+        click_row(s, "find", c)
+        for height in range(240, 331):
+            size = f"{width}x{height}+touch"
+            s.type(c, "z")
+            s.cmd("audience", alex.id, "size", size)
+            first = rows()
+            assert first["find"]["visible"], size
+            if width == 390 and height >= 313:
+                assert first[f"row-{names[0]}"]["visible"], size
+            seen = set()
+            for i in range(len(names)):
+                # Where only a single row fits below the fixed controls, a page is one name.
+                page = width == 390 and height >= 313 and i > 0
+                alex.cmd("key", "Page_Down" if page else "Down")
+                now = rows()
+                head = now["column-1"]
+                assert head["visible"] and head["y"] == first["column-1"]["y"], size
+                for who in names:
+                    cell = now[f"cell-{who}-1"]
+                    if cell["visible"] and now[f"row-{who}"]["visible"]:
+                        assert cell["y"] >= head["y"] + head["height"] and cell["y"] + cell["height"] <= height - 8
+                        seen.add(who)
+            assert seen == set(names), (size, seen)
+            if width == 390:
+                assert now["find"]["visible"] == (height >= 313), size
+            alex.cmd("key", "Escape")
+
+
 def test_the_table_of_qooers_keeps_its_headings(s):
     """With more names than there is room for, what each column is stays in sight."""
     alex = Own(s, "Alex", "390x750")
