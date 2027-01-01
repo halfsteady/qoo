@@ -117,6 +117,7 @@
 - Several large pictures or texts can be pasted at the same time without one being cut short.
 - When two people work in the same LibreOffice, each pastes what they copied themselves. Both used to get whatever was copied last.
 - Apps that show a picture while they start, such as LibreOffice and GIMP, come back after a restart, on their desktop and in their size. qoo took the picture for the app's window and forgot the real one.
+- *Qooers* says it where you allow somebody to open apps: they run as you, with your files **and your sign-ins**.
 - **Nobody is sent away by one click.** If you turn off *People can join from a browser* while somebody is here by it, qoo asks first and says who has to leave. The page also says that it stays on after a restart, and where to find the address to send.
 - An app that you open dozens of times a day stays at the top of Apps after a restart, and a removed widget is deleted after its week also in a session that runs for months.
 - On a screen of your own, a notification says *Open* when a tap on it opens something. On a phone, the hint about *Type* goes with the first key or tap and no longer covers the next menu.
