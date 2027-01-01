@@ -163,9 +163,11 @@ end() {
 }
 
 if [ "${1:-}" = stop ]; then
-	# Cancel a start before waiting for it to undo its own work.
-	rm -f "$LOGIN" "$STARTING"
+	# Cancel a start before waiting for it to undo its own work. One that waits for its
+	# turn is not to have it after this: it finds a word more in the file of the lock.
 	exec 8>>"$RUNTIME/$PREFIX.lock"
+	echo stop >&8 || true
+	rm -f "$LOGIN" "$STARTING"
 	flock -w 10 8 || fail "still waiting for sharing to stop"
 	failed= viewers=
 	[ -n "$HERE" ] || viewers=$(docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}') || failed=1
@@ -230,10 +232,19 @@ if [ -n "$SIGNIN" ] && [ -z "$MAC_OVERRIDE" ]; then
 fi
 
 # Selecting a free port, replacing a viewer and undoing a failed start
-# all use the same names. Only one launcher may change them at a time.
+# all use the same names. Only one launcher may change them at a time. Another one
+# waits for it: it can be that of qoo-at-login, which starts without anybody asking,
+# also again when what shares the screen has ended, and it holds this a moment longer
+# than qoo says that people can join.
 if [ -z "$CHECK" ]; then
 	exec 8>>"$RUNTIME/$PREFIX.lock"
-	flock -n 8 || fail "another share is starting or stopping"
+	stops=$(stat -c %s "$RUNTIME/$PREFIX.lock")
+	flock -w 1 8 || {
+		echo "qoo-share: waiting for another share to start or stop" >&2
+		flock -w 20 8
+	} || fail "another share is starting or stopping"
+	# (Whoever stopped sharing meanwhile meant this one as well.)
+	[ "$(stat -c %s "$RUNTIME/$PREFIX.lock")" = "$stops" ] || fail "sharing stopped"
 	: >"$STARTING"
 	trap 'rm -f "$STARTING"' EXIT
 fi
