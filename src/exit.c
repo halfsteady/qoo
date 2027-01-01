@@ -5,7 +5,7 @@
 
 #include "shell.h"
 
-enum phase { IDLE, CLOSING, POWER, LEAVING, CANCELLED };
+enum phase { IDLE, CLOSING, POWER, TERMINALS, LEAVING, CANCELLED };
 
 struct qoo_exit {
 	enum phase phase;
@@ -47,8 +47,32 @@ static bool root(struct qoo_toplevel *w) {
 	return !p || !local(p);
 }
 
+/* Decide once per map, before sending the first close. A client changing
+ * its app id while we wait must never get a second close. */
+static int terminals(struct qoo_server *server, bool mark) {
+	struct qoo_app_list *entries = NULL;
+	struct qoo_toplevel *w;
+	int n = 0;
+	wl_list_for_each(w, &server->toplevels, link) {
+		if (!root(w)) continue;
+		bool terminal = qoo_terminal_app(w->xdg_toplevel->app_id, &entries);
+		if (terminal) n++;
+		if (mark) w->terminal_opening = terminal && !w->widget ? w->opening : 0;
+	}
+	qoo_apps_free(entries);
+	return n;
+}
+
+int qoo_exit_terminals(struct qoo_server *server) {
+	return terminals(server, false);
+}
+
+static bool deferred(struct qoo_toplevel *w) {
+	return w->terminal_opening && w->terminal_opening == w->opening;
+}
+
 static bool waits(struct qoo_toplevel *w) {
-	return root(w) && !(w->server->exiting->shown && agent(w));
+	return root(w) && !deferred(w) && !(w->server->exiting->shown && agent(w));
 }
 
 /* Prefer the topmost question, even if the app has put up another
@@ -150,7 +174,33 @@ void qoo_exit_locked(struct qoo_server *server) {
 	if (server->exiting && server->exiting->phase == CLOSING) cancel(server, "locked");
 }
 
-static void commit(struct qoo_server *server) {
+/* A terminal can hang up a job as soon as it gets a close. Nothing
+ * can cancel the exit from here, including a refusal by logind. */
+static void finish(struct qoo_server *server, bool now) {
+	struct qoo_exit *e = server->exiting;
+	if (!now) {
+		bool first = e->phase != TERMINALS;
+		if (first) e->began = qoo_now_msec();
+		uint32_t elapsed = qoo_now_msec() - e->began;
+		bool any = false;
+		struct qoo_toplevel *w;
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (!deferred(w) || !root(w) || w->widget) continue;
+			if (first) qoo_toplevel_close(w, NULL);
+			any = true;
+		}
+		if (any && elapsed < e->grace) {
+			e->phase = TERMINALS;
+			wl_event_source_timer_update(e->timer, MIN(25u, e->grace - elapsed));
+			return;
+		}
+	}
+	e->phase = LEAVING;
+	server->restart = e->action == QOO_EXIT_RESTART;
+	wl_display_terminate(server->display);
+}
+
+static void commit(struct qoo_server *server, bool now) {
 	struct qoo_exit *e = server->exiting;
 	wl_event_source_timer_update(e->timer, 0);
 	e->phase = LEAVING;
@@ -169,8 +219,7 @@ static void commit(struct qoo_server *server) {
 		qoo_power_do(c, what);
 		return;
 	}
-	server->restart = e->action == QOO_EXIT_RESTART;
-	wl_display_terminate(server->display);
+	finish(server, now);
 }
 
 void qoo_exit_power_done(struct qoo_server *server, bool ok) {
@@ -181,8 +230,7 @@ void qoo_exit_power_done(struct qoo_server *server, bool ok) {
 		cancel(server, "power request failed");
 		return;
 	}
-	e->phase = LEAVING;
-	wl_display_terminate(server->display);
+	finish(server, false);
 }
 
 void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
@@ -202,7 +250,7 @@ void qoo_exit_answer(struct qoo_cursor *c, uint32_t id, bool anyway) {
 			qoo_desktop_visit(c, front);
 		}
 	} else if (info.admin && (!anyway || info.requester)) {
-		if (anyway) commit(server);
+		if (anyway) commit(server, false);
 		else cancel(server, "not now");
 	}
 }
@@ -218,6 +266,10 @@ void qoo_exit_input(struct qoo_toplevel *w, struct qoo_cursor *c) {
 static int poll_windows(void *data) {
 	struct qoo_server *server = data;
 	struct qoo_exit *e = server->exiting;
+	if (e->phase == TERMINALS) {
+		finish(server, false);
+		return 0;
+	}
 	if (e->phase == POWER) {
 		qoo_power_finish(); // drop the pending call, including a late reply
 		return 0;
@@ -241,7 +293,7 @@ static int poll_windows(void *data) {
 		}
 	}
 	if (!any) {
-		commit(server);
+		commit(server, false);
 	} else if (now - e->active >= e->timeout) {
 		cancel(server, "timeout");
 	} else {
@@ -290,10 +342,10 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 	if (e->phase == POWER) return "waiting for the computer";
 	if (now) {
 		e->action = action;
-		commit(server);
+		commit(server, true);
 		return NULL;
 	}
-	if (e->phase == CLOSING)
+	if (e->phase == CLOSING || e->phase == TERMINALS)
 		return e->action == action ? NULL : "already closing for another action";
 
 	struct qoo_cursor *c = by ? by : qoo_cursor_by_id(server, 1);
@@ -306,6 +358,7 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		.timeout = interval("QOO_EXIT_TIMEOUT_MS", 60000),
 	};
 	struct qoo_toplevel *w;
+	terminals(server, true);
 	bool saved = false;
 	wl_list_for_each(w, &server->toplevels, link) {
 		if (!root(w)) continue;
@@ -316,7 +369,7 @@ const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 		saved = true;
 		/* Closing a widget through its cross removes it from the desktop.
 		 * Leave an existing question in front for its owner to answer. */
-		if (!w->widget && question(w) == w) {
+		if (!deferred(w) && !w->widget && question(w) == w) {
 			qoo_toplevel_close(w, NULL);
 			qoo_reopen_closing(w);
 		}

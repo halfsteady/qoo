@@ -137,7 +137,8 @@ struct qoo_app {
 	char *id;       // desktop file name without ".desktop"
 	char *wm_class; // StartupWMClass, if the app declares one
 	char *new_window; // how to ask it for another window while it runs, if known
-	bool terminal;
+	bool terminal; // runs in a terminal
+	bool emulator; // is a terminal
 	enum qoo_category category;
 	bool aside; // part of another app, or there already: only for who searches for it
 	enum qoo_app_builtin builtin;
@@ -176,6 +177,7 @@ struct qoo_starter {
 };
 int qoo_starters(struct qoo_server *server, struct qoo_starter **starters);
 void qoo_starters_free(struct qoo_starter *starters, int n);
+bool qoo_terminal_app(const char *id, struct qoo_app_list **entries);
 const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);
 cairo_surface_t *qoo_icon(const char *name);

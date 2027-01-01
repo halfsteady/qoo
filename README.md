@@ -111,8 +111,12 @@ program may ask you to save a document. **Show** takes you to its window.
 Choose **Not now** to stay in qoo. It also stays open after a minute without
 a click or key in a window it is waiting for. To get back apps that already
 closed, choose **Reopen apps** in Apps if reopening is enabled. This can
-restore where an app was, but only the app can save your work. Closing a
-terminal may stop a running job. Mac windows shown through the viewer
+restore where an app was, but only the app can save your work.
+
+Closing a terminal can stop a running job. Qoo asks terminals to close
+last, when the exit can no longer be cancelled. It waits at most two
+seconds for them. It recognizes foot and apps whose desktop entry lists
+`TerminalEmulator` as a category. Mac windows shown through the viewer
 stay open on the Mac.
 
 `qooctl quit` and `qooctl quit restart` ask apps to close their windows.

@@ -1156,6 +1156,7 @@ struct qoo_toplevel {
 	struct qoo_access before_box; // what it was until then
 	char reopen_id[128];
 	char reopen_tag[129]; // a hint for its place within a launch, never for who it belongs to
+	uint32_t terminal_opening; // map whose close is deferred until exit is certain
 	bool closing; // somebody asked this window to close
 	bool tag_closed; // the first tag or the first map, whichever came first
 	uint32_t reopen_group; // exact launch of the process with these tagged windows
@@ -1432,6 +1433,7 @@ void qoo_exit_note_press(struct qoo_cursor *cursor, double x, double y);
 void qoo_exit_note_private(struct qoo_cursor *cursor, pixman_region32_t *hidden);
 const char *qoo_exit_begin(struct qoo_server *server, struct qoo_cursor *by,
 	enum qoo_exit_action action, bool now);
+int qoo_exit_terminals(struct qoo_server *server);
 void qoo_exit_status(struct qoo_server *server, FILE *out);
 void qoo_exit_finish(struct qoo_server *server);
 void qoo_exit_locked(struct qoo_server *server);

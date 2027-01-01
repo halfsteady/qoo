@@ -319,6 +319,9 @@ from cases.gentle import (
     test_gentle_private, test_gentle_late_dialog, test_gentle_visit, test_gentle_override, test_gentle_hung,
     test_gentle_absent, test_gentle_lines,
 )
+from cases.gentleterm import (
+    test_gentle_foot, test_gentle_emulator, test_gentle_terminals_only, test_gentle_terminal_power,
+)
 from cases.gentlelate import (
     test_gentle_late_close,
 )
@@ -750,6 +753,7 @@ TESTS = [
     test_gentle_failed_snapshot, test_gentle_not_now, test_gentle_question,
     test_gentle_private, test_gentle_late_dialog, test_gentle_visit, test_gentle_override, test_gentle_hung,
     test_gentle_absent, test_gentle_lines,
+    test_gentle_foot, test_gentle_emulator, test_gentle_terminals_only, test_gentle_terminal_power,
     test_gentle_late_close,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
