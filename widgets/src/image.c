@@ -15,14 +15,35 @@
 
 static struct image *images;
 
-struct image *image_get(const char *url) {
+static struct image *find(const char *url) {
 	for (struct image *i = images; i; i = i->next) {
 		if (!strcmp(i->url, url)) return i;
 	}
-	struct image *image = calloc(1, sizeof(*image));
-	image->url = strdup(url);
-	image->next = images;
-	return images = image;
+	return NULL;
+}
+
+/* A node owns one reference. A new tree is built before the old one goes. */
+struct image *image_get(const char *url) {
+	struct image *image = find(url);
+	if (!image) {
+		image = calloc(1, sizeof(*image));
+		image->url = strdup(url);
+		image->link = &images;
+		image->next = images;
+		if (images) images->link = &image->next;
+		images = image;
+	}
+	image->users++;
+	return image;
+}
+
+void image_drop(struct image *image) {
+	if (!image || --image->users) return;
+	*image->link = image->next;
+	if (image->next) image->next->link = image->link;
+	if (image->surface) cairo_surface_destroy(image->surface);
+	free(image->url);
+	free(image);
 }
 
 struct bytes { const unsigned char *p; size_t n; };
@@ -103,7 +124,8 @@ static cairo_surface_t *read_webp(const unsigned char *data, size_t n) {
 }
 
 void image_fill(const char *url, const void *data, size_t n) {
-	struct image *image = image_get(url);
+	struct image *image = find(url);
+	if (!image) return; // (it is no longer wanted)
 	const unsigned char *p = data;
 	cairo_surface_t *surface = NULL;
 	if (n > 8 && !memcmp(p, "\x89PNG", 4)) {
@@ -123,7 +145,7 @@ void image_fill(const char *url, const void *data, size_t n) {
 	}
 	if (image->surface) cairo_surface_destroy(image->surface);
 	image->surface = surface;
-	image->failed = !surface;
+	image->retry_at = surface ? 0 : now_ms() + 10000;
 	image->w = surface ? cairo_image_surface_get_width(surface) : 0;
 	image->h = surface ? cairo_image_surface_get_height(surface) : 0;
 }

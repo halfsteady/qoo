@@ -1941,6 +1941,62 @@ def test_gallery_removed():
         asyncio.run(run())
 
 
+def test_pasted_ports():
+    """A bad address must not stop a pasted page from opening, even on a second start."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import page
+    places = ["https://good:65535", "https://bad:65536", "wss://again", "http://bad:99999"]
+    assert page.named(" ".join(places)) == places[::2]
+    assert page.only(places)[1] == "--proxy-bypass-list=<-loopback>;good:65535;again:443"
+
+
+def test_feed_errors():
+    """One answer for every request, even if what came cannot be read."""
+    import asyncio
+    from types import SimpleNamespace
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import feed, hub
+
+    async def run():
+        async def fetch(data, *args):
+            if not data:
+                raise RuntimeError("unexpected failure")
+            return feed.parse(data)
+        replies = []
+        r = hub.Runner(SimpleNamespace(fetch=fetch), [])
+        r.tell = lambda **m: replies.append(m)
+        for data in (b'{"items":null}', b'{"items":[123]}', b'{"items":[{"title":[1]}]}', b'{"items":[{"date_published":1}]}', b''):
+            r.fetching["news"] = True
+            await r.keep_fetching("news", data, "feed", 0, False)
+            assert not r.fetching and len(replies) == 1
+            answer = replies.pop()
+            assert answer["op"] == "fetched" and answer["key"] == "news" and answer["error"]
+        await r.keep_fetching("news", b'{"items":[{"title":"<b>Today</b>"}]}', "feed", 0, False)
+        assert replies[0]["data"]["items"][0]["title"] == "Today"
+    asyncio.run(run())
+
+
+def test_store_size():
+    """Only the entry that changed needs measuring."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run():
+        big = "x" * 100000
+        kept = SimpleNamespace(id="test", data={"old": big}, about={})
+        w = hub.Widget(None, kept)
+        for key, value in (("new", "hi"), ("new", ["🌙", 1]), ("old", None), ("new", None), ("absent", None), ('a"b', {"é": True})):
+            with patch("json.dumps", wraps=json.dumps) as dumps:
+                w.stored(key, value, 0)
+                assert all(big not in str(call.args[0]) for call in dumps.call_args_list)
+            assert w.store_size == len(json.dumps(kept.data))
+        w.saving.cancel()
+    asyncio.run(run())
+
+
 def test_gallery_pictures():
     """The limit is on outstanding requests, including local thumbnails."""
     import asyncio
@@ -1960,7 +2016,59 @@ def test_gallery_pictures():
         await gallery.said(1, {"op": "image", "url": "now:another"})
         assert len(pending) == 1
         await pending[0]
+        # Preview of a pasted widget, requested when its Image node is present.
+        gallery.brought = {"url": "brought:one", "picture": b"picture"}
+        sent = []
+        gallery.send = lambda line, data: sent.append((line, data))
+        await gallery.image("brought:one")
+        await gallery.image("brought:other")
+        assert sent == [("I 7 brought:one", b"picture"), ("I 0 brought:other", b"")]
     asyncio.run(run())
+
+
+def test_image_lifetime():
+    """Two copies share a request. A late reply cannot bring back an unused image,
+    and a static widget gets another try after a failure."""
+    with Session("image_lifetime") as q:
+        path = os.path.join(q.dir, "pictures.jsx")
+        with open(path, "w") as f:
+            f.write("""
+export const widget = {name: "Pictures", size: [200, 100]};
+export default function Pictures({settings}) {
+  const url = settings.url || "one";
+  return <Row><Image src={url} size={80} /><Image src={url} size={80} /></Row>;
+}
+""")
+        binary = q.env.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        if os.path.isdir(f"{FROM}/js"):
+            q.env["QOO_WIDGETS_JS"] = f"{FROM}/js"
+        ours, theirs = socket.socketpair()
+        with ours, theirs, ours.makefile() as replies:
+            child = subprocess.Popen([binary, "--hub", str(theirs.fileno()), path], pass_fds=[theirs.fileno()], env=q.env)
+            theirs.close()
+
+            def request():
+                for line in replies:
+                    if line.startswith("w 0 "):
+                        m = json.loads(line[4:])
+                        if m["op"] == "image":
+                            return m
+                raise AssertionError("the widget stopped")
+            try:
+                ours.settimeout(5)
+                assert request()["url"] == "one"
+                ours.sendall(b'{"op":"settings","value":{"url":"two"}}\n')
+                assert request()["url"] == "two"
+                ours.sendall(b'I 0 one\n{"op":"settings","value":{"url":"one"}}\n')
+                assert request()["url"] == "one"
+                ours.settimeout(15)
+                then = time.monotonic()
+                ours.sendall(b"I 0 one\n")
+                retry = request()
+                assert retry["url"] == "one" and retry["fresh"] and time.monotonic() - then >= 1, retry
+            finally:
+                child.terminate()
+                child.wait(3)
 
 
 def test_animation_rests():

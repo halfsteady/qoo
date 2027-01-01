@@ -310,7 +310,7 @@ class Runner:
             url = str(m["url"])
             if self.pictures < 300 and all(" " <= c < "\x7f" or c > "\x9f" and not "\ud800" <= c <= "\udfff" for c in url):
                 self.pictures += 1
-                self.hub.soon(self.requested_image(url))
+                self.hub.soon(self.requested_image(url, m.get("fresh", False)))
         elif op == "system" or op == "qoo" and self.may_know():
             self.listens.add(op)
             self.hub.listen(self, op)
@@ -369,27 +369,30 @@ class Runner:
                 self.tell(op="fetched", key=key, error=f"{e.host} has not been allowed")
             except (net.Refused, ValueError) as e:
                 self.tell(op="fetched", key=key, error=str(e)[:200])
+            except Exception as e: # (a reader can fail in other ways too)
+                log(f"{self}: fetch failed ({type(e).__name__})")
+                self.tell(op="fetched", key=key, error="what came could not be read")
             if not every:
                 self.fetching.pop(key, None)
                 return
             await asyncio.sleep(every)
             fresh = False
 
-    async def requested_image(self, url):
+    async def requested_image(self, url, fresh):
         # The gallery also answers requests itself. A periodic refresh
         # calls image directly, without consuming a request slot.
         try:
-            await self.image(url)
+            await self.image(url, fresh)
         finally:
             self.pictures -= 1
 
-    async def image(self, url):
+    async def image(self, url, fresh=False):
         try:
             if url.startswith("data:image/"):
                 data = base64.b64decode(url.partition(",")[2])
             else:
                 async with self.turns:
-                    data = await self.hub.fetch(url, "bytes", 3600, self.allowed)
+                    data = await self.hub.fetch(url, "bytes", 3600, self.allowed, fresh)
         except (net.Refused, net.NotAllowed, ValueError):
             data = b""
         self.send(f"I {len(data)} {url}", data)
@@ -479,6 +482,9 @@ class Widget(Runner):
     def __init__(self, hub, kept):
         self.kept = kept
         self.id = kept.id
+        # In json.dumps, the two braces of each extra entry cost as much as the ", " between entries.
+        self.store_sizes = {k: len(json.dumps({k: v})) for k, v in kept.data.items()}
+        self.store_bytes = sum(self.store_sizes.values())
         self.busy = None    # being made or changed
         self.asked = None   # what for
         self.chrome = None
@@ -606,7 +612,13 @@ class Widget(Runner):
 
     # its data
 
+    @property
+    def store_size(self):
+        return self.store_bytes or 2 # {}
+
     def stored(self, key, value, by):
+        size = len(json.dumps({key: value})) if value is not None else 0
+        self.store_bytes += size - self.store_sizes.pop(key, 0)
         self.changes += 1
         self.changed.set()
         self.changed = asyncio.Event()
@@ -614,7 +626,8 @@ class Widget(Runner):
             self.kept.data.pop(key, None)
         else:
             self.kept.data[key] = value
-        if len(json.dumps(self.kept.data)) > 8 << 20:
+            self.store_sizes[key] = size
+        if self.store_size > 8 << 20:
             log(f"{self}: too much to keep")
             if not self.chrome:
                 self.show({"state": "said", "text": "It is full: what is added now is not kept", "bad": True, "below": 52, "wide": 300})
@@ -1495,7 +1508,10 @@ class Gallery(Runner):
             else:
                 self.sent.discard(url)
 
-    async def image(self, url):
+    async def image(self, url, fresh=False):
+        if url.startswith("brought:"):
+            data = self.brought["picture"] if self.brought and self.brought["url"] == url else b""
+            return self.send(f"I {len(data)} {url}", data)
         if url.startswith("preview:"): # (a picture of one, made when it is first wanted)
             data = await self.hub.preview(url[8:])
             return self.send(f"I {len(data)} {url}", data)
@@ -1505,7 +1521,7 @@ class Gallery(Runner):
             data = await w.picture(480, 280) if w else b""
             self.sent.add(url)
             return self.send(f"I {len(data)} {url}", data)
-        await super().image(url)
+        await super().image(url, fresh)
 
     async def show(self, view):
         self.view = view
@@ -1651,9 +1667,8 @@ class Gallery(Runner):
                     return await self.fill(trouble="That is a page, not a widget, and there is no browser here (Chromium or one like it) to show it")
                 return await self.fill(page={"url": self.page, "host": net.host_of(self.page)})
             return await self.fill(trouble=str(e)[:200])
-        self.brought = {"source": text, "link": link, "hosts": report["hosts"], "qoo": report["qoo"]}
         url = "brought:" + hashlib.sha256(text.encode()).hexdigest()[:12]
-        self.send(f"I {len(report.get('picture', b''))} {url}", report.get("picture", b""))
+        self.brought = {"source": text, "link": link, "hosts": report["hosts"], "qoo": report["qoo"], "url": url, "picture": report.get("picture", b"")}
         await self.fill(brought={**library.meta(text), "hosts": report["hosts"], "qoo": report["qoo"], "picture": url, "link": link})
 
 
@@ -2340,7 +2355,7 @@ class Hub:
         for key, was in self.values_of(m, "was").items():
             if w.kept.data.get(key) != was: # (somebody has been at it since it looked)
                 raise No(f"{key} is not as it was: look again", "stale", store={key: w.kept.data.get(key)}, changes=w.changes)
-        if sum(len(json.dumps(v)) for v in values.values()) + len(json.dumps(w.kept.data)) > 7 << 20:
+        if sum(len(json.dumps(v)) for v in values.values()) + w.store_size > 7 << 20:
             raise No("there is no room for that in this widget", "full")
         w.tell_careful()
         if settings:

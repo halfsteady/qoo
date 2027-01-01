@@ -503,6 +503,7 @@ void node_free(JSContext *ctx, struct node *n) {
 	for (int i = 0; i < ONS; i++) JS_FreeValue(ctx, n->on[i]);
 	JS_FreeValue(ctx, n->draw);
 	if (n->layout) g_object_unref(n->layout);
+	image_drop(n->image);
 	free(n->text);
 	free(n->runs);
 	free(n->ops);
@@ -675,11 +676,13 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 	case P_SRC: {
 		const char *s = JS_ToCString(ctx, v);
 		if (s && s[0]) {
-			n->image = image_get(s);
-			if (!n->image->asked) {
-				n->image->asked = true;
-				if (scene->hooks.say) {
+			struct image *image = n->image = image_get(s);
+			if (!image->surface && scene->hooks.say) {
+				double now = now_ms();
+				if (now >= image->retry_at) {
 					JSValue m = JS_NewObject(ctx);
+					if (image->retry_at) JS_SetPropertyStr(ctx, m, "fresh", JS_NewBool(ctx, true));
+					image->retry_at = now + 60000; // (in case there is no answer)
 					JS_SetPropertyStr(ctx, m, "op", JS_NewString(ctx, "image"));
 					JS_SetPropertyStr(ctx, m, "url", JS_NewString(ctx, s));
 					JSValue j = JS_JSONStringify(ctx, m, JS_UNDEFINED, JS_UNDEFINED);
@@ -689,6 +692,7 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 					JS_FreeValue(ctx, j);
 					JS_FreeValue(ctx, m);
 				}
+				if (!scene->image_at || image->retry_at < scene->image_at) scene->image_at = image->retry_at;
 			}
 		}
 		if (s) JS_FreeCString(ctx, s);
@@ -1106,6 +1110,7 @@ bool scene_update(struct scene *scene) {
 		root->id = 1;
 		root->flow = FLOW_STACK;
 		int count = 0;
+		scene->image_at = 0;
 		tree_read(scene, root, list, &count);
 		JS_FreeValue(ctx, list);
 		struct table old = table_of(scene->root);
@@ -1681,11 +1686,19 @@ double scene_next(struct scene *scene) {
 	double d = 0;
 	JS_ToFloat64(scene->ctx, &d, v);
 	JS_FreeValue(scene->ctx, v);
+	if (scene->image_at) {
+		double retry = fmax(1, scene->image_at - now_ms());
+		if (d <= 0 || retry < d) return retry;
+	}
 	return d;
 }
 
 void scene_wake(struct scene *scene, bool frame) {
 	if (scene->error) return;
+	if (scene->image_at && now_ms() >= scene->image_at) {
+		scene->image_at = 0;
+		scene->dirty = true;
+	}
 	slice(scene, true);
 	JSValue ready = JS_NewBool(scene->ctx, frame && scene->animation);
 	if (frame) {

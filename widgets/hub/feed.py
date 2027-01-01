@@ -47,13 +47,27 @@ def _date(text):
     return None
 
 
+def _field(item, name):
+    value = item.get(name)
+    if value is not None and not isinstance(value, str):
+        raise ValueError("that feed cannot be read")
+    return value
+
+
 def parse(data, url=""):
     if data.lstrip()[:1] == b"{":
         j = json.loads(data)
-        return {"title": j.get("title", ""), "items": [{
-            "title": _plain(i.get("title") or i.get("summary") or i.get("content_text"), 200), "link": i.get("url") or i.get("external_url") or "",
-            "date": _date(i.get("date_published")), "summary": _plain(i.get("summary") or i.get("content_text") or i.get("content_html")),
-            "image": i.get("image") or i.get("banner_image"), "source": j.get("title", "")} for i in j.get("items", [])[:100]]}
+        if not isinstance(j.get("items"), list):
+            raise ValueError("that feed cannot be read")
+        title, items = _field(j, "title") or "", []
+        for i in j["items"][:100]:
+            if not isinstance(i, dict):
+                raise ValueError("that feed cannot be read")
+            summary = _field(i, "summary") or _field(i, "content_text")
+            items.append({"title": _plain(_field(i, "title") or summary, 200), "link": _field(i, "url") or _field(i, "external_url") or "",
+                          "date": _date(_field(i, "date_published")), "summary": _plain(summary or _field(i, "content_html")),
+                          "image": _field(i, "image") or _field(i, "banner_image"), "source": title})
+        return {"title": title, "items": items}
     try:
         root = xml.fromstring(data)
     except xml.ParseError:

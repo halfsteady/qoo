@@ -123,8 +123,15 @@ const char *icon_near(const char *name); // one that is called something like it
 void path_draw(cairo_t *cr, const char *path);
 
 /* image.c */
-struct image { char *url; cairo_surface_t *surface; int w, h; bool asked, failed; struct image *next; };
+struct image {
+	char *url;
+	cairo_surface_t *surface;
+	int w, h, users;
+	double retry_at;
+	struct image *next, **link;
+};
 struct image *image_get(const char *url);
+void image_drop(struct image *image);
 void image_fill(const char *url, const void *data, size_t n);
 
 /* paint.c */
@@ -175,7 +182,7 @@ struct scene {
 	struct kept *kept;
 	int nkept;
 	bool animation, smooth; // callbacks or a useSmooth render on the next frame
-	double slice_until;
+	double slice_until, image_at;
 	int renders;
 	double spent; // ms in the script
 	struct str warned;

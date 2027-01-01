@@ -31,14 +31,26 @@ def is_stub(path):
     return head.startswith(b"#!") and b"/snap/bin/chromium" in head and not os.path.exists("/snap/bin/chromium")
 
 
+def _target(place):
+    """The host and port the browser can reach, if the address makes sense."""
+    ports = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+    try:
+        p = urllib.parse.urlsplit(place)
+        if p.hostname and p.scheme in ports:
+            return f"{p.hostname}:{p.port if p.port is not None else ports[p.scheme]}"
+    except ValueError: # (for instance a port above 65535)
+        return None
+
+
 def named(html):
     """The places that a page reads from by itself, as it names them: `https://host`, each once.
     (Not those it only has links to.)"""
     html = re.sub(r"<a\b[^>]*>", "", html, flags=re.I)
     found = {}
     for m in re.finditer(r"\b((?:https?|wss?)://[a-z0-9._-]+(?::\d{1,5})?)(?=[/?#\s\"'<>()\\;,]|$)", html, re.I):
-        if not m.group(1).lower().endswith("://www.w3.org"): # (that is what a kind of drawing is called)
-            found[m.group(1).lower()] = True
+        place = m.group(1).lower()
+        if not place.endswith("://www.w3.org") and _target(place): # (that is what a kind of drawing is called)
+            found[place] = True
     return list(found)[:40]
 
 
@@ -85,8 +97,7 @@ def only(places):
     """What keeps a browser to these places. The policy in the page (see wrap) is not enough: it says
     nothing of connections made ahead, of names looked up for them, nor of WebRTC, which are ways
     to tell somebody something as good as any. So all goes by way of a proxy that is not there."""
-    ports = {"http": 80, "ws": 80, "https": 443, "wss": 443}
-    to = [(p := urllib.parse.urlsplit(place), f"{p.hostname}:{p.port or ports[p.scheme]}")[1] for place in places]
+    to = [target for place in places if (target := _target(place))] # including pages already on disk
     return ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=" + ";".join(["<-loopback>", *to])]
 
 
