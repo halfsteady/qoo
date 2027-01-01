@@ -70,6 +70,11 @@ from cases.field_sheets import (
     test_field_layout,
     test_field_paste_one_line_in_settings, test_field_try_layout,
 )
+from cases.field_people import (
+    test_field_find_people_on_a_phone,
+    test_field_account_name_and_rename,
+    test_field_find_in_mine,
+)
 from cases.readme import test_readme_commands, test_readme_layout
 from cases.input import (
     test_starts, test_two_cursors_two_focuses, test_click_does_not_steal_focus,
@@ -555,6 +560,9 @@ OUT = os.path.join(ROOT, "tests", "out")
 TESTS = [
     test_readme_layout,
     test_readme_commands,
+    test_field_find_people_on_a_phone,
+    test_field_account_name_and_rename,
+    test_field_find_in_mine,
     test_field_settings,
     test_field_install,
     test_field_rename,

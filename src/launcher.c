@@ -1509,7 +1509,8 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 }
 
 static bool field_start(struct qoo_launcher *launcher, double x, double y) {
-	return qoo_field_point(launcher, x, y, false);
+	return qoo_field_point(launcher, x, y, false) ||
+		(launcher->qooers && qoo_qooers_find_at(launcher, x, y));
 }
 
 void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {

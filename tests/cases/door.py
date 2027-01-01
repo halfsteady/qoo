@@ -1280,6 +1280,17 @@ def test_words_by_the_door(s):
     wait_for(lambda: not any(a["name"] == "Alex" for a in s.cmd("audiences")["audiences"]), "Alex to go")
     assert len(read(typed)) - before < 8000, len(read(typed)) - before
     assert tell(robin, "copy")["text"] == "other"
+    # Type and Clipboard also reach qoo's own fields, without a window.
+    c = cursors["Robin"]
+    s.cmd("launcher", c, "open")
+    assert tell(robin, "type abc")["ok"]
+    s.cmd("key", c, "shift+Left")
+    assert tell(robin, "clip α\nβ")["ok"]
+    s.cmd("key", c, "ctrl+v")
+    wait_for(lambda: sheet(s, c)["query"] == "abα β", "paste from the page")
+    s.cmd("key", c, "ctrl+a")
+    s.cmd("key", c, "ctrl+c")
+    assert tell(robin, "copy")["text"] == "abα β"
     s.alive()
 
 

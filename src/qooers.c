@@ -1790,19 +1790,13 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		if (p->does == DO_FIND && !p->label[0]) {
 			qoo_page_line(cr, FONT, app->mine ? "Find a window" : "Find people", b->x + 14, b, b->width - 22, dim_color);
 		}
-		// Editing happens at the end. Keep the last letter and caret together.
-		w = qoo_page_wide(FONT, p->label);
-		cairo_save(cr);
-		cairo_rectangle(cr, b->x + 10, b->y, b->width - 20, b->height);
-		cairo_clip(cr);
-		int shift = w > b->width - 22 ? w - (b->width - 22) : 0;
-		qoo_page_line(cr, FONT, p->label, b->x + 10 - shift, b, 0, text_color);
-		cairo_restore(cr);
-		if (!editing) return;
-		w -= shift;
-		cairo_set_source_rgb(cr, text_color[0], text_color[1], text_color[2]);
-		cairo_rectangle(cr, b->x + 11 + (p->label[0] ? w : 0), b->y + 7, 1.3, b->height - 14);
-		cairo_fill(cr);
+		if (editing && !app->asks.does) {
+			qoo_field_draw(app->launcher, cr, p->id, FONT, p->label, b->x + 10, b->y + 3,
+				b->width - 22, b->height - 6, text_color);
+			wlr_box_intersection(&app->launcher->field.box, b, &app->view[p->pane]);
+		} else {
+			qoo_page_line(cr, FONT, p->label, b->x + 10, b, b->width - 22, text_color);
+		}
 		return;
 	case LOOK_SHOT:
 		qoo_mine_draw(cr, app, p, b);
@@ -2266,7 +2260,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	case DO_RENAME:
 		if (about || (who && qoo_person_named(who))) {
 			app->typing = true;
-			snprintf(app->text, sizeof(app->text), "%s", who->name);
+			qoo_text_copy(app->text, sizeof(app->text), who->name);
 			snprintf(app->was, sizeof(app->was), "%s", app->text);
 			app->scroll[PANE_PAGE] = 0;
 		}
@@ -2459,31 +2453,10 @@ static void page_by(struct qoo_qooers *app, int by) {
 	snprintf(app->lit, sizeof(app->lit), "%s", best ? best->id : "");
 }
 
-/* Back up by a whole character, also for a name in another alphabet. */
-static void erase_last(char *text) {
-	char *last = g_utf8_find_prev_char(text, text + strlen(text));
-	if (last) *last = '\0';
-}
-
-bool qoo_find_key(char *find, size_t size, bool field, xkb_keysym_t sym, const char *text) {
-	if (sym == XKB_KEY_Escape && find[0]) {
-		find[0] = '\0';
-	} else if (sym == XKB_KEY_BackSpace && (find[0] || field)) {
-		erase_last(find);
-	} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
-			(sym != XKB_KEY_space || field)) {
-		if (strlen(find) + strlen(text) < size) strcat(find, text);
-	} else {
-		return false;
-	}
-	return true;
-}
-
 /* One key. False if it has closed as a result. */
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text) {
 	struct qoo_qooers *app = launcher->qooers;
 	qoo_cursor_glass(launcher->cursor, &app->key_x, &app->key_y);
-	size_t len = strlen(app->text);
 	if (app->typing) {
 		bool enter = sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter;
 		if (enter && app->aside == ASIDE_MAKE) {
@@ -2495,15 +2468,9 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			name_done(app, enter);
 			if (app->aside) back_to_list(app);
 			return launcher->cursor->launcher == launcher && anew(launcher);
-		} else if (sym == XKB_KEY_BackSpace) {
-			erase_last(app->text);
-		} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
-				len + strlen(text) < sizeof(app->text)) {
-			strcat(app->text, text);
-		} else {
-			return true;
 		}
-		return anew(launcher);
+		return !qoo_field_key(launcher, app->aside == ASIDE_MAKE ? "make-name" : "name",
+			app->text, sizeof(app->text), sym, text) || anew(launcher);
 	}
 	app->keys = true;
 	// Only a visible field can take the keys. A name editor or picker has them first.
@@ -2530,9 +2497,15 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			}
 			return true;
 		}
-		if (qoo_find_key(app->find, sizeof(app->find), field, sym, text)) {
-			find_changed(app);
-			return anew(launcher);
+		if (qoo_field_find(launcher, app->find, sizeof(app->find), field, sym, text)) {
+			if (launcher->field.changed) {
+				find_changed(app);
+				return anew(launcher);
+			}
+			strcpy(app->lit, "find");
+			follow_keys(app);
+			qoo_qooers_render(launcher);
+			return true;
 		}
 	}
 	switch (sym) {
@@ -2598,6 +2571,18 @@ static struct piece *piece_at(struct qoo_launcher *launcher, double lx, double l
 	return NULL;
 }
 
+/* Start a drag in the search box even before the first key was typed. */
+bool qoo_qooers_find_at(struct qoo_launcher *launcher, double lx, double ly) {
+	struct qoo_qooers *app = launcher->qooers;
+	const struct piece *p = piece_at(launcher, lx, ly);
+	if (!p || p->does != DO_FIND || app->typing || app->aside) return false;
+	strcpy(app->lit, "find");
+	app->keys = true;
+	qoo_cursor_glass(launcher->cursor, &app->key_x, &app->key_y);
+	qoo_qooers_render(launcher);
+	return qoo_field_point(launcher, lx, ly, false);
+}
+
 void qoo_qooers_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_qooers *app = launcher->qooers;
 	const struct piece *p = piece_at(launcher, lx, ly);
@@ -2631,6 +2616,7 @@ void qoo_qooers_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	if (app->keys && lx == app->key_x && ly == app->key_y) return;
 	const struct piece *p = piece_at(launcher, lx, ly);
 	const char *id = p ? p->id : "";
+	if (app->keys && !strcmp(id, "find") && !strcmp(app->lit, id)) return;
 	if (strcmp(id, app->lit) || app->keys) {
 		snprintf(app->lit, sizeof(app->lit), "%s", id);
 		app->keys = false;
@@ -2830,6 +2816,7 @@ void qoo_qooers_describe(struct qoo_launcher *launcher, FILE *out) {
 		bool visible = y >= view->y && y + p->box.height <= view->y + view->height;
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", look_names[p->look]);
 		qoo_json_string(out, p->id);
+		if (p->look == LOOK_FIELD) qoo_field_describe(launcher, out, p->id);
 		fputs(",\"label\":", out);
 		qoo_json_string(out, p->label);
 		fputs(",\"value\":", out);

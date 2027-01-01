@@ -238,6 +238,7 @@ bool qoo_field_find(struct qoo_launcher *launcher, char *find, size_t size, bool
 		xkb_keysym_t sym, const char *text) {
 	if (sym == XKB_KEY_Escape && find[0]) {
 		find[0] = '\0';
+		launcher->field.changed = true;
 		return true;
 	}
 	if (!field && !((sym == XKB_KEY_BackSpace && find[0]) ||

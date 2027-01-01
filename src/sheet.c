@@ -265,7 +265,11 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 				sheet_run(launcher, ACT_DESK_GO, &sheet->rows[1]);
 		}
 		if (qoo_field_find(launcher, sheet->find, sizeof(sheet->find), field, sym, text)) {
-			return sheet_find_homes(launcher);
+			if (edit->changed) return sheet_find_homes(launcher);
+			sheet->selected = 0;
+			sheet_show(launcher, 0);
+			qoo_sheet_render(launcher);
+			return true;
 		}
 	}
 	if (sheet->places && (sym == XKB_KEY_Escape || sym == XKB_KEY_Left)) {
