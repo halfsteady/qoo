@@ -28,6 +28,7 @@
  *     shut NAME                    close that menu for good, as most apps do (hide keeps it)
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
+ *     pings off|on                 hold the answer to a ping, or send it
  *     drop NAME                    end it for good: nothing of it is left
  *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
@@ -1080,8 +1081,11 @@ static void save(struct wl_display *display, const char *type, const char *path)
 	say("saved %ld", size);
 }
 
+static bool hold_ping;
+static uint32_t pending_ping;
 static void shell_ping(void *data, struct xdg_wm_base *which, uint32_t serial) {
-	xdg_wm_base_pong(which, serial);
+	if (hold_ping) pending_ping = serial;
+	else xdg_wm_base_pong(which, serial);
 }
 static const struct xdg_wm_base_listener shell_listener = {shell_ping};
 
@@ -1227,6 +1231,12 @@ static void obey(struct wl_display *display, char *line) {
 			say("told");
 		}
 		if (fd >= 0) close(fd);
+	} else if (!strcmp(word[0], "pings")) {
+		hold_ping = !strcmp(word[1], "off");
+		if (!hold_ping && pending_ping) {
+			xdg_wm_base_pong(shell, pending_ping);
+			pending_ping = 0;
+		}
 	} else if (!strcmp(word[0], "keys")) {
 		say_keys = true;
 	} else if (!strcmp(word[0], "panel") && layers) {

@@ -137,6 +137,17 @@ static void dim(struct qoo_toplevel *toplevel) {
 	}
 }
 
+/* An unmapped window is absent from show() when the app starts answering again. */
+void qoo_hang_veil(struct qoo_toplevel *toplevel) {
+	if (toplevel->veil) {
+		wlr_scene_node_destroy(&toplevel->veil->node);
+		toplevel->veil = NULL;
+	}
+	if (toplevel->mapped && !toplevel->widget && !qoo_responds(toplevel)) {
+		dim(toplevel);
+	}
+}
+
 static void show(struct qoo_cseat *cs) {
 	struct qoo_server *server = cs->server;
 	struct qoo_toplevel *toplevel;
@@ -144,13 +155,7 @@ static void show(struct qoo_cseat *cs) {
 		if (toplevel->cseat != cs || toplevel->widget) {
 			continue;
 		}
-		if (toplevel->veil) {
-			wlr_scene_node_destroy(&toplevel->veil->node);
-			toplevel->veil = NULL;
-		}
-		if (cs->hung && toplevel->mapped) {
-			dim(toplevel);
-		}
+		qoo_hang_veil(toplevel);
 		qoo_toplevel_refresh_focus(toplevel);
 	}
 	/* (Those who look at a copy of it do not see that by themselves.) */

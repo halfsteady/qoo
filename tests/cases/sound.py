@@ -199,6 +199,13 @@ def test_volume_balance(s):
         wait_for(lambda: pulse.outputs[0].level == 40, "40")
         left, right = pulse.outputs[0].volume
         assert abs(right - 4 * left) < 5, (left, right)
+        # Even after the server has reported silence on both sides.
+        q.cmd("volume", 0)
+        wait_for(lambda: pulse.outputs[0].volume == [0, 0], "silence")
+        q.cmd("volume", 40)
+        wait_for(lambda: pulse.outputs[0].level == 40, "40 again")
+        left, right = pulse.outputs[0].volume
+        assert abs(right - 4 * left) < 5, (left, right)
 
 
 def test_the_speaker_in_the_bar(s):

@@ -2126,6 +2126,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	bool placed = toplevel->widget ? qoo_widget_put(toplevel) :
 		qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_home_used(toplevel->output);
+	qoo_hang_veil(toplevel);
 	qoo_toplevel_refresh_focus(toplevel);
 	/* What it has asked for before it was there: to fill the screen (as an app does that
 	 * did so when it was closed), or to begin in the panel. Where it was put back, that
@@ -2321,6 +2322,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	qoo_effect_close(toplevel);
 	qoo_widget_closed(toplevel, false);
 	toplevel->mapped = false;
+	qoo_hang_veil(toplevel);
 	toplevel->minimized = false;
 	toplevel->tile = QOO_TILE_NONE;
 	toplevel->fullscreen = false;

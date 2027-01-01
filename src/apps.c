@@ -947,10 +947,12 @@ static bool icon_search_dir(const char *dir, void *data) {
 	return false;
 }
 
+/* Use the same name in both caches and when an SVG finishes drawing. */
+static const char *icon_key(const char *name) {
+	return name && !strncmp(name, "file://", 7) ? name + 7 : name;
+}
+
 static cairo_surface_t *icon_load(const char *name) {
-	if (!strncmp(name, "file://", 7)) {
-		name += 7;
-	}
 	if (strchr(name, '/')) {
 		return name[0] == '/' ? icon_read(name, name) : NULL;
 	}
@@ -965,6 +967,7 @@ static cairo_surface_t *icon_load(const char *name) {
  * SVG; NULL means the caller should draw a lettered tile instead.
  * Results are cached (use it at once: the oldest make room for new ones). */
 cairo_surface_t *qoo_icon(const char *name) {
+	name = icon_key(name);
 	if (!name || !name[0]) {
 		return NULL;
 	}
@@ -1463,6 +1466,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 	px *= dx;
 	py *= dy;
 	double side = size * m.xx * dx;
+	icon = icon_key(icon);
 	bool there = icon && (!strncmp(icon, "qoo-", 4) || qoo_icon(icon));
 	cairo_surface_t *drawn = there && m.xy == 0 && m.yx == 0 && m.xx == m.yy &&
 		dx == dy && side >= 1 && side <= DRAWN_SIDE && px == floor(px) && py == floor(py) ?

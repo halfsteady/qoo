@@ -579,6 +579,18 @@ def test_an_app_asks_for_a_picture(s):
     rgb = [round(255 * float(v)) for v in re.search(r"<\((.*)\)>", said(app))[1].split(", ")]
     assert near(rgb, RED), rgb
     assert not os.path.exists(path[1]) or len(os.listdir(s.runtime)) < 12
+    # A single point covers less than a pixel.
+    s.cmd("output", screen_name(s), "scale", 0.75)
+    settled(s)
+    _, app = call("PickColor")
+    wait_for(lambda: s.cursors()[1]["shape"] == "crosshair", "to be able to choose again")
+    inside = s.windows()[red]["content"]
+    s.cmd("move", 1, inside["x"] + 100, inside["y"] + 100)
+    s.cmd("button", 1, "left")
+    got = said(app)
+    color = re.search(r"<\((.*)\)>", got)
+    assert color and near([round(255 * float(v)) for v in color[1].split(", ")], RED), got
+    s.cmd("output", screen_name(s), "scale", 1)
     # The app takes it back: the question goes, or what they were choosing with.
     for allow in (False, True):
         where, app = call("Screenshot")

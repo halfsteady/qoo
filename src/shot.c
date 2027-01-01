@@ -451,6 +451,9 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 	double sx = (double)seen_w / box->width, sy = (double)seen_h / box->height;
 	struct wlr_box from, want = {(int)((part.x - box->x) * sx), (int)((part.y - box->y) * sy),
 		(int)(part.width * sx), (int)(part.height * sy)};
+	/* Below scale 1 even a single point (PickColor) has a pixel to read. */
+	if (!want.width) want.width = 1;
+	if (!want.height) want.height = 1;
 	wlr_box_transform(&from, &want, back, seen_w, seen_h);
 	bool ok = job && want.width > 0 && want.height > 0 &&
 		want.x + want.width <= seen_w && want.y + want.height <= seen_h;

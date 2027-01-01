@@ -46,7 +46,7 @@ enum about { OUTPUTS, INPUTS, SERVER, ABOUTS };
 struct device {
 	struct qoo_sound_device seen;
 	int channels;
-	uint32_t volume[CHANNELS];
+	uint32_t volume[CHANNELS]; // last nonzero levels, for the balance
 };
 
 /* What somebody wants of the device in use, until the server has done it. */
@@ -286,6 +286,7 @@ static struct device *device_in_use(enum qoo_sound_side side) {
 
 /* All there is, one after the other, to the end of the message. */
 static void hear_devices(struct reader *r, enum qoo_sound_side side) {
+	struct device heard[QOO_SOUND_DEVICES];
 	int n = 0;
 	while (r->at < r->end && !r->bad) {
 		struct device d = {.channels = 0};
@@ -313,13 +314,24 @@ static void hear_devices(struct reader *r, enum qoo_sound_side side) {
 		if (take_kind(r, 'U')) take(r, 8);
 		take_text(r);
 		take_u32(r);
-		d.seen.level = percent(loudest(&d));
 		/* (auto_null is where sound goes on a machine that has nothing to play it on.) */
 		if (!r->bad && !monitor && count && strcmp(d.seen.name, "auto_null") &&
 				n < QOO_SOUND_DEVICES) {
-			pulse.devices[side][n++] = d;
+			uint32_t most = loudest(&d);
+			d.seen.level = percent(most);
+			/* At zero the server can no longer tell us the balance. Device order can change. */
+			for (int i = 0; !most && i < pulse.count[side]; i++) {
+				const struct device *old = &pulse.devices[side][i];
+				if (old->seen.id == d.seen.id && old->channels == count &&
+						!strcmp(old->seen.name, d.seen.name)) {
+					memcpy(d.volume, old->volume, sizeof(d.volume));
+					break;
+				}
+			}
+			heard[n++] = d;
 		}
 	}
+	memcpy(pulse.devices[side], heard, (size_t)n * sizeof(*heard));
 	pulse.count[side] = n;
 }
 
@@ -445,8 +457,8 @@ static void say_want(enum qoo_sound_side side) {
 		volume[0] = (char)d->channels;
 		for (int i = 0; i < d->channels; i++) {
 			/* (Louder on one side than on the other, it stays that way.) */
-			d->volume[i] = most ? (uint32_t)((uint64_t)d->volume[i] * to / most) : to;
-			write_u32(volume + 1 + 4 * i, d->volume[i]);
+			uint32_t level = most ? (uint32_t)((uint64_t)d->volume[i] * to / most) : to;
+			write_u32(volume + 1 + 4 * i, level);
 		}
 		put_u32(&w, d->seen.id);
 		put_text(&w, NULL);

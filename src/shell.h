@@ -80,6 +80,9 @@ uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum);
 void qoo_stage_backdrop(struct qoo_output *output, struct wlr_scene_tree *tree);
 void qoo_stage_backdrop_back(struct qoo_output *output);
 
+/* hang.c */
+void qoo_hang_veil(struct qoo_toplevel *toplevel);
+
 /* overview.c: a small live picture of a desktop */
 struct qoo_mini *qoo_mini_create(struct wlr_scene_tree *parent,
 	struct qoo_output *output, int desktop, int width);

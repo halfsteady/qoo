@@ -8,6 +8,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <glib.h>
 #include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -27,7 +28,8 @@
 
 struct drawing {
 	struct wl_list link;
-	char *name, *from, *to, *part;
+	GPtrArray *names; // one conversion for every name of the same file
+	char *from, *to, *part;
 	pid_t pid; // 0: its turn has not come
 	int fd;    // closed at the other end when it is done
 	struct wl_event_source *done, *late;
@@ -71,11 +73,11 @@ static void drawing_free(struct drawing *d) {
 	if (d->late) wl_event_source_remove(d->late);
 	if (d->pid > 0) close(d->fd);
 	wl_list_remove(&d->link);
-	free(d->name);
-	free(d->from);
-	free(d->to);
-	free(d->part);
-	free(d);
+	g_ptr_array_unref(d->names);
+	g_free(d->from);
+	g_free(d->to);
+	g_free(d->part);
+	g_free(d);
 }
 
 /* (Many can come at once: everything is drawn again once for all of them.) */
@@ -99,7 +101,9 @@ static int drawing_done(int fd, uint32_t mask, void *data) {
 	struct drawing *d = data;
 	cairo_surface_t *picture = qoo_icon_file(d->part);
 	if (picture && rename(d->part, d->to) == 0) {
-		qoo_icon_arrived(d->name);
+		for (guint i = 0; i < d->names->len; i++) {
+			qoo_icon_arrived(g_ptr_array_index(d->names, i));
+		}
 		wl_event_source_timer_update(shown, 40);
 	} else {
 		wlr_log(WLR_INFO, "icons: %s could not be drawn", d->from);
@@ -195,24 +199,26 @@ cairo_surface_t *qoo_svg_read(const char *name, const char *path) {
 	if (picture) {
 		return picture;
 	}
-	struct drawing *d;
-	int waiting = 0;
+	struct drawing *d, *same = NULL;
+	unsigned waiting = 0;
 	wl_list_for_each(d, &drawings, link) {
-		if (!strcmp(d->to, to) && !strcmp(d->name, name)) {
-			return NULL;
-		}
-		waiting++;
+		if (!strcmp(d->to, to)) same = d;
+		waiting += d->names->len;
 	}
-	if (waiting >= SVG_WAITING || !qoo_program_exists("rsvg-convert")) {
+	if (waiting >= SVG_WAITING) return NULL;
+	if (same) {
+		if (!g_ptr_array_find_with_equal_func(same->names, name, g_str_equal, NULL)) {
+			g_ptr_array_add(same->names, g_strdup(name));
+		}
 		return NULL;
 	}
-	d = calloc(1, sizeof(*d));
-	d->name = strdup(name);
-	d->from = strdup(path);
-	d->to = strdup(to);
-	if (asprintf(&d->part, "%s.%d", to, (int)getpid()) < 0) {
-		d->part = strdup(to);
-	}
+	if (!qoo_program_exists("rsvg-convert")) return NULL;
+	d = g_new0(struct drawing, 1);
+	d->names = g_ptr_array_new_with_free_func(g_free);
+	g_ptr_array_add(d->names, g_strdup(name));
+	d->from = g_strdup(path);
+	d->to = g_strdup(to);
+	d->part = g_strdup_printf("%s.%d", to, (int)getpid());
 	wl_list_insert(drawings.prev, &d->link);
 	start_some();
 	return NULL;

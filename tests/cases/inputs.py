@@ -46,6 +46,8 @@ def selected(s, cursor=1):
 class Keys(Typist):
     """A keyboard at this machine: it says which keys go down, and no more than that."""
 
+    CODES = {**Typist.CODES, "caps": 58}
+
     def __init__(self, s, name="Plain Keyboard", port=7):
         self.s, self.name, self.held = s, name, []
         where = f"{os.path.basename(s.env['HOME'])[-8:]}-{port}"
@@ -259,6 +261,12 @@ def test_layouts_reach_every_keyboard(s):
     time.sleep(0.5)
     one = Keys(s, "One Keyboard", 1)
     assert writes(s, one, path) == "y"
+    # Changing how fast a key repeats leaves Caps Lock on.
+    one.tap("caps")
+    for key, value in (("keyboard_repeat", "20"), ("keyboard_delay", "200")):
+        s.cmd("set", key, value)
+        assert writes(s, one, path) == "Y", key
+    one.tap("caps")
     # What does not exist is refused, and changes nothing.
     for wrong in (("keyboard_layout", "xx"), ("keyboard_layout", "us,../../x"), ("keyboard_variant", "nonsense")):
         assert refused(s, "set", *wrong), wrong
@@ -278,7 +286,7 @@ def test_layouts_reach_every_keyboard(s):
     s.cmd("key", 1, "y"), s.cmd("key", 1, "Return")
     writes.seen += 1
     s.type(1, "yγz\n")  # (each letter with the layout that has it)
-    expect_file(path, "y\ny\nz\nυ\ny\nυ\ny\nyγz\n")
+    expect_file(path, "y\nY\nY\ny\nz\nυ\ny\nυ\ny\nyγz\n")
     writes.seen += 1
     assert writes(s, one, path) == "υ" and one.now()["layout"] == "gr"
     # Others are chosen: it stays at the one it was at if that is there still.

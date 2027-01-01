@@ -37,11 +37,12 @@
  * environment wins, so a one-off `QOO_MOD=alt qoo` behaves as expected.
  */
 #include <ctype.h>
-#include <errno.h>
+#include <glib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "qoo.h"
 
@@ -259,7 +260,7 @@ static void settings_unsaved(struct qoo_server *server, const char *path) {
 
 void qoo_settings_save(struct qoo_server *server) {
 	server->settings_unsaved = true;
-	char path[512], tmp[540], dir[512];
+	char path[512];
 	qoo_settings_path(path, sizeof(path));
 	if (!path[0]) {
 		return;
@@ -268,18 +269,17 @@ void qoo_settings_save(struct qoo_server *server) {
 		settings_unsaved(server, path); // (what is in it would be gone)
 		return;
 	}
-	snprintf(dir, sizeof(dir), "%s", path);
-	for (char *p = dir + 1; *p; p++) {
-		if (*p == '/') {
-			*p = '\0';
-			mkdir(dir, 0700);
-			*p = '/';
-		}
-	}
-	snprintf(tmp, sizeof(tmp), "%s.new", path);
-	FILE *file = fopen(tmp, "w");
+	/* A private copy, even if the previous settings were readable by others. */
+	g_autofree char *dir = g_path_get_dirname(path);
+	g_autofree char *tmp = g_strdup_printf("%s.XXXXXX", path);
+	int fd = g_mkdir_with_parents(dir, 0700) ? -1 : mkstemp(tmp);
+	FILE *file = fd >= 0 && !fchmod(fd, 0600) ? fdopen(fd, "w") : NULL;
 	if (!file) {
-		settings_unsaved(server, tmp);
+		if (fd >= 0) {
+			close(fd);
+			unlink(tmp);
+		}
+		settings_unsaved(server, path);
 		return;
 	}
 	fputs("# Written by qoo (Settings). Your own settings go in ./config.\n", file);
@@ -287,8 +287,9 @@ void qoo_settings_save(struct qoo_server *server) {
 	for (int i = 0; i < server->nkv; i++) {
 		fprintf(file, "%s = %s\n", server->kv[i].key, server->kv[i].value);
 	}
-	bool written = !ferror(file);
+	bool written = !ferror(file) && !fflush(file) && !fsync(fd);
 	if (fclose(file) != 0 || !written || rename(tmp, path) != 0) {
+		unlink(tmp);
 		settings_unsaved(server, path);
 	} else {
 		server->settings_unsaved = false;
@@ -448,6 +449,16 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_often_forget(server, NULL);
 	} else if (!strcmp(key, "window_sizes")) {
 		qoo_sizes_changed(server);
+	} else if (!strcmp(key, "keyboard_repeat") || !strcmp(key, "keyboard_delay")) {
+		/* Replacing the keymap would also clear Caps Lock. */
+		int rate, delay;
+		qoo_repeat_chosen(&rate, &delay);
+		struct qoo_device *device;
+		wl_list_for_each(device, &server->devices, link) {
+			if (device->kind == QOO_DEVICE_KEYBOARD && qoo_keyboard_here(device)) {
+				wlr_keyboard_set_repeat_info(device->keyboard, rate, delay);
+			}
+		}
 	} else if (!strncmp(key, "keyboard_", 9)) {
 		qoo_layouts_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
@@ -471,18 +482,26 @@ void qoo_settings_describe(struct qoo_server *server, FILE *out) {
 static void settings_load(struct qoo_server *server) {
 	char path[512];
 	qoo_settings_path(path, sizeof(path));
-	FILE *file = path[0] ? fopen(path, "r") : NULL;
-	if (!file) {
-		if (path[0] && errno != ENOENT && errno != ENOTDIR) {
-			/* There is one, and what it says is not known: who may do what, too. */
-			wlr_log(WLR_ERROR, "settings: cannot read %s: %s", path, strerror(errno));
+	if (!path[0]) return;
+	/* Only apply permissions and environment variables after the whole file was read. */
+	g_autofree char *contents = NULL;
+	g_autoptr(GError) error = NULL;
+	gsize length;
+	if (!g_file_get_contents(path, &contents, &length, &error)) {
+		if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT) &&
+				!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOTDIR)) {
+			wlr_log(WLR_ERROR, "settings: %s", error->message);
 			server->settings_unread = true;
 		}
 		return;
 	}
-	char *line = NULL;
-	size_t size = 0;
-	while (getline(&line, &size, file) >= 0) {
+	if (memchr(contents, '\0', length)) {
+		wlr_log(WLR_ERROR, "settings: unexpected zero byte in %s", path);
+		server->settings_unread = true;
+		return;
+	}
+	char *remaining = contents, *line;
+	while ((line = strsep(&remaining, "\n"))) {
 		char *text = trim(line);
 		char *equals = strchr(text, '=');
 		/* Keep a broken or duplicate choice Off through the next save, too. */
@@ -507,8 +526,6 @@ static void settings_load(struct qoo_server *server) {
 			free(expanded);
 		}
 	}
-	free(line);
-	fclose(file);
 	wlr_log(WLR_INFO, "settings: read %s", path);
 }
 
@@ -551,7 +568,7 @@ void qoo_config_say(struct qoo_server *server) {
 		return;
 	}
 	qoo_settings_path(path, sizeof(path));
-	snprintf(body, sizeof(body), "They are in %.500s, which could not be opened. Until that is "
+	snprintf(body, sizeof(body), "They are in %.500s, which could not be read. Until that is "
 		"put right and qoo is started again, whoever comes may do nothing on the shared "
 		"desktops, and nothing you choose is kept.", path);
 	qoo_notify_show(server, NULL, "Your settings could not be read", body);

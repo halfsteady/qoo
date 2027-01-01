@@ -979,6 +979,20 @@ def test_an_app_that_hangs(s):
         assert sheet(s)
     wait_for(lambda: sheet(s) is None, "the question to go with what it was about")
     assert responding(s) == fine and app.heard("close") == ["close SSD-one"], app.heard("close")
+
+    # This window is away when its app answers. Its veil must be gone when it comes back.
+    app.do("pings", "off")
+    s.cmd("click", 1, *middle())
+    wait_for(lambda: responding(s) == hangs, "the unanswered ping")
+    app.do("hide", "plain")
+    app.do("pings", "on")
+    wait_for(lambda: responding(s)["SSD-one"], "the app to answer")
+    app.do("show", "plain")
+    plain = titled(s, "plain")["id"]
+    s.cmd("place", plain, 100, 500)
+    settled(s)
+    inside = s.windows()[plain]["content"]
+    assert near(s.pixel("back", inside["x"] + 40, inside["y"] + 40), (51, 102, 153))
     s.alive()
 
 

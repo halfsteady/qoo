@@ -509,6 +509,7 @@ def drawings(s, *names):
         with open(os.path.join(icons, name + ".svg"), "w") as f:
             f.write(DRAWING)
         entry(s, name, name.capitalize(), "Network;", f"Icon={name}\n")
+    return icons
 
 
 def is_red(s, name, cursor=1):
@@ -533,11 +534,17 @@ def test_icons_that_are_drawings(s):
         for again in (False, True):
             q = Session("drawn", env=env)
             try:
-                drawings(q, "aaa", "broken", "slow")
+                icons = drawings(q, "aaa", "broken", "slow")
+                path = os.path.join(icons, "aaa.svg")
+                entry(q, "aab", "By path", "Network;", f"Icon={path}\n")
+                entry(q, "aac", "By URI", "Network;", f"Icon=file://{path}\n")
                 menu(q, 1, "open")
                 if again:  # (HOME is another one: that is another file)
                     assert len(read(tool + ".log").splitlines()) >= 3
-                wait_for(lambda: is_red(q, "Aaa"), "the icon")
+                for name in ("Aaa", "By path", "By URI"):
+                    wait_for(lambda: is_red(q, name), f"the icon of {name}")
+                wait_for(lambda: os.path.join(icons, "slow.svg") in read(tool + ".log"), "the last request")
+                assert read(tool + ".log").splitlines().count(path) == 1, "the same file was drawn twice"
                 assert not is_red(q, "Broken") and not is_red(q, "Slow")
                 asked = len(read(tool + ".log").splitlines())
                 q.cmd("key", 1, "Escape")

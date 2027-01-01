@@ -1034,8 +1034,11 @@ def test_settings_unread(s):
     path = home.env["QOO_SETTINGS"]
     with home.session("first") as q:
         alex = Own(q, "Alex", home=True)
+        os.chmod(path, 0o664)
         q.cmd("person", alex.who, "level", "see")
+        assert os.stat(path).st_mode & 0o777 == 0o600
         q.cmd("desktop-name", f"home:{alex.who}", 1, text="Study")
+    assert os.stat(path).st_mode & 0o777 == 0o600
     good, homes_file = read(path), read(path + ".homes")
     assert "Alex" in good and "Study" in homes_file
     os.chmod(path, 0)
@@ -1051,6 +1054,11 @@ def test_settings_unread(s):
     with home.session("again") as q:
         alex = Own(q, "Alex", home=True)
         assert homes(q)[alex.who]["name"] == "Study"
+    # A directory opens for reading, but the first read fails.
+    os.rename(path, path + ".kept")
+    os.mkdir(path)
+    with home.session("directory") as q:
+        assert [n["summary"] for n in q.notifications()] == ["Your settings could not be read"]
 
 
 def test_mac_choice(s):
