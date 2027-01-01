@@ -352,6 +352,7 @@ from cases.trying import (
     test_trying_keys, test_trying_a_macs_keys, test_trying_the_mouse, test_where_a_device_is_from,
     test_trying_is_for_ones_own_eyes, test_trying_is_not_for_programs, test_trying_keeps_out_of_the_way,
     test_trying_ends_with_the_lock, test_trying_in_a_home, test_trying_from_afar, test_trying_and_text_fields,
+    test_trying_the_key_for_the_mac, test_trying_is_no_hand_at_the_mac,
 )
 from cases.settings import (
     test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
@@ -744,6 +745,7 @@ TESTS = [
     test_trying_keys, test_trying_a_macs_keys, test_trying_the_mouse, test_where_a_device_is_from,
     test_trying_is_for_ones_own_eyes, test_trying_is_not_for_programs, test_trying_keeps_out_of_the_way,
     test_trying_ends_with_the_lock, test_trying_in_a_home, test_trying_from_afar, test_trying_and_text_fields,
+    test_trying_the_key_for_the_mac, test_trying_is_no_hand_at_the_mac,
     test_the_clock_of_the_lock_screen,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_shortcuts_on_other_alphabets,

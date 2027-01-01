@@ -8,6 +8,11 @@ from support import (
     wait_for, sheet, sheet_row, click_row, no_admin, person, plugged, lend, screen_name, shot_image, at_desk_visit,
     Desk, Own, Told, Typist,
 )
+from cases.cliplink import press
+from cases.handoff import (
+    ALT, CTRL, ESCAPE, HELD_ALT, HELD_CTRL, HELD_SUPER, HERE, KEY_A, KEY_U, OFFERED, RETURN, SUPER, AtTheSwitch, Shower,
+    arm, hands_on, hold, quiet, rests, returns, typed,
+)
 from cases.inputs import LOCAL, Keys, page, selected
 
 LIST = "Not in the list of qoo’s shortcuts"
@@ -528,3 +533,158 @@ def test_trying_from_afar(s):
 
 
 test_trying_from_afar.env = LOCAL
+
+
+def test_trying_the_key_for_the_mac(s):
+    """Here, the key that has a Mac's window wait for Return only says that it does, and no Return is for that window:
+    also if this opens, or goes, between the two."""
+    tablet, keys = hands_on(s)
+    app = Shower(s)
+    film = app.film()
+    s.cmd("place", film, 300, 200)
+    app.do("keys", "-")
+    returns(s, app, keys, film)
+    nothing = ("Nothing is held down", "")
+
+    def leave():
+        press(keys, ESCAPE)
+        press(keys, ESCAPE)
+        assert sheet(s) is None, sheet(s)
+
+    def unheard():
+        """Neither the Mac nor the app has any of it."""
+        quiet(app)
+        keys = {line.split()[2] for line in app.heard("struck")}
+        assert not keys & {str(RETURN), str(KEY_U)}, app.heard("struck")
+
+    def ordinary():
+        """The next Return is the app's."""
+        rests(s, app, film)
+        app.listen()
+        press(keys, RETURN)
+        wait_for(lambda: len(typed(app)) == 2, "an ordinary Return")
+        quiet(app)
+    # It is pressed here: with that window behind this, it would do something there.
+    s.cmd("focus", 1, film)
+    trying(s)
+    app.listen()
+    arm(keys)
+    assert told(s)["key"] == ("Alt+U", TO_THE_MAC), told(s)
+    press(keys, RETURN)
+    assert told(s)["key"][0] == "Enter" and told(s)["held"] == nothing, told(s)
+    arm(keys)
+    leave()
+    unheard()
+    ordinary()
+    # It was pressed before this opens.
+    for down in False, True:
+        rests(s, app, film)
+        arm(keys)
+        app.listen()
+        if down:
+            keys.key(RETURN, 1)
+            assert keys.sync()
+        trying(s)
+        assert told(s)["key"][0] == "Press a key", told(s)
+        if down:
+            assert told(s)["held"] == ("Held down: Enter", ""), told(s)
+            keys.key(RETURN, 0)
+            assert keys.sync() and told(s)["held"] == nothing, told(s)
+            assert told(s)["key"][0] == "Press a key", told(s)
+        else:
+            press(keys, RETURN)
+            assert told(s)["key"][0] == "Enter", told(s)
+        leave()
+        unheard()
+        ordinary()
+    # It was pressed in here, or a Return was, and is down yet once this has gone: that is nothing pressed there.
+    for down in KEY_U, RETURN:
+        trying(s)
+        if down == KEY_U:
+            keys.key(ALT, 1)
+            hold(keys, HELD_ALT)
+        keys.key(down, 1)
+        assert keys.sync()
+        s.cmd("sheet", 1, "close")
+        rests(s, app, film)
+        app.listen()
+        if down == RETURN:
+            arm(keys)
+        keys.key(down, 0)
+        if down == KEY_U:
+            keys.key(ALT, 0)
+            hold(keys, 0)
+        assert keys.sync()
+        quiet(app)
+        assert not typed(app), app.heard("struck")
+        if down == KEY_U:
+            ordinary()
+    returns(s, app, keys, film)
+    # With a Mac's shortcuts it is on Ctrl+Cmd+U.
+    s.cmd("person", person(s, 1), "shortcuts", "mac")
+    trying(s)
+    for key in CTRL, SUPER:
+        keys.key(key, 1)
+    hold(keys, HELD_CTRL | HELD_SUPER)
+    press(keys, KEY_U)
+    assert told(s)["key"] == ("Ctrl+Cmd+U", TO_THE_MAC), told(s)
+    assert told(s)["keyboard"] == ("Typed on QEMU USB Keyboard", WINDOW), told(s)
+    s.screenshot("mac")
+    for key in SUPER, CTRL:
+        keys.key(key, 0)
+    hold(keys, 0)
+    leave()
+    s.cmd("person", person(s, 1), "shortcuts", "qoo")
+    # There is nothing to press on that window, or they are at another.
+    app.do("state", "film", 0)
+    trying(s)
+    arm(keys)
+    assert told(s)["key"] == ("Alt+U", TO_THE_MAC + NOT_NOW), told(s)
+    leave()
+    app.do("state", "film", OFFERED)
+    returns(s, app, keys, film)
+    s.alive()
+
+
+test_trying_the_key_for_the_mac.env = HERE
+
+
+def test_trying_is_no_hand_at_the_mac(s):
+    """A key that a program presses in here is one that it pressed in Settings, and so is a click: what takes a hand at
+    the Mac for all of it is not to be had any more."""
+    at = AtTheSwitch(s)
+
+    def point(x, y):
+        at.tablet.move(x, y)
+        at.hand_clicks()
+
+    def to(name):
+        tab = next(p for p in sheet(s)["pages"] if p["id"] == name)
+        point(tab["x"] + 20, tab["y"] + 10)
+        assert sheet(s)["page"] == name, sheet(s)
+
+    def tries():
+        to("input")
+        row = next(r for r in sheet(s)["rows"] if r["id"] == "trying")
+        point(row["x"] + 30, row["y"] + 12)
+        press(at.keys, KEY_A)
+        assert told(s)["key"][0] == "A", told(s)
+
+    def goes_on():
+        if told(s):
+            press(at.keys, ESCAPE)
+        assert told(s) is None and selected(s) == "trying", sheet(s)
+        to("general")
+        at.hand_goes()
+        at.hand_returns()
+
+    at.by_hand()
+    tries()
+    goes_on()
+    at.yes("the keyboard to do it, after that page as well")
+    for does in (lambda: s.cmd("key", 1, "b"), lambda: s.cmd("key", 1, "Escape"), lambda: s.cmd("button", 1, "left")):
+        at.no(at.by_hand, tries, does, goes_on)
+    s.alive()
+
+
+test_trying_is_no_hand_at_the_mac.env = HERE

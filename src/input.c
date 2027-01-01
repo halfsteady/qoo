@@ -1204,7 +1204,10 @@ static void key_came(struct qoo_device *device, struct wlr_keyboard_key_event *e
 	}
 	bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
 	if (qoo_trying_key(device, keys_of(device), event->keycode, pressed)) {
-		swallow(device, event->keycode); // (they only want to see it arrive: trying.c)
+		/* (They only want to see it arrive: trying.c. It is a key all the same, and no window
+		 * goes on waiting for a Return after it: handoff.c.) */
+		qoo_handoff_disturb(cursor);
+		swallow(device, event->keycode);
 		return;
 	} else if (qoo_handoff_key(cursor, device, event->keycode, pressed)) {
 		if (pressed) {
