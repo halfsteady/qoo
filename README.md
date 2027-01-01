@@ -1866,6 +1866,8 @@ Run the headless end-to-end tests with `./dev test`. To select tests, give
 part of a name, as in `./dev test test_homes_first_visit`. Inside the dev
 container the same command is `python3 tests/run.py test_homes_first_visit`.
 To split a run among containers, see [tests/parts.py](tests/parts.py).
+GitHub runs them for every push and pull request, and those of the widgets, the
+Mac viewer and the browser page beside them: [.github/workflows/check.yml](.github/workflows/check.yml).
 
 Add a test to the file for its subject in [tests/cases/](tests/cases/).
 Import it in [tests/run.py](tests/run.py) and add it to `TESTS` there, in
