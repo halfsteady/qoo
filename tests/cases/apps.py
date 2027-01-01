@@ -331,6 +331,24 @@ def test_often_used_apps(s):
 test_often_used_apps.env = ONLY_OURS
 
 
+def test_very_often_used_apps(s):
+    """Another start at the limit must not cost an app its place after a restart."""
+    some_apps(s)
+    settings = os.path.join(s.dir, "settings")
+    env = {**ONLY_OURS, "HOME": s.dir, "QOO_SETTINGS": settings}
+    today = int(time.time() // 86400)
+    with open(settings + ".often", "w") as f:
+        # One day ahead is allowed. Crossing midnight must not lower the score before the start.
+        f.write(f"c:1|calc|999500|{today + 1}\nc:1|sheets|1000500|{today - 14}\n")
+    with contextlib.closing(Session("often-before", env=env)) as q:
+        start(q, 1, "Calc")
+    with contextlib.closing(Session("often-after", env=env)) as q:
+        names = often(q, 1)
+        assert names == ["Calc", "Sheets"], names
+    saved = read(settings + ".often")
+    assert "|calc|999999|" in saved and "|sheets|999999|" in saved, saved
+
+
 # ---- the terminal ------------------------------------------------------------
 
 @contextlib.contextmanager
