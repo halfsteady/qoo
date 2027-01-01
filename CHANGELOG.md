@@ -108,6 +108,7 @@
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
 - When an address sends a widget on to another one, only widgets that may use both get what is there. Before, one could receive what another had just read.
 - Several large pictures or texts can be pasted at the same time without one being cut short.
+- When two people work in the same LibreOffice, each pastes what they copied themselves. Both used to get whatever was copied last.
 - Initials stay readable on every colour that a person can have.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.
 - **A screen shared with `qoo-share` can only be opened from its own page.** Without `--door`, any page open in a browser on this machine could connect to it. `./dev demo` checks this too. With `--door`, and for `./dev host`, this was already so.

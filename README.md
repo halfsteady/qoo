@@ -1850,6 +1850,11 @@ for tests, screen capture and synthetic input. For more background, see
 - The buttons on a title bar that an app draws are the app's, and look and lie as
   it wants them (GNOME's apps, VS Code until it is told otherwise). qoo adds a
   frame and a tab with who is in it; it cannot take the app's bar away.
+- Two people can type in two windows of one program at once, and most programs
+  keep them apart (Firefox, Chromium, GNOME's Files and LibreOffice Writer do).
+  LibreOffice Calc can put the first letter after a change of person in the other
+  one's cell. A script that changes windows and presses a shortcut in the same
+  moment should wait a few milliseconds between the two.
 - With screens of different scales, the shell is drawn for the densest one
   and scaled down on the others.
 
