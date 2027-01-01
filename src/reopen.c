@@ -48,6 +48,8 @@ struct offer {
  * before qoo is, and then it was not anybody who closed them. */
 struct gone {
 	struct place place;
+	pid_t splash; // a fixed-size first window went away by itself
+	bool placed;
 	bool extra;
 	uint32_t when;
 };
@@ -689,6 +691,14 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 	return valid(p);
 }
 
+static bool fixed_size(struct qoo_toplevel *w) {
+	const struct wlr_xdg_toplevel_state *size = &w->xdg_toplevel->current;
+	return size->min_width && size->min_width == size->max_width &&
+		size->min_height && size->min_height == size->max_height;
+}
+
+static bool after_splash(struct qoo_toplevel *w, struct qoo_cursor *c, struct gone *gone);
+
 void qoo_reopen_gone(struct qoo_toplevel *w) {
 	struct qoo_reopen *r = w->server->reopen;
 	struct gone gone = {.when = qoo_now_msec(), .extra = w->reopen_extra};
@@ -704,6 +714,17 @@ void qoo_reopen_gone(struct qoo_toplevel *w) {
 					gone.extra = true;
 					break;
 				}
+			}
+		}
+		if (!gone.extra && w->reopen_group && !w->reopen_tag[0] && !w->closing && fixed_size(w) &&
+				(!w->cseat->acted_by || (int32_t)(w->cseat->acted_at - w->mapped_at) < 0)) {
+			gone.splash = w->cseat->pid;
+			gone.placed = w->reopened != 0;
+			/* Sometimes the editor is already behind the splash. */
+			struct qoo_toplevel *next;
+			wl_list_for_each_reverse(next, &w->server->toplevels, link) {
+				if ((int32_t)(next->opening - w->opening) <= 0 || !ordinary(next)) continue;
+				if (after_splash(next, qoo_cseat_owner_cursor(next->cseat, true), &gone)) return;
 			}
 		}
 		r->gone[r->ngone++ % LIMIT] = gone;
@@ -1352,6 +1373,31 @@ static bool tagged(struct qoo_toplevel *w, struct qoo_cursor *c, struct offer *o
 	return false;
 }
 
+/* A splash uses the launch before its editor gets there. Pass it on
+ * once within that same launch. LibreOffice shows two splashes in
+ * successive children of its launcher. Only the second can take it
+ * across processes. */
+static bool after_splash(struct qoo_toplevel *w, struct qoo_cursor *c, struct gone *g) {
+	if (!g->splash || !g->place.id[0] || w->reopen_id[0] || !ready(c) ||
+			w->opened_by != g->place.owner || w->opened_by != c->who->id) return false;
+	struct qoo_launch *l = qoo_launch_by_number(w->server, g->place.group);
+	if (!l || l->orphan || l->boxed || l->cursor_id != c->id || l->reopen_person != w->opened_by ||
+			qoo_now_msec() - l->time > QOO_REOPEN_MS) return false;
+	if (w->cseat->reopen_launch && w->cseat->reopen_launch != l->number) return false;
+	if (w->cseat->pid != g->splash &&
+			(!fixed_size(w) || !qoo_launch_process(l, qoo_parent_pid(w->cseat->pid)))) return false;
+	w->cseat->reopen_launch = w->reopen_group = l->number;
+	w->reopen_process = qoo_launch_process(l, w->cseat->pid);
+	/* Keep restrictions. Never copy extra grants to a different window. */
+	limited_again(w, &g->place);
+	shared_less(w, &g->place);
+	struct offer *o = g->placed ? for_launch(w->server->reopen, l) : NULL;
+	if (o && place_window(w, c->who, c->fence, o)) w->reopened = l->number;
+	strcpy(w->reopen_id, g->place.id);
+	g->place.id[0] = '\0';
+	return true;
+}
+
 static bool sibling(struct qoo_toplevel *w, struct qoo_cursor *c) {
 	if (!w->reopen_tag[0]) return false;
 	struct qoo_toplevel *p = primary_window(w);
@@ -1373,7 +1419,14 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 		struct qoo_launch *l, bool by_name) {
 	struct qoo_reopen *r = w->server->reopen;
 	if (!r || r->disabled || w->server->locked || !ordinary(w)) return false;
-	if (!l) return !by_name && sibling(w, c);
+	/* GIMP can present its launch token again for the editor. */
+	if (!l || !l->reopen_id[0]) {
+		if (by_name) return false;
+		for (unsigned i = 1; i <= LIMIT && i <= r->ngone; i++) {
+			if (after_splash(w, c, &r->gone[(r->ngone - i) % LIMIT])) return w->reopened != 0;
+		}
+		return !l && sibling(w, c);
+	}
 	if (l->boxed || !l->reopen_id[0] || qoo_now_msec() - l->time > QOO_REOPEN_MS) {
 		return false;
 	}

@@ -2000,6 +2000,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	wl_list_insert(&server->toplevels, &toplevel->link);
 	toplevel_layout(toplevel);
 	toplevel->asked_by = 0;
+	toplevel->closing = false;
 	toplevel->mapped_at = qoo_now_msec();
 	toplevel->opening = ++server->openings;
 	toplevel->launches = server->launches;
@@ -2248,6 +2249,7 @@ bool qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 	} else if (cursor && qoo_menu_force(cursor, toplevel)) {
 		return true;
 	}
+	toplevel->closing = true;
 	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 	qoo_hang_ask(toplevel->cseat);
 	return false;
