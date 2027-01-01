@@ -117,6 +117,7 @@
 - Several large pictures or texts can be pasted at the same time without one being cut short.
 - When two people work in the same LibreOffice, each pastes what they copied themselves. Both used to get whatever was copied last.
 - Apps that show a picture while they start, such as LibreOffice and GIMP, come back after a restart, on their desktop and in their size. qoo took the picture for the app's window and forgot the real one.
+- On a screen of your own, a notification says *Open* when a tap on it opens something. On a phone, the hint about *Type* goes with the first key or tap and no longer covers the next menu.
 - In full screen your name goes with the pointer when an app hides it, as a film does. Move the mouse and both are back. Others still see where you are on their own screens, and an agent’s name always stays.
 - A widget that never comes to an end with what it is doing is stopped on a very busy computer too. One that is only slow there is left alone.
 - The button in the bar for all desktops lights up as soon as they are shown, not with the next change in the bar.
