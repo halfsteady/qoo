@@ -1,8 +1,27 @@
-NeatVNC 0.9.6, after neatvnc-flow.patch. Compare 16x16 blocks. For JPEG,
-keep one rectangle per 64x64 tile, enclosing all the changed blocks in it.
-A slow viewer may have missed several pictures. Use the accumulated damage
-at encoding time, not just the last comparison. Keep lossless tiles whole.
+NeatVNC 0.9.6, after neatvnc-flow.patch: send what has changed, and not more.
 
+1. Compare 16x16 blocks. For JPEG, keep one rectangle per 64x64 tile, enclosing
+   all the changed blocks in it. A slow viewer may have missed several pictures.
+   Use the accumulated damage at encoding time, not just the last comparison.
+   Keep lossless tiles whole.
+
+2. A viewer that asks for a part of the picture, whether it has changed or not,
+   is told the size of all of it as well. That alone is no reason to send it
+   everything again: a page that comes back asks for one pixel, and gets what has
+   changed meanwhile. For that, what it was has to be known from the first picture
+   on, and not only once somebody has been sent one.
+
+diff --git a/include/common.h b/include/common.h
+--- a/include/common.h
++++ b/include/common.h
+@@ -103,6 +103,7 @@
+ 	uint8_t msg_buffer[MSG_BUFFER_SIZE];
+ 	uint32_t known_width;
+ 	uint32_t known_height;
++	bool must_tell_size;
+ 	struct cut_text cut_text;
+ 	uint32_t ext_clipboard_caps;
+ 	uint32_t ext_clipboard_max_unsolicited_text_size;
 diff --git a/src/damage-refinery.c b/src/damage-refinery.c
 --- a/src/damage-refinery.c
 +++ b/src/damage-refinery.c
@@ -139,6 +158,41 @@ diff --git a/src/damage-refinery.c b/src/damage-refinery.c
  
  	pixman_region_fini(&tile_region);
  	pixman_region_intersect_rect(refined, refined, 0, 0, self->width,
+diff --git a/src/display.c b/src/display.c
+--- a/src/display.c
++++ b/src/display.c
+@@ -114,24 +114,17 @@
+ {
+ 	DTRACE_PROBE2(neatvnc, nvnc_display_feed_buffer, self, fb->pts);
+ 
+-	struct nvnc* server = self->server;
+-	assert(server);
+-
+ 	struct pixman_region16 refined_damage;
+ 	pixman_region_init(&refined_damage);
+ 
+-	if (server->n_damage_clients != 0) {
+-		damage_refinery_resize(&self->damage_refinery, fb->width,
+-				fb->height);
++	/* Also before anybody has been sent a picture: without that one, all
++	 * of the next would count as changed.
++	 */
++	damage_refinery_resize(&self->damage_refinery, fb->width, fb->height);
+ 
+-		// TODO: Run the refinery in a worker thread?
+-		damage_refine(&self->damage_refinery, &refined_damage, damage, fb);
+-		damage = &refined_damage;
+-	} else {
+-		// Resizing to zero causes the damage refinery to be reset when
+-		// it's needed.
+-		damage_refinery_resize(&self->damage_refinery, 0, 0);
+-	}
++	// TODO: Run the refinery in a worker thread?
++	damage_refine(&self->damage_refinery, &refined_damage, damage, fb);
++	damage = &refined_damage;
+ 
+ 	struct pixman_region16 transformed_damage;
+ 	pixman_region_init(&transformed_damage);
 diff --git a/src/enc/tight.c b/src/enc/tight.c
 --- a/src/enc/tight.c
 +++ b/src/enc/tight.c
@@ -275,3 +329,53 @@ diff --git a/src/enc/tight.c b/src/enc/tight.c
  
  	encode_rect_head(&self->dst, RFB_ENCODING_TIGHT, x_pos + x, y_pos + y,
  			width, height);
+diff --git a/src/server.c b/src/server.c
+--- a/src/server.c
++++ b/src/server.c
+@@ -1006,8 +1006,7 @@
+ 
+ 	if (!incremental &&
+ 	    client_has_encoding(client, RFB_ENCODING_EXTENDEDDESKTOPSIZE)) {
+-		client->known_width = 0;
+-		client->known_height = 0;
++		client->must_tell_size = true;
+ 	}
+ 
+ 	process_fb_update_requests(client);
+@@ -2481,7 +2480,7 @@
+ 	bool is_resized = client->known_width != frame->width ||
+ 		client->known_height != frame->height;
+ 
+-	if (is_resized) {
++	if (is_resized || client->must_tell_size) {
+ 		frame->n_rects += 1;
+ 
+ 		if (!client_supports_resizing(client)) {
+@@ -2499,7 +2498,8 @@
+ 			sizeof(update_msg), NULL, NULL) < 0)
+ 		goto complete;
+ 
+-	if (is_resized && send_desktop_resize_rect(client, frame->width,
++	if ((is_resized || client->must_tell_size) &&
++			send_desktop_resize_rect(client, frame->width,
+ 				frame->height) < 0)
+ 		goto complete;
+ 
+@@ -2543,11 +2543,14 @@
+ static int send_desktop_resize_rect(struct nvnc_client* client, uint16_t width,
+ 		uint16_t height)
+ {
++	/* Asked for its size, it still has all that it has been sent. */
++	if (client->known_width != width || client->known_height != height)
++		pixman_region_union_rect(&client->damage, &client->damage, 0, 0,
++				width, height);
++
+ 	client->known_width = width;
+ 	client->known_height = height;
+-
+-	pixman_region_union_rect(&client->damage, &client->damage, 0, 0,
+-			width, height);
++	client->must_tell_size = false;
+ 
+ 	if (client_has_encoding(client, RFB_ENCODING_EXTENDEDDESKTOPSIZE)) {
+ 		send_extended_desktop_size_rect(client, width, height,

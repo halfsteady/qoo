@@ -1333,6 +1333,57 @@ def test_the_first_picture_back_at_the_door(s):
 test_the_first_picture_back_at_the_door.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
+def test_only_what_has_changed_comes_back_at_the_door(s):
+    """Who comes back asks for one pixel. What has changed meanwhile comes with it, and not all
+    of the picture: with that, a slow line would take seconds."""
+    _, port = the_door(s, "--stay", "30")
+    line = Browser(port, "screen=own&name=Alex&width=800&height=600")
+    viewer = line.viewer()
+    screen = lambda: s.cmd("audiences")["audiences"][0]
+    s.cmd("person", screen()["person"], "level", "all")
+    s.cmd("desktop", screen()["cursor"], 1)
+    app = Told(s, 1)
+    app.new("paper")
+    app.do("spot", "paper", 0, 0, 300, 200, "cc2222")
+    paper = next(w for w in s.cmd("audience", screen()["id"], "see")["windows"] if w["title"] == "paper")
+    wait_for(lambda: viewer.frame()[0](paper["x"] + 40, paper["y"] + 40) == (0xcc, 0x22, 0x22), "the red paper")
+    viewer.s.sendall(struct.pack("!BxHiii", 2, 3, 0, -239, -308))  # (it can take another size)
+
+    def update():
+        viewer.s.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, 1, 1))
+        got = []
+        while not any(x == y == 0 for x, y, _, _ in got):
+            assert viewer._read(2)[0] == 0
+            for _ in range(struct.unpack("!H", viewer._read(2))[0]):
+                x, y, w, h, encoding = struct.unpack("!HHHHi", viewer._read(12))
+                if encoding == -308:
+                    viewer._read(16 * viewer._read(4)[0])
+                elif encoding == -239:
+                    viewer._read(w * h * 4 + ((w + 7) // 8) * h)
+                else:
+                    viewer._read(w * h * 4)
+                    got.append((x, y, w, h))
+        return got
+
+    update(), update()
+    for color in None, "2222cc":
+        line.send(1, b"away")
+        wait_for(lambda: screen()["sleeping"], "the picture to sleep")
+        if color:
+            app.do("spot", "paper", 0, 0, 300, 200, color)
+        line.send(1, b"front 1")
+        while (reply := line.message())[0] == 9:
+            line.send(10, reply[1])
+        assert json.loads(reply[1])["to"] == "front", reply
+        first, then = update(), update()
+        sizes = [sum(w * h for _, _, w, h in got) for got in (first, then)]
+        there = any(x <= paper["x"] + 40 < x + w and y <= paper["y"] + 40 < y + h for x, y, w, h in first)
+        assert there is bool(color), (color, first)
+        assert max(sizes) < (100000 if color else 40000) and sizes[1] < 40000, (color, sizes)  # of 480000
+    viewer.close()
+    s.alive()
+
+
 def test_no_capture_on_return_at_the_door(s):
     """If the new picture cannot be made, close the line without saying it is ready."""
     from cases.lock import refusing_monitor

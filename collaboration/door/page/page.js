@@ -1741,15 +1741,13 @@ function trackViewer(socket, mount, session) {
   // good in noVNC. Leave servers without the extension alone.
   const empty = new Uint8Array([150, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   let area, showing = true, first, clientInit, opening = true;
-  session.pictures = (visible, whole = false) => {
-    if (showing === visible && !whole) return;
+  session.pictures = (visible, answer = false) => {
+    if (showing === visible && !answer) return;
     showing = visible;
     if (socket.readyState !== WebSocket.OPEN) return;
-    if (whole) {
-      // Ask for a non-incremental update before lifting the empty subscription.
-      const { _fbWidth: w, _fbHeight: h } = session.rfb;
-      send(new Uint8Array([3, 0, 0, 0, 0, 0, w >> 8, w, h >> 8, h]));
-    }
+    // The first pixel again, changed or not. All that has changed since
+    // the last picture comes with it, in one update, and nothing else.
+    if (answer) send(new Uint8Array([3, 0, 0, 0, 0, 0, 0, 1, 0, 1]));
     if (area) send(visible ? area : empty);
   };
   socket.send = data => {
@@ -2091,7 +2089,7 @@ function hereReply(session, reply) {
 }
 
 // The door holds everything behind front until this viewer has a fresh
-// capture. Queue the full request and subscription on that same trip.
+// capture. Queue the request and subscription on that same trip.
 function askPicture(session, id) {
   session.sleep = 'front';
   session.check.front = id;
@@ -2099,29 +2097,29 @@ function askPicture(session, id) {
   session.pictures(true, true);
 }
 
-// WayVNC sends non-overlapping rectangles. Wait for one full update, then
-// for noVNC's queued JPEGs and final flip. A resize or a cursor isn't it.
+// Wait for the update with the pixel we asked for, then for noVNC's queued
+// JPEGs and final flip. A resize, a cursor or other changes aren't it.
 function firstPicture(session, reply) {
   const check = session.check;
   if (!check?.front || reply.id !== check.front || !reply.ok) return;
   check.front = null;
   const rfb = session.rfb;
   const rect = rfb._handleRect, update = rfb._framebufferUpdate;
-  let pixels = 0, underway = !!rfb._FBU?.rects;
+  let asked = false, underway = !!rfb._FBU?.rects;
   function restore() {
     rfb._handleRect = rect;
     rfb._framebufferUpdate = update;
   }
   check.controller.signal.addEventListener('abort', restore, { once: true });
   rfb._handleRect = function() {
-    const { encoding, width, height } = this._FBU;
+    const { encoding, x, y } = this._FBU;
     if (!rect.call(this)) return false;
-    if (encoding >= 0) pixels += width * height;
+    asked ||= encoding >= 0 && !x && !y;
     return true;
   };
   rfb._framebufferUpdate = function() {
     if (!update.call(this)) return false;
-    if (!underway && pixels && pixels === this._fbWidth * this._fbHeight) {
+    if (!underway && asked) {
       restore();
       this._display.flush().then(() => {
         if (session !== active || session.check !== check) return;
@@ -2129,8 +2127,7 @@ function firstPicture(session, reply) {
         verify(session);
       });
     }
-    underway = false;
-    pixels = 0;
+    underway = asked = false;
     return true;
   };
 }

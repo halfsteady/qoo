@@ -1345,10 +1345,10 @@ async function phoneBack(page, base) {
     v._framebufferUpdate = () => v._handleRect() && !v._FBU.rects;
     v.socket.send(new Uint8Array([150, 1, 0, 0, 0, 0, 1, 134, 2, 238]));
   });
-  const frame = (width, rects = 0) => page.evaluate(({ width, rects }) => {
-    view._FBU = { encoding: width ? 7 : -239, width, height: 750, rects };
+  const frame = (x, rects = 0, encoding = 7) => page.evaluate(({ x, rects, encoding }) => {
+    view._FBU = { encoding, x, y: 0, width: 16, height: 16, rects };
     view._framebufferUpdate();
-  }, { width, rects });
+  }, { x, rects, encoding });
   const resume = async () => {
     await seen(true);
     assert.equal(other.at(-1), 'away');
@@ -1356,7 +1356,7 @@ async function phoneBack(page, base) {
     await visible('#cover');
     // All of this before a single answer, in the order the door will read it.
     assert.equal(other.at(-3), 'front ' + probes.at(-1));
-    assert.deepEqual([...other.at(-2)], [3, 0, 0, 0, 0, 0, 1, 134, 2, 238]);
+    assert.deepEqual([...other.at(-2)], [3, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
     assert.deepEqual([...other.at(-1)], [150, 1, 0, 0, 0, 0, 1, 134, 2, 238]);
   };
   await resume();
@@ -1365,27 +1365,28 @@ async function phoneBack(page, base) {
   await resume(); // away after here
   await hereAgain();
   await tell({ to: 'front', id: stale });
-  await frame(390);
+  await frame(0);
   assert(!await page.evaluate(() => !!window.painted));
   await tell({ to: 'front' });
   await resume(); // away after front
   await hereAgain();
   await tell({ to: 'front' });
-  await frame(0, 1); // only the cursor has arrived
+  await frame(0, 1, -239); // only the cursor has arrived
   await resume(); // away partway through a picture
   await hereAgain();
   await tell({ to: 'front' });
-  await frame(390); // rest of the previous picture, even though it fills the screen
-  await frame(30);
+  await frame(0); // rest of the previous picture, even though it has that pixel
+  await frame(32); // something else has changed
+  await frame(0, 0, -239); // a cursor
   assert(!await page.evaluate(() => !!window.painted));
-  await frame(390);
+  await frame(0);
   await page.evaluate(() => { window.late = window.painted; window.painted = null; });
   await visible('#cover');
   block = new Promise(resolve => { unblock = resolve; });
   await resume(); // away while the full picture is still being decoded
   await page.evaluate(() => window.late());
   await tell({ to: 'front' });
-  await frame(390);
+  await frame(0);
   await page.evaluate(() => window.painted());
   await visible('#cover');
   await hereAgain();
