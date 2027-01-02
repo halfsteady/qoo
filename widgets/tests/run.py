@@ -5140,6 +5140,143 @@ export default function Turns() {
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
 
 
+def test_game_dots():
+    """Dots and boxes: the nearest free line is taken when the finger is lifted; who closes a box goes on; somebody who is away and comes back; the end."""
+    n, field = 3, 3 * 80 + 2 * 38
+    ends = [(c, r, c + 1, r) for r in range(n + 1) for c in range(n)] + [(c, r, c, r + 1) for r in range(n) for c in range(n + 1)]
+    down = len(ends) // 2
+    sides = [(r * n + c, (r + 1) * n + c, down + r * (n + 1) + c, down + r * (n + 1) + c + 1) for r in range(n) for c in range(n)]
+    with Session("game-dots") as q:
+        g = Played(q, library_source("dots").replace("value: 5", f"value: {n}"), "(g) => ({board: {lines: g.lines, boxes: g.boxes, aim: g.turn?.aim}})")
+        k = min((460 - 24) / field, (530 - 46 - 24) / field)
+        def at(e, dx=0, dy=0): # (the middle of a line, in the widget)
+            a, b, c, d = ends[e]
+            return 230 + ((a + c) * 40 + 38 + dx - field / 2) * k, 46 + (530 - 46) / 2 + ((b + d) * 40 + 38 + dy - field / 2) * k
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim, ana):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names() == ["Ana", "Kim"], "it to begin with the one who came first")
+        lines, boxes, points, turn = [-1] * len(ends), [-1] * len(sides), [0, 0], 0
+        def same():
+            return g.board["lines"] == lines and g.board["boxes"] == boxes and [p["points"] for p in g.players] == points
+        def take(who, e, by): # (the rules, once more)
+            nonlocal turn
+            g.press(who, *at(e, *by))
+            lines[e] = turn
+            closed = [b for b, s in enumerate(sides) if e in s and all(lines[i] >= 0 for i in s)]
+            for b in closed:
+                boxes[b] = turn
+                points[turn] += 1
+            turn = turn if closed else 1 - turn
+            if -1 in boxes:
+                g.until(lambda: same() and g.turn == ("Ana", "Kim")[turn], f"line {e}: {lines} {boxes} {points} {turn}")
+        # A finger comes down somewhere, slides on, and what it is at when it is lifted is taken; not before.
+        g.move(ana, *at(0, 0, 14))
+        q.cmd("button", ana.cursor, "left", "down")
+        g.move(ana, *at(4, -9, 12))
+        time.sleep(0.5)
+        assert same(), g.board
+        q.cmd("button", ana.cursor, "left", "up")
+        lines[4], turn = 0, 1
+        g.until(lambda: same() and g.turn == "Kim", "the line where it was lifted")
+        # Not hers any more, and what is taken is not taken again: the nearest free one is.
+        g.press(ana, *at(8))
+        time.sleep(0.5)
+        assert same(), g.board
+        g.press(kim, *at(4, 20, 3))
+        g.until(lambda: sum(v == 1 for v in g.board["lines"]) == 1, "the nearest free line")
+        e = g.board["lines"].index(1)
+        a, b, c, d = ends[e]
+        assert e in (down + 5, down + 6, down + 9, down + 10, 1, 7), ends[e]
+        lines[e], turn = 1, 0
+        # Ana goes and comes back: the lines are there, and it is still her turn.
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        ana = Own(q.s, "Ana", "1000x800", touch=True)
+        g.move(ana, 200, 300)
+        g.until(lambda: not g.one("Ana")["away"] and same() and g.turn == "Ana", "Ana to be back")
+        # On to the end: Kim takes what there is, Ana gives it away.
+        q.shot("game-dots")
+        while -1 in boxes:
+            sizes = lambda e: [sum(lines[i] >= 0 for i in s) for s in sides if e in s]
+            left = [e for e, v in enumerate(lines) if v < 0]
+            e = sorted(left, key=lambda e: (-max(sizes(e)) if turn else max(sizes(e)) == 3, max(sizes(e)) != 2, e))[0]
+            take((ana, kim)[turn], e, (11, -9))
+        g.until(lambda: g.phase == "lobby", "the end")
+        assert points[1] > points[0], points
+        by = {x["name"]: (x["won"], x["played"]) for x in q.data(g.id)["standings"]["by"].values()}
+        assert by == {"Ana": (0, 1), "Kim": (1, 1)} and [p["points"] for p in g.players] == points, (by, g.players)
+        # The same one alone, against the computer: it takes what is given to it, all of it and at once.
+        time.sleep(1.7)
+        g.press(ana)
+        time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and len(g.names(bot=True)) == 1, "the computer")
+        while sum(p["points"] for p in g.players) < 2:
+            g.until(lambda: g.turn == "Ana" or sum(p["points"] for p in g.players) > 1, "its turn to be over", timeout=6)
+            now = g.board["lines"]
+            count = [sum(now[i] >= 0 for i in s) for s in sides]
+            e = sorted((e for e, v in enumerate(now) if v < 0), key=lambda e: -max(count[b] if count[b] < 3 else -1 for b, s in enumerate(sides) if e in s))[0]
+            g.press(ana, *at(e))
+            g.until(lambda: g.board["lines"] != now, "her line")
+        assert g.one(g.names(bot=True)[0])["points"] > 0, g.players
+    told = alone(library_source("dots"))
+    assert all(sum(x["points"]) == 25 for x in told) and {x["count"] for x in told} == {2, 3, 4}, told
+    for seat in (0, 1):
+        assert 2 <= sum(seat in x["won"] for x in told) < 18, (seat, told)
+    # It knows about chains: against one that only takes what is there, it wins more often than not.
+    plain = library_source("dots").replace("line(g, p, choose(g));", "g.sly = !p.seat; line(g, p, choose(g));")
+    told = alone(plain, 30, people=2)
+    assert sum(0 in x["won"] for x in told) >= 19, [x["won"] for x in told]
+
+
+ALONE = """
+/* The computer against itself: the rules as they are, without a window and with a clock of its own. */
+function useGame(rules) {
+  const [n, setN] = useState(0);
+  useEffect(() => { if (n < ROUNDS) { alone(rules, n + 1); setN(n + 1); } });
+  return null;
+}
+function alone(rules, n) {
+  let seed = n * 7919 + FROM;
+  Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const waits = [], [w, h] = typeof rules.field === "function" ? rules.field(460, 480) : rules.field, count = PEOPLE ?? 2 + (n % (rules.players[1] - 1));
+  const g = { phase: "play", w, h, round: n, now: 1000, clock: 0, time: 0, points: 0, turn: null, animate() {}, repaint() {}, burst() {}, float() {},
+    later(ms, fn) { waits.push({ at: g.now + ms, fn }); },
+    next(p) { const all = g.players.length, at = g.players.indexOf(g.turn); g.turn = p ?? Array.from({ length: all }, (_, i) => g.players[(at + 1 + i) % all]).find((q) => !q.out) ?? g.turn; },
+    end(won) { g.phase = "over"; g.won_ = [].concat(won ?? []).map((p) => p.seat); } };
+  g.players = Array.from({ length: count }, (_, i) => ({ id: 0, who: "", name: "ABCD"[i], color: "#4299ff", ink: "#000000", seat: i, points: 0, bot: true, agent: false, away: false, out: false, at: { x: w / 2, y: h / 2 }, down: false, way: { x: 0, y: 0 } }));
+  const ours = [...Object.keys(g), "won_"];
+  rules.start(g);
+  g.turn ??= g.players[(n - 1) % count];
+  let steps = 0;
+  for (; g.phase === "play"; steps++) {
+    if (steps > 6000) throw new Error(`round ${n} does not end`);
+    /* (What is on it has to be plain: that is how it is kept until tomorrow.) */
+    if (steps % 16 === 0) { const own = Object.fromEntries(Object.entries(g).filter(([k, v]) => !ours.includes(k) && v !== undefined)), plain = JSON.stringify(own); if (!alike(own, JSON.parse(plain))) throw new Error("not plain: " + plain.slice(0, 300)); }
+    if (waits.length) { const next = waits.reduce((a, b) => (b.at < a.at ? b : a)); waits.splice(waits.indexOf(next), 1); g.now = Math.max(g.now, next.at); next.fn(); } else { g.now += 650; rules.bot(g, g.turn, 0); }
+  }
+  console.log("round " + JSON.stringify({ n, count, won: g.won_, points: g.players.map((p) => p.points), steps, seconds: Math.round(g.now / 1000), ...(MORE)(g) }));
+}
+const alike = (a, b) => (typeof a !== "object" || a === null ? Object.is(a, b) : typeof b === "object" && b !== null && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => alike(a[k], b[k])));
+function Game() { return null; }
+"""
+
+
+def alone(source, rounds=20, people=None, more="() => ({})", seed=0):
+    """What came of so many rounds that the computer plays against itself, each from a seed of its own."""
+    path = os.path.join(tempfile.mkdtemp(), "alone.jsx")
+    with open(path, "w") as f:
+        f.write(source + ALONE.replace("ROUNDS", str(rounds)).replace("PEOPLE", str(people or "null")).replace("FROM", str(seed)).replace("MORE", more))
+    own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+    js = {"QOO_WIDGETS_JS": f"{FROM}/js"} if os.path.isdir(f"{FROM}/js") else {}
+    r = subprocess.run([own, "--check", path], capture_output=True, text=True, env={**os.environ, "QOO_WIDGET_LOG": "1", **js})
+    told = [json.loads(x.split("round ", 1)[1]) for x in r.stderr.splitlines() if x.startswith("widget: round ")]
+    assert r.returncode == 0 and len(told) == rounds, (told[-3:], r.stdout[-600:], r.stderr[-600:])
+    return told
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
