@@ -228,7 +228,7 @@ bool sheet_build_site(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 		"share”, then “Install page as app…”, or “Install” with the name of the site." :
 		"In the browser’s menus, find how to install the page as an app.");
 	if (shows) {
-		sheet_add_row(sheet, ROW_TEXT, "find", "After installing, look for it in Apps.");
+		sheet_add_row(sheet, ROW_TEXT, "find", "Start it from Apps so qoo can reopen it after a restart.");
 	}
 	sheet_add_sep(sheet);
 	sheet_add_text(sheet, "Anyone who can open apps here can open this one. It uses the computer "

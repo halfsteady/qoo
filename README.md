@@ -621,6 +621,10 @@ or on the desktop list button.
   read and dismisses banners on your own screen. Click a live message for
   its default action. Use × or Delete to dismiss one. *Clear all* removes
   messages received up to the time you opened the list.
+- *Open* takes you to the app’s window, even on another desktop or when
+  minimized. If several windows share the same connection, the app can
+  choose which of its original windows to show. Your current access still
+  applies. If you can only look, the window gets no keyboard input.
 - *Do not disturb* sends your messages straight to the list until you
   turn it off or qoo ends. Critical messages, questions and feedback from
   qoo can still appear.

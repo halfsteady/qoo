@@ -1205,6 +1205,9 @@ class Told:
                 subprocess.run(["wayland-scanner", "client-header", xml, base + ".h"], check=True)
                 subprocess.run(["wayland-scanner", "private-code", xml, base + ".c"], check=True)
                 made.append(base + ".c")
+            bus = subprocess.run(["pkg-config", "--cflags", "--libs", "libsystemd"], capture_output=True, text=True)
+            if bus.returncode == 0:
+                made.extend(["-DHAVE_SDBUS", *bus.stdout.split()])
             subprocess.run(["cc", "-g", "-Wall", "-I", os.path.dirname(Told.program), "-o", Told.program,
                             *made, "-lwayland-client"], check=True)
         self.s = s

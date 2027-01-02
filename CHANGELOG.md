@@ -17,6 +17,7 @@
 - **Easier to hit with a finger.** On a phone or tablet, the bar of your own screen is taller, and buttons and rows in Apps, menus, Settings and Qooers are larger. Close is a button. With a mouse nothing changes, and it follows when you switch between the two.
 - **See which window is which on a phone.** The button in the bar says *3 windows*, and the list says which app each one is, with the window’s own title under that. *Actions* beside a window opens its menu. *Undo fit* takes you back after *Fit* and is in the same place.
 - **The bell opens Notifications.** It counts unread messages in your colour. The clock still opens the same list.
+- **Open on a notification** takes you to the app’s window even if it is minimized or on another desktop.
 - **Do not disturb** at the top of Notifications silences banners for you. Critical alerts, questions and replies to your actions still appear.
 - **Running**, beside the bell, shows windows across desktops, widgets, agents and their activity, people and background programs. Click a window to visit it or its cross to close it.
 - **The speaker shows the volume.** Scroll over it to adjust the level. Click for the slider, sound output, microphone and playback controls.

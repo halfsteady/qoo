@@ -200,6 +200,9 @@ from cases.clipboard import (
     test_a_copy_starts_in_its_place,
 )
 from cases.notices import (
+    test_notice_open_on_monitor, test_notice_open_after_sender_leaves,
+    test_notice_open_on_two_screens, test_notice_open_at_home,
+    test_notice_open_from_list, test_notice_open_only_original_windows, test_notice_open_too_late,
     test_notifications, test_recent_notifications, test_two_notice_actions, test_recent_from_apps,
     test_recent_window_access, test_recent_desktop_access, test_banner_follows_the_apps_windows,
     test_banner_action_needs_permission_to_use_the_app, test_recent_several_windows,
@@ -706,6 +709,9 @@ TESTS = [
     test_taskbar_window_actions,
     test_layer_shell_clients,
     test_notifications,
+    test_notice_open_on_monitor, test_notice_open_after_sender_leaves,
+    test_notice_open_on_two_screens, test_notice_open_at_home,
+    test_notice_open_from_list, test_notice_open_only_original_windows, test_notice_open_too_late,
     test_recent_notifications,
     test_the_bell, test_do_not_disturb, test_put_one_message_away, test_messages_of_nobody_here,
     test_what_is_running, test_running_is_for_who_asks, test_running_with_many_windows,

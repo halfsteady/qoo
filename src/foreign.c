@@ -183,8 +183,16 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_toplevel *xdg_toplevel =
 		wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
 	uint32_t number = (uint32_t)(uintptr_t)event->token->data;
-	if (!xdg_toplevel || (!event->token->seat && !number)) {
-		return; // not a window, or not the result of anyone's input
+	if (!xdg_toplevel) return;
+	struct wlr_scene_tree *tree = xdg_toplevel->base->data;
+	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
+	if (!toplevel || toplevel->kind != QOO_NODE_TOPLEVEL ||
+			toplevel->xdg_toplevel != xdg_toplevel) {
+		return;
+	}
+	if (!event->token->seat && !number) {
+		qoo_notify_activate(toplevel, event->token);
+		return;
 	}
 	/* Whose doing it is: the cursor that launched something (the token is
 	 * one qoo gave out with the launch), or the one using the app that asks. */
@@ -194,12 +202,6 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = launch ? qoo_cursor_by_id(server, launch->cursor_id) :
 		cs ? qoo_cseat_user(cs) : NULL;
 	if (!cursor) {
-		return;
-	}
-	struct wlr_scene_tree *tree = xdg_toplevel->base->data;
-	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
-	if (!toplevel || toplevel->kind != QOO_NODE_TOPLEVEL ||
-			toplevel->xdg_toplevel != xdg_toplevel) {
 		return;
 	}
 	wlr_log(WLR_DEBUG, "window %u asked for by cursor %u (%s)", toplevel->id,

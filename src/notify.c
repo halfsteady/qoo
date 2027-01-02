@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 #ifdef HAVE_SDBUS
 #include <systemd/sd-bus.h>
 #endif
@@ -26,6 +27,7 @@
 #define TOAST_MARGIN 12
 #define TOAST_VISIBLE 4       // per screen; the rest wait their turn
 #define TOAST_DEFAULT_MS 6000
+#define NOTICE_PRESS_MS 5000  // how long the app can take to choose its window
 #define MOVED_MS 10000 // (there is something to choose)
 #define TOAST_MOST 60         // kept at once, across all screens
 
@@ -74,6 +76,9 @@ struct toast {
 	bool banner_expired; // the card went away, but the app asked us to keep the action
 	pid_t self; // the program that said it of itself (qoo_notify_self), or 0
 	struct notify_bus *bus; // where it came from; NULL: the control socket
+#ifdef HAVE_SDBUS
+	sd_bus_track *sender; // the app listening for the default action, until it leaves
+#endif
 };
 
 /*
@@ -476,6 +481,9 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->icon);
 	free(toast->summary);
 	free(toast->body);
+#ifdef HAVE_SDBUS
+	sd_bus_track_unref(toast->sender);
+#endif
 	free(toast->about);
 	free(toast->opens);
 	if (toast->picture) {
@@ -943,6 +951,72 @@ static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
 	return NULL;
 }
 
+/* A click belongs to the reader, who need not be the person who started the
+ * app. Keep no pointer to them or to a window while the app chooses one.
+ * Leave token->data for launches. wlroots owns the token and expires it. */
+struct notice_press {
+	struct wl_listener destroy;
+	uint64_t version;
+	uint32_t cursor, serial, person, when;
+};
+
+static void press_destroy(struct wl_listener *listener, void *data) {
+	struct notice_press *press = wl_container_of(listener, press, destroy);
+	wl_list_remove(&listener->link);
+	free(press);
+}
+
+static bool may_follow(struct qoo_cursor *by) {
+	return personal(by) && !by->who->agent && !qoo_lent(by);
+}
+
+void qoo_notify_activate(struct qoo_toplevel *w, struct wlr_xdg_activation_token_v1 *token) {
+	struct wl_listener *listener = wl_signal_get(&token->events.destroy, press_destroy);
+	if (!listener) return;
+	struct notice_press *press = wl_container_of(listener, press, destroy);
+	struct qoo_cursor *by = qoo_cursor_by_id(w->server, press->cursor);
+	struct notice *n = NULL;
+	if (by && by->serial == press->serial && by->who->id == press->person &&
+			may_follow(by) && qoo_now_msec() - press->when < NOTICE_PRESS_MS) {
+		n = notice_of(by, press->version);
+	}
+	press_destroy(listener, NULL); // even a refused request spends the click
+	if (n && n->client && w->mapped && w->cseat && w->cseat->notice_client == n->client &&
+			(int32_t)(n->last_opening - w->opening) >= 0 && readable(by, n, false, NULL)) {
+		qoo_desktop_visit(by, w);
+	}
+}
+
+#ifdef HAVE_SDBUS
+/* Tell only the sender. If there is just one window we go there ourselves:
+ * the app gets the signal as usual but cannot take us there a second time. */
+static void send_token(struct toast *toast, struct qoo_cursor *by, const char *sender, bool only) {
+	struct wlr_xdg_activation_token_v1 *token =
+		wlr_xdg_activation_token_v1_create(by->server->activation);
+	if (!token) return;
+	if (!only) {
+		struct notice_press *press = calloc(1, sizeof(*press));
+		if (!press) {
+			wlr_xdg_activation_token_v1_destroy(token);
+			return;
+		}
+		*press = (struct notice_press){.version = toast->version, .cursor = by->id,
+			.serial = by->serial, .person = by->who->id, .when = qoo_now_msec()};
+		press->destroy.notify = press_destroy;
+		wl_signal_add(&token->events.destroy, &press->destroy);
+	}
+	sd_bus_message *signal = NULL;
+	if (sd_bus_message_new_signal(toast->bus->bus, &signal, "/org/freedesktop/Notifications",
+				"org.freedesktop.Notifications", "ActivationToken") < 0 ||
+			sd_bus_message_set_destination(signal, sender) < 0 ||
+			sd_bus_message_append(signal, "us", toast->id, wlr_xdg_activation_token_v1_get_name(token)) < 0 ||
+			sd_bus_send(NULL, signal, NULL) < 0) {
+		wlr_xdg_activation_token_v1_destroy(token);
+	}
+	sd_bus_message_unref(signal);
+}
+#endif
+
 /* Up to where they had read, to say which ones are new in the list that is about to open. */
 uint64_t qoo_notices_opened(struct qoo_cursor *by) {
 	return personal(by) && by->who->history ? by->who->history->opened : 0;
@@ -1217,8 +1291,12 @@ void qoo_banner_press(struct qoo_cursor *by, uint32_t id, uint32_t button) {
 			qoo_notice_press(by, version, NOTICE_VISIT);
 			return;
 		}
-		if (t->default_action) qoo_notice_press(by, version, NOTICE_CLICK);
-		if (target.only) qoo_desktop_visit(by, target.only);
+		enum qoo_notice_action action;
+		if (t->default_action && qoo_notice_read(by, version, &action) && action == NOTICE_CLICK) {
+			qoo_notice_press(by, version, NOTICE_CLICK);
+		} else if (target.only) {
+			qoo_desktop_visit(by, target.only);
+		}
 		return;
 	}
 }
@@ -1802,6 +1880,8 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 	if (!toast) {
 		return;
 	}
+	struct notice_target target = {0};
+	struct qoo_toplevel *visit = NULL;
 	if (toast->question) {
 		bool pressed = false, allow = false;
 		for (int i = 0; button == BTN_LEFT && i < 2; i++) {
@@ -1832,17 +1912,28 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 			qoo_device_answer(cursor, id, allow);
 		}
 	} else if (button == BTN_LEFT && toast->default_action &&
-			client_visible(cursor, toast->client, toast->last_opening, true, NULL)) {
+			client_visible(cursor, toast->client, toast->last_opening, true, &target)) {
 		/* A sender with no original window left may still be listening.
 		 * Let the card go without asking that program to act. */
 		if (toast->opens) {
 			open_file(cursor, toast->opens);
 		} else {
+			/* A helper can have left the bus with the window it spoke for still open. */
+			if (toast->client && may_follow(cursor)) {
+				visit = target.only;
+#ifdef HAVE_SDBUS
+				const char *sender = toast->sender ? sd_bus_track_first(toast->sender) : NULL;
+				if (sender && cursor->server->activation) {
+					send_token(toast, cursor, sender, visit != NULL);
+				}
+#endif
+			}
 			notify_emit_action(toast->bus, id);
 		}
 	}
 	notice_seen(cursor, toast->version);
 	toast_destroy(toast, CLOSE_DISMISSED);
+	if (visit) qoo_desktop_visit(cursor, visit);
 }
 
 /* A cursor goes: its number may be another's next, and these are not. */
@@ -2049,6 +2140,14 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 	}
 	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
 		body, timeout, default_action, false, pid, NULL, 0, NULL, urgency >= 2);
+	struct toast *toast = toast_by_id(notify, id);
+	if (toast) {
+		toast->sender = sd_bus_track_unref(toast->sender);
+		if (default_action && toast->client &&
+				sd_bus_track_new(bus->bus, &toast->sender, NULL, NULL) >= 0) {
+			sd_bus_track_add_sender(toast->sender, m);
+		}
+	}
 	return sd_bus_reply_method_return(m, "u", id);
 }
 
@@ -2079,6 +2178,7 @@ static const sd_bus_vtable notify_vtable[] = {
 	SD_BUS_METHOD("GetServerInformation", "", "ssss", method_server_information,
 		SD_BUS_VTABLE_UNPRIVILEGED),
 	SD_BUS_SIGNAL("NotificationClosed", "uu", 0),
+	SD_BUS_SIGNAL("ActivationToken", "us", 0),
 	SD_BUS_SIGNAL("ActionInvoked", "us", 0),
 	SD_BUS_VTABLE_END,
 };
@@ -2087,6 +2187,7 @@ static void notify_bus_close(struct notify_bus *bus) {
 	struct toast *toast;
 	wl_list_for_each(toast, &bus->notify->toasts, link) {
 		if (toast->bus == bus) {
+			toast->sender = sd_bus_track_unref(toast->sender);
 			toast->bus = NULL; // nobody left to tell about it
 		}
 	}
