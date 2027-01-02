@@ -72,7 +72,7 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 - **A game** is for several people at once, each with their own pointer: who takes part, colours and
   names, turns, points and the result are the same in all of them, and come with the widgets
   ([`js/game.jsx`](js/game.jsx)). Whoever writes one, a person or a model, only writes its rules and
-  its field: see *Games* in [`API.md`](API.md). In the library there are air hockey (two to four) and painting the floor (one to eight).
+  its field: see *Games* in [`API.md`](API.md).
 
 `qoo-widgets help` lists what a terminal or a script can do. Agents write widgets by
 [`API.md`](API.md), and see what theirs looks like with `qoo-widgets check FILE PICTURE.png`.
@@ -83,7 +83,7 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 |---|---|
 | Every day | clock, weather, calendar, countdown, focus timer, habits, world clocks, picture, moon |
 | Together | to-do, drawing, note, text pad, shapes and callouts, poll, board, score, who is here |
-| Games | snakes, four in a row, dots and boxes, chess, fireflies (a race with a die), air hockey, painting the floor, pairs, night watch (all together) |
+| Games | snakes, four in a row, dots and boxes, chess, fireflies (a race with a die), air hockey, painting the floor, out of the ring, light trails, pairs, night watch (all together) |
 | To read | news and feeds, Hacker News, on this day, links, a page of HTML |
 | Numbers | this computer, currencies, coins, a repository |
 
