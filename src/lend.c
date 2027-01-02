@@ -1,11 +1,15 @@
 /* The Lend page, Controlplaine installs and the adapters they use. */
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include "sheet.h"
@@ -59,6 +63,7 @@ static bool agent_program(struct qoo_server *server, char *path, size_t size) {
 
 static void installs_save(struct qoo_server *server) {
 	char key[32], value[420];
+	server->installs_loaded = true; // (from now on there is a list, if an empty one)
 	for (int i = 0; i < QOO_MAX_INSTALLS; i++) {
 		snprintf(key, sizeof(key), "install.%d", i + 1);
 		if (i < server->ninstalls) {
@@ -81,10 +86,63 @@ static const char *agent_local(struct qoo_server *server) {
 	return local && local[0] ? local : "http://127.0.0.1:7710";
 }
 
-/* The installs kept last time. The first time there is one: the
- * Controlplaine on this machine, where the adapter looks by default. */
+/* Is there anything at that address of this machine? Only a loopback address is tried,
+ * where the answer is there at once: nobody listens, or somebody does. Of any other it is
+ * taken to be so. (The page is built again and again: every few seconds is enough.) */
+static bool here_listens(const char *url) {
+	static char asked[256];
+	static int64_t at;
+	static bool listens;
+	if (!strcmp(asked, url) && qoo_now_msec() - at < 3000) {
+		return listens;
+	}
+	snprintf(asked, sizeof(asked), "%.255s", url);
+	at = qoo_now_msec();
+	listens = true;
+	bool plain = !strncmp(url, "http://", 7);
+	const char *host = strstr(url, "://");
+	host = host ? host + 3 : url;
+	struct sockaddr_in v4 = {.sin_family = AF_INET};
+	struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_addr = in6addr_loopback};
+	bool six = !strncmp(host, "[::1]", 5);
+	size_t len = six ? 5 : strcspn(host, ":/");
+	int port = host[len] == ':' ? atoi(host + len + 1) : plain ? 80 : 443;
+	char name[64];
+	snprintf(name, sizeof(name), "%.*s", (int)len, host);
+	if (!strcmp(name, "localhost")) {
+		v4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	} else if (!six && (len >= sizeof(name) || inet_pton(AF_INET, name, &v4.sin_addr) != 1 ||
+			ntohl(v4.sin_addr.s_addr) >> 24 != 127)) {
+		return listens;
+	}
+	v4.sin_port = v6.sin6_port = htons((uint16_t)port);
+	int fd = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd < 0) {
+		return listens;
+	}
+	int error = 0;
+	socklen_t size = sizeof(error);
+	if (connect(fd, six ? (struct sockaddr *)&v6 : (struct sockaddr *)&v4,
+			six ? sizeof(v6) : sizeof(v4)) != 0) {
+		struct pollfd wait = {.fd = fd, .events = POLLOUT};
+		error = errno;
+		if (error == EINPROGRESS && poll(&wait, 1, 20) == 1) {
+			getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size);
+		}
+	}
+	close(fd);
+	listens = error != ECONNREFUSED;
+	return listens;
+}
+
+/* The installs kept last time. Before there are any, it is the Controlplaine on this
+ * machine, where the adapter looks by default: if there is one. (If not, it is looked for
+ * again the next time, and the page does not offer what nobody can be lent to by.) */
 static void installs_load(struct qoo_server *server) {
 	if (server->installs_loaded) {
+		return;
+	}
+	if (!qoo_setting_get(server, "installs") && !here_listens(agent_local(server))) {
 		return;
 	}
 	server->installs_loaded = true;
@@ -165,6 +223,66 @@ static bool clean_url(char *to, size_t size, const char *from) {
 	return !plain || !strcmp(name, "localhost") || !strcmp(name, "[::1]") ||
 		(len < sizeof(name) && inet_pton(AF_INET, name, &v4) == 1 &&
 			ntohl(v4.s_addr) >> 24 == 127); // (an address, not "127.example.com")
+}
+
+/*
+ * An address as people give it: typed without https://, or taken from the browser with the
+ * page they were at behind it. Only the server counts. `why` is what to say if it is none.
+ */
+static bool typed_url(char *to, size_t size, const char *from, const char **why) {
+	static const char *const none = "that is not an address. One looks like "
+		"cp.example.com, or https://cp.example.com";
+	char text[512], full[600];
+	*why = none;
+	g_strlcpy(text, from, sizeof(text));
+	g_strstrip(text);
+	char *host = strstr(text, "://");
+	char *name = host ? host + 3 : text;
+	name[strcspn(name, "/?#")] = '\0';
+	if (host) {
+		*host = '\0';
+		bool plain = !g_ascii_strcasecmp(text, "http"); // (a phone begins it with a capital)
+		if (!plain && g_ascii_strcasecmp(text, "https")) {
+			return false;
+		}
+		snprintf(full, sizeof(full), "%s://%s", plain ? "http" : "https", name);
+		if (plain && name[0] && !strchr(name, '@')) {
+			*why = "http:// is not encrypted, so it is only for this machine. "
+				"Use the address with https://";
+		}
+		return clean_url(to, size, full);
+	}
+	/* Without it, a word or two are no address yet: a dot or a port makes it one. */
+	size_t len = name[0] == '[' ? strcspn(name, "]") + 1 : strcspn(name, ":");
+	if (len > strlen(name) || (!memchr(name, '.', len) && name[len] != ':' &&
+			name[0] != '[' && strcmp(name, "localhost"))) {
+		return false;
+	}
+	for (const char *p = name; *p; p++) {
+		if (!(*p & 0x80) && !g_ascii_isalnum(*p) && !strchr(".-_:[]", *p)) {
+			return false;
+		}
+	}
+	if (name[len] && (name[len] != ':' || !name[len + 1] ||
+			name[len + 1 + strspn(name + len + 1, "0123456789")])) {
+		return false;
+	}
+	/* This machine itself is asked without encryption, as it is everywhere else here. */
+	snprintf(full, sizeof(full), "http://%s", name);
+	if (clean_url(to, size, full)) {
+		return true;
+	}
+	snprintf(full, sizeof(full), "https://%s", name);
+	return clean_url(to, size, full);
+}
+
+/* What may be the matter with an address where nobody answers, if that can be told. */
+static const char *unreached(const char *url) {
+	const char *host = strstr(url, "://");
+	host = host ? host + 3 : url;
+	size_t len = strcspn(host, ":/");
+	return len > 7 && !g_ascii_strncasecmp(host + len - 7, ".ts.net", 7) ?
+		" Names that end in ts.net need Tailscale on this machine, signed in." : "";
 }
 
 /* ---- asking a Controlplaine about itself --------------------------------- */
@@ -317,13 +435,12 @@ static void install_file(struct qoo_server *server, const char *what, char *path
 static void install_add_begin(struct qoo_server *server, const char *name,
 		const char *url, const char *expect) {
 	char clean[256], file[512], ask[300];
+	const char *why = "there are as many as the list can hold";
 	if (server->install_pending.active) {
 		return;
 	}
-	if (server->ninstalls >= QOO_MAX_INSTALLS || !clean_url(clean, sizeof(clean), url)) {
-		snprintf(server->install_note, sizeof(server->install_note),
-			"Not added: an address is https:// and a name, with nothing after it "
-			"(http:// only for this machine).");
+	if (server->ninstalls >= QOO_MAX_INSTALLS || !typed_url(clean, sizeof(clean), url, &why)) {
+		snprintf(server->install_note, sizeof(server->install_note), "Not added: %s.", why);
 		return;
 	}
 	for (int i = 0; i < server->ninstalls; i++) {
@@ -385,9 +502,14 @@ static void installs_poll(struct qoo_server *server) {
 			snprintf(added->url, sizeof(added->url), "%.255s", url);
 			snprintf(added->cpi, sizeof(added->cpi), "%s", answered ? cpi : "");
 			installs_save(server);
-			if (!answered) {
+			if (!answered && !qoo_program_exists("curl")) {
 				snprintf(server->install_note, sizeof(server->install_note),
-					"Added %.40s, but %.120s did not answer just now.", label, url);
+					"Added %.40s. Nobody has asked it who it is: that takes curl, which "
+					"is not on this machine.", label);
+			} else if (!answered) {
+				snprintf(server->install_note, sizeof(server->install_note),
+					"Added %.40s, but %.90s did not answer just now.%s", label, url,
+					unreached(url));
 			} else if (!strstr(buffer, "\"qoo_v1\"")) {
 				snprintf(server->install_note, sizeof(server->install_note),
 					"Added %.40s. It does not say it can be lent a qoo desktop; "
@@ -1088,7 +1210,8 @@ void sheet_build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 			if (running) {
 				snprintf(line, sizeof(line), "Loading tasks…");
 			} else {
-				snprintf(line, sizeof(line), "%s didn't answer. Try again.", to->name);
+				snprintf(line, sizeof(line), "%s didn't answer. Try again.%s", to->name,
+					unreached(to->url));
 			}
 			sheet_add_row(sheet, ROW_TEXT, "lend-note", line);
 			if (last[0] && strcmp(last, "The server did not answer.")) {
@@ -1131,12 +1254,33 @@ void sheet_build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet_add_text(sheet, "An agent gets a pointer of its own. It works beside you and never "
 		"takes yours, and you can pause it or end the loan at any time, from the bar. "
 		"Where does it run?");
-	sheet_add_header(sheet, "Controlplaine installs");
+	bool here = here_listens(agent_local(server));
+	const char *adapter = strrchr(agent_command(server), '/');
+	adapter = adapter ? adapter + 1 : agent_command(server);
 	if (!found) {
-		snprintf(line, sizeof(line), "%.80s is not installed here. In "
-			"Controlplaine, open Permissions and choose Share a Qoo desktop to "
-			"get it.", agent_command(server));
-		sheet_add_text(sheet, line);
+		/* First, because nothing below can be done before. The page looks for it each
+		 * time that it is built, and that is every moment while it is open. */
+		struct utsname machine;
+		const char *kind = uname(&machine) ? "" : machine.machine;
+		sheet_add_header(sheet, "Needed first");
+		if (strchr(agent_command(server), '/')) {
+			snprintf(line, sizeof(line), "Lending goes through %.200s, and there is no such "
+				"program. Put it there, and this page goes on by itself.",
+				agent_command(server));
+		} else {
+			snprintf(line, sizeof(line), "Lending goes through %.80s, a small program that "
+				"belongs to Controlplaine. It is not on this machine yet. Ask whoever looks "
+				"after your Controlplaine for the one for Linux on %.20s, and put it into "
+				"~/.local/bin. This page then goes on by itself.", adapter,
+				!strcmp(kind, "x86_64") ? "amd64" : !strcmp(kind, "aarch64") ? "arm64" : kind);
+		}
+		sheet_add_row(sheet, ROW_TEXT, "needed", line);
+	}
+	sheet_add_header(sheet, "Controlplaine installs");
+	if (!server->ninstalls) {
+		sheet_add_row(sheet, ROW_TEXT, "none", here ? "There are none in the list." :
+			"There is no Controlplaine on this machine. Add the one where your agents work: "
+			"copy its address from your browser and paste it below.");
 	}
 	for (int i = 0; i < server->ninstalls; i++) {
 		struct qoo_install *install = &server->installs[i];
@@ -1161,21 +1305,26 @@ void sheet_build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->a = install->id;
 		row->button = !lent && !other;
 		row->disabled = !found || lent || other;
+		if (!found && !lent && !other) {
+			snprintf(row->value, sizeof(row->value), "needs %.60s", adapter);
+		}
 		sheet_add_sep(sheet);
 	}
 	if (server->ninstalls < QOO_MAX_INSTALLS) {
 		row = sheet_add_field(sheet, "new-name", "Add an install", server->install_draft_name,
-			"what to call it: Production, Studio…", ACT_INSTALL_DRAFT);
+			"its own name, if you leave this empty", ACT_INSTALL_DRAFT);
 		row->b = 0;
 		row = sheet_add_field(sheet, "new-server", "at the address", server->install_draft_url,
-			"https://…", ACT_INSTALL_DRAFT);
+			"cp.example.com", ACT_INSTALL_DRAFT);
 		row->b = 1;
 		row = sheet_add_item(sheet, "add-install", server->install_pending.active ?
 			"Asking it who it is…" : "Add", ACT_INSTALL_ADD);
 		row->button = true;
 		row->disabled = !server->install_draft_url[0] || server->install_pending.active;
 		/* The ones the Controlplaine here is connected to, if asked for. */
-		if (server->install_find == 0) {
+		if (!here && server->install_find != 2) {
+			; // (there is none to ask)
+		} else if (server->install_find == 0) {
 			row = sheet_add_item(sheet, "find", "Find the installs this machine's "
 				"Controlplaine knows", ACT_INSTALL_FIND);
 			snprintf(row->value, sizeof(row->value), "asks it");
@@ -1235,6 +1384,7 @@ bool sheet_run_lend(struct qoo_sheet *sheet, int action,
 		action < ACT_INSTALL_DRAFT) || action == ACT_LEND_GO ?
 		install_by_id(server, row->a) : NULL;
 	char text[300];
+	const char *why;
 	switch (action) {
 	case ACT_LEND:
 		sheet->lend = true;
@@ -1324,10 +1474,8 @@ bool sheet_run_lend(struct qoo_sheet *sheet, int action,
 		}
 		break;
 	case ACT_INSTALL_URL:
-		if (install && !clean_url(text, sizeof(text), row->value)) {
-			snprintf(server->install_note, sizeof(server->install_note),
-				"Not changed: an address is https:// and a name, with nothing after "
-				"it (http:// only for this machine).");
+		if (install && !typed_url(text, sizeof(text), row->value, &why)) {
+			snprintf(server->install_note, sizeof(server->install_note), "Not changed: %s.", why);
 		} else if (install && !install_running(server, install) &&
 				strcmp(text, install->url)) {
 			snprintf(install->url, sizeof(install->url), "%.255s", text);

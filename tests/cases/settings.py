@@ -2,6 +2,7 @@
 import contextlib
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -11,6 +12,7 @@ from support import (
     ROOT, qooctl, wait_for, read, expect_file, sheet, sheet_row, person, press, may, pick, row_in_view,
     click_row, qooers, chosen_of, desktop_names, desktops, desktops_of, near, Reopening, middle,
     infinite, screen_name, no_admin, Own, homes, one_replacement, Session, lend, plugged, answer,
+    CONTROLPLAINE_HERE,
 )
 
 
@@ -421,6 +423,9 @@ echo eof > {said}.end
     # Agents: a Controlplaine install is added once, and asked for its tasks
     # whenever the desktop is to be lent.
     s.cmd("set", "agent.command", text=adapter)
+    here = socket.create_server(("127.0.0.1", 0))
+    address = f"http://127.0.0.1:{here.getsockname()[1]}"
+    s.cmd("set", "agent.local", text=address)
     qooers(s)
     click_row(s, "lend")
 
@@ -428,7 +433,8 @@ echo eof > {said}.end
         return [r["id"] for r in sheet(s)["rows"]]
 
     first = sheet_row(s, "install-1")  # (the one on this machine is there to start with)
-    assert (first["label"], first["value"]) == ("This machine", "http://127.0.0.1:7710"), first
+    assert (first["label"], first["value"]) == ("This machine", address), first
+    here.close()
     click_row(s, "new-name")
     s.type(1, "Studio")
     s.cmd("key", 1, "Tab")
@@ -1086,6 +1092,9 @@ def test_lending_is_an_admin_page(s):
     wait_for(lambda: not sheet(s, c) or rows() == usual, "lending to go")
 
 
+test_lending_is_an_admin_page.settings = CONTROLPLAINE_HERE
+
+
 def lends_by_the_page(s):
     """An adapter that says to qoo what it finds in a file, and what lends by the page with it
     and returns what it was told. (A line "once PATH" waits until there is that.)"""
@@ -1192,6 +1201,7 @@ def test_lending_says_yes_once(s):
     s.alive()
 
 
+test_lending_says_yes_once.settings = CONTROLPLAINE_HERE
 test_lending_says_yes_once.env = {"QOO_AGENT_WINDOWS": None}
 
 
@@ -1749,6 +1759,93 @@ while q.cmd("me")["ok"]:
 
 test_two_active_installs.settings = (
     "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
+
+
+def test_lending_without_the_adapter(s):
+    """Nothing can be lent before Controlplaine's own program is here. That is said first, with
+    what to do; a button that does nothing says why; and it goes on by itself."""
+    adapter = os.path.join(s.dir, "controlplaine-try")
+    free = socket.create_server(("127.0.0.1", 0))  # (a port where nobody answers from now on)
+    local = f"http://127.0.0.1:{free.getsockname()[1]}"
+    free.close()
+    s.cmd("set", "agent.local", text=local)
+    s.cmd("set", "agent.command", text="controlplaine-try")
+    s.cmd("sheet", 1, "settings", "agents")
+    ids = lambda: [r["id"] for r in sheet(s)["rows"]]
+    needed = sheet_row(s, "needed")["label"]
+    assert "controlplaine-try" in needed and "~/.local/bin" in needed and "Permissions" not in needed, needed
+    assert {"x86_64": "amd64", "aarch64": "arm64"}.get(os.uname().machine, os.uname().machine) in needed, needed
+    # There is no Controlplaine on this machine: it is not offered, and not asked for others.
+    assert "no Controlplaine on this machine" in sheet_row(s, "none")["label"]
+    assert not {"install-1", "find"} & set(ids()) and "installs" not in s.cmd("settings")["settings"]
+    assert ids().index("needed") < ids().index("none") < ids().index("new-server")
+
+    def add(address, paste=False):
+        click_row(s, "new-server")
+        s.cmd("key", 1, "ctrl+a")
+        if paste:
+            s.cmd("clip", 1, "set", text=address)
+            s.cmd("key", 1, "ctrl+v")
+            wait_for(lambda: sheet_row(s, "new-server")["value"] == address.strip(), "the address to be pasted")
+            s.cmd("key", 1, "Return")
+        else:
+            s.type(1, address + "\n")
+        click_row(s, "add-install")
+        wait_for(lambda: sheet_row(s, "add-install")["label"] == "Add" and "note" in ids(), "it to be asked")
+        return sheet_row(s, "note")["label"]
+
+    # What is no address is not taken for one.
+    for wrong in ("studio", "studio upstairs.example", "cp.example:", "cp.example:80a", "ftp://cp.example",
+                  "me@cp.example", "https://me@cp.example", "https://", "http://cp.example"):
+        said = add(wrong)
+        assert said.startswith("Not added: ") and "install-1" not in ids(), (wrong, said)
+    assert "not encrypted" in said, said
+    # Pasted from the browser, it comes with the page. Typed, it comes without https://.
+    tailnet = "https://a-machine-with-a-long-name.tail0123456.ts.net"
+    said = add(tailnet + "/?project=a#/permissions\n", paste=True)
+    assert said.startswith("Added a-machine-with") and "did not answer" in said and "Tailscale" in said, said
+    said = add("cp.example:8443")
+    assert said.startswith("Added cp.example:8443, but") and "Tailscale" not in said, said
+    add("Https://Other.example/")
+    add(local[len("http://"):] + "/")  # (this machine itself is asked without)
+    assert [sheet_row(s, f"install-{n}")["value"] for n in (1, 2, 3, 4)] == [
+        tailnet, "https://cp.example:8443", "https://Other.example", local]
+    assert "already in the list" in add(tailnet[len("https://"):])
+    assert "none" not in ids()
+    row = sheet_row(s, "lend-1")
+    assert not row["enabled"] and row["value"] == "needs controlplaine-try", row
+    s.screenshot("lend-needs")
+    # The program comes: the open page sees it by itself.
+    with open(adapter, "w") as f:
+        f.write("#!/bin/sh\nprintf 'Choose a task on x\\n  1  demo/main\\nTask number (Enter to cancel) '\nread line\n")
+    os.chmod(adapter, 0o755)
+    os.makedirs(os.path.join(s.env["HOME"], ".local", "bin"), exist_ok=True)
+    os.symlink(adapter, os.path.join(s.env["HOME"], ".local", "bin", "controlplaine-try"))
+    wait_for(lambda: "needed" not in ids() and sheet_row(s, "lend-1")["enabled"], "the page to go on")
+    assert sheet_row(s, "lend-1")["value"] == ""
+    click_row(s, "lend-1")
+    assert sheet_row(s, "task-1")["label"] == "demo/main"
+    s.alive()
+
+
+def test_this_machine_is_offered_when_it_answers(s):
+    """The Controlplaine on this machine is there to start with if there is one, also if it only
+    came while the page was open. Once it is taken out of the list it stays out."""
+    with socket.create_server(("127.0.0.1", 0)) as before:
+        port = before.getsockname()[1]
+    s.cmd("set", "agent.local", text=f"http://localhost:{port}")
+    s.cmd("sheet", 1, "settings", "agents")
+    ids = lambda: [r["id"] for r in sheet(s)["rows"]]
+    assert "none" in ids() and "install-1" not in ids()
+    with socket.create_server(("127.0.0.1", port)):
+        wait_for(lambda: "install-1" in ids() and "find" in ids(), "the one on this machine", timeout=10)
+        assert sheet_row(s, "install-1")["label"] == "This machine" and "none" not in ids()
+        click_row(s, "install-1", part="tail")
+        wait_for(lambda: "install-1" not in ids(), "it to go")
+        s.cmd("sheet", 1, "close")
+        s.cmd("sheet", 1, "settings", "agents")
+        assert "install-1" not in ids() and "none in the list" in sheet_row(s, "none")["label"]
+    s.alive()
 
 
 def test_two_lend_at_once(s):

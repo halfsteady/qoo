@@ -14,7 +14,7 @@ from support import (
     Typist,
     ROOT, qooctl, wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, may, pick,
     switch, reset, click_row, qooers, chosen_of, desktops, near, shot_image, middle, lend, screen_name,
-    Told, titled, usable, refused, level, Own, one_replacement,
+    Told, titled, usable, refused, level, Own, one_replacement, CONTROLPLAINE_HERE,
 )
 
 
@@ -728,6 +728,9 @@ def test_an_agents_container(s):
     assert sheet_row(s, "lend-apart")["pick"] == "In a container"
     s.alive()
     shutil.rmtree(APART_TOOLS)
+
+
+test_an_agents_container.settings = CONTROLPLAINE_HERE
 
 
 def test_an_agents_container_has_its_own_browser(s):

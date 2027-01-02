@@ -1372,8 +1372,10 @@ and limits what they can do through that connection.
 
 **Lend from Qooers.** Open *Apps → Qooers → Lend to an agent…* for
 Controlplaine. Choose an install, then a task. The local install is
-there to start with. You can add others by address or find those the
-local install knows. Choose permissions, desktops and where programs
+there to start with if it is running. Add others by address, typed or
+pasted from your browser, or find those the local install knows. If
+`controlplaine-qoo` is missing, the page says so and continues as soon as
+it is in `~/.local/bin`. Choose permissions, desktops and where programs
 run. *Save as the usual permissions* keeps your choices for future
 loans. Press *Lend to* followed by the task name. This gives the loan
 to every terminal in the task without a second prompt. To start with

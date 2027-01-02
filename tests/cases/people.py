@@ -8,7 +8,7 @@ from support import (
     qooctl, wait_for, Session, read, panel_item, sheet, sheet_row, person, press, CAN, may, pick, switch,
     row_in_view, click_row, qooers, chosen_of, desktops_of, shot_image, Reopening, one_replacement, put,
     Guest, Wire, Image_open, lend, screen_name, usable, refused, level, shared_start, Own, Told, ids,
-    find_rows,
+    find_rows, CONTROLPLAINE_HERE,
 )
 
 
@@ -1818,6 +1818,9 @@ echo; echo "no such luck"; exit 1
     click_row(s, "drop-1")
     assert "loan-1" not in ids()
     s.alive()
+
+
+test_two_admins_with_the_qooers_app.settings = CONTROLPLAINE_HERE
 
 
 def test_the_qooers_app_when_people_go(s):

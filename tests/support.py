@@ -391,6 +391,10 @@ def sheet_row(s, row_id, cursor=1):
     return wait_for(find, f"row {row_id!r} in cursor {cursor}'s sheet")
 
 
+# The Controlplaine on this machine, in the list for lending. (By itself it is only if it answers.)
+CONTROLPLAINE_HERE = "installs=1\ninstall.1=This machine|http://127.0.0.1:7710||\n"
+
+
 def person(s, cursor):
     """The number of whoever has that cursor (or who goes by that name)."""
     return next(p["id"] for p in s.cmd("people")["people"] if cursor in (p["cursor"], p["name"]))
