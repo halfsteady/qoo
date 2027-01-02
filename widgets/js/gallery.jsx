@@ -115,7 +115,7 @@ function Needs({ needs, compact }) {
   </Layout>;
 }
 
-function Add({ now, width, compact, tap, at }) {
+function Add({ now, width, compact, low, tap, at }) {
   const { text = "", tab = "All" } = at, setText = (text) => at.set({ text, tab }), setTab = (tab) => at.set({ text, tab });
   const ideas = useMemo(() => IDEAS.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, 3), []);
   const shared = /^https?:\/\/\S+$|export default/.test(text.trim());
@@ -127,11 +127,11 @@ function Add({ now, width, compact, tap, at }) {
   const tabs = ["All", ...(mine.length || off.length ? ["Yours"] : []), ...(others.length ? [OTHERS] : []), ...new Set(now.widgets.filter((w) => !w.mine && w.kind).map((w) => w.kind))];
   const found = words.length ? all.filter((w) => words.some((x) => x.length > 2 && says(w).includes(x))) : all;
   const wide = cardWidth(width, 250);
-  const Categories = compact ? Col : Row;
+  const Categories = compact ? Col : Row, Page = low ? Scroll : Col, List = low ? Col : Scroll; // (on a phone's side all of it moves, and the widgets have the room)
   return (
-    <Col flex={1} gap={16}>
-      <Col gap={12} p={4}>
-        <Text size="2xl" weight="semibold">What do you want here?</Text>
+    <Page flex={1} gap={low ? 10 : 16}>
+      <Col gap={12} p={low ? 0 : 4}>
+        {!low && <Text size="2xl" weight="semibold">What do you want here?</Text>}
         <Field focus size={16} h={52} minH={52} px={16} radius={16} icon={none ? "search" : "sparkles"} value={text} onChange={setText} onSubmit={go} border={none ? "text/16" : "accent/55"}
           placeholder={none ? (width < 650 ? "Find or paste one" : "Find one below, or paste one that somebody shared") : width < 650 ? "Describe or paste" : "Say it in your own words, or paste one that somebody shared"}>
           {(shared || !none) && <Button kind="primary" icon="arrow-up" disabled={!ready} onClick={go}>{shared ? "Preview" : "Make it"}</Button>}
@@ -139,26 +139,26 @@ function Add({ now, width, compact, tap, at }) {
         {now.trouble ? <Text color="warn">{now.trouble}</Text>
           : shared ? <Text size="sm" color="dim">Review the widget before adding it.</Text>
           : none ? <Needs needs={now.needs} compact={compact} />
-          : now.maker === undefined || now.maker === null ? <Box h={26} />
+          : low ? null : now.maker === undefined || now.maker === null ? <Box h={26} />
           : <Row gap={8} align="center" clip><Text size="sm" color="faint">Such as</Text>{ideas.slice(0, Math.max(1, Math.floor((width - 58) / 215))).map((t) => <Row key={t} h={26} px={11} radius={13} bg="text/7" align="center" onClick={() => setText(t)}><Text size="sm" color="dim" lines={1}>{t}</Text></Row>)}</Row>}
       </Col>
       {now.page && <Row gap={14} p={16} radius={16} bg="text/6" border="accent/40" align="center">
         <Icon name="panel-top" size={22} color="accent" /><Col flex={1} gap={2}><Text weight="semibold">{now.page.host} is a page, not a widget</Text><Text size="sm" color="dim">It can lie on the desktop as it is, in a browser without anything around it.</Text></Col>
         <Button kind="primary" icon="plus" onClick={() => hub({ op: "add-page" })}>Put it there</Button></Row>}
-      {now.brought ? <Scroll flex={1} pb={24}><Brought b={now.brought} width={width} /></Scroll> : <>
+      {now.brought ? <List flex={low ? undefined : 1} pb={24}><Brought b={now.brought} width={width} /></List> : <>
         <Categories align={compact ? "start" : "center"} gap={compact ? 6 : 2}><Text weight="semibold">{words.length && found.length ? "Or one of these" : "Ready to use"}</Text>{!compact && <Spacer />}
           <Row wrap gap={2}>
-            {tabs.map((t) => <Row key={t} h={27} px={compact ? 7 : 11} radius={14} align="center" bg={t === tab ? "accent/26" : undefined} onClick={() => setTab(t)}><Text size="sm" weight="medium" color={t === tab ? "accent" : "dim"}>{t}</Text></Row>)}
+            {tabs.map((t) => <Row key={t} h={tap ? 34 : 27} px={compact ? 7 : 11} radius={17} align="center" bg={t === tab ? "accent/26" : undefined} onClick={() => setTab(t)}><Text size="sm" weight="medium" color={t === tab ? "accent" : "dim"}>{t}</Text></Row>)}
           </Row>
         </Categories>
         <Undo now={now} tap={tap} />
-        <Scroll flex={1} pb={24}>
+        <List flex={low ? undefined : 1} pb={24}>
           {found.length === 0 && !now.waiting && <Text color="dim">{tab === "Yours" && !mine.length ? "There are none now. “Save to my widgets” in the menu of a widget puts it here." : !words.length ? "No widgets in this category." : none ? "No matches. Try another search or clear the field to see all widgets." : "No matches. Press Enter to request a new widget."}</Text>}
           <Row wrap gap={14}>{found.map((w) => <Card key={w.id} w={w} width={wide} tap={tap} />)}</Row>
           {now.said && <Well>{now.said}</Well>}
           {tab === "Yours" && !words.length && <Gone all={off} tap={tap} title="Taken off the list" op="list-again" />}
-        </Scroll></>}
-    </Col>
+        </List></>}
+    </Page>
   );
 }
 
@@ -487,14 +487,14 @@ function How({ now, width }) {
   );
 }
 
-export default function Gallery({ settings, width }) {
+export default function Gallery({ settings, width, height }) {
   const now = settings.now ?? { widgets: [], waiting: true }; // (one can type at once, before it is known what there is)
   const [want, setWant] = useState(null), view = want && want.over === settings.now ? want.view : now.view ?? "add"; // (until it is there)
   const go = (v) => { if (v !== view) { setWant({ view: v, over: settings.now }); hub({ op: "view", view: v }); } };
-  const compact = width < 600, pad = compact ? 14 : 24, tap = compact || !!now.tap, [at, setAt] = useState({});
+  const compact = width < 600, pad = compact ? 14 : 24, low = !compact && height < 420, tap = compact || !!now.tap, [at, setAt] = useState({});
   const View = { on: On, one: One, history: Past, settings: How }[view] ?? Add, from = view !== "one" ? view : now.one?.saved ? "add" : "on";
   return (
-    <Col flex={1} px={pad} pt={14} gap={14}>
+    <Col flex={1} px={pad} pt={low ? 8 : 14} gap={low ? 8 : 14}>
       <Row gap={4} align="center">
         <Pill compact={compact} icon="plus" on={from === "add"} onClick={() => go("add")}>{compact ? "Add" : "Add one"}</Pill>
         <Pill compact={compact} icon="layout-grid" on={from === "on"} onClick={() => go("on")}>{(compact ? "Desktops" : "On the desktops") + (now.count ? "  " + now.count : "")}</Pill>
@@ -502,7 +502,7 @@ export default function Gallery({ settings, width }) {
         {now.admin && <Pill compact={compact} icon="history" on={view === "history"} onClick={() => go("history")}>History</Pill>}
         {now.admin && <Pill compact={compact} icon="settings" on={view === "settings"} onClick={() => go("settings")}>Settings</Pill>}
       </Row>
-      <View now={view === (now.view ?? "add") ? now : { widgets: now.widgets }} width={width - 2 * pad} compact={compact} tap={tap} at={{ ...at, set: setAt }} settings={settings} />
+      <View now={view === (now.view ?? "add") ? now : { widgets: now.widgets }} width={width - 2 * pad} compact={compact} low={low} tap={tap} at={{ ...at, set: setAt }} settings={settings} />
     </Col>
   );
 }
