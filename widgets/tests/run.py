@@ -2343,6 +2343,21 @@ def test_gallery_phone():
         assert added["name"] == "This computer", added
 
 
+def test_gallery_sideways():
+    """On a phone's side the widgets have most of the page, and all of it moves: what one looks for does not stay in the way."""
+    with Session("gallery_sideways", env={"QOO_HEADLESS_SIZE": "844x390"}) as q:
+        q.call(op="open", by=1)
+        w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and w["height"] <= 360 and w, lambda: q.window_of("qoo.widgets"))
+        card = lambda y: lambda image: image.getpixel((32, y))[2] > 75
+        gallery_shows(q, w, "the first row of them", lambda image: card(215)(image) and card(310)(image))
+        q.shot("gallery-sideways")
+        q.cmd("move", 1, w["x"] + 400, w["y"] + 250)
+        for _ in range(4):
+            q.cmd("scroll", 1, 1)
+        gallery_shows(q, w, "them right below the pages", lambda image: card(95)(image))
+        q.shot("gallery-sideways-down")
+
+
 def test_gallery_window():
     """It is a window like any other: moved by its title bar and closed there, by whoever has it."""
     with Session("gallery_window") as q:
@@ -4939,7 +4954,7 @@ def test_named_by_touch():
         library_shown(q, w)
         click(75, 280) # Yours
         time.sleep(2)
-        click(343 + 14, 495 - 16)
+        click(343 + 14, 502 - 16)
         wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
         time.sleep(0.6)
         q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
