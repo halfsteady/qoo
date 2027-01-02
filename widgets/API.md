@@ -184,10 +184,12 @@ export default function Stars() {
 - `open: true`: no rounds and no waiting, whoever presses takes part (a puzzle, a shared board).
 - With `turns` or `open` the round is kept, also when qoo starts anew: then everything you put on `g` and `p` must be plain data.
 
-**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `out`;
+**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `out`, `rest` (seconds until they are in it again);
 `p.at.x`, `p.at.y` where they point (the arrow keys move that, too), `p.down` (they press), `p.way.x`, `p.way.y` (arrows held). Put your own on it.
 
 **g** also has: `g.end(p)` they have won (`[p, q]`: both, nothing: a draw, a text: what to say instead); `g.out(p)` is out, and the last one left has won;
+`g.out(p, 2)` is out for two seconds, which the line with everybody in it counts down, and then `join(g, p)` is called again (with `step`: leave out who is `p.out`);
+`g.free(edge, more)` a place `[x, y]` to begin at, with most room from every pointer and player (`p.x`, `p.y`), and from the places in `more`;
 `g.ready()` 3, 2, 1 again, after a goal; `g.later(ms, fn)` in this round (with turns nobody can press until then);
 `g.animate(ms)` draws for so long, for a piece that moves in a game without `step`: take the time from `g.now` (ms);
 `g.by(e)` the player of an event, or null if it is not for them now (they do not play, or it is not their turn); `g.follow(p, most)`; `g.time` left, `g.clock` gone, in seconds; `g.round`.

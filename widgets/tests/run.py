@@ -4894,6 +4894,11 @@ function useTold(g, more) {
         self.move(who, x, y)
         self.q.cmd("button", getattr(who, "cursor", who), "left")
 
+    def alone(self, who):
+        """Who is in and waits for somebody plays the computer instead."""
+        time.sleep(0.2)
+        self.q.cmd("key", getattr(who, "cursor", who), "Return")
+
     def until(self, what, why, timeout=12):
         return wait_for(what, lambda: f"{why}: {self.q.data(self.id)}", timeout=timeout)
 
@@ -5179,6 +5184,84 @@ def test_game_names():
         g.until(lambda: tag(ana), "Ana's name where the widget was")
 
 
+WAITS = """
+export const widget = {name: "Waits", size: [480, 420]};
+export default function Waits() {
+  const game = useGame({players: [2, 8], start(g) { g.log = []; }, step() {}, join(g, p) { [p.x, p.y] = g.free(); g.log.push(p.name); },
+    press(g, p, x, y, e) { if (e.button === 2) g.end(g.players[0]); else { p.points += 7; if (x > g.w / 2) g.out(p, 3); } } });
+  return <Game of={game} how="Press." />;
+}
+"""
+
+
+def test_game_out_for_a_while():
+    """Somebody is out for some seconds: the line with everybody in it counts them, and still says that they lead."""
+    from PIL import Image
+    with Session("game-out") as q:
+        g = Played(q, WAITS, "(g) => ({board: {log: g.log, rest: g.players.map((p) => Math.ceil(p.rest))}})")
+        kim = q.s.new_cursor("Kim")
+        g.press(1, 100, 300)
+        g.press(kim, 100, 380)
+        g.press(1, 100, 300)
+        g.until(lambda: g.phase == "play", "it to begin")
+        def line(name):
+            """How much of their colour is in that line, and of the crown's."""
+            q.shot(f"game-out-{name}")
+            (x, y), want = q.at(g.w, 0, 0), [int(g.one("1")["color"][i:i + 2], 16) for i in (1, 3, 5)]
+            picture = Image.open(f"{OUT}/game-out-{name}.png").convert("RGB").crop((round(x), round(y), round(x) + 480, round(y) + 43))
+            like = lambda want: sum(n for n, p in picture.getcolors(1 << 20) if max(abs(a - b) for a, b in zip(p, want)) < 24)
+            return like(want), like([255, 210, 63])
+        full, crown = line("in")
+        assert full > 150 and not crown, (full, crown)
+        g.press(1, 400, 300)
+        g.until(lambda: g.one("1")["out"] and g.board["rest"] == [3, 0], "1 to be out")
+        empty, crown = line("out")
+        assert empty < full / 3 and crown > 25, (full, empty, crown)
+        assert g.phase == "play", "it ended, with one of two out for a moment"
+        g.press(1, 100, 300) # (nothing)
+        g.until(lambda: g.board["rest"] == [1, 0], "the seconds")
+        g.until(lambda: not g.one("1")["out"] and g.board["log"] == ["1", "Kim", "1"], "1 to come in anew")
+        assert g.one("1")["points"] == 7 and line("back")[0] > 150, (g.players, line("back"))
+
+
+def test_game_ranks():
+    """All of them are in the ranking, also in a small widget; the line with everybody in it ends where the widget does; and
+    nobody begins where somebody points."""
+    from PIL import Image
+    for w, h in ((480, 420), (300, 346), (234, 300)):
+        with Session(f"game-ranks-{w}") as q:
+            g = Played(q, WAITS.replace("[480, 420]", f"[{w}, {h}]").replace("join(g, p) { ", "join(g, p) { g.at = pointers().map((q) => [q.x / WIDE, (q.y - 46) / HIGH]); ").replace("WIDE", str(w)).replace("HIGH", str(h - 46)),
+                       "(g) => ({board: g.players.map((p) => [p.x / g.w, p.y / g.h])})")
+            people = [1] + [q.s.new_cursor(n) for n in ("Ana", "Kim", "Robin", "Alex", "Sam", "Bea", "Kai")]
+            for who in people:
+                g.press(who, w * 0.45, h * 0.55)
+            g.until(lambda: g.phase == "play" and len(g.players) == 8, "all of them to play")
+            near = min(math.hypot((x - 0.45) * w, (y - (h * 0.55 - 46) / (h - 46)) * (h - 46)) for x, y in g.board)
+            assert near > 0.16 * w, (near, g.board)
+            colors = [p["color"] for p in g.players]
+            def dots(name, box):
+                """How much of each one's colour is to be seen there."""
+                q.shot(name)
+                x, y = q.at(g.w, 0, 0)
+                picture = Image.open(f"{OUT}/{name}.png").convert("RGB").crop((round(x) + box[0], round(y) + box[1], round(x) + box[2], round(y) + box[3]))
+                seen = picture.getcolors(1 << 20)
+                return [sum(n for n, p in seen if max(abs(a - int(c[i:i + 2], 16)) for a, i in zip(p, (1, 3, 5))) < 20) for c in colors]
+            there = dots(f"game-ranks-{w}-line", (0, 0, w - 8, 43))
+            assert min(there) > 0.7 * max(there) > 50, ("somebody is not in the line, or only half", there)
+            for i, who in enumerate(people): # (each has other points)
+                for _ in range(i % 3 + 1):
+                    g.press(who, w * 0.3, h * 0.5)
+            for who in people:
+                q.cmd("move", who, 5, 5)
+            time.sleep(0.2)
+            g.move(1, w * 0.3, h * 0.97)
+            q.cmd("button", 1, "right")
+            g.until(lambda: g.phase == "lobby", "the end")
+            time.sleep(4.5) # (and nothing flies any more)
+            there = dots(f"game-ranks-{w}-end", (0, 47, w, h))
+            assert min(there) >= 24, ("somebody is not in the ranking", there)
+
+
 def test_game_away():
     """Turns with somebody away: nobody goes on for them at once, and once they are back the computer does not wait either."""
     source = """
@@ -5230,11 +5313,15 @@ def test_game_turns():
         def four(b, who):
             return any(all(0 <= r + i * dr < 6 and 0 <= c + i * dc < 7 and b[(r + i * dr) * 7 + c + i * dc] == who for i in range(4))
                        for r in range(6) for c in range(7) for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)))
-        # One alone, against the computer: that one does not let three become four.
+        # One alone: it waits for a second one, also if the same one presses again. For the computer there is a button.
         g.press(1)
         time.sleep(1)
-        assert g.phase == "lobby", "it does not wait for a second one"
         g.press(1)
+        g.press(1, 230, 380)
+        time.sleep(1)
+        assert g.phase == "lobby", "it does not wait for a second one"
+        g.press(1, 230, 421)
+        # That one does not let three become four.
         g.until(lambda: g.phase == "play" and g.turn == "1", "to begin with the one who came first")
         bot = g.names(bot=True)[0]
         for n in range(1, 4):
