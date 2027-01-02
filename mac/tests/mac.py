@@ -2497,11 +2497,51 @@ if [ -z "$key" ]; then
 	[ ! -e wrong-password ] || { echo "Permission denied" >&2; exit 255; }
 	exec sh -c "$last"
 fi
-line=$(grep -F "$(cut -d ' ' -f 2 "$KEY.pub")" .ssh/authorized_keys 2>/dev/null | head -n 1)
+line=$(grep -v "^#" .ssh/authorized_keys 2>/dev/null | grep -aF "$(cut -d ' ' -f 2 "$KEY.pub")" | head -n 1)
 [ -n "$line" ] || { echo "Permission denied (publickey)" >&2; exit 255; }
-line=${line#restrict,command=\"} line=${line%\" ssh-ed25519 *}
+case "$line" in *command=*) ;; *) exit ;; esac # (a login, whose shell has nothing to read)
+line=${line#*command=\"} line=${line%\" ssh-ed25519 *}
 exec sh -c "$(printf '%s' "$line" | sed 's/\\"/"/g')"
 """
+
+
+class ToTheMac:
+    """What mac/this-mac.sh finds: a machine whose user has `here` as home, and a Mac with `there`."""
+    THEIRS, OURS, OTHER = ("AAAAC3NzaC1lZDI1NTE5AAAAI" + end * 43 for end in "tmo")  # (keys, as ssh writes them)
+    APP = "$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host"
+
+    def __init__(self, s):
+        self.here, self.there, tools = (os.path.join(s.runtime, name) for name in ("here", "there", "tools"))
+        for folder in self.here, self.there, tools:
+            os.mkdir(folder)
+        self.tool(f"{tools}/ssh", SETUP_SSH)
+        self.tool(f"{tools}/ssh-keyscan", '#!/bin/sh\n[ ! -e "$THERE/off" ] || exit 0\nfor a; do :; done\n'
+                                          f'echo "$a ssh-ed25519 {self.THEIRS}"\n')
+        self.tool(f"{tools}/ssh-keygen", f"""#!/bin/sh
+if [ "$1" = -lf ]; then echo "256 SHA256:pretend no comment (ED25519)"; exit; fi
+for a; do :; done
+echo secret >"$a"; echo "ssh-ed25519 {self.OURS} qoo Mac windows" >"$a.pub"
+""")
+        self.data, self.config = f"{self.here}/.local/share", f"{self.here}/.config/qoo"
+        self.key, self.keys = f"{self.here}/.ssh/qoo-mac-window", f"{self.there}/.ssh/authorized_keys"
+        self.env = {**s.env, "HOME": self.here, "THERE": self.there, "KEY": self.key, "QOO_MAC": BIN,
+                    "PATH": f"{tools}:{os.environ['PATH']}", "XDG_CONFIG_HOME": f"{self.here}/.config",
+                    "XDG_DATA_HOME": self.data}
+
+    def tool(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+
+    def line(self, key=OURS, called=" qoo Mac windows", app=APP):
+        """What lets that key start the host there, and nothing else."""
+        return f'restrict,command="exec \\"{app}\\" --stdio" ssh-ed25519 {key}{called}'
+
+    def setup(self, answers, *argv):
+        done = subprocess.run(["sh", "mac/this-mac.sh", *argv], env=self.env, cwd=run.ROOT, input=answers,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        return done.returncode, done.stdout
 
 
 def test_mac_setup(s):
@@ -2510,32 +2550,10 @@ def test_mac_setup(s):
     stays, and once more puts nothing there twice."""
     mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
     mac.app(1, "com.example.Notes", "Notes")
-    here, there, tools = (os.path.join(s.runtime, name) for name in ("here", "there", "tools"))
-    for folder in here, there, tools:
-        os.mkdir(folder)
-    def tool(path, text):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(text)
-        os.chmod(path, 0o755)
-    key = "AAAAC3NzaC1lZDI1NTE5AAAAIJyZ0pp8FMWUmyxfmfXLkZlAmtWDWeEQ4trm1YJKwBCJ"
-    tool(f"{tools}/ssh", SETUP_SSH)
-    tool(f"{tools}/ssh-keyscan", f'#!/bin/sh\n[ ! -e "$THERE/off" ] || exit 0\nfor a; do :; done\necho "$a ssh-ed25519 {key}"\n')
-    tool(f"{tools}/ssh-keygen", """#!/bin/sh
-if [ "$1" = -lf ]; then echo "256 SHA256:pretend no comment (ED25519)"; exit; fi
-for a; do :; done
-echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
-""")
-    data, config = f"{here}/.local/share", f"{here}/.config/qoo"
-    env = {**s.env, "HOME": here, "THERE": there, "KEY": f"{here}/.ssh/qoo-mac-window", "QOO_MAC": BIN,
-           "PATH": f"{tools}:{os.environ['PATH']}", "XDG_CONFIG_HOME": f"{here}/.config", "XDG_DATA_HOME": data}
-    def setup(answers, *argv):
-        done = subprocess.run(["sh", "mac/this-mac.sh", *argv], env=env, cwd=run.ROOT, input=answers,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
-        return done.returncode, done.stdout
+    way = ToTheMac(s)
+    there, data, config, keys, setup, line = way.there, way.data, way.config, way.keys, way.setup, way.line()
     entry = lambda: [run.read(os.path.join(data, "applications", f)) for f in os.listdir(f"{data}/applications")
                      if "Name=Mac windows" in run.read(os.path.join(data, "applications", f))]
-    keys = f"{there}/.ssh/authorized_keys"
 
     # Nobody there, no name given, or not that Mac: nothing comes of it.
     open(f"{there}/off", "w").close()
@@ -2550,8 +2568,6 @@ echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
         f.write("ssh-ed25519 AAAAother somebody")  # (and no end of line)
     open(f"{there}/wrong-password", "w").close()
     code, text = setup("alex\nyes\n")
-    line = ('restrict,command="exec \\"$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host\\" --stdio" '
-            "ssh-ed25519 AAAAmine qoo Mac windows")
     assert code == 1 and line in text and run.read(keys) == "ssh-ed25519 AAAAother somebody", text
     assert not os.path.exists(data), "an entry that gets nowhere"
     os.unlink(f"{there}/wrong-password")
@@ -2564,7 +2580,7 @@ echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
     assert os.listdir(f"{there}/.ssh") == ["authorized_keys"], os.listdir(f"{there}/.ssh")
     ssh = run.read(f"{config}/mac.ssh")
     assert "HostName _gateway" in ssh and "User alex" in ssh and ssh.count("Host mac\n") == 1, ssh
-    assert "StrictHostKeyChecking yes" in ssh and key in run.read(f"{config}/mac.known_hosts")
+    assert "StrictHostKeyChecking yes" in ssh and way.THEIRS in run.read(f"{config}/mac.known_hosts")
     assert len(entry()) == 1 and '"--command=super"' in entry()[0] and '"mac"' in entry()[0], entry()
 
     # And now it is, and shares something.
@@ -2572,7 +2588,7 @@ echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
     host = "Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host"
     with open(keys, "w") as f:
         f.write(line.replace("$HOME/", "/nowhere/") + "\nssh-ed25519 AAAAother somebody\n")
-    tool(f"{there}/{host}", PRETEND_SSH.format(said=f"{there}/said", mac=mac.path, status=1))
+    way.tool(f"{there}/{host}", PRETEND_SSH.format(said=f"{there}/said", mac=mac.path, status=1))
     assert setup("", "alex@mac.example")[0] == 1, "nobody compared the key"
     code, text = setup("yes\n", "alex@mac.example")
     assert code == 0 and "It works" in text and "  Notes\n" in text, text
@@ -2586,9 +2602,86 @@ echo secret >"$a"; echo "ssh-ed25519 AAAAmine qoo Mac windows" >"$a.pub"
     mac.windows[11] = fakemac.Window(mac, 11, 1, "Page", w=300, h=200, color=GREEN)
     command = re.search("^Exec=(.*)$", entry()[0], re.M)[1]
     with open(os.path.join(run.OUT, f"{s.name}-qoo-mac.log"), "w") as log:
-        s.viewer = subprocess.Popen(["sh", "-c", "exec " + command], env=env, stdout=log, stderr=log)
+        s.viewer = subprocess.Popen(["sh", "-c", "exec " + command], env=way.env, stdout=log, stderr=log)
     s.helpers.append(s.viewer)
     wait_for(lambda: [w["title"] for w in s.windows().values()] == ["Page"], "the Mac's window", 15)
+
+
+def test_mac_setup_is_for_its_own_line(s):
+    """That file at the Mac has the lines of other machines, too, and maybe what lets its owner in. Whatever this
+    machine's key is, and whatever it is called, all of those are there afterwards as they were, to the byte."""
+    way = ToTheMac(s)
+    ours, other, line = way.OURS, way.OTHER, way.line
+    # (One has a letter that is no UTF-8, and the last one no end of line.)
+    others = b"\n".join([
+        line(other).encode(), line("AAAAC3NzaC1lZDI1NTE5AAAAI" + "n" * 43, "", "/Applications/Host").encode(),
+        f"ssh-ed25519 {other[:-1]}p somebody at home".encode(), b"",
+        "ssh-rsa AAAAB3NzaC1yc2E J\xf6rg".encode("latin-1"),
+        f"# ssh-ed25519 {ours} qoo Mac windows, until May".encode(), b"  # and these:",
+        b'from="10.0.0.0/8",command="uptime" ecdsa-sha2-nistp256 AAAAE2VjZHNh  me ssh-ed25519 me '])
+    os.makedirs(os.path.dirname(way.keys))
+    os.makedirs(os.path.dirname(way.key))
+
+    def put(path, what):
+        with open(path, "wb") as f:
+            f.write(what if isinstance(what, bytes) else what.encode())
+
+    def now():
+        with open(way.keys, "rb") as f:
+            return f.read()
+
+    def key(public):
+        put(way.key, "secret\n")
+        os.path.exists(way.key + ".pub") and os.unlink(way.key + ".pub")
+        public is None or put(way.key + ".pub", public)
+
+    asked = lambda: os.path.exists(f"{way.there}/passwords")
+    for called in (" qoo Mac windows", "", " me", " me ssh-ed25519 ", " a b  ssh-ed25519 somebody", " exec",
+                   " J\xf6rg's \"own\" $HOME \\", " me\nssh-ed25519 " + other + " another"):
+        key(f"ssh-ed25519 {ours}{called}\n")
+        mine = line(called=called.split("\n")[0].rstrip()).encode() + b"\n"
+        # There is none of ours; it is there, for where the app is not; and it is there as it should be.
+        for before, after in ((others, others + b"\n" + mine), (b"", mine), (None, mine),
+                              (b"\n".join((line(called=" old", app="/old").encode(), others, line().encode(), b"#")),
+                               others + b"\n#\n" + mine), (others + b"\n" + mine + b"#", others + b"\n" + mine + b"#")):
+            put(way.keys, before) if before is not None else os.unlink(way.keys)
+            code, text = way.setup("yes\n", "alex")
+            assert code == 0 and "password" in text and now() == after, (called, before, now(), text)
+            assert os.listdir(os.path.dirname(way.keys)) == ["authorized_keys"], os.listdir(os.path.dirname(way.keys))
+    shutil.rmtree(way.config)
+    shutil.rmtree(way.data)
+    os.unlink(f"{way.there}/passwords")
+
+    # That key is there for something else. The first line for it is the one that counts.
+    key(f"ssh-ed25519 {ours} me\n")
+    for its in (line().replace("restrict,", 'from="10.0.0.0/8",restrict,'), line().replace("exec", "nice"),
+                line().replace(" --stdio", " --stdio --all"), f'command="nothing-like-it" ssh-ed25519 {ours}'):
+        put(way.keys, others + b"\n" + its.encode())
+        code, text = way.setup("yes\n", "alex")
+        assert code == 1 and "of another kind for this same key" in text and not os.path.exists(way.data), (its, text)
+        assert now() == others + b"\n" + its.encode(), (its, now())
+    os.unlink(f"{way.there}/passwords")
+    its = f"\nssh-ed25519 {ours} me\n".encode()  # (they come in with it: that works, and is not what this is for)
+    put(way.keys, others + its)
+    way.setup("yes\n", "alex")
+    assert now() == others + its and not asked(), now()
+    shutil.rmtree(way.config)
+
+    # It is no such key, or not all of one, or nobody can tell: it says so before anything is done.
+    put(way.keys, others)
+    for public in (f"ssh-rsa AAAAB3NzaC1yc2E{'m' * 300} me\n", f"ecdsa-sha2-nistp256 AAAAE2VjZHNh{'m' * 80} me\n",
+                   f"sk-ssh-ed25519@openssh.com {ours} me\n", f'from="10.0.0.0/8" ssh-ed25519 {ours} me\n',
+                   f"ssh-ed25519 {ours[:25]} me\n", f"ssh-ed25519 {ours[:-1]}* me\n", "ssh-ed25519\n",
+                   f"\nssh-ed25519 {ours}\n", "", None):
+        key(public)
+        code, text = way.setup("yes\n", "alex")
+        assert code == 1 and ("is no ed25519 key" if public is not None else "ssh-keygen -y -f") in text, (public, text)
+        assert now() == others and not asked() and not os.path.exists(way.config), (public, now())
+    os.unlink(way.key)
+    put(way.key + ".pub", f"ssh-ed25519 {ours} me\n")
+    code, text = way.setup("yes\n", "alex")
+    assert code == 1 and "goes with it" in text and now() == others and not asked(), text
+    assert run.read(way.key + ".pub") == f"ssh-ed25519 {ours} me\n" and not os.path.exists(way.key)
 
 
 def test_mac_says_it_in_qoo(s):

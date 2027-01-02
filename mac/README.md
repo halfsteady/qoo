@@ -47,11 +47,12 @@ in qoo:
     sh ~/qoo/mac/this-mac.sh
 
 It asks for your user name at the Mac, shows the Mac's key for you to compare, and has ssh
-ask for your password there once, to put the line of step 2 in its place. If there is no
-`qoo-mac` yet it is built on this machine (`mac/build-here.sh`, with three more packages of
-Ubuntu's). Steps 3 and 4 are as above. It can be run again at any time, and asks for the
-password only if that line is missing or starts nothing. To put the line there yourself,
-leave the password empty: it says which one. *Mac windows* is in Apps once the line is there.
+ask for your password there once, to put the line of step 2 in its place. Every other line
+in that file stays as it is. If there is no `qoo-mac` yet it is built on this machine
+(`mac/build-here.sh`, with three more packages of Ubuntu's). Steps 3 and 4 are as above. It
+can be run again at any time, and asks for the password only if that line is missing or
+starts nothing. To put the line there yourself, leave the password empty: it says which one.
+*Mac windows* is in Apps once the line is there.
 
 It finds the Mac by the name `_gateway`: in UTM's *Shared Network* and *Emulated VLAN* that
 is the Mac, whatever its address is today. With *Bridged*, say where the Mac is:
