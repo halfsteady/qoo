@@ -5503,6 +5503,109 @@ def test_game_minefield():
         assert all(min(r["each"]) > 0 for r in rounds), [r["each"] for r in rounds]
 
 
+def test_game_wordsearch():
+    """Word search: lines at the same time, backwards, a little too short, and with two presses; what is no word and what somebody has;
+    a letter lights up after a while; going and coming back, a restart, the end; and no word in it that is not kind."""
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject,
+      cell: CELL * g.$.view.k, x: g.$.view.x + PAD * g.$.view.k, y: g.$.view.y + 46 + PAD * g.$.view.k}})"""
+    source = library_source("wordsearch")
+    with Session("game-wordsearch") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["words"], "the letters")
+        def spot(i, more=0):
+            b = g.board
+            return b["x"] + (i % b["cols"] + 0.5) * b["cell"], b["y"] + (i // b["cols"] + 0.5) * b["cell"]
+        def button(who, which):
+            q.cmd("button", getattr(who, "cursor", who), "left", which)
+        def line(who, a, b, hold=False):
+            g.move(who, *spot(a))
+            button(who, "down")
+            g.move(who, *spot(b))
+            if not hold:
+                button(who, "up")
+        word = lambda text: next(w for w in g.board["words"] if w["text"] == text)
+        left = lambda: [w for w in g.board["words"] if not w["by"]]
+        a, b, c, d = left()[:4]
+        # Two at the same time, one of them from the last letter to the first.
+        line(1, a["from"], a["to"], hold=True)
+        line(kim, b["to"], b["from"], hold=True)
+        button(1, "up")
+        button(kim, "up")
+        g.until(lambda: word(a["text"])["by"] == "1" and word(b["text"])["by"] == "Kim", "a word each")
+        assert g.one("1")["points"] == g.one("Kim")["points"] == 1, g.players
+        # Its marker stays there: beside the second letter, it is no longer the colour of paper.
+        n = len(a["text"]) - 1
+        x, y = spot(a["from"] + (a["to"] - a["from"]) // n)
+        q.cmd("move", 1, 20, 20)
+        q.cmd("move", kim.cursor, 20, 20)
+        time.sleep(0.8)
+        near = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])).getpixel((round(x + 10), round(y + 3)))[:3]
+        assert max(near) - min(near) > 50, near
+        # One that somebody has, and one that is none.
+        line(1, b["from"], b["to"])
+        line(1, *((0, 2) if not any({w["from"], w["to"]} <= {0, 1, 2, 3} for w in left()) else (g.board["cols"] * (g.board["rows"] - 1), g.board["cols"] * (g.board["rows"] - 1) + 2)))
+        time.sleep(0.4)
+        assert word(b["text"])["by"] == "Kim" and g.one("1")["points"] == 1 and len(left()) == len(g.board["words"]) - 2, g.board["words"]
+        # One letter too few, as a finger does, is good enough.
+        n = len(c["text"]) - 1
+        line(kim, c["from"], c["from"] + (c["to"] - c["from"]) // n * (n - 1))
+        g.until(lambda: word(c["text"])["by"] == "Kim" and word(c["text"])["to"] == c["to"], "a line that is a little too short")
+        # And so are two presses, on the first and the last letter.
+        g.press(1, *spot(d["from"]))
+        time.sleep(0.2)
+        g.press(1, *spot(d["to"]))
+        g.until(lambda: word(d["text"])["by"] == "1", "two presses")
+        # Kim goes and comes back, and all of it is still there when qoo starts anew.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *spot(0))
+        g.until(lambda: (k := g.one("Kim")) and not k["away"] and k["points"] == 2, "Kim to be back")
+        assert g.board["letters"] == before["letters"] and g.board["words"] == before["words"], g.board
+        for w in left():
+            line(kim, w["from"], w["to"])
+            g.until(lambda: word(w["text"])["by"] == "Kim", w["text"])
+        g.until(lambda: g.phase == "lobby", "the end")
+        # A press begins another one, about something else.
+        time.sleep(2)
+        g.press(1, *spot(0))
+        g.until(lambda: g.phase == "play" and len(left()) == len(g.board["words"]) and g.board["subject"] != before["subject"], "other words")
+    with Session("game-wordsearch-2") as q: # (a letter lights up when nobody finds anything)
+        g = Played(q, source.replace("HELP = 50000", "HELP = 1500"), more)
+        g.press(1, 200, 300)
+        g.until(lambda: g.names() == ["1"], "somebody")
+        time.sleep(1.8)
+        g.press(1, 240, 300) # (that it says so)
+        g.until(lambda: g.board["hint"] >= 0, "a letter to light up")
+        assert g.board["hint"] in [w["from"] for w in g.board["words"]], g.board
+    # What is in the letters: every word where it should be, and none that is not kind, in any direction.
+    bad = [codecs.decode(w, "rot13").upper() for w in re.search(r'const NOT = "([^"]*)"', source).group(1).split()]
+    lists = re.findall(r'^  "([^"]+)": "([A-Z ]+)",$', source, re.M)
+    assert len(bad) > 40 and len(lists) > 8
+    for subject, words in lists:
+        words = words.split()
+        assert len(words) == len(set(words)) > 25 and all(4 <= len(w) <= 8 for w in words), subject
+        assert not [w for w in words for n in bad if n in w or n in w[::-1]], subject
+    for ways in ("Across and down", "Aslant, too", "Backwards, too"):
+        for r in by_itself("wordsearch", tell="(g) => ({letters: g.letters.join(''), cols: g.cols, rows: g.rows, words: g.words})", settings={"ways": ways}, changes=[("open: true,", "bots: 3,")]):
+            cols, rows, letters = r["cols"], r["rows"], r["letters"]
+            assert len(letters) == cols * rows and re.fullmatch("[A-Z]+", letters) and len(r["words"]) >= 7, r
+            for w in r["words"]:
+                n = len(w["text"]) - 1
+                x, y, dx, dy = w["from"] % cols, w["from"] // cols, w["to"] % cols - w["from"] % cols, w["to"] // cols - w["from"] // cols
+                there = "".join(letters[(y + dy // n * k) * cols + x + dx // n * k] for k in range(n + 1))
+                assert there == w["text"] or there[::-1] == w["text"], (there, w)
+                assert ways != "Across and down" or not (dx and dy), w
+            lines = ["".join(letters[y * cols + x] for y in range(rows) for x in range(cols) if of(x, y) == k)
+                     for of in (lambda x, y: x, lambda x, y: y, lambda x, y: x - y, lambda x, y: x + y) for k in range(-rows, cols + rows)]
+            assert not [n for n in bad for line in lines if n in line or n in line[::-1]], r
+            assert sum(r["each"]) == len(r["words"]) and r["text"].startswith("All"), r
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
