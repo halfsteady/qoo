@@ -41,6 +41,8 @@ enum wire_kind {
 	WIRE_CLIP_DATA = 0x032,
 	WIRE_PONG = 0x050,
 	WIRE_CARET = 0x8020, // (with WIRE_MAY_SKIP: it is only nice to have)
+	WIRE_HANDOFF_STATE = 0x8021, // (these only if both sides say WIRE_FEATURE_HANDOFF)
+	WIRE_MATCH = 0x8022,
 	/* from the viewer */
 	WIRE_V_HELLO = 0x101,
 	WIRE_V_BYE = 0x102,
@@ -63,11 +65,14 @@ enum wire_kind {
 	WIRE_V_CLIP_GET = 0x141,
 	WIRE_V_CLIP_DATA = 0x142,
 	WIRE_V_PING = 0x150,
+	WIRE_V_PLACE = 0x8126,
+	WIRE_V_HANDOFF = 0x8136,
 };
 /* What there is to paste, and what became of asking for it. */
 enum wire_clip { WIRE_CLIP_NOTHING, WIRE_CLIP_TEXT, WIRE_CLIP_THERE, WIRE_CLIP_COUNT };
 enum wire_clip_result { WIRE_CLIP_HERE, WIRE_CLIP_GONE, WIRE_CLIP_TOO_LARGE };
 enum wire_clipboard { WIRE_CLIPBOARD_PASTE = 1, WIRE_CLIPBOARD_COPY = 2 };
+#define WIRE_FEATURE_HANDOFF 1u // "handoff-v1", in HELLO
 #define WIRE_MAY_SKIP 0x8000u // a kind with this bit is news to us, and optional
 
 enum wire_bye {
@@ -165,6 +170,7 @@ size_t wire_str_fit(struct wire_str s, size_t most);
 struct wire_hello {
 	uint16_t major, minor;
 	struct wire_str program;
+	uint32_t features; // 0: also from an older host
 };
 enum wire_input { WIRE_INPUT_FORBIDDEN, WIRE_INPUT_ALLOWED, WIRE_INPUT_NEVER };
 struct wire_status {
@@ -218,6 +224,23 @@ struct wire_caret {
 	float x, y, height; // in the window; height 0: there is none to be seen
 	uint32_t geometry;
 };
+/* How it is with using that window on the Mac itself. */
+enum wire_handoff {
+	WIRE_HANDOFF_NONE,
+	WIRE_HANDOFF_OFFERED,
+	WIRE_HANDOFF_PENDING,
+	WIRE_HANDOFF_AWAY,
+	WIRE_HANDOFF_COUNT,
+};
+struct wire_handoff_state {
+	uint8_t state;     // enum wire_handoff
+	uint32_t sequence; // of the request it answers, or 0
+};
+struct wire_match {
+	uint32_t generation;
+	bool show;
+	char digits[7]; // (ended by a zero; empty if it is not shown)
+};
 
 /* Each: false if the body is short or says something impossible. */
 bool wire_get_hello(struct wire_in in, struct wire_hello *out);
@@ -229,6 +252,8 @@ bool wire_get_pointer(struct wire_in in, struct wire_pointer *out);
 bool wire_get_notice(struct wire_in in, struct wire_notice_text *out);
 bool wire_get_result(struct wire_in in, struct wire_outcome *out);
 bool wire_get_caret(struct wire_in in, struct wire_caret *out);
+bool wire_get_handoff_state(struct wire_in in, struct wire_handoff_state *out);
+bool wire_get_match(struct wire_in in, struct wire_match *out);
 
 /* ---- writing ------------------------------------------------------------- */
 

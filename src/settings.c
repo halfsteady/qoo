@@ -221,6 +221,18 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 			"on", "off");
 		snprintf(row->value, sizeof(row->value), "With the computer this runs on");
 	}
+	if (qoo_cursor_at_machine(sheet->launcher->cursor) && qoo_machine_shown(server)) {
+		row = add_switch(sheet, "mac_handoff", "Use windows on this Mac", qoo_handoff_on(), "on", "off");
+		snprintf(row->value, sizeof(row->value), "Each gets a button for it, until a restart");
+		if (sheet->for_hands && !qoo_handoff_on()) {
+			char how[200];
+			snprintf(how, sizeof(how), "qoo cannot tell that this was somebody at the Mac. Press %s+, "
+				"on its keyboard to open Settings again, go down to this row with the arrow keys, "
+				"and press Return.", qoo_person_mac(server, who) ? "Cmd" :
+				server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
+			sheet_add_text(sheet, how);
+		}
+	}
 
 	sheet_add_header(sheet, "When nobody is here");
 	add_away(sheet, server);
@@ -762,6 +774,15 @@ void sheet_run_setting(struct qoo_sheet *sheet, int action,
 		/* (The row carries what a click turns the setting to.) */
 		if (!strcmp(row->ref, "joining")) {
 			qoo_joining_press(sheet->launcher, row->check, false);
+		} else if (!strcmp(row->ref, "mac_handoff") && !strcmp(row->hint, "off")) {
+			qoo_handoff_switch_off(server);
+		} else if (!strcmp(row->ref, "mac_handoff")) { // (on: that takes a hand)
+			sheet->for_hands = !qoo_handoff_switch_on(sheet->launcher);
+			if (sheet->for_hands && sheet_rebuild(sheet->launcher)) {
+				int width, height; // (what there is to do instead comes after that row)
+				sheet_layout(sheet->launcher, &width, &height);
+				sheet_show(sheet->launcher, sheet->selected + 1);
+			}
 		} else {
 			qoo_setting_set(server, row->ref, row->hint);
 		}

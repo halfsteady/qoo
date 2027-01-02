@@ -250,6 +250,7 @@ struct qoo_found { // a window that is open, among what was searched for
 #define QOO_SHORTCUTS 48
 struct qoo_shortcut {
 	const char *action;
+	const char *elsewhere; // the same for who is not at such a window just now (trying.c), or NULL
 	char keys[48];
 	bool now; // it would do something where they are
 };
@@ -303,6 +304,13 @@ struct qoo_launcher {
 	double slide_y;
 	bool drag_list; // opened by resting a drag on the bar
 	bool replaced;  // the next one comes up in its place: it is not seen to go
+	/* For what only whoever is at this machine may do in it (qoo_hand): all there has been
+	 * done in it since it was opened was theirs, the button that is down is that mouse's,
+	 * and the key that repeats that keyboard's. (Numbers of devices, or 0.) */
+	bool by_hand;
+	uint32_t pressed_by, repeat_by;
+	double at_x, at_y; // where the pointer was last
+	double went;       // so far that mouse has gone since anything else changed what is under it
 
 	char query[256];
 	char url[272]; // what was typed, if that is the address of a site,

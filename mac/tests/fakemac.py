@@ -18,6 +18,9 @@ import h264
 HELLO, BYE, STATUS, APP, APP_ICON, APP_GONE = 0x001, 0x002, 0x003, 0x010, 0x011, 0x012
 WINDOW, WINDOW_GONE, PICTURE, ASK, POINTER = 0x020, 0x021, 0x022, 0x023, 0x024
 NOTICE, RESULT, PONG, CARET = 0x025, 0x026, 0x050, 0x8020
+HANDOFF_STATE, MATCH = 0x8021, 0x8022
+HANDOFF = 1  # a feature, in both HELLOs: "handoff-v1"
+UNAVAILABLE, AVAILABLE, PENDING, IN_USE = range(4)  # the states of that
 CLIP, CLIP_GET = 0x030, 0x031
 NOTHING, TEXT, THERE = range(3)  # what can be pasted
 PASSED_ON, NO_TURN, OLD_PICTURE, UNSUPPORTED, DROPPED = range(5)
@@ -79,12 +82,29 @@ _VIEWER = {
     0x140: ("clip", False, [("serial", "I"), ("what", "B"), ("instance", "I"), ("copy", "I")]),
     0x142: ("clip_data", False, [("serial", "I"), ("result", "B"), ("text", "rest")]),
     0x150: ("ping", False, [("value", "Q")]),
+    0x8136: ("handoff", True, [_SEQUENCE, ("revision", "I"), ("geometry", "I"), ("number", "I"), ("x", "f"), ("y", "f")]),
 }
+_WHERE = [("output", "I"), ("geometry", "I"), *((name, "f") for name in (
+    "x", "y", "w", "h", "output_w", "output_h", "output_scale"))]
 
 
 def parse(kind, id, body):
     """One message of the viewer's as a dict; it has to fit to the byte."""
     r = Reader(body)
+    if kind == 0x8126:  # (the one with two lengths)
+        m = {"name": "place", "id": id, "at": time.monotonic()}
+        m["revision"], m["valid"] = r.take("IB")
+        for field, form in _WHERE if m["valid"] else []:
+            m[field] = r.take(form)
+        assert m["valid"] < 2 and len(body) == (41 if m["valid"] else 5), f"{m}: {len(body)} bytes"
+        assert id and m["revision"], m
+        if m["valid"]:
+            assert m["output"] and m["geometry"], m
+            assert all(math.isfinite(m[k]) for k, form in _WHERE if form == "f"), m
+            assert 0 <= m["x"] and m["x"] + m["w"] <= m["output_w"] <= 32768, m
+            assert 0 <= m["y"] and m["y"] + m["h"] <= m["output_h"] <= 32768, m
+            assert m["w"] >= 1 and m["h"] >= 1 and 0.5 <= m["output_scale"] <= 4, m
+        return m
     name, whose, fields = _VIEWER[kind]
     m = {"name": name, "id": id, "at": time.monotonic()}
     if whose:
@@ -92,6 +112,10 @@ def parse(kind, id, body):
     for field, form in fields:
         m[field] = r.string() if form == "str" else r.rest() if form == "rest" else r.take(form)
     assert r.at == len(body), f"{name} has {len(body) - r.at} bytes too many"
+    if name == "handoff":
+        assert id and m["cursor"] and m["who"] == 1, m
+        assert m["sequence"] and m["revision"] and m["geometry"] and m["number"], m
+        assert math.isfinite(m["x"]) and math.isfinite(m["y"]) and m["x"] >= 0 and m["y"] >= 0, m
     return m
 
 
@@ -117,6 +141,11 @@ class Window:
         self.waiting = 0       # pictures on their way
         self.changed = True    # and one more is due
         self.most_waiting = 0
+        self.state = UNAVAILABLE  # of using it on the Mac itself
+        self.place = None      # where the viewer says it is on the screen
+        self.asked = 0         # for that: the request that has had no answer yet
+        self.revision = 0
+        self.credited = {}     # picture -> its geometry, as they went out
 
     def told(self):
         lies = self.w, self.h, self.scale
@@ -173,6 +202,11 @@ class FakeMac:
         self.wanted = {}         # serial -> who waits for that text
         self.pastes = []         # what came of each Command+V
         self.asks = True         # for the text, by itself, when it needs it
+        self.features = HANDOFF  # 0: an older host, that says nothing of any
+        self.agreed = False      # the viewer has said it, too
+        self.first = False       # True: it says hello before it has read anything
+        self.takes = PASSED_ON   # what comes of using a window here; None: the test says it
+        self.generation = 0      # of the numbers to compare
         self.listen()
 
     # -- the tests' side ---------------------------------------------------
@@ -278,6 +312,42 @@ class FakeMac:
     def caret(self, w, x=0, y=0, height=0, geometry=None):
         self._send(CARET, w.id, struct.pack("!fffI", x, y, height, geometry or w.geometry))
 
+    def handoff(self, w, state, sequence=0):
+        """How it is with using this window on the Mac itself. (Off, and not as an answer: what was
+        asked for is off, too.)"""
+        with self.lock:
+            w.state = state
+            w.asked = 0 if (state, sequence) == (UNAVAILABLE, 0) else w.asked
+            self._send(HANDOFF_STATE, w.id, struct.pack("!BI", state, sequence))
+
+    def result(self, w, sequence, result):
+        with self.lock:
+            w.asked = 0
+            self._send(RESULT, w.id, struct.pack("!IB", sequence, result))
+
+    def match(self, digits, generation=None):
+        """A number to compare; without digits, that one is taken back."""
+        with self.lock:
+            if digits is not None:
+                self.generation += generation is None
+                for w in self.windows.values():  # (until that is done it has none for that)
+                    w.state, w.asked = UNAVAILABLE, 0
+            generation = self.generation if generation is None else generation
+            self._send(MATCH, 0, struct.pack("!IB", generation, digits is not None) + (digits or "").encode())
+            return generation
+
+    def _hand_over(self, w, m):
+        """It was asked for, and everything about that is as it should be (see _check)."""
+        sequence = w.asked = m["sequence"]
+        if self.takes is None:
+            return
+        self.handoff(w, PENDING, sequence)
+        if self.takes == PASSED_ON:
+            self.handoff(w, IN_USE, sequence)
+        self.result(w, sequence, self.takes)
+        if self.takes != PASSED_ON:
+            self.handoff(w, AVAILABLE)
+
     def notice(self, text, id=0, what=1):
         self._send(NOTICE, id, bytes([what]) + string(text))
 
@@ -302,6 +372,7 @@ class FakeMac:
             w.number += 1
             w.waiting += 1
             w.most_waiting = max(w.most_waiting, w.waiting)
+            w.credited[w.number] = w.geometry
             self._send(PICTURE, w.id, struct.pack(
                 "!IIIBBHHffQ", w.number, w.geometry, w.serial, 1, key, *size, *(w.points or (w.w, w.h)),
                 time.monotonic_ns() // 1000) + data)
@@ -376,18 +447,28 @@ class FakeMac:
                     flags = 1
             return kind, id, body
 
+        hello = struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac") + (
+            struct.pack("!I", self.features) if self.features else b"")
+        hello = struct.pack("!IHHI", len(hello), HELLO, 0, 0) + hello
+        if self.first:
+            conn.sendall(hello)
         kind, _, body = message()
         r = Reader(body)
         assert kind == 0x101 and r.take("I") == MAGIC, "not a viewer"
         self.hello = {"version": r.take("HH"), "program": r.string(), "screen": r.take("ff"),
-                      "scale": r.take("f"), "codecs": list(r.data[r.at + 1:])}
+                      "scale": r.take("f"), "codecs": [r.take("B") for _ in range(r.take("B"))]}
+        self.hello["features"] = r.take("I") if r.at < len(body) else None  # (an older one: nothing)
+        assert r.at == len(body), "HELLO goes on"
         with self.lock:
             self.conn = conn
             self.viewers += 1
             self.sequence = 0
             self.shown = set()
             self.clips, self.copies, self.wanted = {}, {}, {}
-            self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
+            self.agreed = bool(self.features & (self.hello["features"] or 0) & HANDOFF)
+            self.generation = 0
+            if not self.first:
+                conn.sendall(hello)
             if self.refuse:
                 self._send(BYE, 0, b"\3" + string(self.refuse))
                 raise EOFError
@@ -395,6 +476,7 @@ class FakeMac:
             for w in self.windows.values():
                 w.live, w.changed = True, True
                 w.number = w.retired = w.waiting = w.serial = 0
+                w.state, w.place, w.asked, w.revision, w.credited = UNAVAILABLE, None, 0, 0, {}
             for id, about in list(self.apps.items()):
                 self.app(id, *about)
         while True:
@@ -414,6 +496,25 @@ class FakeMac:
             self.sequence = m["sequence"]
         if "geometry" in m and w:
             assert 1 <= m["geometry"] <= w.geometry, f"{m}, but it is {w.geometry}"
+        if name in ("place", "handoff"):
+            assert self.agreed, f"{m}, but not both of us know that"
+        if name == "place" and w:
+            assert m["revision"] == w.revision + 1, f"{m} after {w.revision}"
+            w.revision = m["revision"]
+            if m["valid"]:
+                assert w.live, f"{m}, though nobody sees it"
+            else:
+                assert w.place, f"{m}, but there was none"
+            w.place = m if m["valid"] else None
+        if name == "handoff":
+            assert w and w.state == AVAILABLE, f"{m} in state {w and w.state}"
+            assert not w.asked, f"{m}, but {w.asked} has had no answer"
+            assert w.place and m["revision"] == w.revision, f"{m}, but the place is {w.place}"
+            assert m["geometry"] == w.place["geometry"], f"{m}, but the place is {w.place}"
+            assert w.credited.get(m["number"]) == m["geometry"], f"{m}: {w.credited.get(m['number'])}"
+            assert 0 <= m["x"] <= w.place["w"] and 0 <= m["y"] <= w.place["h"], m
+        elif w and w.asked and "cursor" in m:
+            raise AssertionError(f"{m}, though {w.asked} is not answered")
         if name == "key":
             assert not (m["text"] and m["held"] & 14), f"text in a shortcut: {m}"
             assert not m["text"] or m["down"], f"a release that types: {m}"
@@ -438,6 +539,8 @@ class FakeMac:
             return self._send(PONG, 0, struct.pack("!Q", m["value"]))
         with self.lock:
             self.heard.append(m)
+            if name == "handoff":
+                return self._hand_over(w, m)
             if "sequence" in m:
                 old = m.get("geometry", w and w.geometry) != (w and w.geometry)
                 self._send(RESULT, m["id"], struct.pack(

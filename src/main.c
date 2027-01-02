@@ -246,6 +246,7 @@ int main(int argc, char *argv[]) {
 	qoo_homes_init(&server);
 	qoo_widgets_init(&server, compositor);
 	qoo_hands_init(&server);
+	qoo_handoff_init(&server);
 
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
 	sigaction(SIGCHLD, &ignore, NULL);
@@ -310,6 +311,7 @@ int main(int argc, char *argv[]) {
 	qoo_sound_finish();
 	qoo_reopen_finish(&server);
 	qoo_hang_finish(&server);
+	qoo_handoff_finish();
 	qoo_homes_finish(&server);
 
 	qoo_agent_stop(&server);

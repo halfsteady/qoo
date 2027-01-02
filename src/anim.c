@@ -396,7 +396,8 @@ static struct qoo_part part_is(struct wlr_scene_node *node) {
 static bool left_out(const struct qoo_mirror *mirror, struct wlr_scene_node *node) {
 	enum qoo_part_kind kind = part_is(node).kind;
 	return (kind == QOO_PART_SHADE && mirror->what != QOO_COPY_ALL) ||
-		((kind == QOO_PART_CORNER || kind == QOO_PART_MARKS) && mirror->what == QOO_COPY_APP);
+		((kind == QOO_PART_CORNER || kind == QOO_PART_MARKS || kind == QOO_PART_HANDOFF) &&
+			mirror->what == QOO_COPY_APP);
 }
 
 /* On close, descend into the surface trees just disabled by unmap.

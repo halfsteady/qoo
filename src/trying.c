@@ -224,8 +224,9 @@ static void say_does(struct qoo_trying *now, struct qoo_cursor *by, bool mac, ui
 		found = listed(all, n, held, key);
 	} while (!found && second_way(by->server, mac, &mods, key, sizeof(key)));
 	if (found) {
-		snprintf(now->does, sizeof(now->does), "%s%s", found->action,
-			found->now ? "" : "  ·  not possible just now");
+		/* (Settings is what they are in here: "this window" would be that.) */
+		snprintf(now->does, sizeof(now->does), "%s%s", found->elsewhere ? found->elsewhere :
+			found->action, found->now ? "" : "  ·  not possible just now");
 	} else {
 		/* (Some have more than one way, and not each of those is in it: this much is true.) */
 		snprintf(now->does, sizeof(now->does), "Not in the list of qoo’s shortcuts");
@@ -258,6 +259,10 @@ bool qoo_trying_key(struct qoo_device *device, struct qoo_cursor *by, uint32_t k
 		sheet_catch_up(sheet); // (what is held has changed)
 		return false;
 	}
+	/* (Here, too, it is no longer all by a hand at this machine if somebody else presses one; and
+	 * whatever row they had gone to, they go to it anew: see launcher_apply and qoo_sheet_key.) */
+	sheet->launcher->by_hand = sheet->launcher->by_hand && qoo_hand(by);
+	sheet->picked_by = 0;
 	struct wlr_keyboard *kb = device->keyboard;
 	struct qoo_trying *now = sheet->trying;
 	const xkb_keysym_t *syms;

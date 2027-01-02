@@ -114,6 +114,21 @@ static char *expand_home(const char *value) {
 	return strdup(value);
 }
 
+/* "Use windows on this Mac" is off whenever qoo starts (handoff.c). What is written somewhere does
+ * not count for it: any program could have written that. Is this about it? */
+static bool never_kept(const char *where, const char *key, const char *value) {
+	static bool told;
+	if (strcmp(key, "mac_handoff")) {
+		return false;
+	}
+	if (value && !strcmp(value, "on") && !told) {
+		wlr_log(WLR_INFO, "%s: \"Use windows on this Mac\" is off all the same. Whoever is at that "
+			"Mac turns it on in Settings, each time qoo has started", where);
+		told = true;
+	}
+	return true;
+}
+
 static void config_line(struct qoo_server *server, const char *path, int number,
 		char *line) {
 	/* A '#' starts a comment at the start of a line or after a space. */
@@ -158,6 +173,9 @@ static void config_line(struct qoo_server *server, const char *path, int number,
 			entry->command = strdup(value);
 			wl_list_insert(server->autostart.prev, &entry->link);
 		}
+		return;
+	}
+	if (never_kept(path, key, value)) {
 		return;
 	}
 	for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
@@ -549,6 +567,9 @@ static void settings_load(struct qoo_server *server) {
 		}
 		*equals = '\0';
 		char *key = trim(text), *value = trim(equals + 1);
+		if (never_kept(path, key, value)) {
+			continue;
+		}
 		qoo_setting_put(server, key, value);
 		const char *env = setting_env(key);
 		if (env) {
@@ -611,6 +632,8 @@ void qoo_config_say(struct qoo_server *server) {
 void qoo_config_load(struct qoo_server *server) {
 	wl_list_init(&server->output_rules);
 	wl_list_init(&server->autostart);
+	never_kept("QOO_MAC_HANDOFF", "mac_handoff", getenv("QOO_MAC_HANDOFF"));
+	never_kept("QOO_DEFAULT_MAC_HANDOFF", "mac_handoff", setting_default("mac_handoff"));
 	settings_load(server);
 	config_read(server);
 	settings_fill();

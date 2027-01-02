@@ -238,7 +238,7 @@ static void sheet_step(struct qoo_launcher *launcher, int by) {
 
 static void sheet_scroll(struct qoo_launcher *launcher, int pixels, bool keys);
 
-bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
+static bool sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct sheet_row *row = sheet->selected >= 0 && sheet->selected < sheet->nrows ?
@@ -548,6 +548,25 @@ bool qoo_sheet_wheel(struct qoo_launcher *launcher, int steps) {
 	return true;
 }
 
+static const char *selected_id(const struct qoo_sheet *sheet) {
+	return sheet->selected >= 0 && sheet->selected < sheet->nrows ?
+		sheet->rows[sheet->selected].id : "";
+}
+
+bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
+		const char *text) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	char was[sizeof(sheet->rows[0].id)];
+	snprintf(was, sizeof(was), "%s", selected_id(sheet));
+	if (!sheet_key(launcher, sym, text)) {
+		return false;
+	}
+	if (strcmp(was, selected_id(sheet))) {
+		sheet->picked_by = qoo_hand(launcher->cursor);
+	}
+	return true;
+}
+
 void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	double x = lx - launcher->x, y = ly - launcher->y;
@@ -589,6 +608,7 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 	struct sheet_row *row = &sheet->rows[index];
 	sheet->selected = index;
+	sheet->picked_by = 0;
 	if (row->tail_action == ACT_Q_MORE || tail_at(sheet, row, x, y)) {
 		sheet_run(launcher, row->tail_action, row);
 	} else if (row->kind == ROW_SNAP) {
@@ -670,6 +690,7 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	} else if (index >= 0) {
 		changed = sheet->selected != index;
 		sheet->selected = index;
+		sheet->picked_by = changed ? 0 : sheet->picked_by;
 		sheet->hover = -1;
 		if (sheet->rows[index].kind == ROW_SNAP) {
 			int cell = snap_cell_at(sheet, &sheet->rows[index], x, y);

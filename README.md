@@ -799,8 +799,9 @@ what you want to change. Admins have these pages.
 
 - *General* includes *Your shortcuts*, *Shortcut key*, *Terminal*,
   *Often used apps first*, *Reopen apps*, *Screenshot*, *Lock the screen*
-  and *Monitor sleep*. *Share the clipboard* and *Start with qoo* appear
-  when available. *Your shortcuts* is personal.
+  and *Monitor sleep*. *Share the clipboard*, *Use windows on this Mac* and
+  *Start with qoo* appear when available. *Your shortcuts* is personal.
+  *Use windows on this Mac* is never saved: it is off whenever qoo starts.
 - *Appearance* controls [how windows look](#how-windows-look), movement,
   pointer size, the clock and background. Change *Speed* or enable *Reduce
   motion* to fade in place. Choose a style or a PNG or JPEG. qoo lists
@@ -1084,6 +1085,7 @@ screen of your own it has the windows at Home and those on the shared desktops.
 | `Mod+Left`, `Mod+Right` again, on a wide screen | a third instead of the half, then the next one |
 | `Mod+P` | keep my window on top of the others; again to stop |
 | `Mod+Shift+P` | stop showing my window on every desktop |
+| `Mod+U`, then `Return` | on the Mac around a virtual machine: [use this window of that Mac there](mac/README.md#using-a-window-on-the-mac-itself), if that is switched on |
 | `Mod+,` | Settings |
 | `Mod+Shift+Space` | the next keyboard layout, if there is more than one |
 | right-click a desktop button, title bar, panel button or pill | its menu |
@@ -1135,7 +1137,9 @@ Konsole, Xfce's and more); `terminals =` in the config file adds others, with
 spaces between them.
 
 **In the windows of [a Mac's own apps](mac/README.md)** all keys are what they are on a
-Mac, `Cmd` too, so none of the above is needed there.
+Mac, `Cmd` too, so none of the above is needed there. On the Mac around a virtual machine,
+`Ctrl+Cmd+U` (`Mod+U` with qoo's shortcuts) and then `Return`
+[uses such a window there](mac/README.md#using-a-window-on-the-mac-itself), if that is switched on.
 
 **qoo's own** are where macOS has them, and else on `Ctrl+Cmd`:
 
@@ -1769,6 +1773,8 @@ whether the card was still displaying the previous frame.
     src/clipboard.c  per-cursor clipboards
     src/cliplink.c   one clipboard with the computer that shows this one in a window, and
                      how big the screen is that it shows
+    src/handoff.c    windows of the Mac around this machine: where they are, and who goes over to them
+    src/match.c      a number on this machine's own screen, to compare with the one on that Mac
     src/drag.c       dragging from one app to another across their private seats
 
 ### Windows and desktops

@@ -83,6 +83,7 @@ static void tell_live(struct window *window, bool on) {
 		wire_put_u8(link_begin(link, WIRE_V_LIVE, window->id), on);
 		link_send(link);
 	}
+	handoff_follow(window);
 }
 
 /* Once: until the key picture comes there is nothing more to say. If that is
@@ -352,6 +353,7 @@ static void window_draw(struct window *window) {
 	window_fit(window);
 	wl_subsurface_set_position(window->sub, (int)window->offset_x,
 		(int)window->offset_y);
+	handoff_draws(window);
 	wl_surface_commit(window->picture);
 	caret_place(window);
 	draw_ground(window);
@@ -687,6 +689,7 @@ static void window_open(struct window *window) {
 	wl_event_source_timer_update(window->patience, PATIENCE_MS);
 	window->retry = wl_event_loop_add_timer(instance->viewer->loop, retry_due, window);
 	window->unseen = wl_event_loop_add_timer(instance->viewer->loop, not_seen, window);
+	handoff_open(window);
 }
 
 /* ---- when the line breaks ------------------------------------------------------ */
@@ -718,6 +721,7 @@ void window_fade(struct window *window) {
 	tell_shown(window, window->came, 0); // (no more will come of those)
 	window->showing = 0;
 	window->picture_geometry = 0; // there is nothing to point at
+	handoff_faded(window);
 	if (window->next && !window->frame) {
 		window_draw(window);
 	}
@@ -727,6 +731,7 @@ void window_lost(struct window *window) {
 	window->was = window->id ? window->id : window->was;
 	window->id = 0;
 	window_fade(window);
+	handoff_lost(window);
 	window_title(window);
 	window->redrawing = false;
 	window->failures = 0;
@@ -770,6 +775,7 @@ static struct window *window_found(struct instance *instance, uint32_t id,
 
 /* The Mac knows it again: what it has to know about it. */
 static void window_catch_up(struct window *window) {
+	handoff_open(window);
 	window_title(window);
 	window->asked_width = window->asked_height = 0;
 	if (window->told_width) {
@@ -878,6 +884,7 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	if (found) {
 		window_catch_up(found);
 	}
+	handoff_follow(window); // (the picture is of how it was)
 	return true;
 }
 
@@ -893,6 +900,7 @@ void window_destroy(struct window *window) {
 		}
 	}
 	input_forget(window->instance->input, window);
+	handoff_close(window);
 	wl_list_remove(&window->link);
 	if (window->patience) {
 		wl_event_source_remove(window->patience);

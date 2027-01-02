@@ -223,7 +223,8 @@ void qoo_frame_controls(struct qoo_toplevel *toplevel) {
 	bool still = true;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
-		if (cursor->over_window != toplevel->id || !cursor->over_control) {
+		if (cursor->over_window != toplevel->id || !cursor->over_control ||
+				cursor->over_control == QOO_CONTROL_HANDOFF) {
 			continue;
 		}
 		int i = control_at(look.left, controls.plane, 0) == cursor->over_control ? 0 :
@@ -260,9 +261,11 @@ void qoo_frame_over(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 		qoo_toplevel_by_id(cursor->server, was) : NULL;
 	if (left) {
 		qoo_frame_controls(left);
+		qoo_handoff_draw(left);
 	}
 	if (window) {
 		qoo_frame_controls(toplevel);
+		qoo_handoff_draw(toplevel);
 	}
 }
 
@@ -1049,6 +1052,7 @@ void qoo_frame_free(struct qoo_toplevel *toplevel) {
 void qoo_frame_draw(struct qoo_toplevel *toplevel) {
 	marks_put(toplevel);
 	qoo_frame_controls(toplevel);
+	qoo_handoff_draw(toplevel);
 }
 
 /* It calls itself something else now. */

@@ -428,6 +428,7 @@ static void focus_put(struct qoo_cursor *cursor,
 	if (toplevel && qoo_cursor_kept_from(cursor, toplevel)) {
 		return;
 	}
+	qoo_handoff_disturb(cursor);
 	cursor->focus = toplevel;
 	cursor->focus_gen++;
 	cursor->focus_seq = ++server->seq;
@@ -897,8 +898,10 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
  * may not click in it, but move or close it, all of it is what its title is otherwise.
  * False: there is nothing they may do. */
 bool qoo_hit_settle(struct qoo_cursor *cursor, struct qoo_hit *hit) {
-	/* (Nor does it for an app that has stopped responding. See hang.c.) */
-	bool there = hit->part != QOO_HIT_SURFACE || qoo_responds(hit->toplevel);
+	/* (Nor does it for an app that has stopped responding, see hang.c, or while it is in use
+	 * elsewhere, see handoff.c.) */
+	bool there = hit->part != QOO_HIT_SURFACE ||
+		(qoo_responds(hit->toplevel) && !qoo_handoff_away(hit->toplevel));
 	if (qoo_may_use(cursor, hit->toplevel) && there) {
 		return true;
 	} else if (!qoo_may_touch(cursor, hit->toplevel)) {
@@ -973,9 +976,9 @@ static void cursor_hit_near(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
-/* What it has under its hand. */
-void qoo_cursor_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
-	cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, hit);
+/* What it has under its hand, were that there. */
+void qoo_cursor_hit(struct qoo_cursor *cursor, double lx, double ly, struct qoo_hit *hit) {
+	cursor_hit_test(cursor, lx, ly, hit);
 }
 
 /* What it takes to do what that button does there, on a window's frame, if they may not. */
@@ -1018,7 +1021,10 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
 		return NULL;
 	}
 	if (hit.whole && button != BTN_RIGHT && !held) {
-		return qoo_responds(hit.toplevel) ? QOO_NOT_TO_TYPE : QOO_NOT_THERE;
+		return !qoo_responds(hit.toplevel) ? QOO_NOT_THERE :
+			qoo_handoff_away(hit.toplevel) ? QOO_ON_THE_MAC : QOO_NOT_TO_TYPE;
+	} else if (hit.control == QOO_CONTROL_HANDOFF) {
+		return QOO_AT_THE_MAC;
 	}
 	enum qoo_level what = frame_needs(cursor, &hit, button);
 	return !what ? NULL : what == QOO_CLOSE ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
@@ -1293,6 +1299,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	if (cursor->shape < 0 || cursor->quiet) {
 		qoo_cursor_tag(cursor);
 	}
+	qoo_handoff_motion(cursor);
 	qoo_frame_over(cursor, over.toplevel, over.control, cursor->mode == QOO_MODE_CONTROL);
 }
 
@@ -1653,6 +1660,11 @@ static void control_release(struct qoo_cursor *cursor, uint32_t window,
 		qoo_toplevel_toggle_maximize(hit.toplevel);
 	} else if (control == QOO_CONTROL_MINIMIZE) {
 		qoo_toplevel_set_minimized(hit.toplevel, true);
+	} else if (control == QOO_CONTROL_HANDOFF) {
+		/* (Whoever may was heard before this: see cursor_handle_button.) */
+		if (!qoo_cursor_at_machine(cursor) || !qoo_device_of_window(cursor->last_pointer)) {
+			qoo_panel_refused_handoff(cursor, hit.toplevel);
+		}
 	}
 }
 
@@ -1674,6 +1686,7 @@ static void launcher_release(struct qoo_cursor *cursor, uint32_t button, double 
 void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		uint32_t button, enum wl_pointer_button_state state) {
 	struct qoo_server *server = cursor->server;
+	qoo_handoff_disturb(cursor);
 	cursor->pointer_seq = ++server->seq;
 	qoo_active(cursor);
 	if (cursor->pick && qoo_pick_button(cursor, button,
@@ -1777,9 +1790,13 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	/* The shell first: launchers, notifications, the panel. */
 	if (hit.part == QOO_HIT_LAUNCHER) {
 		if (hit.launcher_owner == cursor && button == BTN_LEFT && cursor->buttons_down == 1) {
-			cursor->launcher->pressed = true;
-			cursor->launcher->sliding = false;
-			cursor->launcher->slide_y = ly;
+			struct qoo_launcher *launcher = cursor->launcher;
+			uint32_t hand = qoo_hand(cursor);
+			launcher->by_hand = launcher->by_hand && hand;
+			launcher->pressed_by = launcher->went < QOO_LAUNCHER_AIMED ? 0 : hand;
+			launcher->pressed = true;
+			launcher->sliding = false;
+			launcher->slide_y = ly;
 		}
 		return; // someone else's launcher is theirs alone
 	}
@@ -1974,8 +1991,12 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_source source,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
+	qoo_handoff_disturb(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
 	qoo_active(cursor);
+	if (cursor->launcher && !qoo_hand(cursor)) {
+		cursor->launcher->went = 0;
+	}
 	if (cursor->pick) {
 		return;
 	}
@@ -2097,6 +2118,8 @@ static void cursor_note_device(struct qoo_cursor *cursor,
 static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, motion);
 	struct wlr_pointer_motion_event *event = data;
+	struct qoo_server *server = cursor->server;
+	server->acting = event->pointer->base.data;
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
 	qoo_trying_mouse(event->pointer->base.data, 0);
@@ -2106,7 +2129,9 @@ static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	cursor->by_mouse = true;
 	qoo_cursor_update_pointer(cursor, event->time_msec);
 	cursor->by_mouse = false;
+	qoo_launcher_went(cursor, hypot(event->delta_x, event->delta_y));
 	qoo_reopen_ask(cursor);
+	server->acting = NULL;
 }
 
 static void cursor_handle_motion_absolute(struct wl_listener *listener,
@@ -2114,6 +2139,8 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	struct qoo_cursor *cursor =
 		wl_container_of(listener, cursor, motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+	struct qoo_server *server = cursor->server;
+	server->acting = event->pointer->base.data;
 	cursor_note_device(cursor, event->pointer);
 	qoo_pointer_activity(event->pointer, NULL);
 	qoo_device_absolute(event->pointer->base.data);
@@ -2124,16 +2151,23 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 	cursor->by_mouse = true;
 	qoo_cursor_update_pointer(cursor, event->time_msec);
 	cursor->by_mouse = false;
+	qoo_launcher_went(cursor, QOO_LAUNCHER_AIMED);
 	qoo_reopen_ask(cursor);
+	server->acting = NULL;
 }
 
 static void cursor_handle_button(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, button);
 	struct wlr_pointer_button_event *event = data;
+	struct qoo_server *server = cursor->server;
+	server->acting = event->pointer->base.data;
 	cursor_note_device(cursor, event->pointer);
-	if (!qoo_pointer_activity(event->pointer, event)) {
+	if (!qoo_pointer_activity(event->pointer, event) &&
+			!qoo_handoff_button(cursor, event->pointer->base.data, event->button,
+				event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
 		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 	}
+	server->acting = NULL;
 }
 
 static void cursor_handle_axis(struct wl_listener *listener, void *data) {
@@ -2142,9 +2176,12 @@ static void cursor_handle_axis(struct wl_listener *listener, void *data) {
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
+	struct qoo_server *server = cursor->server;
 	double far = qoo_mouse_scroll(event->pointer); // (mice.c)
+	server->acting = event->pointer->base.data;
 	qoo_cursor_axis(cursor, event->time_msec, event->orientation, event->delta * far,
 		(int32_t)lround(event->delta_discrete * far), event->source, event->relative_direction);
+	server->acting = NULL;
 }
 
 static void cursor_handle_frame(struct wl_listener *listener, void *data) {
@@ -2159,6 +2196,7 @@ static void cursor_handle_swipe_begin(struct wl_listener *listener, void *data) 
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
+	qoo_handoff_disturb(cursor);
 	qoo_cursor_arrive(cursor);
 	qoo_swipe_begin(cursor, event->fingers);
 }
@@ -2183,6 +2221,7 @@ static void cursor_handle_pinch_begin(struct wl_listener *listener, void *data) 
 	if (qoo_pointer_activity(event->pointer, NULL)) {
 		return;
 	}
+	qoo_handoff_disturb(cursor);
 	qoo_cursor_arrive(cursor);
 	qoo_plane_pinch(cursor, 'b', 1, 0, 0);
 }

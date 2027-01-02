@@ -177,6 +177,19 @@ from cases.cliplink import (
     test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_the_size_of_the_screen_for_the_other_computer,
 )
+from cases.handoff import (
+    test_where_a_macs_window_is, test_use_a_window_on_the_mac, test_who_cannot_use_a_window_on_the_mac,
+    test_a_click_for_the_mac_comes_to_nothing, test_who_switches_that_on,
+    test_no_program_switches_that_on, test_typing_in_settings_before_that, test_what_was_clicked_before_the_rows_moved,
+    test_from_apps_to_that, test_that_on_a_screen_of_another_size,
+    test_that_is_off_whenever_qoo_starts, test_no_other_mouse_switches_that_on, test_switching_that_on_takes_a_moment,
+    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac, test_a_number_to_compare,
+    test_a_number_is_in_no_picture, test_a_number_while_pictures_come_and_go,
+    test_use_a_window_on_the_mac_by_keyboard, test_a_key_for_the_mac_comes_to_nothing,
+    test_a_held_key_is_none_for_the_mac, test_what_lies_over_use_on_this_mac,
+    test_what_is_carried_over_use_on_this_mac,
+    test_use_on_this_mac_while_qoo_is_to_end, test_what_the_kernel_says_of_it,
+)
 from cases.spice import (
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,
     test_the_pointer_goes_on_while_much_is_pasted, test_the_line_to_the_mac_comes_back,
@@ -355,6 +368,7 @@ from cases.trying import (
     test_trying_keys, test_trying_a_macs_keys, test_trying_the_mouse, test_where_a_device_is_from,
     test_trying_is_for_ones_own_eyes, test_trying_is_not_for_programs, test_trying_keeps_out_of_the_way,
     test_trying_ends_with_the_lock, test_trying_in_a_home, test_trying_from_afar, test_trying_and_text_fields,
+    test_trying_the_key_for_the_mac, test_trying_is_no_hand_at_the_mac,
 )
 from cases.settings import (
     test_setting_label_stays_with_control, test_input_hints_follow_the_viewer, test_compose_label_width,
@@ -772,6 +786,7 @@ TESTS = [
     test_trying_keys, test_trying_a_macs_keys, test_trying_the_mouse, test_where_a_device_is_from,
     test_trying_is_for_ones_own_eyes, test_trying_is_not_for_programs, test_trying_keeps_out_of_the_way,
     test_trying_ends_with_the_lock, test_trying_in_a_home, test_trying_from_afar, test_trying_and_text_fields,
+    test_trying_the_key_for_the_mac, test_trying_is_no_hand_at_the_mac,
     test_the_clock_of_the_lock_screen,
     test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_shortcuts_on_other_alphabets,
@@ -1084,6 +1099,17 @@ TESTS = [
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_one_clipboard_with_the_other_computer, test_pictures_for_the_other_computer,
     test_whose_clipboard_the_other_computer_has, test_only_in_a_window_of_another_computer,
+    test_where_a_macs_window_is, test_use_a_window_on_the_mac, test_who_cannot_use_a_window_on_the_mac,
+    test_a_click_for_the_mac_comes_to_nothing, test_who_switches_that_on,
+    test_no_program_switches_that_on, test_typing_in_settings_before_that, test_what_was_clicked_before_the_rows_moved,
+    test_from_apps_to_that, test_that_on_a_screen_of_another_size,
+    test_that_is_off_whenever_qoo_starts, test_no_other_mouse_switches_that_on, test_switching_that_on_takes_a_moment,
+    test_who_is_told_where_a_macs_window_is, test_a_window_in_use_on_the_mac, test_a_number_to_compare,
+    test_a_number_is_in_no_picture, test_a_number_while_pictures_come_and_go,
+    test_use_a_window_on_the_mac_by_keyboard, test_a_key_for_the_mac_comes_to_nothing,
+    test_a_held_key_is_none_for_the_mac, test_what_lies_over_use_on_this_mac,
+    test_what_is_carried_over_use_on_this_mac,
+    test_use_on_this_mac_while_qoo_is_to_end, test_what_the_kernel_says_of_it,
     test_what_the_other_computer_is_not_told, test_the_other_computer_never_answers,
     test_the_size_of_the_screen_for_the_other_computer,
     test_one_clipboard_with_a_mac, test_pictures_with_a_mac,

@@ -368,6 +368,10 @@ static bool hit_test_windows(struct qoo_server *server,
 			hit->sx = sx;
 			hit->sy = sy;
 			return true;
+		} else if (qoo_handoff_is(hit->toplevel, node)) {
+			hit->part = QOO_HIT_TITLEBAR;
+			hit->control = QOO_CONTROL_HANDOFF;
+			return true;
 		}
 	}
 	qoo_frame_hit(hit->toplevel, lx, ly, hit);
@@ -593,6 +597,9 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 		qoo_arrange_changed_of(toplevel);
 	}
 	qoo_frame_layout(toplevel, w, t, b, resized);
+	if (other && toplevel->veil) {
+		qoo_toplevel_dim(toplevel);
+	}
 }
 
 /* The window it is a dialog of, or NULL. */
@@ -1430,6 +1437,25 @@ pid_t qoo_parent_pid(pid_t pid) {
  * program, or wait for it as its immediate child. */
 bool qoo_launch_process(struct qoo_launch *launch, pid_t pid) {
 	return pid > 1 && launch->pid > 1 && (launch->pid == pid || qoo_parent_pid(pid) == launch->pid);
+}
+
+/* Did an agent start it, as far as its parents say? (Or a cursor that has gone: then nobody
+ * knows.) */
+bool qoo_agent_started(struct qoo_server *server, pid_t pid) {
+	for (int depth = 0; depth < 32 && pid > 1; depth++, pid = qoo_parent_pid(pid)) {
+		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+			struct qoo_launch *launch = &server->spawns[i];
+			if (launch->pid != pid) {
+				continue;
+			}
+			struct qoo_cursor *cursor = qoo_cursor_by_id(server, launch->cursor_id);
+			if (launch->orphan || !cursor || qoo_lent(cursor) ||
+					(cursor->who && cursor->who->agent)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 /* What a program was started with, or "". `key` ends in "=". */
@@ -2455,6 +2481,7 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 	toplevel_drop_decoration(toplevel);
 	qoo_foreign_unmap(toplevel);
 	qoo_effect_drop(toplevel);
+	qoo_handoff_window_gone(toplevel);
 	qoo_frame_free(toplevel);
 	wl_list_remove(&toplevel->map.link);
 	wl_list_remove(&toplevel->unmap.link);

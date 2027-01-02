@@ -17,7 +17,8 @@
 static bool global_filter(const struct wl_client *client,
 		const struct wl_global *global, void *data) {
 	struct qoo_server *server = data;
-	if (!qoo_audience_lets(server, client, global)) {
+	if (!qoo_audience_lets(server, client, global) ||
+			!qoo_handoff_lets(server, client, global)) {
 		return false;
 	}
 	if (wl_global_get_interface(global) != &wl_seat_interface) {

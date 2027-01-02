@@ -113,6 +113,8 @@ static unsigned read_all(struct wire_in in) {
 	struct wire_notice_text notice;
 	struct wire_outcome outcome;
 	struct wire_caret caret;
+	struct wire_handoff_state handoff;
+	struct wire_match match;
 	if (wire_get_hello(in, &hello)) {
 		sum += touch(hello.program.text, hello.program.length);
 	}
@@ -147,7 +149,67 @@ static unsigned read_all(struct wire_in in) {
 	if (wire_get_caret(in, &caret)) {
 		CHECK(caret.height >= 0 && caret.height <= 32768 && !isnan(caret.x + caret.y));
 	}
+	if (wire_get_handoff_state(in, &handoff)) {
+		CHECK(handoff.state < WIRE_HANDOFF_COUNT);
+	}
+	if (wire_get_match(in, &match)) {
+		CHECK(match.generation && strlen(match.digits) == (match.show ? 6 : 0) &&
+			strspn(match.digits, "0123456789") == strlen(match.digits));
+	}
 	return sum;
+}
+
+/* What an older host leaves out, and the numbers that are compared. */
+static void test_handoff(void) {
+	struct wire_out out = {0};
+	wire_put_u32(&out, WIRE_MAGIC);
+	wire_put_u32(&out, 0x10000);
+	wire_put_str(&out, "host 1");
+	size_t old = out.size;
+	wire_put_u32(&out, WIRE_FEATURE_HANDOFF | 0x80);
+	struct wire_hello hello;
+	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + old, false }, &hello) &&
+		hello.features == 0);
+	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + out.size, false }, &hello) &&
+		hello.features == 0x81);
+	CHECK(!wire_get_hello((struct wire_in){ out.data, out.data + old + 2, false }, &hello));
+	wire_put_u16(&out, 7); // (and what a newer one adds)
+	CHECK(wire_get_hello((struct wire_in){ out.data, out.data + out.size, false }, &hello) &&
+		hello.features == 0x81);
+	wire_free(&out);
+	static const uint8_t state[6] = { WIRE_HANDOFF_AWAY, 0, 0, 0, 45 };
+	for (size_t size = 0; size <= sizeof(state); size++) { // (exactly five)
+		struct wire_handoff_state is;
+		CHECK(wire_get_handoff_state((struct wire_in){ state, state + size, false }, &is) ==
+			(size == 5));
+		CHECK(size != 5 || (is.state == WIRE_HANDOFF_AWAY && is.sequence == 45));
+	}
+	static const uint8_t result[6] = { 0, 0, 0, 45, WIRE_RESULT_DROPPED };
+	for (size_t size = 0; size <= sizeof(result); size++) { // (that one may get longer)
+		struct wire_outcome is;
+		CHECK(wire_get_result((struct wire_in){ result, result + size, false }, &is) ==
+			(size >= 5));
+	}
+	static const struct {
+		const char *bytes;
+		size_t size;
+		bool good, show;
+	} said[] = {
+		{ "\0\0\0\1\1" "004217", 11, true, true }, { "\0\0\0\1\0", 5, true, false },
+		{ "\0\0\0\1\1" "00421", 10, false, false }, { "\0\0\0\1", 4, false, false },
+		{ "\0\0\0\0\1" "004217", 11, false, false }, { "\0\0\0\1\2" "004217", 11, false, false },
+		{ "\0\0\0\1\1" " 04217", 11, false, false }, { "\0\0\0\1\1" "0042\0007", 11, false, false },
+		{ "\0\0\0\1\1" "0042170", 12, false, false }, { "\0\0\0\1\1" "004217", 12, false, false },
+		{ "\0\0\0\1\0\0", 6, false, false }, { "\0\0\0\1\0" "004217", 11, false, false },
+	};
+	for (size_t i = 0; i < sizeof(said) / sizeof(said[0]); i++) {
+		const uint8_t *at = (const uint8_t *)said[i].bytes;
+		struct wire_match match;
+		bool good = wire_get_match((struct wire_in){ at, at + said[i].size, false }, &match);
+		CHECK(good == said[i].good);
+		CHECK(!good || (match.show == said[i].show && match.generation == 1 &&
+			!strcmp(match.digits, match.show ? "004217" : "")));
+	}
 }
 
 /* Good bodies with a few bytes changed or missing get further into the
@@ -217,6 +279,7 @@ static void test_anything(void) {
 int main(void) {
 	test_parts();
 	test_strings();
+	test_handoff();
 	test_anything();
 	puts("wire: all fine");
 	return 0;

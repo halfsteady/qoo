@@ -562,6 +562,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 	}
 	qoo_audience_prompt(output, view ? view->desktop : output->desktop);
 	if (!view) {
+		qoo_match_cover(output); // (not in a picture of it)
 		qoo_plane_tick(output);
 		qoo_picks_draw(server, output, NULL);
 		if (output->sleeping) {
@@ -651,6 +652,7 @@ struct qoo_shot_job *qoo_shot_clean(struct qoo_cursor *cursor, struct qoo_output
 		}
 		qoo_panel_flush(server);
 		qoo_plane_tick(output);
+		qoo_match_cover(output);
 	}
 	/* (What is switched off here is on again before the next picture is due.) */
 	struct wlr_scene_node *without[2] = {

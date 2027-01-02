@@ -61,4 +61,105 @@
       <arg name="mac" type="uint"/>
     </event>
   </interface>
+
+  <interface name="qoo_handoff_manager_v1" version="1">
+    <description summary="a window of a Mac, to be used on that Mac itself">
+      qoo can run in a virtual machine that is shown in a window on a Mac, and show windows of
+      that same Mac (mac/viewer). Whoever sits there can have such a window on the Mac itself:
+      they press "Use on this Mac", which qoo draws on it and nobody else can press. What
+      that Mac does then is between the program and the Mac.
+
+      Only the program that shows the windows of Macs finds this, and no program that an agent
+      started. It is told of its own windows alone.
+    </description>
+    <enum name="error">
+      <entry name="surface" value="0" summary="no window of this program, or one that has this"/>
+      <entry name="state" value="1" summary="no such state"/>
+      <entry name="digits" value="2" summary="a number to compare is six digits, and no more"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="the program wants no more of this">
+        A number that it has up goes. Its qoo_handoff_v1 stay.
+      </description>
+    </request>
+    <request name="get_handoff">
+      <description summary="this window is one of a Mac's"/>
+      <arg name="id" type="new_id" interface="qoo_handoff_v1"/>
+      <arg name="window" type="object" interface="wl_surface" summary="of an xdg_toplevel"/>
+      <arg name="picture" type="object" interface="wl_surface"
+        summary="the surface in it that shows the window of the Mac, all of it and nothing else"/>
+    </request>
+    <request name="show_number">
+      <description summary="a number to compare with the one on the Mac">
+        Somebody at the Mac wants to be certain which window there shows this machine. qoo
+        shows the number, large, on the one screen that is in that window, and in no picture
+        that is taken of that screen: while anybody takes some it is not there. It goes after a
+        minute, when the screen is locked, when `enabled` is not so any more, and when the
+        next one comes. If it cannot be shown now it is forgotten.
+      </description>
+      <arg name="digits" type="string" summary="six of them, from 0 to 9"/>
+    </request>
+    <request name="hide_number"/>
+
+    <event name="enabled">
+      <description summary="whether any of this is to be">
+        Comes at once, and with each change. Yes (1): this machine is shown by another one, on
+        one screen, and an admin has switched this on. Before that, and after No (0), no window is
+        anywhere (see `placed`), nobody can press anything, and no number is shown.
+      </description>
+      <arg name="yes" type="uint"/>
+    </event>
+  </interface>
+
+  <interface name="qoo_handoff_v1" version="1">
+    <enum name="state">
+      <entry name="none" value="0" summary="the Mac does not have it for that now"/>
+      <entry name="offered" value="1" summary="whoever is there can press it"/>
+      <entry name="waiting" value="2" summary="the Mac was asked, and has not done it yet"/>
+      <entry name="away" value="3" summary="it is in use on the Mac"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+    <request name="set_state">
+      <description summary="how it is with this window">
+        qoo shows that, on the window. It is `none` to begin with.
+      </description>
+      <arg name="state" type="uint" enum="state"/>
+    </request>
+
+    <event name="placed">
+      <description summary="where the picture is on the screen">
+        All of it can be seen there as it is, but for what lies over it. In points, from
+        the top left of the screen. It is said once it has come to rest, and not while it moves;
+        and it is so until `placed` or `unplaced` comes again.
+      </description>
+      <arg name="output" type="uint" summary="a number for that screen, never 0"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="output_width" type="int"/>
+      <arg name="output_height" type="int"/>
+      <arg name="output_scale" type="uint" summary="pixels for each point, in 120ths"/>
+    </event>
+    <event name="unplaced">
+      <description summary="it is nowhere, as far as that goes">
+        It moves, or a part of it is cut off, or it is not on the screen at all; or the screen is
+        locked, turned, or shows an infinite desktop.
+      </description>
+    </event>
+    <event name="asked">
+      <description summary="use it on the Mac">
+        Somebody at the window that shows this machine pressed "Use on this Mac", with that
+        window's own mouse or keyboard, and nothing lay over it there. It comes once for each
+        time, after the `placed` that was so all the while. The program hears of none of it in
+        any other way: not from wl_pointer, nor from wl_keyboard.
+      </description>
+      <arg name="serial" type="uint" summary="another one each time"/>
+      <arg name="cursor" type="uint" summary="whose it was (see qoo_hands_v1.pointer)"/>
+      <arg name="x" type="fixed" summary="where, in points from the top left of the picture"/>
+      <arg name="y" type="fixed"/>
+    </event>
+  </interface>
 </protocol>

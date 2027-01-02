@@ -31,6 +31,7 @@
  *     shut NAME                    close that menu for good, as most apps do (hide keeps it)
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide-pointer NAME           ask for no pointer over this window
+ *     through NAME                 from now on clicks go to what is under it
  *     hide NAME, show NAME         take a window away, and bring it back
  *     pings off|on                 hold the answer to a ping, or send it
  *     drop NAME                    end it for good: nothing of it is left
@@ -62,6 +63,13 @@
  *                                  with what held: "struck NAME 46 down 4"
  *     hands - VERSION              have it said whose hands those are ("hands 1 person"), and from
  *                                  version 2 on which keyboard is a Mac's ("command 1")
+ *     handoffs -                   as mac/viewer does: is that to be had? ("handoffs on", "off"
+ *                                  or "none")
+ *     handoff NAME PART            that part of the window shows one of a Mac's, which can be
+ *                                  used there: says "placed NAME ...", "unplaced NAME", "asked ..."
+ *     state NAME N                 how it is with that (QOO_HANDOFF_V1_STATE)
+ *     number - DIGITS              have a number shown that is compared with a Mac's; none: no more
+ *     leave-it -                   let go of all that
  *     name NAME                    name that window to other programs: says the handle
  *     of NAME HANDLE               it is a dialog of the window with that handle
  *     timed NAME RRGGBB            draw it, and say when that was on the screen
@@ -132,6 +140,7 @@ struct surface {
 	uint32_t pending_configure;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
+	struct qoo_handoff_v1 *handoff;
 	struct wp_viewport *viewport;
 	int x, y;
 	struct zwlr_layer_surface_v1 *layer; // if it is a panel
@@ -730,6 +739,7 @@ static void surface_end(struct surface *surface) {
 		return;
 	}
 	if (surface->viewport) wp_viewport_destroy(surface->viewport);
+	if (surface->handoff) qoo_handoff_v1_destroy(surface->handoff);
 	if (surface->dialog) xdg_dialog_v1_destroy(surface->dialog);
 	if (surface->bar) zxdg_toplevel_decoration_v1_destroy(surface->bar);
 	if (surface->kde) org_kde_kwin_server_decoration_release(surface->kde);
@@ -1191,6 +1201,31 @@ static void hands_ask(struct wl_registry *registry, uint32_t version) {
 	qoo_hands_v1_add_listener(qoo_hands_manager_v1_get_hands(all), &hands_listener, NULL);
 }
 
+static struct qoo_handoff_manager_v1 *handoffs;
+
+static void handoffs_enabled(void *data, struct qoo_handoff_manager_v1 *of, uint32_t yes) {
+	say("handoffs %s", yes ? "on" : "off");
+}
+static const struct qoo_handoff_manager_v1_listener handoffs_listener = {handoffs_enabled};
+
+static void handoff_placed(void *data, struct qoo_handoff_v1 *of, uint32_t output, int32_t x,
+		int32_t y, int32_t width, int32_t height, int32_t output_width, int32_t output_height,
+		uint32_t output_scale) {
+	say("placed %s %u %d %d %d %d %d %d %u", name_of(data), output, x, y, width, height,
+		output_width, output_height, output_scale);
+}
+static void handoff_unplaced(void *data, struct qoo_handoff_v1 *of) {
+	say("unplaced %s", name_of(data));
+}
+static void handoff_asked(void *data, struct qoo_handoff_v1 *of, uint32_t serial,
+		uint32_t cursor, wl_fixed_t x, wl_fixed_t y) {
+	say("asked %s %u %u %d %d", name_of(data), serial, cursor, wl_fixed_to_int(x),
+		wl_fixed_to_int(y));
+}
+static const struct qoo_handoff_v1_listener handoff_listener = {
+	handoff_placed, handoff_unplaced, handoff_asked,
+};
+
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
 	if (!strcmp(what, wl_compositor_interface.name)) {
@@ -1227,6 +1262,9 @@ static void registry_global(void *data, struct wl_registry *registry,
 		if (viewer) {
 			hands_ask(registry, 1);
 		}
+	} else if (!strcmp(what, qoo_handoff_manager_v1_interface.name)) {
+		handoffs = wl_registry_bind(registry, number, &qoo_handoff_manager_v1_interface, 1);
+		qoo_handoff_manager_v1_add_listener(handoffs, &handoffs_listener, NULL);
 	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
@@ -1361,6 +1399,17 @@ static void obey(struct wl_display *display, char *line) {
 		say_keys = true;
 	} else if (!strcmp(word[0], "hands") && hands) {
 		hands_ask(wl_display_get_registry(display), (uint32_t)atoi(word[2]));
+	} else if (!strcmp(word[0], "handoffs")) {
+		if (!handoffs) say("handoffs none");
+	} else if (!strcmp(word[0], "number") && handoffs) {
+		if (*word[2]) {
+			qoo_handoff_manager_v1_show_number(handoffs, word[2]);
+		} else {
+			qoo_handoff_manager_v1_hide_number(handoffs);
+		}
+	} else if (!strcmp(word[0], "leave-it") && handoffs) {
+		qoo_handoff_manager_v1_destroy(handoffs);
+		handoffs = NULL;
 	} else if (!strcmp(word[0], "panel") && layers) {
 		panel_new(word[1], word[2]);
 	} else if (!strcmp(word[0], "part") && parts && by_name(word[2])) {
@@ -1375,6 +1424,11 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!it) {
 		say("cannot %s", word[0]);
 		return;
+	} else if (!strcmp(word[0], "handoff") && handoffs && by_name(word[2])) {
+		it->handoff = qoo_handoff_manager_v1_get_handoff(handoffs, it->wl, by_name(word[2])->wl);
+		qoo_handoff_v1_add_listener(it->handoff, &handoff_listener, it);
+	} else if (!strcmp(word[0], "state") && it->handoff) {
+		qoo_handoff_v1_set_state(it->handoff, (uint32_t)atoi(word[2]));
 	} else if (!strcmp(word[0], "menu-to") && it->popup) {
 		xdg_popup_reposition(it->popup, comes_out(atoi(word[3]), atoi(word[4]),
 			atoi(word[5]), atoi(word[6])), (uint32_t)atoi(word[2]));
@@ -1410,6 +1464,11 @@ static void obey(struct wl_display *display, char *line) {
 		zwlr_layer_surface_v1_set_exclusive_zone(it->layer, -1);
 		zwlr_layer_surface_v1_set_anchor(it->layer,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "through")) {
+		struct wl_region *none = wl_compositor_create_region(compositor);
+		wl_surface_set_input_region(it->wl, none);
+		wl_region_destroy(none);
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "edge") && it->layer) {
 		zwlr_layer_surface_v1_set_anchor(it->layer, !strcmp(word[2], "top") ?

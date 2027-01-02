@@ -13,6 +13,7 @@
  * Bindings and the control socket can reassign any device afterwards.
  */
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -220,6 +221,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	if (old == cursor || !cursor) {
 		return;
 	}
+	qoo_handoff_device(device, false);
 	if (device->kind == QOO_DEVICE_POINTER) {
 		pointer_remove_wake(device);
 		if (old) {
@@ -251,6 +253,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 /* Whoever has it was shown out. */
 void qoo_device_shut(struct qoo_device *device) {
 	struct qoo_cursor *old = device->cursor;
+	qoo_handoff_device(device, false);
 	device->shut = true;
 	device->cursor = NULL;
 	if (device->kind == QOO_DEVICE_POINTER) {
@@ -576,6 +579,7 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		bool show;
 		const char *action, *keys, *mac; // (mackeys.c)
 		bool bare; // a key of its own, without Mod
+		const char *elsewhere;
 	} rows[] = {
 		{live, "Search windows and apps", "Space", "Cmd+Space"},
 		{live && qoo_may_open(cursor), "Open a terminal", "Enter", "Ctrl+Cmd+Enter"},
@@ -602,6 +606,8 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 		{window, "Toggle always on top", "P", "Ctrl+Cmd+P"},
 		{window && w->sticky, "Stop showing on every desktop", "Shift+P", "Ctrl+Cmd+Shift+P"},
 		{live && in_hand(cursor, QOO_CLOSE) && !cursor->focus->widget, "Close window", "Q", "Cmd+Q"},
+		{live && qoo_handoff_can(cursor), "Use this window on the Mac", "U", "Ctrl+Cmd+U",
+			.elsewhere = "Readies “Use on this Mac” in a Mac’s window"},
 		{live && keyboard && has_company(cursor), "Move keyboard to another cursor", "1…9", "Ctrl+Option+Cmd+1…9"},
 		{live && keyboard && has_company(cursor) && cursor->last_pointer,
 			"Move mouse to another cursor", "Shift+1…9", "Ctrl+Option+Cmd+Shift+1…9"},
@@ -626,6 +632,7 @@ int qoo_shortcuts_all(struct qoo_cursor *cursor, struct qoo_shortcut *out) {
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		out[n].now = rows[i].show;
 		out[n].action = rows[i].action;
+		out[n].elsewhere = rows[i].elsewhere;
 		if (mac || rows[i].bare) {
 			snprintf(out[n++].keys, sizeof(out[0].keys), "%s", mac ? rows[i].mac : rows[i].keys);
 		} else {
@@ -896,6 +903,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	case XKB_KEY_comma:
 		qoo_settings_open(cursor, NULL);
 		return true;
+	case XKB_KEY_u:
+		return here == cursor && qoo_handoff_arm(cursor, device); // (else it is the app's)
 	case XKB_KEY_w:
 		if (!qoo_cursor_roams(cursor)) {
 			qoo_overview_toggle(cursor);
@@ -1141,10 +1150,8 @@ static void held_changed(struct qoo_device *device, struct qoo_cursor *cursor) {
 	}
 }
 
-static void keyboard_handle_key(struct wl_listener *listener, void *data) {
-	struct qoo_device *device = wl_container_of(listener, device, key);
+static void key_came(struct qoo_device *device, struct wlr_keyboard_key_event *event) {
 	struct qoo_server *server = device->server;
-	struct wlr_keyboard_key_event *event = data;
 	struct wlr_keyboard *kb = device->keyboard;
 	if (!kb->keymap || !kb->xkb_state) {
 		return;
@@ -1197,9 +1204,19 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
 		qoo_audience_input(cursor);
 	}
-	if (qoo_trying_key(device, keys_of(device), event->keycode,
-			event->state == WL_KEYBOARD_KEY_STATE_PRESSED)) {
-		swallow(device, event->keycode); // (they only want to see it arrive: trying.c)
+	bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	if (qoo_trying_key(device, keys_of(device), event->keycode, pressed)) {
+		/* (They only want to see it arrive: trying.c. It is a key all the same, and no window
+		 * goes on waiting for a Return after it: handoff.c.) */
+		qoo_handoff_disturb(cursor);
+		swallow(device, event->keycode);
+		return;
+	} else if (qoo_handoff_key(cursor, device, event->keycode, pressed)) {
+		if (pressed) {
+			swallow(device, event->keycode);
+		} else {
+			unswallow(device, event->keycode);
+		}
 		return;
 	}
 
@@ -1252,6 +1269,14 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		return;
 	}
 	key_to_app(device, cursor, event);
+}
+
+static void keyboard_handle_key(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, key);
+	struct qoo_server *server = device->server;
+	server->acting = device;
+	key_came(device, data);
+	server->acting = NULL;
 }
 
 static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
@@ -1380,6 +1405,7 @@ static struct qoo_cursor *pointer_wake(struct qoo_device *device) {
 	struct qoo_cursor *cursor = device->cursor;
 	cursor->pointer_seq = ++device->server->seq;
 	cursor->last_pointer = device;
+	device->server->acting = device; // (until all of it is done)
 	qoo_hw_by_hand(cursor, device);
 	return cursor;
 }
@@ -1393,6 +1419,8 @@ static void pointer_handle_wake_motion(struct wl_listener *listener, void *data)
 	wlr_cursor_move(cursor->wlr_cursor, device->wlr_device, event->delta_x,
 		event->delta_y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	qoo_launcher_went(cursor, hypot(event->delta_x, event->delta_y));
+	cursor->server->acting = NULL;
 }
 
 static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
@@ -1407,15 +1435,21 @@ static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, device->wlr_device, event->x,
 		event->y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	qoo_launcher_went(cursor, QOO_LAUNCHER_AIMED);
+	cursor->server->acting = NULL;
 }
 
 static void pointer_handle_wake_button(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, wake_button);
 	struct wlr_pointer_button_event *event = data;
+	struct qoo_server *server = device->server;
 	struct qoo_cursor *cursor = pointer_wake(device);
-	if (!qoo_pointer_activity(event->pointer, event)) {
+	if (!qoo_pointer_activity(event->pointer, event) &&
+			!qoo_handoff_button(cursor, device, event->button,
+				event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
 		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
 	}
+	server->acting = NULL;
 }
 
 /* Scrolling before the first motion counts without assigning a cursor. */
@@ -1445,6 +1479,10 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, destroy);
 	struct qoo_cursor *cursor = device->cursor;
 
+	qoo_handoff_device(device, true);
+	if (device->server->acting == device) {
+		device->server->acting = NULL;
+	}
 	if (device->watching && device->output) {
 		qoo_sleep_hold(device->output->data, false);
 	}
