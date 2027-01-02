@@ -2337,8 +2337,8 @@ def test_gallery_phone():
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
         library_shown(q, w)
-        press(49, 314)  # Numbers, in a second row
-        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((20, 314))[2] > 75)
+        press(49, 326)  # Numbers, in a second row
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((22, 326))[2] > 75)
         q.shot("gallery-phone-numbers")
         press(230, 434)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
@@ -4990,7 +4990,7 @@ def test_named_by_touch():
         library_shown(q, w)
         click(75, 280) # Yours
         time.sleep(2)
-        click(343 + 14, 502 - 16)
+        click(343 + 14, 538 - 16)
         wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
         time.sleep(0.6)
         q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
