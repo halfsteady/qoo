@@ -81,6 +81,7 @@ struct node {
 	size_t nops;
 	JSValue draw;
 	bool live;    // it is drawn again by itself, without the rest (redraw)
+	bool stale;   // what it did is from before: nobody has seen it since
 
 	char *hint; // an edit: what stands there when it is empty
 	bool many, mono, given, focus;
@@ -183,6 +184,7 @@ struct scene {
 	struct node *root;
 	float w, h;
 	bool due; // something in it has made it dirty, and not only the time of day
+	bool unseen, missed; // nobody sees it now: so its canvases were not drawn
 	bool dirty, redraw, clear, trusted, recolored, gamed;
 	struct rgba accent;
 	char *error;

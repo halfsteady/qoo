@@ -1130,14 +1130,17 @@ static void canvas_draw(struct scene *scene, struct node *n, JSValue ctx2d) {
 }
 
 static void canvases(struct scene *scene, struct table *old, struct node *n, JSValue ctx2d) {
-	struct node *was = n->kind == N_CANVAS && !n->live && !scene->recolored ? table_get(old, n->id) : NULL;
-	if (was && was->kind == N_CANVAS && was->ops && was->w == n->w && was->h == n->h && JS_IsStrictEqual(scene->ctx, was->draw, n->draw)) {
-		/* (The very same function, as useCallback gives it: it draws the same.) */
+	struct node *was = n->kind == N_CANVAS ? table_get(old, n->id) : NULL;
+	bool there = was && was->kind == N_CANVAS && was->ops;
+	if (n->kind == N_CANVAS && scene->unseen) n->stale = scene->missed = true;
+	/* (The very same function, as useCallback gives it: it draws the same.) */
+	if (there && (n->stale || (!was->stale && !n->live && !scene->recolored && was->w == n->w && was->h == n->h &&
+			JS_IsStrictEqual(scene->ctx, was->draw, n->draw)))) {
 		free(n->ops);
 		n->ops = malloc(was->nops + 1);
 		memcpy(n->ops, was->ops, was->nops);
 		n->nops = was->nops;
-	} else if (n->kind == N_CANVAS && !JS_IsUndefined(n->draw) && n->w >= 1 && n->h >= 1) {
+	} else if (n->kind == N_CANVAS && !n->stale && !JS_IsUndefined(n->draw) && n->w >= 1 && n->h >= 1) {
 		canvas_draw(scene, n, ctx2d);
 	}
 	for (struct node *c = n->first; c && !scene->error; c = c->next) canvases(scene, old, c, ctx2d);
@@ -1200,6 +1203,10 @@ static void up_to_date(struct scene *scene);
 
 bool scene_update(struct scene *scene) {
 	JSContext *ctx = scene->ctx;
+	if (scene->missed && !scene->unseen) {
+		scene->missed = false;
+		scene->dirty = true;
+	}
 	for (int turn = 0; scene->dirty && !scene->error && turn < 8; turn++) {
 		scene->dirty = scene->due = false;
 		scene->smooth = false;
@@ -1248,7 +1255,7 @@ bool scene_update(struct scene *scene) {
 		for (int i = 0; i < scene->npeople; i++) if (scene->people[i].in) look_again(scene, &scene->people[i]);
 		for (int i = 0; i < scene->npeople && !scene->error; i++) drag_on(scene, &scene->people[i]);
 	}
-	if (scene->redraw && scene->root && !scene->error) {
+	if (scene->redraw && !scene->unseen && scene->root && !scene->error) {
 		slice(scene, true);
 		JSValue ctx2d = JS_GetPropertyStr(ctx, scene->api, "ctx2d");
 		scene->redraw = false; // (what it asks for while it draws is for the next time)

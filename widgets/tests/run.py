@@ -2289,7 +2289,7 @@ export default function Ticks() {
 
 
 def test_an_alarm_out_of_sight():
-    """What is due in a widget happens as well when nobody sees it."""
+    """What is due in a widget happens as well when nobody sees it. What a canvas shows is drawn once somebody does."""
     with Session("alarm") as q:
         said = lambda: [n["summary"] for n in q.cmd("notifications")["notifications"]]
         focus = library_source("focus").replace('useStore("end", null)', 'useStore("end", SOON)')
@@ -2301,13 +2301,18 @@ export default function Eggs() {
   const [left, setLeft] = useState(3);
   useInterval(() => setLeft((n) => n - 1), left > 0 ? 1000 : null);
   useEffect(() => { if (!left) notify("The eggs are ready"); }, [left]);
-  return <Text>{left}</Text>;
+  const draw = useCallback((c) => { console.log("drawn", left); c.fillRect(0, 0, 10 * left, 10); }, [left]);
+  return <Col><Text>{left}</Text><Canvas h={20} draw={draw} /></Col>;
 }
 """))
         q.cmd("desktop", 1, 2)
         wait_for(lambda: any("The eggs are ready" in n for n in said()), lambda: said(), 20)
         wait_for(lambda: any("Time for a rest" in n for n in said()), lambda: said(), 20)
         assert len(said()) == 2, said()
+        drawn = lambda: re.findall(r"widget: drawn (\d)", open(q.log).read())
+        assert "0" not in drawn(), drawn()
+        q.cmd("desktop", 1, 1)
+        wait_for(lambda: drawn()[-1] == "0", drawn)
 
 
 def test_gallery_rests():

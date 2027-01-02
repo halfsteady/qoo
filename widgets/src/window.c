@@ -360,13 +360,13 @@ static void none_named(struct scene *scene) { // (what said who they are is not 
 static double sooner(double a, double b) { return a <= 0 ? b : b <= 0 ? a : fmin(a, b); }
 
 /* Out of sight no frame comes, and nothing is drawn. But an alarm in it is to go
- * off there as well. So what a timer has changed is looked at, as it is awake by
- * then, and a clock that has gone on every five seconds. (0: nothing to look at.) */
+ * off there as well. So what a timer has changed is looked at once a second at most,
+ * and a clock that has gone on every five. (0: nothing to look at.) */
 static double unseen_at(void) {
 	struct scene *of[] = {win.scene, win.chrome};
 	double at = 0;
 	for (int i = 0; i < 2 && win.frame; i++) {
-		if (of[i] && of[i]->dirty) at = sooner(at, win.frame_at + (of[i]->due ? 250 : 5000));
+		if (of[i] && of[i]->dirty) at = sooner(at, win.frame_at + (of[i]->due ? 1000 : 5000));
 	}
 	return at;
 }
@@ -375,8 +375,12 @@ static void draw(void) {
 	double at = unseen_at();
 	bool unseen = at > 0 && now_ms() >= at;
 	if (!win.configured || (win.frame && !unseen)) return;
+	win.scene->unseen = unseen;
+	if (win.chrome) win.chrome->unseen = unseen;
 	bool any = scene_update(win.scene);
 	if (win.chrome) any |= scene_update(win.chrome);
+	win.scene->unseen = false;
+	if (win.chrome) win.chrome->unseen = false;
 	bool scrolls = win.widget && (any || !win.shown) ? scene_scrolls(win.scene) || (win.chrome && scene_scrolls(win.chrome)) : win.scrolls;
 	if (scrolls != win.scrolls) qoo_widget_v1_set_scrolls(win.widget, win.scrolls = scrolls);
 	if (!!win.scene->error != win.was_error) {
