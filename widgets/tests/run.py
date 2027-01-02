@@ -4858,9 +4858,11 @@ function useTold(g, more) {
 }
 """
 
-    def __init__(self, q, source, more="null"):
+    def __init__(self, q, source, more="null", often=False):
+        """(`often`: also while nothing is to be seen but what moves by itself.)"""
         assert source.count("return <Game") == 1
-        self.q, self.id = q, q.source(source.replace("return <Game", f"useTold(game, {more}); return <Game") + self.TOLD)
+        again = "const [, again] = useState(0); useInterval(() => again((n) => n + 1), 150); " if often else ""
+        self.q, self.id = q, q.source(source.replace("return <Game", f"{again}useTold(game, {more}); return <Game") + self.TOLD)
         self.w = q.kept(self.id)
         self.title = self.w["title"]
 
@@ -5145,6 +5147,79 @@ export default function Quits() {
             else:
                 g.until(lambda: g.phase == "lobby", "the end")
                 assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
+
+
+ALONE = """
+const ALONE = (() => {
+  let t = 1000, ids = 0, timers = [], one = null;
+  const around = new Map(), parts = {};
+  return { around,
+    inside: { around, ears: new Set(), holding: new Map(), hook: (make) => (one ??= make()), meta: () => widget, sample: () => null, still: () => false,
+      native: { now: () => t, dirty() {}, redraw() {}, pointers: () => [], icon: () => "" },
+      part: (key, first) => (parts[key] ??= { value: first, set(v) { this.value = v; } }),
+      later(fn, ms = 0) { timers.push({ id: ++ids, fn, at: t + ms }); return ids; },
+      never(id) { timers = timers.filter((x) => x.id !== id); } },
+    on(ms) { t += ms; for (const x of timers.filter((x) => x.at <= t)) { timers = timers.filter((y) => y !== x); x.fn(); } } };
+})();
+(KIT)(ALONE.inside);
+/* So many people sit down and it begins. on(hands) is one picture further: where hands(g, p, dt) puts p.at, they point.
+   (on(hands, 0.05): where pictures come slowly.) */
+function sit(g, people = 1, seed = 1) {
+  Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const e = g.$, every = 1 / (e.rules.fps ?? 30), { around } = ALONE, press = (by) => e.drag({ phase: "start", by, x: 200, y: 200, dx: 0, dy: 0, button: 0 });
+  around.clear();
+  for (let i = 0; i < people; i++) around.set(i + 1, { id: i + 1, who: "w" + i, name: ["Ana", "Kim", "Robin", "Alex", "Sam", "Jo", "Mika", "Noa"][i], color: "#4299ff" });
+  ALONE.on(2000);
+  for (const by of around.values()) press(by);
+  if (g.phase === "lobby") press(around.get(1));
+  const on = (hands, dt = every) => {
+    ALONE.on(dt * 1000);
+    if (e.paused) press(around.get(1)); // (their real pointers never move)
+    if (g.phase === "play" && hands) for (const p of g.players) if (!p.bot && !p.out) hands(g, p, dt);
+    e.frame(dt);
+  };
+  while (g.phase !== "play") on();
+  return { e, dt: every, on };
+}
+/* A whole round, in which the computer plays for them if `hands` do not. */
+function* round(g, { people, seed, hands = g.$.rules.bot, watch, longest = 400 }) {
+  const { e, dt, on } = sit(g, people, seed);
+  for (let n = 1; n * dt < longest; n++) {
+    on(hands);
+    watch?.(g, n * dt);
+    if (g.phase === "lobby") return { won: e.outcome.won.map((p) => p.seat), seconds: Math.round(n * dt), points: g.players.map((p) => p.points) };
+    if (n % 100 === 0) yield;
+  }
+  throw new Error("it does not end: " + JSON.stringify(g.players.map((p) => [p.name, p.points, p.x, p.y])));
+}
+function Alone({ g }) {
+  const all = useRef(null), [n, go] = useState(0);
+  all.current ??= (function* () { SCRIPT })();
+  useEffect(() => { // (a little at a time: what takes long is taken for stuck)
+    for (const until = Date.now() + 700; Date.now() < until;) { const r = all.current.next(); if (r.done) return console.log("ALONE " + JSON.stringify(r.value)); }
+    go(n + 1);
+  }, [n]);
+  return <Text>{n}</Text>;
+}
+"""
+
+
+def alone(source, script, settings="{}"):
+    """A game without a window, in the kit that all of them have but with a clock of its own, so that an
+    evening takes a second. `script` is what happens (`g`: what its rules know), and what it returns comes back."""
+    with open(f"{HERE}/../js/game.jsx") as f:
+        kit = f.read().strip()
+    assert source.count("return <Game") == 1
+    whole = source.replace("return <Game", "return <Alone g={game} />; <Game") + ALONE.replace("(KIT)", f"({kit})").replace("SCRIPT", script)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+        f.write(whole)
+        f.flush()
+        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{FROM}/qoo-widget"), "--check", "--settings", settings, f.name], capture_output=True, text=True,
+                           env={**os.environ, "QOO_WIDGET_LOG": "1", "QOO_WIDGETS_JS": f"{HERE}/../js"}, timeout=120)
+    said = re.search("ALONE (.*)", r.stderr)
+    assert r.returncode == 0 and said, (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
+    return json.loads(said[1])
+
 
 
 def main():
