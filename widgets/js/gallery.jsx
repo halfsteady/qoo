@@ -6,7 +6,29 @@ const IDEAS = ["A countdown to Friday 5 pm", "Rain in the next two hours", "Flig
   "World clocks for my team", "What Hacker News is reading", "A whiteboard for all of us", "The moon tonight", "Water I drank today"];
 
 const OTHERS = "From others";
-const says = (w) => (w.name + " " + (w.about ?? "") + " " + w.id).toLowerCase();
+
+// ---- finding one by what somebody types
+
+const plain = (text) => (text ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); // (with or without its accents)
+const wordsOf = (text) => plain(text).split(/\s+/).filter(Boolean);
+// One or two letters are the beginning of a word. (But where they are not ours they can be all of a name.)
+const begins = (text, x) => (" " + text.replace(/[^\p{L}\p{N}]+/gu, " ")).includes(" " + x);
+const has = (text, x) => (x.length > 2 || !/^[a-z0-9]+$/.test(x) ? text.includes(x) : begins(text, x));
+const FILLING = new Set("the and for with that this what when where which who how from into over are all one some next new want would like please make show tell give have can you".split(" "));
+// All that have each of the words, in the name first. Where there is none, and it can be a whole sentence that
+// says what somebody would like: those that are nearest to that.
+function search(all, text, { more = () => [], sentence } = {}) {
+  const words = wordsOf(text);
+  if (!words.length) return all;
+  const those = all.map((w) => ({ w, name: plain(w.name), rest: plain(more(w).filter(Boolean).join(" ")) }));
+  const named = those.filter((o) => words.every((x) => has(o.name, x))), found = [...named, ...those.filter((o) => !named.includes(o) && words.every((x) => has(o.name + " " + o.rest, x)))];
+  if (found.length || !sentence) return found.map((o) => o.w);
+  for (const o of those) o.near = words.reduce((n, x) => n + (x.length < 3 || FILLING.has(x) ? 0 : begins(o.name, x) ? 3 : begins(o.rest, x) ? 1 : 0), 0);
+  const most = Math.max(0, ...those.map((o) => o.near));
+  return those.filter((o) => o.near && o.near >= most / 2).sort((a, b) => b.near - a.near).map((o) => o.w);
+}
+
+// ----
 
 function cardWidth(width, minimum) {
   const cols = Math.max(1, Math.floor((width + 14) / (minimum + 14)));
@@ -121,11 +143,11 @@ function Add({ now, width, compact, low, tap, at }) {
   const shared = /^https?:\/\/\S+$|export default/.test(text.trim());
   const none = now.maker === false, ready = text.trim() && (shared || !none); // (as long as nobody knows yet, it can be asked for)
   const go = () => { if (ready) hub({ op: "ask", text }); };
-  const words = shared ? [] : text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = shared ? [] : wordsOf(text);
   const mine = now.widgets.filter((w) => w.yours), others = now.widgets.filter((w) => w.mine && !w.yours), off = now.off ?? [];
   const all = tab === "All" ? now.widgets : tab === "Yours" ? mine : tab === OTHERS ? others : now.widgets.filter((w) => w.kind === tab);
   const tabs = ["All", ...(mine.length || off.length ? ["Yours"] : []), ...(others.length ? [OTHERS] : []), ...new Set(now.widgets.filter((w) => !w.mine && w.kind).map((w) => w.kind))];
-  const found = words.length ? all.filter((w) => words.some((x) => x.length > 2 && says(w).includes(x))) : all;
+  const found = shared ? all : search(all, text, { more: (w) => [w.about, w.mine && w.last, w.mine && w.by, w.id], sentence: true });
   const wide = cardWidth(width, 250);
   const Categories = compact ? Col : Row, Page = low ? Scroll : Col, List = low ? Col : Scroll; // (on a phone's side all of it moves, and the widgets have the room)
   return (
@@ -193,13 +215,13 @@ function There({ w, width, tap }) {
 }
 
 function On({ now, width, tap }) {
-  const [text, setText] = useState(""), all = now.on, words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = (all ?? []).filter((w) => words.every((x) => (w.name + " " + w.where).toLowerCase().includes(x)));
+  const [text, setText] = useState(""), all = now.on, words = wordsOf(text);
+  const found = search(all ?? [], text, { more: (w) => [w.where, w.agent, w.by] });
   const wide = cardWidth(width, 200);
-  const places = [...new Set(found.map((w) => w.where))], named = (w) => words.every((x) => w.name.toLowerCase().includes(x)), gone = (now.gone ?? []).filter(named), held = (now.held ?? []).filter(named);
+  const places = [...new Set(found.map((w) => w.where))], gone = search(now.gone ?? [], text, { more: (w) => [w.why] }), held = search(now.held ?? [], text);
   return (
     <Col flex={1} gap={12}>
-      <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => found[0] && hub({ op: "go", window: found[0].window })} placeholder="Find one by its name, or by its desktop" />
+      <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => found[0] && hub({ op: "go", window: found[0].window })} placeholder={width < 480 ? "Name, desktop or person" : "Find one by its name, its desktop, or who made it"} />
       {now.trouble && <Text color="warn">{now.trouble}</Text>}
       <Undo now={now} tap={tap} />
       <Scroll flex={1} pb={24} gap={10}>

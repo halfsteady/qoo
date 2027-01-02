@@ -2415,6 +2415,31 @@ def test_gallery_window():
         assert n["widget"] and n["on_top"] is False, n
 
 
+def test_search():
+    """What is typed in the page of the widgets finds by all of its words, however short; a whole sentence finds what is nearest to it."""
+    with open(f"{HERE}/../js/gallery.jsx") as f:
+        code = f.read().split("// ---- finding one by what somebody types")[1].split("\n// ----\n")[0]
+    names = ["Clock", "To-do", "Weather", "Currencies", "World clocks", "\u6771\u4eac", "Sitzung am Donnerstag mit allen A", "Sitzung am Donnerstag mit allen B", "\u00dcbersicht", "Caf\u00e9 \u00e0 midi", "Budget"]
+    about = {"Clock": "The time, on a face you choose.", "Weather": "The sky now, the hours to come and the week, for any place.", "Currencies": "What one is worth in the others, with the exchange rate of today.", "World clocks": "What time it is where the others are."}
+    def found(text, sentence=True):
+        source = ('export const widget = {name: "Search", size: [100, 100]};\nexport default function S() { return <Text>s</Text>; }\n' + code
+                  + f"\nconst all = {json.dumps([{'name': n, 'about': about.get(n), 'by': 'Kim' if n == 'Budget' else None} for n in names])};\n"
+                  + f"console.log('found ' + JSON.stringify(search(all, {json.dumps(text)}, {{ more: (w) => [w.about, w.by], sentence: {json.dumps(sentence)} }}).map((w) => w.name)));")
+        with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+            f.write(source)
+            f.flush()
+            own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+            r = subprocess.run([own, "--check", f.name], capture_output=True, text=True, env={"QOO_WIDGETS_JS": f"{HERE}/../js", **os.environ, "QOO_WIDGET_LOG": "1"})
+        said = re.search("found (.*)", r.stderr)
+        assert r.returncode == 0 and said, (r.stdout[-600:], r.stderr[-600:])
+        return json.loads(said[1])
+    for text, want in ((" ", names), ("\u6771\u4eac", names[5:6]), ("\u6771", names[5:6]), ("sitzung b", names[7:8]), ("Sitzung", names[6:8]), ("c", ["Clock", "Currencies", "World clocks", "Caf\u00e9 \u00e0 midi", "Weather"]),
+                       ("ubersicht", names[8:9]), ("\u00fcber", names[8:9]), ("cafe midi", names[9:10]), ("clock", ["Clock", "World clocks"]), ("time", ["Clock", "World clocks"]), ("kim", ["Budget"]), ("to-do", ["To-do"]),
+                       ("the exchange rate cad to eur", ["Currencies"]), ("World clocks for my team", ["World clocks"]), ("a whiteboard", [])):
+        assert found(text) == want, (text, found(text), want)
+    assert found("world clocks for my team", sentence=False) == [], "where no new one can be asked for it is only a search"
+
+
 def test_found():
     """Those on the desktops: in a list, gone to, brought, taken away and put back; and in Apps."""
     with Session("found") as q:
