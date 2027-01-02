@@ -2381,6 +2381,8 @@ double qoo_own_dense(struct qoo_cursor *cursor);
 uint32_t qoo_own_near(struct qoo_cursor *cursor);
 bool qoo_own_near_can(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_own_shown(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_own_fill(struct qoo_cursor *cursor, int *width, int *height);
 void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_pressed(struct qoo_cursor *cursor, bool down);
 void qoo_own_focused(struct qoo_cursor *cursor);
@@ -2607,6 +2609,7 @@ void qoo_cseat_init(struct qoo_server *server);
 void qoo_hands_init(struct qoo_server *server);
 void qoo_hands_point(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_hands_type(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+bool qoo_hands_mac(const struct qoo_cseat *cs);
 void qoo_cseat_handle(struct qoo_server *server, struct wl_client *client);
 struct qoo_cseat *qoo_cseat_for_client(struct qoo_server *server,
 	struct wl_client *client);
@@ -2718,7 +2721,7 @@ struct wlr_keyboard *qoo_cursor_synth_keyboard(struct qoo_cursor *cursor);
 size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 	bool *ok, bool *aside);
 void qoo_synth_release(struct qoo_cursor *cursor);
-bool qoo_key_kept(const struct qoo_device *device, uint32_t keycode);
+bool qoo_key_kept(struct qoo_cursor *cursor, uint32_t keycode);
 bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo,
 	int action /* 0 press+release, 1 down, 2 up */, bool *unheard);
 uint32_t qoo_now_msec(void);
@@ -2830,6 +2833,7 @@ struct qoo_app_key {
 bool qoo_person_mac(struct qoo_server *server, const struct qoo_person *who);
 bool qoo_mac_keyboard(const struct qoo_device *device);
 bool qoo_mac_command(const struct qoo_device *device, uint32_t keycode);
+bool qoo_mac_as_it_is(struct qoo_cursor *cursor);
 bool qoo_mac_words(struct qoo_server *server, struct qoo_cursor *cursor);
 const char *qoo_chord_mod(struct qoo_server *server, struct qoo_cursor *cursor);
 const char *qoo_chord_desktop(struct qoo_server *server, struct qoo_cursor *cursor);
@@ -3079,6 +3083,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_turn(struct qoo_cursor *cursor);
+struct qoo_cursor *qoo_clip_owner(struct qoo_cursor *cursor);
 uint64_t qoo_clip_generation(struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
 void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here);
@@ -3086,11 +3091,16 @@ void qoo_clip_record(struct qoo_server *server, struct qoo_grant *grant, bool re
 bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant);
 bool qoo_clip_readable(struct qoo_cursor *cursor, struct qoo_grant *grant);
 #define QOO_CLIP_MOST (1024 * 1024) // of text, to or from outside
+#define QOO_CLIP_PNG_MOST (8 * 1024 * 1024)
 struct qoo_clip_read;
 typedef void (*qoo_clip_done)(void *data, const char *words, const char *why);
 bool qoo_clip_set(struct qoo_cursor *cursor, const char *words);
 bool qoo_clip_set_picture(struct qoo_cursor *cursor, const void *png, size_t size);
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
+	void *data, const char **why);
+/* The callback takes ownership of the bytes on success. */
+typedef void (*qoo_clip_picture_done)(void *data, char *png, size_t size, const char *why);
+struct qoo_clip_read *qoo_clip_read_picture(struct qoo_cursor *cursor, qoo_clip_picture_done done,
 	void *data, const char **why);
 void qoo_clip_read_end(struct qoo_clip_read *read);
 bool qoo_clip_is_text(const char *type);

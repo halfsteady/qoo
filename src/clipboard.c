@@ -105,13 +105,13 @@ static struct qoo_clip_proxy *proxy_create(struct wlr_data_source *real) {
 
 /* Whose clipboard is it that this cursor has? What an admin at a monitor copies in somebody's
  * own desktop is on their own, for when they are back (visit.c). */
-static struct qoo_cursor *owner_of(struct qoo_cursor *cursor) {
+struct qoo_cursor *qoo_clip_owner(struct qoo_cursor *cursor) {
 	struct qoo_cursor *driver = cursor && cursor->visits ? qoo_visit_driver(cursor) : NULL;
 	return driver ? driver : cursor;
 }
 
 uint64_t qoo_clip_generation(struct qoo_cursor *cursor) {
-	return owner_of(cursor)->clip_generation;
+	return qoo_clip_owner(cursor)->clip_generation;
 }
 
 static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
@@ -128,7 +128,7 @@ static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 
 /* Make this client's selection mirror the given cursor's clipboard. */
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
-	cursor = owner_of(cursor);
+	cursor = qoo_clip_owner(cursor);
 	struct wlr_data_source *real = cursor ? cursor->clip : NULL;
 	if (real && cs->door && cursor != qoo_door_cursor(cs->door) &&
 			cursor->clip_from != cs) {
@@ -139,7 +139,7 @@ void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 
 /* The person at this cursor is pasting what they copied into it. */
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
-	clip_show(cs, owner_of(cursor)->clip);
+	clip_show(cs, qoo_clip_owner(cursor)->clip);
 }
 
 /* Somebody else has it in hand now: so what it pastes is another thing. */
@@ -193,7 +193,7 @@ static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 			cs->offered_clip = NULL;
 			/* Replace only existing offers. An agent's program needs a fresh
 			 * paste, and the old source may itself be disconnecting. */
-			if (saved && cs != from && !cs->door && owner_of(cs->keyboard_owner) == cursor) {
+			if (saved && cs != from && !cs->door && qoo_clip_owner(cs->keyboard_owner) == cursor) {
 				clip_show(cs, saved);
 			}
 		}
@@ -226,13 +226,13 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 	 * comes from, if somebody else has gone on to type there.) */
 	struct qoo_cseat *other;
 	wl_list_for_each(other, &cursor->server->cseats, link) {
-		if (owner_of(other->keyboard_owner) == cursor || (other == from && !other->keyboard_owner)) {
+		if (qoo_clip_owner(other->keyboard_owner) == cursor || (other == from && !other->keyboard_owner)) {
 			qoo_clip_offer(other, cursor);
 		}
 	}
 	struct qoo_cursor *here;
 	wl_list_for_each(here, &cursor->server->cursors, link) {
-		if (source && from && owner_of(here) != cursor && (here->pointer_cseat == from ||
+		if (source && from && qoo_clip_owner(here) != cursor && (here->pointer_cseat == from ||
 				qoo_cursor_typing_target(here, NULL) == from)) {
 			keep_start(cursor, false);
 			break;
@@ -351,12 +351,12 @@ static struct qoo_cursor *told_by(struct qoo_cseat *cs, struct qoo_told *told) {
 	wl_list_for_each(toplevel, &cs->server->toplevels, link) {
 		if (toplevel->cseat == cs && toplevel->mapped) {
 			if (qoo_may_use(who, toplevel)) {
-				return owner_of(who);
+				return qoo_clip_owner(who);
 			}
 			windows = true;
 		}
 	}
-	return windows ? NULL : owner_of(who);
+	return windows ? NULL : qoo_clip_owner(who);
 }
 
 /* A client asked to set the selection (the user copied something). It answers in its own
@@ -375,7 +375,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		cursor = told_by(cs, told);
 		late = !cursor;
 	} else {
-		cursor = owner_of(qoo_cseat_user(cs));
+		cursor = qoo_clip_owner(qoo_cseat_user(cs));
 		late = cs->seat->selection_source && (int32_t)(serial - cs->offered_at) < 0;
 	}
 	if (late) {
@@ -582,7 +582,7 @@ static const struct wlr_data_source_impl text_impl = {
 
 /* Put text on a cursor's clipboard, as if it had been copied there. */
 bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
-	cursor = owner_of(cursor);
+	cursor = qoo_clip_owner(cursor);
 	size_t size = strlen(words);
 	if (size == 0) {
 		clip_take(cursor, NULL, NULL);
@@ -613,7 +613,7 @@ bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
 
 /* And a picture: that is a PNG. */
 bool qoo_clip_set_picture(struct qoo_cursor *cursor, const void *png, size_t size) {
-	cursor = owner_of(cursor);
+	cursor = qoo_clip_owner(cursor);
 	struct text_source *source = calloc(1, sizeof(*source));
 	struct text *data = source ? malloc(sizeof(*data) + size) : NULL;
 	char *type = data ? strdup("image/png") : NULL;
@@ -695,6 +695,7 @@ struct qoo_clip_read {
 	bool gone;
 	struct wl_listener source_destroy;
 	qoo_clip_done done;
+	qoo_clip_picture_done picture;
 	void *data;
 };
 
@@ -735,6 +736,13 @@ void qoo_clip_read_end(struct qoo_clip_read *read) {
 }
 
 static void read_done(struct qoo_clip_read *read, const char *why) {
+	if (read->picture) {
+		char *png = why ? NULL : read->words;
+		if (png) read->words = NULL;
+		read->picture(read->data, png, why ? 0 : read->size, why);
+		qoo_clip_read_end(read);
+		return;
+	}
 	if (!why) {
 		if (read->size && !read->words[read->size - 1]) {
 			read->size--;
@@ -760,10 +768,11 @@ static int read_step(int fd, uint32_t mask, void *data) {
 	if (job->gone) {
 		return read_late(job);
 	}
-	if (job->size == job->capacity && job->capacity < QOO_CLIP_MOST + 1) {
+	size_t limit = job->picture ? QOO_CLIP_PNG_MOST : QOO_CLIP_MOST + 1;
+	if (job->size == job->capacity && job->capacity < limit) {
 		size_t more = job->capacity ? 2 * job->capacity : 4096;
-		if (more > QOO_CLIP_MOST + 1) {
-			more = QOO_CLIP_MOST + 1;
+		if (more > limit) {
+			more = limit;
 		}
 		char *words = realloc(job->words, more);
 		if (!words) {
@@ -785,11 +794,11 @@ static int read_step(int fd, uint32_t mask, void *data) {
 		read_done(job, NULL);
 	} else if (n > 0) {
 		if (!room) {
-			read_done(job, "this is not text");
+			read_done(job, job->picture ? "that picture is too large" : "this is not text");
 			return 0;
 		}
 		job->size += (size_t)n;
-		if (job->size > QOO_CLIP_MOST && job->words[job->size - 1]) {
+		if (!job->picture && job->size > QOO_CLIP_MOST && job->words[job->size - 1]) {
 			read_done(job, "that is too much text");
 			return 0;
 		}
@@ -800,7 +809,8 @@ static int read_step(int fd, uint32_t mask, void *data) {
 		uint32_t left = job->limit - took;
 		if (wl_event_source_timer_update(job->timer, left < SLOW_MS ?
 				(int)left : SLOW_MS) < 0) {
-			read_done(job, "could not wait for the text");
+			read_done(job, job->picture ? "could not wait for the picture" :
+				"could not wait for the text");
 		}
 	} else if (errno != EAGAIN && errno != EINTR) {
 		read_done(job, "it could not be read");
@@ -809,13 +819,14 @@ static int read_step(int fd, uint32_t mask, void *data) {
 }
 
 /* NULL means it did not start: why says why, and done is not called. */
-struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
-		void *data, const char **why) {
-	cursor = owner_of(cursor);
-	const char *type = cursor->clip ? text_type(cursor->clip) : NULL;
+static struct qoo_clip_read *clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
+		qoo_clip_picture_done picture, void *data, const char **why) {
+	cursor = qoo_clip_owner(cursor);
+	const char *type = cursor->clip ?
+		qoo_clip_type(cursor->clip, picture ? "image/png" : "text/plain") : NULL;
 	int ends[2];
 	if (!type) {
-		*why = "there is no text on that clipboard";
+		*why = picture ? "there is no PNG on that clipboard" : "there is no text on that clipboard";
 		return NULL;
 	}
 	*why = "could not start reading the clipboard";
@@ -839,6 +850,7 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 	int ms = wait ? atoi(wait) : 0;
 	read->limit = ms > 0 && ms < MOST_MS ? ms : MOST_MS;
 	read->done = done;
+	read->picture = picture;
 	read->data = data;
 	read->since = qoo_now_msec();
 	read->source_destroy.notify = read_source_gone;
@@ -854,6 +866,16 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 	}
 	wlr_data_source_send(cursor->clip, type, ends[1]); // (which closes that end)
 	return read;
+}
+
+struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
+		void *data, const char **why) {
+	return clip_read(cursor, done, NULL, data, why);
+}
+
+struct qoo_clip_read *qoo_clip_read_picture(struct qoo_cursor *cursor, qoo_clip_picture_done done,
+		void *data, const char **why) {
+	return clip_read(cursor, NULL, done, data, why);
 }
 
 /* ---- PRIMARY: selecting and middle-clicking --------------------------------
@@ -1264,7 +1286,7 @@ static void keep_settle(struct qoo_cursor *cursor) {
 	struct qoo_clip_keep *keep = cursor->clip_keep;
 	struct qoo_cseat *from = cursor->clip_from, *cs;
 	if (!keep || keep->few || !keep->done || !keep->into || !from || !from->keyboard_owner ||
-			owner_of(from->keyboard_owner) == cursor) {
+			qoo_clip_owner(from->keyboard_owner) == cursor) {
 		return;
 	}
 	struct wlr_data_source *old = cursor->clip, *held = &keep->into->base;
@@ -1458,7 +1480,7 @@ static void keep_start(struct qoo_cursor *cursor, bool persist) {
 	if (qoo_clip_secret(cursor->clip)) {
 		/* When another person takes the keyboard, give up the app's local copy too. */
 		struct qoo_cseat *from = cursor->clip_from;
-		if (from->keyboard_owner && owner_of(from->keyboard_owner) != cursor) {
+		if (from->keyboard_owner && qoo_clip_owner(from->keyboard_owner) != cursor) {
 			qoo_clip_drop(cursor);
 			clip_tell(from);
 		}
@@ -1490,7 +1512,7 @@ static void keep_start(struct qoo_cursor *cursor, bool persist) {
 void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &cs->server->cursors, link) {
-		if (here && cursor != owner_of(here) && cursor->clip_from == cs && cursor->clip &&
+		if (here && cursor != qoo_clip_owner(here) && cursor->clip_from == cs && cursor->clip &&
 				cursor->clip->impl != &text_impl) {
 			keep_start(cursor, false);
 			keep_settle(cursor);

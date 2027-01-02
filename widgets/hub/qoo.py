@@ -20,7 +20,7 @@ class Qoo:
     async def connect(self):
         self.come, self.to = await asyncio.open_unix_connection(path(), limit=1 << 24)
 
-    async def cmd(self, *words, text=None):
+    async def cmd(self, *words, text=None, patience=5):
         line = " ".join(str(w) for w in words)
         if text is not None:
             line += " " + str(text).replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "")
@@ -28,11 +28,11 @@ class Qoo:
             raise ValueError("a command is one line")
         # To its end, also if whoever wanted it has gone by then: of half a question the next one
         # would get the answer.
-        task = asyncio.ensure_future(self.asked(line))
+        task = asyncio.ensure_future(self.asked(line, patience))
         task.add_done_callback(lambda done: done.cancelled() or done.exception())
         return await asyncio.shield(task)
 
-    async def asked(self, line):
+    async def asked(self, line, patience=5):
         async with self.lock:
             for again in (False, True):
                 if self.ended: # even closing a window by ID would be about another qoo now
@@ -41,7 +41,7 @@ class Qoo:
                     if not self.to:
                         await self.connect()
                     self.to.write(line.encode() + b"\n")
-                    reply = await asyncio.wait_for(self.come.readline(), 5)
+                    reply = await asyncio.wait_for(self.come.readline(), patience)
                     if reply:
                         return json.loads(reply)
                 except asyncio.TimeoutError: # (it may still do it: not twice)

@@ -1950,6 +1950,12 @@ static void cursor_scroll_app(struct qoo_cursor *cursor, uint32_t time,
 	struct qoo_cseat *cs = cursor->pointer_cseat;
 	qoo_widget_scroll(cursor, orientation, delta);
 	if (cs && cs->pointer_owner == cursor) {
+		/* A scroll redraws the page too. Wait for the next key before
+		 * following its changes as typing again. */
+		if (delta && cursor->focus && cursor->focus->cseat == cs &&
+				qoo_own_near(cursor) == cursor->focus->id) {
+			cursor->typing.at = 0;
+		}
 		qoo_hands_point(cs, cursor);
 		struct wlr_seat_pointer_state *state = &cs->seat->pointer_state;
 		if (state->sent_axis_source && state->cached_axis_source != source) {

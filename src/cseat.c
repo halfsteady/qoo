@@ -175,7 +175,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	size_t nkeys = 0;
 	for (size_t i = 0; i < kb->num_keycodes; i++) {
 		/* Nor a wake key that is still down when focus changes. */
-		bool kept = owner->last_keyboard && qoo_key_kept(owner->last_keyboard, kb->keycodes[i]);
+		bool kept = owner->last_keyboard && qoo_key_kept(owner, kb->keycodes[i]);
 		if (!kept && (int)kb->keycodes[i] != skip_key) {
 			keys[nkeys++] = kb->keycodes[i];
 		}

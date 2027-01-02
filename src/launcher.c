@@ -294,7 +294,7 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 		struct qoo_found *f) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	*f = (struct qoo_found){0};
-	if (!qoo_may_find(cursor, w)) {
+	if (!qoo_may_find(cursor, w) || qoo_widget_asks(w)) {
 		return false;
 	}
 	f->id = w->id;
