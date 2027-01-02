@@ -16,6 +16,7 @@ const PUCK = 17, HAND = 33, BOTH = PUCK + HAND, RAIL = 17;
 const FASTEST = 760, EASY = 380;   // a second: what the puck never exceeds, and up to where it takes all of a hit
 const REACH = 1500;                // the same for a hand: no pointer makes it jump
 const SLIP = 130;                  // how far off the computer can be about where the puck will come
+const LOOSE = 2.5;                // seconds that nobody has touched it, and it goes into a goal by itself
 const CALM = 11;                   // seconds without a goal, and there is one more puck
 
 const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
@@ -82,26 +83,38 @@ function within(shape, x, y) {
 
 /* ---- the rules ---- */
 
+const near = (g, x, y, far) => g.pucks.some((b) => Math.hypot(b.x - x, b.y - y) < far);
 const home = (s, far = 80) => [s.x + s.nx * far, s.y + s.ny * far];
 function join(g, p) {
   if (g.seats !== seats(g)) lay(g);
   const s = place(g, p);
-  [p.x, p.y] = home(s);
+  [p.x, p.y] = home(s, [80, 135, 40].find((far) => !near(g, ...home(s, far), BOTH)));
   if (p.bot) [p.at.x, p.at.y] = [p.x, p.y];
   p.vx = p.vy = p.wait = 0;
   p.slip = 0;
   if (g.left?.seat === p.seat) p.points = g.left.points; // (they go on for somebody)
   g.left = null;
 }
+/* Where a new one comes in: in the middle, or as near to it as no hand, pointer or other puck is. */
+function room(g) {
+  const { cx, cy, hw, hh } = g.table;
+  for (let far = 0; far < 170; far += 12) for (let i = 0; i < 16; i++) {
+    const x = cx + Math.cos(i * 0.3927) * far, y = cy + Math.sin(i * 0.3927) * far;
+    if (Math.abs(x - cx) > hw - 40 || Math.abs(y - cy) > hh - 40 || near(g, x, y, PUCK * 2 + 10)) continue;
+    if (!g.players.some((p) => Math.hypot(p.x - x, p.y - y) < BOTH + 12 || Math.hypot(p.at.x - x, p.at.y - y) < BOTH)) return { x, y };
+  }
+  return { x: cx, y: cy };
+}
 function serve(g, to) {
-  const { cx, cy } = g.table, s = to ?? g.table.sides[g.players[Math.floor(Math.random() * g.players.length)].seat], a = Math.atan2(-s.ny, -s.nx) + (Math.random() - 0.5) * 0.9;
-  g.pucks.push({ x: cx, y: cy, vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, wait: 0.8, by: null, before: null, still: 0, part: null, stay: 0, held: 0, free: 0, trail: [] });
+  const s = to ?? g.table.sides[g.players[Math.floor(Math.random() * g.players.length)].seat], a = Math.atan2(-s.ny, -s.nx) + (Math.random() - 0.5) * 0.9;
+  g.pucks.push({ ...room(g), vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, wait: 0.8, by: null, before: null, idle: 0, to: null, part: null, stay: 0, held: 0, free: 0, trail: [] });
 }
 function start(g) {
   g.pucks = [];
   g.calm = g.pause = 0;
   g.left = null;
   lay(g);
+  for (const p of g.players) p.x = NaN; // (they are about to go home, and not in its way)
   serve(g);
 }
 
@@ -115,7 +128,8 @@ function tame(b) {
 }
 function touched(b, p) {
   if (b.by !== p) { b.before = b.by; b.by = p; }
-  b.still = 0;
+  b.idle = 0;
+  b.to = null;
 }
 /* A hand and a puck: it goes off as from something heavy that moves. */
 function hit(g, p, b) {
@@ -135,15 +149,30 @@ function hit(g, p, b) {
     if (into < -420) g.burst(b.x - nx * PUCK, b.y - ny * PUCK, p.color, 5);
   }
   touched(b, p);
-  if (!walls(g, b)) return;
-  // Held against the edge: the hand gives way, and the puck slips out to the side where there is more room.
-  const gap = BOTH - Math.hypot(b.x - p.x, b.y - p.y);
-  if (gap <= 0.5) return;
+}
+/* Where a puck cannot give way, because of the edge or of another hand, the hand does; and it always does for one that
+   is waiting or that the air takes along. So they are never in each other. */
+function yields(g, p, b) {
+  let nx = b.x - p.x, ny = b.y - p.y;
+  const d = Math.hypot(nx, ny), gap = BOTH - d;
+  if (gap < 0.01) return;
+  if (d < 0.01) { nx = place(g, p).nx; ny = place(g, p).ny; } else { nx /= d; ny /= d; }
   p.x -= nx * gap;
   p.y -= ny * gap;
+  if (gap < 0.5 || b.wait > 0 || b.free > 0) return;
+  // Held: it slips out to the side where there is more room.
   b.jam = true;
   const { cx, cy } = g.table, side = (cx - b.x) * -ny + (cy - b.y) * nx >= 0 ? 1 : -1, along = (b.vx * -ny + b.vy * nx) * side;
   if (along < 230) { b.vx += -ny * side * (230 - along); b.vy += nx * side * (230 - along); }
+}
+/* Two pucks. (One that waits stays where it is.) */
+function knock(a, b) {
+  const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, nx = (a.x - b.x) / d, ny = (a.y - b.y) / d, deep = PUCK * 2 - d;
+  if (deep <= 0 || (a.wait > 0 && b.wait > 0)) return;
+  const k = a.wait > 0 ? 0 : b.wait > 0 ? 1 : 0.5, v = Math.min(0, (a.vx - b.vx) * nx + (a.vy - b.vy) * ny);
+  a.x += nx * deep * k; a.y += ny * deep * k; b.x -= nx * deep * (1 - k); b.y -= ny * deep * (1 - k);
+  if (k) { a.vx -= v * nx; a.vy -= v * ny; }
+  if (k < 1) { b.vx += v * nx; b.vy += v * ny; }
 }
 /* Back from the edge. Says whether it was there. In a goal there is none, only its two posts. */
 function walls(g, b) {
@@ -208,25 +237,24 @@ function step(g, dt) {
   }
   // In steps so small that nothing can pass through anything.
   const n = Math.ceil((far + FASTEST * dt) / 9), h = dt / n;
-  for (let i = 0; i < n && g.phase === "play"; i++) {
-    for (const p of g.players) { p.x += p.mx / n; p.y += p.my / n; }
-    for (const b of [...g.pucks]) {
+  for (let i = 0; i < n; i++) {
+    const { pucks } = g, hands = i % 2 ? [...g.players].reverse() : g.players; // (so that no hand is the stronger one)
+    for (const p of hands) { p.x += p.mx / n; p.y += p.my / n; }
+    for (const b of pucks) {
       if (b.wait > 0) { b.wait -= h; continue; }
+      b.free -= h;
       b.x += b.vx * h;
       b.y += b.vy * h;
-      walls(g, b);
-      if (b.free > 0) b.free -= h; else for (const p of g.players) hit(g, p, b);
-      const s = g.table.sides.find((s) => (b.x - s.x) * s.nx + (b.y - s.y) * s.ny < -3);
+    }
+    for (let k = 0; k < 3; k++) {
+      pucks.forEach((a, j) => { for (const b of pucks.slice(0, j)) knock(a, b); });
+      for (const b of pucks) if (b.wait <= 0) { if (b.free <= 0) for (const p of hands) hit(g, p, b); walls(g, b); }
+    }
+    for (let k = 0; k < 2; k++) for (const b of pucks) for (const p of hands) yields(g, p, b);
+    for (const b of pucks) {
+      const s = b.wait <= 0 && g.table.sides.find((s) => (b.x - s.x) * s.nx + (b.y - s.y) * s.ny < -3);
       if (s) { goal(g, b, s); if (g.phase !== "play") return; }
     }
-  }
-  for (const p of g.players) [p.x, p.y] = within(place(g, p).part, p.x, p.y);
-  for (let i = 0; i < g.pucks.length; i++) for (let j = 0; j < i; j++) { // two of them
-    const a = g.pucks[i], b = g.pucks[j], d = Math.hypot(a.x - b.x, a.y - b.y) || 1, nx = (a.x - b.x) / d, ny = (a.y - b.y) / d;
-    if (d >= PUCK * 2 || a.wait > 0 || b.wait > 0) continue;
-    const v = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny, half = PUCK - d / 2;
-    a.x += nx * half; a.y += ny * half; b.x -= nx * half; b.y -= ny * half;
-    if (v < 0) { a.vx -= v * nx; a.vy -= v * ny; b.vx += v * nx; b.vy += v * ny; }
   }
   for (const b of g.pucks) {
     b.trail.unshift([b.x, b.y]);
@@ -236,21 +264,29 @@ function step(g, dt) {
     b.vx *= slow;
     b.vy *= slow;
     // Where nobody can get at it, it is not to stay, and nobody is to keep it for long: the air takes it to the middle.
-    const s = partOf(g, b.x, b.y), free = !owner(g, s), v = Math.hypot(b.vx, b.vy), out = Math.hypot(cx - b.x, cy - b.y) || 1;
+    const s = partOf(g, b.x, b.y), free = !owner(g, s), out = Math.hypot(cx - b.x, cy - b.y) || 1;
     if (free) { b.vx += ((cx - b.x) / out) * 160 * dt; b.vy += ((cy - b.y) / out) * 160 * dt; }
     b.stay = s === b.part ? b.stay + dt : 0;
     b.part = s;
-    b.still = v < 70 ? b.still + dt : 0;
     b.held = b.jam ? b.held + dt : 0;
     b.jam = false;
-    if (b.still > 2.5 || b.stay > 7 || b.held > 0.6) {
+    if (b.stay > 7 || b.held > 0.6) {
       const a = out > 30 ? Math.atan2(cy - b.y, cx - b.x) + (Math.random() - 0.5) * 0.5 : Math.random() * 7;
       b.vx = Math.cos(a) * 330;
       b.vy = Math.sin(a) * 330;
-      b.still = b.stay = b.held = 0;
-      b.free = 0.3; // (past whoever holds it)
+      b.stay = b.held = 0;
+      b.free = 0.3; // (and hands give way to it)
       g.burst(b.x, b.y, "#cfeaff", 12);
     }
+    // Where nobody touches it, it goes into the goal on whose side it is. (It could roll past them for a minute, and no new one comes until then.)
+    if ((b.idle += dt) < LOOSE) continue;
+    if (!b.to || !owner(g, b.to) || !g.table.sides.includes(b.to)) {
+      if (!b.to) g.burst(b.x, b.y, "#cfeaff", 12);
+      b.to = g.table.sides.filter((s) => owner(g, s)).reduce((a, s) => (Math.hypot(b.x - s.x, b.y - s.y) < Math.hypot(b.x - a.x, b.y - a.y) ? s : a));
+    }
+    const dx = b.to.x - b.to.nx * 20 - b.x, dy = b.to.y - b.to.ny * 20 - b.y, d = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-dt * 3.5);
+    b.vx += ((dx / d) * 280 - b.vx) * k;
+    b.vy += ((dy / d) * 280 - b.vy) * k;
   }
   g.calm += dt;
   if (g.calm > CALM && g.pucks.length < 3) { g.calm = 0; serve(g); g.float(cx, cy - 44, "One more puck", "#ffffff"); }
@@ -302,6 +338,10 @@ function think(g, p, dt) {
 }
 
 /* ---- how it looks ---- */
+
+/* Their letter, and the next one too where somebody else has the same. */
+const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
 
 function outline(c, points, more = 0, g) {
   c.beginPath();
@@ -395,6 +435,11 @@ function puck(c, g, b) {
     for (const n of [b.trail.length, Math.ceil(b.trail.length * 0.55)]) tail(c, b.trail.slice(0, n));
   }
   c.globalAlpha = k;
+  if (b.wait > 0 || b.to) { // where it goes off to, or by itself
+    const x = b.vx / (v || 1), y = b.vy / (v || 1), at = (far, side) => [b.x + x * far - y * side, b.y + y * far + x * side];
+    c.fillStyle = "#ffffff";
+    c.beginPath(); c.moveTo(...at(PUCK + 19, 0)); c.lineTo(...at(PUCK + 8, 8)); c.lineTo(...at(PUCK + 8, -8)); c.closePath(); c.fill();
+  }
   c.fillStyle = "#050810/50";
   c.beginPath(); c.arc(b.x + 2, b.y + 4, PUCK, 0, 7); c.fill();
   c.fillStyle = color;
@@ -418,10 +463,11 @@ function hand(c, g, p) {
   c.fillStyle = p.color;
   c.beginPath(); c.arc(p.x - 0.8, p.y - 1.8, HAND - 13, 0, 7); c.fill();
   c.fillStyle = p.ink;
-  c.font = "700 20px sans";
+  const text = sign(g, p);
+  c.font = `700 ${text.length > 1 ? 17 : 20}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x - 0.8, p.y - 1);
+  c.fillText(text, p.x - 0.8, p.y - 1);
 }
 function draw(c, g) {
   for (const s of g.table.sides) { // a goal that was just scored in

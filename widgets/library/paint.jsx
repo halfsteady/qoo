@@ -16,7 +16,7 @@ const TILE = 15.5;               // about, so that they fit
 const BRUSH = 21, OVER = 14, WIDE = 40; // how far it paints around somebody: on the bare floor, over another colour, with a find
 const SPEED = 215;               // a second, on the bare floor
 const LASTS = 5;                 // seconds that what one finds is good for
-const FINDS = { wide: "paint-roller", fast: "zap", splash: "droplets" };
+const FINDS = { wide: ["paint-roller", "Wider"], fast: ["zap", "Faster"], splash: ["droplets", "Splash"] };
 const FREE = -1;
 
 const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
@@ -131,6 +131,7 @@ function join(g, p) {
 
 function take(g, p, f) {
   g.burst(f.x, f.y, "#ffffff", 12);
+  g.float(f.x, f.y - 46, FINDS[f.what][1], "#ffffff");
   if (f.what === "splash") {
     paint(g, p, f.x, f.y, 82);
     p.closes = true;
@@ -160,7 +161,7 @@ function step(g, dt) {
     p.wide = Math.max(0, p.wide - dt);
     p.fast = Math.max(0, p.fast - dt);
     if (p.wide > 0 ? paint(g, p, p.x, p.y, WIDE) : paint(g, p, p.x, p.y, BRUSH, OVER)) p.closes = true;
-    for (const f of g.finds) if (Math.hypot(f.x - p.x, f.y - p.y) < 30) { f.gone = true; take(g, p, f); }
+    for (const f of g.finds) if (Math.hypot(f.x - p.x, f.y - p.y) < 35) { f.gone = true; take(g, p, f); }
     g.finds = g.finds.filter((f) => !f.gone);
     p.look -= dt;
     if (p.closes && p.look <= 0) { p.closes = false; p.look = 0.15; fill(g, p); }
@@ -230,6 +231,10 @@ function runs(g) {
   }
   return g.runs;
 }
+/* Their letter, and the next one too where somebody else has the same. */
+const letter = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => letter(p) + (g.players.some((o) => o !== p && letter(o) === letter(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
+
 function painter(c, g, p, first) {
   const wide = p.wide > 0 ? WIDE : BRUSH;
   c.save();
@@ -251,10 +256,11 @@ function painter(c, g, p, first) {
   const left = Math.max(p.wide, p.fast) / LASTS;
   if (left > 0) { c.strokeStyle = p.fast > p.wide ? "#ffe14d" : "#ffffff"; c.lineWidth = 3.5; c.beginPath(); c.arc(p.x, p.y, 21, -1.571, -1.571 + left * 6.283); c.stroke(); }
   c.fillStyle = p.ink;
-  c.font = "700 15px sans";
+  const text = sign(g, p);
+  c.font = `700 ${text.length > 1 ? 13 : 15}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x, p.y + 0.5);
+  c.fillText(text, p.x, p.y + 0.5);
   if (first) g.icon(c, "crown", p.x, p.y - 27, 17, "#ffd23f", true);
   g.name(c, p, p.x, p.y - (first ? 45 : 32));
 }
@@ -278,8 +284,9 @@ function draw(c, g) {
     if (m.size < 26) continue;
     c.globalAlpha = 0.26 * clamp((g.now - m.since) / 600, 0, 1);
     c.fillStyle = p.ink;
-    c.font = `700 ${m.size.toFixed(1)}px sans`;
-    c.fillText(Array.from(p.name)[0].toUpperCase(), m.x, m.y);
+    const text = sign(g, p);
+    c.font = `700 ${(m.size * (text.length > 1 ? 0.75 : 1)).toFixed(1)}px sans`;
+    c.fillText(text, m.x, m.y);
   }
   c.globalAlpha = 1;
   for (const s of g.shine) { // what was just closed in lights up, from where that was done
@@ -298,12 +305,12 @@ function draw(c, g) {
   }
   c.globalAlpha = 1;
   for (const f of g.finds) {
-    const t = (g.now - f.since) / 1000, r = 17 * Math.min(1, t * 4) + Math.sin(t * 4) * 1.2;
+    const t = (g.now - f.since) / 1000, r = 23 * Math.min(1, t * 4) + Math.sin(t * 4) * 1.2;
     c.fillStyle = "#ffffff/25";
     c.beginPath(); c.arc(f.x, f.y, r + 6, 0, 7); c.fill();
     c.fillStyle = "#ffffff";
     c.beginPath(); c.arc(f.x, f.y, r, 0, 7); c.fill();
-    g.icon(c, FINDS[f.what], f.x, f.y, r * 1.25, "#1a1e2b", f.what === "fast");
+    g.icon(c, FINDS[f.what][0], f.x, f.y, r * 1.35, "#1a1e2b", f.what === "fast");
   }
   const [first, second] = [...g.players].sort((a, b) => b.points - a.points);
   for (const p of g.players) painter(c, g, p, p === first && p.points > (second?.points ?? 0));

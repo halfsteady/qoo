@@ -1529,6 +1529,37 @@ function releaseMouse(canvas, init) {
     canvas?.dispatchEvent(new MouseEvent('mouseup', init));
 }
 
+// noVNC takes a finger for a drag once it has gone 50 CSS pixels. Until then it
+// could be the first of two, and if it is let go, it was a tap: a short stroke, or
+// something to be moved by a little, never arrived. Two fingers that belong
+// together come down at almost the same time, so after that 12 pixels will do.
+const NUDGE = 12, TOGETHER = 150, DRAG = 8;
+function shortDrags(rfb) {
+  const fingers = rfb._gestures, { _touchMove: move, _touchEnd: end } = fingers ?? {};
+  if (!move || !end || !fingers._pushEvent || !fingers._hasDetectedGesture) return; // (another noVNC)
+  let timer;
+  const begin = () => {
+    const [touch, other] = fingers._tracked;
+    if (!touch || other || !(fingers._state & DRAG) || fingers._hasDetectedGesture() ||
+      Math.hypot(touch.lastX - touch.firstX, touch.lastY - touch.firstY) < NUDGE) return;
+    fingers._stopLongpressTimeout();
+    fingers._state = DRAG;
+    fingers._pushEvent('gesturestart'); // (where it came down)
+    fingers._pushEvent('gesturemove');
+  };
+  fingers._touchMove = function(id, x, y) {
+    move.call(this, id, x, y);
+    clearTimeout(timer);
+    const since = this._tracked[0]?.started + TOGETHER - Date.now();
+    if (since > 0) timer = setTimeout(begin, since); else begin();
+  };
+  fingers._touchEnd = function(id, x, y) {
+    clearTimeout(timer);
+    if (this._tracked[0]?.id === id) begin();
+    end.call(this, id, x, y);
+  };
+}
+
 // Track only currently held input. Release through the same canvas before
 // switching noVNC to view-only, including a drag started by a touch gesture.
 function trackInput(session, mount) {
@@ -2375,6 +2406,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
     if (active !== session || socket.readyState >= WebSocket.CLOSING) return;
     trackViewer(socket, mount, session);
     const rfb = session.rfb = new RFB(mount, socket);
+    shortDrags(rfb);
     if (replacement) rfb.viewOnly = true;
     rfb.scaleViewport = true;
     rfb.resizeSession = false;
