@@ -4068,6 +4068,37 @@ def test_broken_out():
         wait_for(lambda: q.about(id)["agreed"] == ["evil.example"], lambda: q.about(id))
 
 
+def test_why_it_ended():
+    """One that ends without having been told to leaves a number that says why: that is in the log, and nothing else is."""
+    own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+    with Session("why") as q:
+        door = q.cmd("widget-door")["path"]
+
+        def starts(ticket=None):
+            ours, theirs = socket.socketpair()
+            kept = "ticket=" + (ticket or q.cmd("widget-door", text="near=1\n")["ticket"])
+            env = {**os.environ, **q.env, "WAYLAND_DISPLAY": door, "QOO_WIDGET_ID": "why", "QOO_WIDGET_KEPT": kept, "QOO_WIDGETS_JS": os.path.join(FROM, "js")}
+            process = subprocess.Popen([own, "--hub", str(theirs.fileno()), "--size", "200x100"], env=env, pass_fds=[theirs.fileno()], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            theirs.close()
+            return process, ours
+
+        def there():
+            process, ours = starts()
+            shows = b'export const widget = {name: "Why"}; export default () => <Text>Here</Text>;'
+            ours.sendall(b'S{"store": {}, "settings": {}}\nL %d\n%s' % (len(shows), shows))
+            wait_for(lambda: any(w["app_id"] == "qoo.widget.why" for w in q.cmd("windows")["windows"]), lambda: (process.poll(), process.poll() is not None and process.stderr.read(), q.cmd("windows")["windows"]))
+            return process, ours
+        process, ours = there() # told to go
+        ours.sendall(b"Q\n")
+        assert (process.wait(10), process.stderr.read()) == (0, "")
+        process, ours = there() # left alone by the hub
+        ours.close()
+        assert (process.wait(10), process.stderr.read()) == (6, "")
+        process, ours = starts("0" * 32) # shown out by qoo
+        said = process.communicate(timeout=10)[1]
+        assert process.returncode == 5 and "qoo has shown it out: qoo_widget" in said, (process.returncode, said)
+
+
 def test_broken_out_in_qoo():
     """The same at qoo: one surface, of a size, a widget and nothing else; and gone when it is told to go."""
     sys.path.insert(0, HERE)

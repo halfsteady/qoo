@@ -55,6 +55,7 @@ static struct win {
 	struct wl_callback *frame;
 	struct buffer buffers[BUFFERS];
 	bool configured, quit, shown, asked_frame, frame_ready;
+	int why; // it ends, see ENDS_LOST
 	float scale;           // pixels to a point
 	float fine;            // the same, as it was asked for
 	float cw, ch;          // the widget's own part of it
@@ -504,12 +505,28 @@ static void picture(const char *size) {
 	free(line.s);
 }
 
+/* How it ends if nobody has told it to: the hub writes that number down. */
+enum { ENDS_LOST = 5, ENDS_ALONE = 6 };
+
+/* qoo is not there any more, or did not like something and says what. */
+static int lost(void) {
+	const struct wl_interface *what = NULL;
+	uint32_t id = 0;
+	wl_display_dispatch_pending(win.display); // (that may be the last that came)
+	if (wl_display_get_error(win.display) == EPROTO) {
+		uint32_t code = wl_display_get_protocol_error(win.display, &what, &id);
+		fprintf(stderr, "widget: qoo has shown it out: %s#%u, error %u\n", what ? what->name : "something", id, code);
+	}
+	return ENDS_LOST;
+}
+
 static void from_hub(void) {
 	char part[65536];
 	ssize_t n = read(win.hub, part, sizeof(part));
 	if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
 	if (n <= 0) { // it has gone, and so does this: the next one starts it again
 		win.quit = true;
+		win.why = ENDS_ALONE;
 		return;
 	}
 	str_add(&win.in, part, n);
@@ -1062,5 +1079,5 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		}
 	}
 	scene_save(win.scene);
-	return 0;
+	return win.quit ? win.why : lost();
 }
