@@ -407,6 +407,7 @@ function engine() {
 			return;
 		}
 		if (rules.turns && waits.length) return;
+		g.now = native.now(); // (somebody can have pressed long before they let go)
 		fn();
 		settle();
 		native.dirty();

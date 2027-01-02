@@ -5086,6 +5086,27 @@ def test_game_seats():
         assert me
 
 
+def test_game_hold():
+    """Somebody who keeps their finger where it is for a while: what they do then begins when they let go."""
+    source = """
+export const widget = {name: "Hold", size: [480, 420]};
+export default function Hold() {
+  const game = useGame({players: [1, 2], turns: true, start(g) { g.log = []; }, press(g) { g.since = g.now; }, release(g) { g.log.push(g.now - g.since); } });
+  return <Game of={game} how="Press." draw={(c, g) => g.name(c, g.turn, g.w / 2, 60)} />;
+}
+"""
+    with Session("game-hold") as q:
+        g = Played(q, source, "(g) => ({board: g.log})")
+        g.press(1)
+        g.press(1)
+        g.until(lambda: g.phase == "play", "it to begin")
+        g.move(1, 150, 300)
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.8)
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: g.board and g.board[0] >= 750, "the time it was held")
+
+
 def test_game_away():
     """Turns with somebody away: nobody goes on for them at once, and once they are back the computer does not wait either."""
     source = """
