@@ -499,8 +499,9 @@ function table(c, g) {
   c.fillStyle = "#1b2335"; c.beginPath(); c.roundRect(g.fx - 7, g.fy - 7, W + 14, H + 14, 8); c.fill();
   c.strokeStyle = "#8ea3c8/45"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(g.fx - 6, g.fy - 6, W + 12, H + 12, 7); c.stroke();
   const left = g.cols * g.rows - g.fixed.length;
-  c.fillStyle = "#c3cfe6/70"; c.font = "600 13px sans"; c.textAlign = "right"; c.textBaseline = "alphabetic";
-  c.fillText(left ? `${left} left` : "All of them", g.w - 11, g.h - 11);
+  // (Large, as is the letter on what is held: a phone shows all of it at half the size.)
+  c.fillStyle = "#c3cfe6/75"; c.font = "600 21px sans"; c.textAlign = "right"; c.textBaseline = "alphabetic";
+  c.fillText(left ? `${left} left` : "All of them", g.w - 13, g.h - 13);
 }
 function hands(c, g, shapes) {
   const cut = cutIs(g);
@@ -524,8 +525,8 @@ function hands(c, g, shapes) {
     c.restore();
     // (Their name is at the pointer. This is for who cannot tell the colours.)
     const one = s.loops[0][0], x = at.x + one.x, y = at.y + one.y;
-    c.fillStyle = p.color; c.beginPath(); c.arc(x, y, 9, 0, 7); c.fill();
-    c.fillStyle = p.ink; c.font = "700 11px sans"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(p.name.slice(0, 1).toUpperCase(), x, y + 0.5);
+    c.fillStyle = p.color; c.beginPath(); c.arc(x, y, 14, 0, 7); c.fill();
+    c.fillStyle = p.ink; c.font = "700 19px sans"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(p.name.slice(0, 1).toUpperCase(), x, y + 0.5);
   }
 }
 
