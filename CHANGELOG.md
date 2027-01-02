@@ -91,6 +91,7 @@
 ### Screens, performance and commands
 
 - **Type with your phone on its side.** The picture keeps its full width above the keyboard, and the line you write slides into sight as you go. Move it with two fingers. Beside the keys it says which app you’re typing in. *Done* brings the whole picture back.
+- **The line you type in stays in sight on a phone.** With *Fit* and the phone upright, the picture moves just far enough for the keyboard, follows a new line, and goes back when the keyboard closes.
 - **Large screens are drawn faster.** A picture that is new all over takes a tenth less work, and two cores share the largest. On a sharp display the view of all desktops opens with a third more pictures, and a zoomed-out infinite desktop is drawn in half the time. Set `QOO_CORES` to use another number of cores.
 - **Turning between desktops takes half the work in a virtual machine.** While its window drew the pointer, the end of every movement was drawn anew thousands of times a second.
 - An infinite desktop draws its map once per picture instead of with every step of your hand.

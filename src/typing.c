@@ -198,7 +198,7 @@ void qoo_typing_key(struct qoo_cursor *cursor) {
 }
 
 /* These have changed: is one of them where they type? */
-static bool follow(struct qoo_typing *t, double y, const struct band *band, int n) {
+static bool follow(struct qoo_typing *t, double y, const struct band *band, int n, double bottom) {
 	double best = -1, last = -1;
 	for (int i = 0; i < n; i++) { // (from the top)
 		double top = y + band[i].from, high = band[i].to - band[i].from;
@@ -212,11 +212,25 @@ static bool follow(struct qoo_typing *t, double y, const struct band *band, int 
 			}
 			at = fmax(top + LINE / 4.0, t->y);
 		}
-		/* An editor counts the letters at its foot. Until it is seen where theirs are,
-		 * the last of several is that: a press below the text is in its last line. */
-		double new = t->seen ? at : last;
-		if (new >= 0 && (best < 0 || fabs(new - t->y) < fabs(best - t->y))) {
-			best = new;
+		/* A changing overview and count can arrive separately from the
+		 * letters, even for several keys in a row. */
+		if (n > 1 && t->known && at >= bottom - LINE && at > t->y + NEAR) continue;
+		if (!t->known && n > 2) {
+			/* The tab can change as well. Start with the lowest line
+			 * above the status bar, or the only one (a prompt). */
+			if (best < 0 || at < bottom - LINE) best = at;
+		} else if (last >= 0 && last == best && last >= t->y - LINE / 4.0 &&
+				at - last <= LINE / 2.0 && at <= t->y + LINE) {
+			/* A wrapped line can have a gap between rows of letters. */
+			best = at;
+		} else {
+			/* The second of two can be an editor counting letters at its foot.
+			 * Until we know where they write, prefer the first. */
+			double new = t->seen ? at : last;
+			if (new >= 0 && (best < 0 || fabs(new - t->y) < fabs(best - t->y))) {
+				best = new;
+			}
+			if (best < 0 && t->known && fabs(at - t->y) <= LINE / 4.0) best = at;
 		}
 		last = at;
 	}
@@ -257,7 +271,7 @@ void qoo_typing_drawn(struct qoo_server *server, struct wlr_surface *surface) {
 		}
 		struct band band[BANDS];
 		int n = changed(t, surface, band);
-		if (n && follow(t, y, band, n)) {
+		if (n && follow(t, y, band, n, y + surface->current.height)) {
 			qoo_own_typed(cursor, cursor->focus, t->y);
 		}
 	}

@@ -275,6 +275,7 @@ up to 64 people, including named accounts, and reserves room for the owner.
   which applies to the next key. With the phone on its side the picture
   keeps its full width, and the line you type in slides into sight
   above the keyboard. Move it with two fingers. *Done* goes back.
+  Upright, with *Fit*, the window moves just as far as that line needs.
 - Tap the desktop name for desktops. *3 windows*, or the name of a single
   window, lists the windows, newest first: the app, and under it the
   window’s title. *Actions* beside a window or **…** for the current one
