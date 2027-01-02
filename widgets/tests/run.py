@@ -5831,7 +5831,7 @@ def test_lists_begin_at_their_top():
     with Session("lists_top") as q:
         for n in range(8):
             q.window(q.call(op="add", id="score", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 40 + 60 * n, "y": 60})["id"])
-        first = next(w["name"] for w in q.run("library")["widgets"] if w.get("kind") == "Together")
+        first = next(w["name"] for w in q.run("library")["widgets"] if w.get("kind") == "Numbers")
         w = gallery_of(q)
         def scrolled(to):
             q.cmd("move", 1, w["x"] + 430, w["y"] + 500)
@@ -5850,7 +5850,7 @@ def test_lists_begin_at_their_top():
         q.cmd("click", 1, w["x"] + 70, w["y"] + 58) # Add one
         library_shown(q, w)
         scrolled(9000)
-        q.cmd("click", 1, w["x"] + 639, w["y"] + 264) # Together
+        q.cmd("click", 1, w["x"] + 800, w["y"] + 264) # Numbers
         time.sleep(0.5)
         q.cmd("click", 1, w["x"] + 158, w["y"] + 370)
         came = lambda: [w["name"] for w in q.run("list")["widgets"]]
@@ -5870,14 +5870,46 @@ def test_lists_begin_at_their_top():
         assert typed("l") == top
 
 
-def test_enter_waits():
-    """Enter before the page knows what there is: it waits for that, and does not ask for what is there already."""
+def gallery_part(script):
+    """A widget that shows something of the gallery by itself, with what it is told (`hub`: what it asks for)."""
     with open(os.path.join(FROM, "js", "gallery.jsx")) as f:
         page = re.sub(r"^export const widget = .*$", "", f.read(), flags=re.M).replace("export default function Gallery", "function Gallery")
+    return page + "\nconst Field = Input;" + script
+
+
+def test_bar_stays():
+    """What is over the history stays in its place when the history arrives: a press that is on its way then is for what was there."""
+    with Session("bar_stays") as q:
+        id = q.source(gallery_part("""
+const hub = () => {};
+const THERE = { history: [{ n: 1, at: 1767000000, what: "added", who: "Robin", name: "Lantern", id: "x" }], sums: {} };
+export const widget = { name: "Early", size: [860, 400] };
+export default function Early() {
+  const [now, setNow] = useState({});
+  return <Col flex={1}><Box h={40} bg="accent" onClick={() => setNow(THERE)} /><Past now={now} width={812} /></Col>;
+}
+"""))
+        w = q.kept(id)
+        def switch():
+            q.cmd("move", 1, *q.at(w, 300, 20))
+            time.sleep(0.5)
+            image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+            image.save(f"{OUT}/bar-stays.png")
+            return image.crop((500, 44, 780, 82)), image.crop((790, 44, 856, 82)).getextrema()[0][1]
+        q.cmd("click", 1, *q.at(w, 820, 60)) # (Clear…, which there is nothing for yet)
+        before, grey = switch()
+        q.cmd("click", 1, *q.at(w, 300, 20)) # (now it arrives)
+        after, lit = switch()
+        assert before.getextrema()[0][1] > 150 and before.tobytes() == after.tobytes(), "it moved"
+        assert grey + 40 < lit, (grey, lit)
+
+
+def test_enter_waits():
+    """Enter before the page knows what there is: it waits for that, and does not ask for what is there already."""
     with Session("enter_waits") as q:
-        id = q.source(page + """
+        id = q.source(gallery_part("""
 let heard = () => {};
-const Field = Input, hub = (m) => heard(m.op + " " + (m.id ?? m.text));
+const hub = (m) => heard(m.op + " " + (m.id ?? m.text));
 const THERE = { widgets: [{ id: "weather", name: "Weather", icon: "cloud", kind: "Everyday", size: [300, 200] }], maker: true };
 export const widget = { name: "Early", size: [860, 600] };
 export default function Early() {
@@ -5885,7 +5917,7 @@ export default function Early() {
   heard = (what) => setHeard((was) => [...was, what]);
   return <Col flex={1}><Box h={40} bg="accent" onClick={() => setNow(THERE)} /><Add now={now} width={812} at={{ ...at, set }} /></Col>;
 }
-""")
+"""))
         w = q.kept(id)
         def typed(text):
             q.cmd("click", 1, *q.at(w, 300, 120))

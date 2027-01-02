@@ -467,7 +467,7 @@ function Past({ now, width, compact, low, tap }) {
       <Bar gap={compact ? 10 : 12} align={compact ? undefined : "center"}>
         <Field focus={!tap} flex={compact ? undefined : 1} h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} placeholder={width < 480 ? "Name, person or what was done" : "Find it by its name, who it was, or what was done"} />
         <Row gap={6} align="center"><Choice size="sm" w={200} options={["Everything", "Asked for"]} value={only} onChange={setOnly} />{compact && <Spacer />}
-          {all?.length > 0 && <Button size="sm" h={tap ? 40 : undefined} kind="quiet" disabled={sure} onClick={() => setSure(true)}>Clear…</Button>}</Row>
+          <Button size="sm" h={tap ? 40 : undefined} kind="quiet" disabled={sure || !all?.length} onClick={() => setSure(true)}>Clear…</Button></Row>
       </Bar>
       {only !== "Everything" && <Grid cols={width < 680 ? 2 : 4} gap={10}>
         <Sum label="asked for">{sums.asked ?? "…"}</Sum><Sum label="kept">{sums.kept ?? "…"}</Sum><Sum label="the usual wait">{sums.seconds ? sums.seconds + " s" : "…"}</Sum>
