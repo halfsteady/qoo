@@ -3,6 +3,142 @@ keep one rectangle per 64x64 tile, enclosing all the changed blocks in it.
 A slow viewer may have missed several pictures. Use the accumulated damage
 at encoding time, not just the last comparison. Keep lossless tiles whole.
 
+diff --git a/src/damage-refinery.c b/src/damage-refinery.c
+--- a/src/damage-refinery.c
++++ b/src/damage-refinery.c
+@@ -14,6 +14,7 @@
+  * PERFORMANCE OF THIS SOFTWARE.
+  */
+ 
++#include <stdbool.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <stdint.h>
+@@ -27,12 +28,11 @@
+ 
+ #define XXH_STATIC_LINKING_ONLY
+ #define XXH_IMPLEMENTATION
+-#define XXH_VECTOR XXH_SCALAR
+ #include "xxhash.h"
+ 
+ #define UDIV_UP(a, b) (((a) + (b) - 1) / (b))
+ 
+-#define HASH_SEED 0
++#define BLOCK 16
+ 
+ int damage_refinery_init(struct damage_refinery* self, uint32_t width,
+ 		uint32_t height)
+@@ -40,8 +40,8 @@
+ 	self->width = width;
+ 	self->height = height;
+ 
+-	uint32_t twidth = UDIV_UP(width, 32);
+-	uint32_t theight = UDIV_UP(height, 32);
++	uint32_t twidth = UDIV_UP(width, BLOCK);
++	uint32_t theight = UDIV_UP(height, BLOCK);
+ 
+ 	self->state = XXH3_createState();
+ 	if (!self->state)
+@@ -79,10 +79,10 @@
+ 	int bpp = pixel_size_from_fourcc(buffer->fourcc_format);
+ 	int byte_stride = buffer->stride * bpp;
+ 
+-	int x_start = tx * 32;
+-	int x_stop = MIN((tx + 1) * 32, self->width);
+-	int y_start = ty * 32;
+-	int y_stop = MIN((ty + 1) * 32, self->height);
++	int x_start = tx * BLOCK;
++	int x_stop = MIN((tx + 1) * BLOCK, self->width);
++	int y_start = ty * BLOCK;
++	int y_stop = MIN((ty + 1) * BLOCK, self->height);
+ 
+ 	int32_t xoff = x_start * bpp;
+ 
+@@ -98,12 +98,12 @@
+ static uint32_t* damage_tile_hash_ptr(struct damage_refinery* self,
+ 		uint32_t tx, uint32_t ty)
+ {
+-	uint32_t twidth = UDIV_UP(self->width, 32);
++	uint32_t twidth = UDIV_UP(self->width, BLOCK);
+ 	return &self->hashes[tx + ty * twidth];
+ }
+ 
+-static void damage_refine_tile(struct damage_refinery* self,
+-		struct pixman_region16* refined, uint32_t tx, uint32_t ty,
++static int damage_refine_tile(struct damage_refinery* self,
++		uint32_t tx, uint32_t ty,
+ 		const struct nvnc_fb* buffer)
+ {
+ 	uint32_t hash = damage_hash_tile(self, tx, ty, buffer);
+@@ -111,9 +111,7 @@
+ 	int is_damaged = hash != *old_hash_ptr;
+ 	*old_hash_ptr = hash;
+ 
+-	if (is_damaged)
+-		pixman_region_union_rect(refined, refined, tx * 32, ty * 32, 32,
+-				32);
++	return is_damaged;
+ }
+ 
+ static void tile_region_from_region(struct pixman_region16* dst,
+@@ -123,10 +121,10 @@
+ 	struct pixman_box16* rects = pixman_region_rectangles(src, &n_rects);
+ 
+ 	for (int i = 0; i < n_rects; ++i) {
+-		int x1 = rects[i].x1 / 32;
+-		int y1 = rects[i].y1 / 32;
+-		int x2 = UDIV_UP(rects[i].x2, 32);
+-		int y2 = UDIV_UP(rects[i].y2, 32);
++		int x1 = rects[i].x1 / BLOCK;
++		int y1 = rects[i].y1 / BLOCK;
++		int x2 = UDIV_UP(rects[i].x2, BLOCK);
++		int y2 = UDIV_UP(rects[i].y2, BLOCK);
+ 
+ 		pixman_region_union_rect(dst, dst, x1, y1, x2 - x1, y2 - y1);
+ 	}
+@@ -150,10 +148,38 @@
+ 	struct pixman_box16* rects = pixman_region_rectangles(&tile_region,
+ 			&n_rects);
+ 
+-	for (int i = 0; i < n_rects; ++i)
+-		for (int ty = rects[i].y1; ty < rects[i].y2; ++ty)
+-			for (int tx = rects[i].x1; tx < rects[i].x2; ++tx)
+-				damage_refine_tile(self, refined, tx, ty, buffer);
++	/* All runs of changed blocks at once: adding them one by one takes the
++	 * longer the more there are, and scattered changes make thousands. */
++	int most = (UDIV_UP(self->width, BLOCK) + 1) / 2 *
++		UDIV_UP(self->height, BLOCK) + n_rects;
++	struct pixman_box16* runs = malloc(most * sizeof(*runs));
++	assert(runs);
++	int n_runs = 0;
++	for (int i = 0; i < n_rects; ++i) {
++		for (int y = rects[i].y1; y < rects[i].y2; ++y) {
++			bool in_run = false;
++			for (int x = rects[i].x1; x < rects[i].x2; ++x) {
++				if (!damage_refine_tile(self, x, y, buffer)) {
++					in_run = false;
++				} else if (in_run) {
++					runs[n_runs - 1].x2 += BLOCK;
++				} else {
++					in_run = true;
++					assert(n_runs < most);
++					runs[n_runs++] = (struct pixman_box16){
++						x * BLOCK, y * BLOCK,
++						(x + 1) * BLOCK, (y + 1) * BLOCK
++					};
++				}
++			}
++		}
++	}
++
++	struct pixman_region16 changed;
++	pixman_region_init_rects(&changed, runs, n_runs);
++	pixman_region_union(refined, refined, &changed);
++	pixman_region_fini(&changed);
++	free(runs);
+ 
+ 	pixman_region_fini(&tile_region);
+ 	pixman_region_intersect_rect(refined, refined, 0, 0, self->width,
 diff --git a/src/enc/tight.c b/src/enc/tight.c
 --- a/src/enc/tight.c
 +++ b/src/enc/tight.c
@@ -41,7 +177,7 @@ diff --git a/src/enc/tight.c b/src/enc/tight.c
  static int tight_init_zs_worker(struct tight_encoder* self, int index)
  {
  	struct tight_zs_worker_ctx* ctx = calloc(1, sizeof(*ctx));
-@@ -230,26 +220,44 @@
+@@ -230,26 +220,47 @@
  {
  	int n_damaged = 0;
  
@@ -70,6 +206,9 @@ diff --git a/src/enc/tight.c b/src/enc/tight.c
 +	if (self->quality < 10)
 +		step = 16;
 +#endif
++	for (uint32_t i = 0; i < self->grid_width * self->grid_height; ++i)
++		self->grid[i].state = TIGHT_TILE_READY;
++
 +	int n;
 +	pixman_box16_t* rects = pixman_region_rectangles(damage, &n);
 +	for (int i = 0; i < n; ++i) {
@@ -104,7 +243,7 @@ diff --git a/src/enc/tight.c b/src/enc/tight.c
  
  	return n_damaged;
  }
-@@ -407,11 +415,10 @@
+@@ -407,11 +418,10 @@
  {
  	struct tight_tile* tile = tight_tile(self, gx, gy);
  
@@ -120,7 +259,7 @@ diff --git a/src/enc/tight.c b/src/enc/tight.c
  
  	tile->size = 0;
  
-@@ -485,11 +492,10 @@
+@@ -485,11 +495,10 @@
  	uint16_t x_pos = self->encoder.x_pos;
  	uint16_t y_pos = self->encoder.y_pos;
  
@@ -136,115 +275,3 @@ diff --git a/src/enc/tight.c b/src/enc/tight.c
  
  	encode_rect_head(&self->dst, RFB_ENCODING_TIGHT, x_pos + x, y_pos + y,
  			width, height);
-diff --git a/src/damage-refinery.c b/src/damage-refinery.c
---- a/src/damage-refinery.c
-+++ b/src/damage-refinery.c
-@@ -27,12 +27,11 @@
- 
- #define XXH_STATIC_LINKING_ONLY
- #define XXH_IMPLEMENTATION
--#define XXH_VECTOR XXH_SCALAR
- #include "xxhash.h"
- 
- #define UDIV_UP(a, b) (((a) + (b) - 1) / (b))
- 
--#define HASH_SEED 0
-+#define BLOCK 16
- 
- int damage_refinery_init(struct damage_refinery* self, uint32_t width,
- 		uint32_t height)
-@@ -40,8 +39,8 @@
- 	self->width = width;
- 	self->height = height;
- 
--	uint32_t twidth = UDIV_UP(width, 32);
--	uint32_t theight = UDIV_UP(height, 32);
-+	uint32_t twidth = UDIV_UP(width, BLOCK);
-+	uint32_t theight = UDIV_UP(height, BLOCK);
- 
- 	self->state = XXH3_createState();
- 	if (!self->state)
-@@ -79,10 +78,10 @@
- 	int bpp = pixel_size_from_fourcc(buffer->fourcc_format);
- 	int byte_stride = buffer->stride * bpp;
- 
--	int x_start = tx * 32;
--	int x_stop = MIN((tx + 1) * 32, self->width);
--	int y_start = ty * 32;
--	int y_stop = MIN((ty + 1) * 32, self->height);
-+	int x_start = tx * BLOCK;
-+	int x_stop = MIN((tx + 1) * BLOCK, self->width);
-+	int y_start = ty * BLOCK;
-+	int y_stop = MIN((ty + 1) * BLOCK, self->height);
- 
- 	int32_t xoff = x_start * bpp;
- 
-@@ -98,12 +97,12 @@
- static uint32_t* damage_tile_hash_ptr(struct damage_refinery* self,
- 		uint32_t tx, uint32_t ty)
- {
--	uint32_t twidth = UDIV_UP(self->width, 32);
-+	uint32_t twidth = UDIV_UP(self->width, BLOCK);
- 	return &self->hashes[tx + ty * twidth];
- }
- 
--static void damage_refine_tile(struct damage_refinery* self,
--		struct pixman_region16* refined, uint32_t tx, uint32_t ty,
-+static int damage_refine_tile(struct damage_refinery* self,
-+		uint32_t tx, uint32_t ty,
- 		const struct nvnc_fb* buffer)
- {
- 	uint32_t hash = damage_hash_tile(self, tx, ty, buffer);
-@@ -111,9 +110,7 @@
- 	int is_damaged = hash != *old_hash_ptr;
- 	*old_hash_ptr = hash;
- 
--	if (is_damaged)
--		pixman_region_union_rect(refined, refined, tx * 32, ty * 32, 32,
--				32);
-+	return is_damaged;
- }
- 
- static void tile_region_from_region(struct pixman_region16* dst,
-@@ -123,10 +120,10 @@
- 	struct pixman_box16* rects = pixman_region_rectangles(src, &n_rects);
- 
- 	for (int i = 0; i < n_rects; ++i) {
--		int x1 = rects[i].x1 / 32;
--		int y1 = rects[i].y1 / 32;
--		int x2 = UDIV_UP(rects[i].x2, 32);
--		int y2 = UDIV_UP(rects[i].y2, 32);
-+		int x1 = rects[i].x1 / BLOCK;
-+		int y1 = rects[i].y1 / BLOCK;
-+		int x2 = UDIV_UP(rects[i].x2, BLOCK);
-+		int y2 = UDIV_UP(rects[i].y2, BLOCK);
- 
- 		pixman_region_union_rect(dst, dst, x1, y1, x2 - x1, y2 - y1);
- 	}
-@@ -150,10 +147,22 @@
- 	struct pixman_box16* rects = pixman_region_rectangles(&tile_region,
- 			&n_rects);
- 
--	for (int i = 0; i < n_rects; ++i)
--		for (int ty = rects[i].y1; ty < rects[i].y2; ++ty)
--			for (int tx = rects[i].x1; tx < rects[i].x2; ++tx)
--				damage_refine_tile(self, refined, tx, ty, buffer);
-+	/* A moving picture often changes every block. Union whole runs. */
-+	for (int i = 0; i < n_rects; ++i) {
-+		for (int y = rects[i].y1; y < rects[i].y2; ++y) {
-+			int left = -1;
-+			for (int x = rects[i].x1; x <= rects[i].x2; ++x) {
-+				if (x < rects[i].x2 && damage_refine_tile(self, x, y, buffer)) {
-+					if (left < 0)
-+						left = x;
-+				} else if (left >= 0) {
-+					pixman_region_union_rect(refined, refined,
-+						left * BLOCK, y * BLOCK, (x - left) * BLOCK, BLOCK);
-+					left = -1;
-+				}
-+			}
-+		}
-+	}
- 
- 	pixman_region_fini(&tile_region);
- 	pixman_region_intersect_rect(refined, refined, 0, 0, self->width,
