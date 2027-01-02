@@ -110,6 +110,10 @@ do not draw another card around everything. `look: "clear"` in `widget` leaves t
 - `useSmooth(value, ms)`: the value, going to a new one little by little. `useKeys((key, e) => )`: a key goes down
   ("ArrowLeft", "a", "Enter"), while somebody has clicked in the widget. `const held = useHeld()`:
   `held("ArrowLeft")` while anybody holds it down, `held("a", e.by)` for one person (letters are small ones, also with Shift).
+- `useFrame((dt) => { … }, 30)`: is called up to so many times a second (at most 60), `dt` in seconds, and not
+  while nobody can see the widget. After it only canvases with `live` are drawn again
+  (`<Canvas live draw={…} />`), which costs much less than a new state. Null instead of the function stops it:
+  do that whenever nothing moves. `pointers()` → `[{ by, x, y, down }]`, where everybody points, in the widget.
 - `useSize()` → `{ width, height }`; show less when small, more when large.
 
 Functions: `open(url)`, `copy(text)`, `notify(title, text)`, `goTo({ desktop } | { window })`,

@@ -155,6 +155,25 @@ function useInterval(fn, ms) {
 		return () => clearTimeout(id);
 	}, [ms]);
 }
+/* A loop for what moves: it ends with the component, or with null for the function. */
+function useFrame(fn, fps = 30) {
+	const f = hook(() => {
+		const f = { id: 0, last: 0, undo() { cancelAnimationFrame(f.id); f.id = 0; } };
+		f.go = (t) => {
+			f.id = requestAnimationFrame(f.go);
+			if (f.last && t - f.last < f.every - 5) return;
+			const dt = f.last ? Math.min(t - f.last, 50) / 1000 : f.every / 1000; // (after a while unseen it goes on from where it was)
+			f.last = t;
+			f.fn(dt);
+			native.redraw();
+		};
+		return f;
+	});
+	f.fn = fn;
+	f.every = 1000 / Math.min(Math.max(Number(fps) || 30, 1), 60);
+	if (!fn || still) f.undo();
+	else if (!f.id) { f.last = 0; f.id = requestAnimationFrame(f.go); }
+}
 /* When it wants to be called next, in ms from now. (0: not at all.) */
 function next() {
 	let at = Infinity;
@@ -240,6 +259,7 @@ const held = (key, who) => {
 	return false;
 };
 const useHeld = () => { hook(() => ({})); heeded = true; return held; };
+const pointers = () => native.pointers();
 
 const open = (url) => say({ op: "open", url: String(url) });
 const asPage = (what) => say({ op: "page", what: String(what) }); // an address, or HTML
@@ -685,7 +705,7 @@ const console = {};
 for (const k of ["log", "info", "warn", "error", "debug"]) console[k] = (...a) => native.log(a.map((x) => (typeof x === "string" ? x : stringify(x) ?? String(x))).join(" "));
 
 Object.assign(globalThis, known, { h, $h: h, $Fragment: Fragment, Fragment, useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect: useEffect, useId,
-	createContext, useContext, memo, forwardRef, useStore, useNow, useInterval, useFetch, useSystem, useQoo, useSize, useKeys, useHeld, useSmooth,
+	createContext, useContext, memo, forwardRef, useStore, useNow, useInterval, useFetch, useSystem, useQoo, useSize, useKeys, useHeld, useFrame, pointers, useSmooth,
 	setTimeout, setInterval, clearTimeout, clearInterval: clearTimeout, requestAnimationFrame, cancelAnimationFrame,
 	open, asPage, copy, notify, goTo, format, inZone, console });
 if (native.trusted) Object.assign(globalThis, { hub: say, Field });
@@ -747,6 +767,6 @@ return {
 		holding.delete(id);
 		if (around.delete(id)) for (const ear of ears) ear.gone(id);
 	},
-	canvas(fn, c, w, h) { fn(c, { w, h, width: w, height: h }); },
+	canvas(fn, c, w, h, x, y) { fn(c, { w, h, width: w, height: h, x, y }); },
 };
 }

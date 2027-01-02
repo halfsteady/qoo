@@ -89,10 +89,19 @@ static cairo_pattern_t *gradient(struct reader *r) {
 	return p;
 }
 
+/* What it draws with is one colour, which can be as see-through as the whole is to be: that
+ * costs nothing. (With a gradient it is drawn apart and laid on.) */
+static bool thin(cairo_t *cr, cairo_pattern_t *with, float alpha) {
+	double r, g, b, a;
+	if (alpha >= 0.999f || cairo_pattern_get_rgba(with, &r, &g, &b, &a)) return false;
+	cairo_set_source_rgba(cr, r, g, b, a * alpha);
+	return true;
+}
+
 static void draw_with(cairo_t *cr, struct pen *pen, bool stroke, bool keep, bool odd) {
 	cairo_set_source(cr, stroke ? pen->stroke : pen->fill);
 	cairo_set_fill_rule(cr, odd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
-	if (pen->alpha >= 0.999f) {
+	if (pen->alpha >= 0.999f || thin(cr, stroke ? pen->stroke : pen->fill, pen->alpha)) {
 		if (stroke) keep ? cairo_stroke_preserve(cr) : cairo_stroke(cr);
 		else keep ? cairo_fill_preserve(cr) : cairo_fill(cr);
 		return;
@@ -129,7 +138,7 @@ static void draw_text(cairo_t *cr, struct pen *pen, const char *text, float x, f
 		draw_with(cr, pen, true, false, false);
 	} else {
 		cairo_set_source(cr, pen->fill);
-		if (pen->alpha < 0.999f) {
+		if (pen->alpha < 0.999f && !thin(cr, pen->fill, pen->alpha)) {
 			cairo_push_group(cr);
 			cairo_set_source(cr, pen->fill);
 			pango_cairo_show_layout(cr, layout);
@@ -468,12 +477,26 @@ static bool touches(const cairo_rectangle_int_t *only, float x, float y, float w
 	return x - more < only->x + only->width && y - more < only->y + only->height && x + w + more > only->x && y + h + more > only->y;
 }
 
-static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only) {
+static enum part part;    // of it all: what is under the first live canvas, or the rest
+static struct node *live;
+static bool reached;      // that one has been come to
+
+static bool holds(struct node *n, struct node *what) { // (nothing is in nothing)
+	while (what && what != n) what = what->parent;
+	return what;
+}
+
+static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only);
+
+static void paint_one(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only) {
+	reached = reached || n == live;
+	bool around = part == PART_OVER && !reached; // (what it is in was painted with what is under it)
+	if (part == PART_UNDER ? reached : around && !holds(n, live)) return;
 	if (n->opacity <= 0.001f || n->clip_w <= 0 || n->clip_h <= 0) return;
 	if (!touches(only, n->clip_x, n->clip_y, n->clip_w, n->clip_h, 0)) return;
 	bool group = n->opacity < 0.999f;
 	if (group) cairo_push_group(cr);
-	if (touches(only, n->x, n->y, n->w, n->h, n->shadow * 2 + 2)) {
+	if (!around && touches(only, n->x, n->y, n->w, n->h, n->shadow * 2 + 2)) {
 		if (n->shadow > 0) shadow(cr, n);
 		if (n->nbg) {
 			rounded(cr, n->x, n->y, n->w, n->h, n->radius);
@@ -523,6 +546,10 @@ static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only
 				cairo_rectangle(cr, n->x, n->y, n->w, n->h);
 				cairo_clip(cr);
 				cairo_translate(cr, n->x, n->y);
+				/* (Where a point has many pixels, nobody sees the difference in what moves.) */
+				cairo_matrix_t m;
+				cairo_get_matrix(cr, &m);
+				if (n->live && m.xx >= 1.75) cairo_set_antialias(cr, CAIRO_ANTIALIAS_FAST);
 				paint_ops(cr, n->ops, n->nops);
 				cairo_restore(cr);
 			}
@@ -561,6 +588,14 @@ static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only
 	}
 }
 
-void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only) {
+static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only) {
+	paint_one(cr, n, only);
+	reached = reached || holds(n, live); // (also if all of that was left out)
+}
+
+void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only, enum part which, struct node *from) {
+	part = which;
+	live = from;
+	reached = false;
 	paint(cr, root, only);
 }

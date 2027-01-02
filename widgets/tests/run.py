@@ -4790,6 +4790,56 @@ def test_who_comes_back():
         assert press(1)[2] == desk[2], q.data(id)
 
 
+LAYERS = """
+export const widget = {name: "Layers", size: [300, 260]};
+export default function Layers() {
+  const at = useRef({n: 0, to: null}), [done, setDone] = useStore("done", 0), [more, setMore] = useState(false);
+  useFrame(done ? null : (dt) => { at.current.n++; at.current.to = pointers().map((p) => [p.by.name, Math.round(p.x), Math.round(p.y), p.down]); if (at.current.n === 40) setDone(at.current.to); }, 60);
+  return <Box>
+    <Box bg={["#224466", "#663355"]} />
+    <Col p={14} gap={8}><Text weight="bold">Under it</Text><Box w={120} h={30} radius={8} bg="accent/40" onClick={() => setMore(!more)}><Text>{more ? "More" : "Less"}</Text></Box></Col>
+    <Canvas LIVE draw={(c, {w, h, x, y}) => { const k = at.current.n * 4; c.fillStyle = "#ffcc33/80"; c.beginPath(); c.arc(20 + k, 60 + k, 30, 0, 7); c.fill(); c.fillStyle = "white"; c.fillRect(w - 40, h - 40, 40, 40); c.fillText(x + " " + y, 200, 30); }} />
+    <Row left={60} top={150} w={160} h={60} radius={12} bg="surface" opacity={0.7} align="center" justify="center"><Text>Over it</Text></Row>
+    <Canvas LIVE draw={(c) => { c.strokeStyle = "good"; c.lineWidth = 3; c.beginPath(); c.moveTo(10, 250); c.lineTo(10 + at.current.n * 5, 170); c.stroke(); }} />
+  </Box>;
+}
+"""
+
+
+def test_live_layers():
+    """What is drawn by itself over a picture of the rest looks as if all of it was drawn: at the corners, over it and under it,
+    and when what is under it changes."""
+    from PIL import Image, ImageChops
+    looks = {}
+    for live in ("live", ""):
+        with Session("layers" + live, env={"QOO_HEADLESS_SIZE": "800x600"}) as q:
+            source = LAYERS.replace("LIVE", live)
+            if not live: # (as it is in the end: otherwise each picture would need a new state)
+                source = source.replace("useRef({n: 0", "useRef({n: 40").replace('useStore("done", 0)', 'useStore("done", 1)')
+            id = q.source(source)
+            w = q.kept(id)
+            q.cmd("place", w["id"], 200, 180)
+            w = wait_for(lambda: (w := q.window(id)) and (w["content"]["width"], w["content"]["height"]) == (300, 260) and w, "it to have opened")
+            if live:
+                q.cmd("move", 1, *q.at(w, 70, 60))
+                assert wait_for(lambda: q.data(id).get("done"), "forty pictures") == [["1", 70, 60, False]], q.data(id)
+            shots = []
+            for step in ("there", "over", "pressed"):
+                q.cmd("move", 1, *((5, 5) if step == "there" else q.at(w, 70, 60)))
+                if step == "pressed":
+                    q.cmd("button", 1, "left")
+                    q.cmd("move", 1, 5, 5)
+                time.sleep(0.4)
+                q.shot(f"layers-{live or 'all'}-{step}")
+                c = w["content"]
+                shots.append(Image.open(f"{OUT}/layers-{live or 'all'}-{step}.png").convert("RGB").crop((c["x"] - 4, c["y"] - 4, c["x"] + c["width"] + 4, c["y"] + c["height"] + 4)))
+            looks[live] = shots
+    for a, b in zip(looks["live"], looks[""]):
+        most = max(x[1] for x in ImageChops.difference(a, b).getextrema())
+        assert a.size == b.size and most <= 2, most
+    assert ImageChops.difference(looks["live"][0], looks["live"][2]).getbbox(), "a press changed nothing"
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)

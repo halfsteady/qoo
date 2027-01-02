@@ -78,6 +78,7 @@ struct node {
 	uint8_t *ops; // a canvas: what its function did
 	size_t nops;
 	JSValue draw;
+	bool live;    // it is drawn again by itself, without the rest (redraw)
 
 	char *hint; // an edit: what stands there when it is empty
 	bool many, mono, given, focus;
@@ -137,7 +138,9 @@ void image_fill(const char *url, const void *data, size_t n);
 
 /* paint.c */
 struct person;
-void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only);
+/* What moves is painted over a picture of all that is under it: that, or the rest. */
+enum part { PART_ALL, PART_UNDER, PART_OVER };
+void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only, enum part part, struct node *live);
 void paint_card(cairo_t *cr, float w, float h, float radius, bool clear);
 void paint_ops(cairo_t *cr, const uint8_t *ops, size_t n);
 void rounded(cairo_t *cr, float x, float y, float w, float h, const float r[4]);
@@ -176,10 +179,10 @@ struct scene {
 	JSValue api; // what prelude.js hands back
 	struct node *root;
 	float w, h;
-	bool dirty, clear, trusted, recolored;
+	bool dirty, redraw, clear, trusted, recolored;
 	struct rgba accent;
 	char *error;
-	cairo_region_t *damage; // in points
+	cairo_region_t *damage, *under; // in points (the second: not what a live canvas alone has changed)
 	struct kept *kept;
 	int nkept;
 	bool animation, smooth; // callbacks or a useSmooth render on the next frame
@@ -207,7 +210,8 @@ bool scene_load(struct scene *scene, const char *source, const char *name);
 void scene_start(struct scene *scene, const char *json); // settings, what was saved…
 void scene_size(struct scene *scene, float w, float h);
 bool scene_update(struct scene *scene); // run and lay out what has changed: is there anything to paint?
-void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only);
+void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only, enum part part);
+struct node *scene_live(struct scene *scene); // the first canvas that is drawn by itself, if what is under it can stay
 void scene_tell(struct scene *scene, const char *json); // from the hub
 void scene_wake(struct scene *scene, bool frame);
 void scene_free(struct scene *scene);

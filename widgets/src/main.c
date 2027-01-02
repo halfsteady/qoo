@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
 			rounded(cr, 0, 0, w, h, corners);
 			cairo_clip(cr);
 		}
-		scene_paint(scene, cr, &all);
+		scene_paint(scene, cr, &all, PART_ALL);
 		cairo_destroy(cr);
 		cairo_surface_write_to_png_stream(surface, png_out, out);
 		cairo_surface_destroy(surface);

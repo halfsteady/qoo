@@ -54,6 +54,7 @@ static struct win {
 	struct qoo_widget_v1 *widget;
 	struct wl_callback *frame;
 	struct buffer buffers[BUFFERS];
+	struct { cairo_surface_t *surface; cairo_region_t *stale; int w, h; } under; // a picture of all that is under what moves
 	bool configured, quit, shown, asked_frame, frame_ready;
 	float scale;           // pixels to a point
 	float fine;            // the same, as it was asked for
@@ -129,8 +130,12 @@ static void report(const char *when) {
 
 /* ---- buffers ---- */
 
-static void damage_px(int x, int y, int w, int h) {
+static void damage_px(int x, int y, int w, int h, bool under) {
 	cairo_rectangle_int_t r = {x, y, w, h};
+	if (under) {
+		if (win.under.stale) cairo_region_union_rectangle(win.under.stale, &r);
+		return;
+	}
 	for (int i = 0; i < BUFFERS; i++) if (win.buffers[i].stale) cairo_region_union_rectangle(win.buffers[i].stale, &r);
 }
 
@@ -215,17 +220,18 @@ static bool wants_frame(struct scene *scene) {
 	return scene && !scene->error && (scene->animation || scene->smooth);
 }
 
-static void to_px(struct scene *scene, float ox, float oy) { // what a scene has to paint again
-	int n = cairo_region_num_rectangles(scene->damage);
+static void to_px(cairo_region_t **damage, bool under) { // what a scene has to paint again
+	int n = cairo_region_num_rectangles(*damage);
 	for (int i = 0; i < n; i++) {
 		cairo_rectangle_int_t r;
-		cairo_region_get_rectangle(scene->damage, i, &r);
-		int x1 = floorf((r.x + ox) * win.scale) - 1, y1 = floorf((r.y + oy) * win.scale) - 1;
-		int x2 = ceilf((r.x + r.width + ox) * win.scale) + 1, y2 = ceilf((r.y + r.height + oy) * win.scale) + 1;
-		damage_px(x1, y1, x2 - x1, y2 - y1);
+		cairo_region_get_rectangle(*damage, i, &r);
+		int x1 = floorf(r.x * win.scale) - 1, y1 = floorf(r.y * win.scale) - 1;
+		int x2 = ceilf((r.x + r.width) * win.scale) + 1, y2 = ceilf((r.y + r.height) * win.scale) + 1;
+		damage_px(x1, y1, x2 - x1, y2 - y1, under);
 	}
-	cairo_region_destroy(scene->damage);
-	scene->damage = cairo_region_create();
+	if (!n) return;
+	cairo_region_destroy(*damage);
+	*damage = cairo_region_create();
 }
 
 static cairo_rectangle_int_t to_points(cairo_rectangle_int_t r) {
@@ -250,6 +256,101 @@ static void tip_paint(cairo_t *cr) {
 	g_object_unref(n.layout);
 }
 
+/* One piece of it: what is under that which moves, the rest over the picture of that, or all.
+ * (`round`: what lies on the card is cut off where that is round.) */
+static void piece(cairo_t *cr, cairo_rectangle_int_t r, enum part part, bool round) {
+	cairo_save(cr);
+	cairo_rectangle(cr, r.x, r.y, r.width, r.height);
+	cairo_clip(cr);
+	if (part == PART_OVER) {
+		cairo_save(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_surface(cr, win.under.surface, 0, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	}
+	cairo_scale(cr, roundf(win.w * win.scale) / win.w, roundf(win.h * win.scale) / win.h);
+	cairo_rectangle_int_t only = to_points(r);
+	bool clear = win.scene->clear || !win.scene->root;
+	if (part != PART_OVER) paint_card(cr, win.cw, win.ch, win.options->framed ? 0 : ROUND, clear);
+	if (!win.scene->error) {
+		cairo_save(cr);
+		const float round_[4] = {ROUND, ROUND, ROUND, ROUND};
+		if (round) rounded(cr, 0, 0, win.cw, win.ch, round_);
+		else cairo_rectangle(cr, 0, 0, win.cw, win.ch);
+		cairo_clip(cr);
+		scene_paint(win.scene, cr, &only, part);
+		cairo_restore(cr);
+	}
+	if (part != PART_UNDER) {
+		if (win.chrome) scene_paint(win.chrome, cr, &only, PART_ALL);
+		if (win.tip.text[0] && win.tip.at < 0) tip_paint(cr);
+	}
+	cairo_restore(cr);
+}
+
+/* (To cut everything off along a curve takes longer than to draw it: that is done for the four
+ * corners by themselves, after all of it.) */
+static int pieces(cairo_surface_t *to, cairo_region_t *todo, enum part part) {
+	/* (Many small ones are one large one sooner than one thinks.) */
+	int n = cairo_region_num_rectangles(todo);
+	if (n > 12) {
+		cairo_rectangle_int_t r;
+		cairo_region_get_extents(todo, &r);
+		cairo_region_union_rectangle(todo, &r);
+		n = 1;
+	}
+	cairo_t *cr = cairo_create(to);
+	for (int i = 0; i < n; i++) {
+		cairo_rectangle_int_t r;
+		cairo_region_get_rectangle(todo, i, &r);
+		piece(cr, r, part, false);
+		if (win.scene->clear || win.options->framed || win.scene->error) continue;
+		int k = ceilf(ROUND * win.scale) + 1, right = floorf(win.cw * win.scale) - k + 1, low = floorf(win.ch * win.scale) - k + 1;
+		for (int c = 0; c < 4; c++) {
+			cairo_rectangle_int_t corner = {c % 2 ? right : 0, c / 2 ? low : 0, k, k};
+			cairo_region_t *both = cairo_region_create_rectangle(&corner);
+			cairo_region_intersect_rectangle(both, &r);
+			cairo_region_get_extents(both, &corner);
+			cairo_region_destroy(both);
+			if (corner.width > 0 && corner.height > 0) piece(cr, corner, part, true);
+		}
+	}
+	cairo_destroy(cr);
+	cairo_surface_flush(to);
+	return n;
+}
+
+/* A picture of what is under the canvas that moves, as it is now: false if there is none. */
+static bool under(int pw, int ph) {
+	if (win.under.surface && (win.under.w != pw || win.under.h != ph || !scene_live(win.scene))) {
+		cairo_surface_destroy(win.under.surface);
+		cairo_region_destroy(win.under.stale);
+		win.under.surface = NULL;
+		win.under.stale = NULL;
+	}
+	if (!scene_live(win.scene)) return false;
+	if (!win.under.surface) {
+		cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
+		if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+			cairo_surface_destroy(surface);
+			return false;
+		}
+		win.under.surface = surface;
+		win.under.w = pw;
+		win.under.h = ph;
+		cairo_rectangle_int_t all = {0, 0, pw, ph};
+		win.under.stale = cairo_region_create_rectangle(&all);
+	}
+	if (cairo_region_is_empty(win.under.stale)) return true;
+	cairo_rectangle_int_t all = {0, 0, pw, ph};
+	cairo_region_intersect_rectangle(win.under.stale, &all);
+	pieces(win.under.surface, win.under.stale, PART_UNDER);
+	cairo_region_destroy(win.under.stale);
+	win.under.stale = cairo_region_create();
+	return true;
+}
+
 static void draw(void) {
 	if (!win.configured || win.frame) return;
 	bool any = scene_update(win.scene);
@@ -264,46 +365,19 @@ static void draw(void) {
 	int pw = roundf(win.w * win.scale), ph = roundf(win.h * win.scale);
 	struct buffer *b = buffer_get(pw, ph);
 	if (!b) return; // (all are being looked at: once one comes back)
-	to_px(win.scene, 0, 0);
-	if (win.chrome) to_px(win.chrome, 0, 0);
+	to_px(&win.scene->damage, false);
+	to_px(&win.scene->under, true);
+	if (win.chrome) to_px(&win.chrome->damage, false);
 	cairo_rectangle_int_t all = {0, 0, pw, ph};
 	for (int i = 0; i < BUFFERS; i++) if (win.buffers[i].stale) cairo_region_intersect_rectangle(win.buffers[i].stale, &all);
 	cairo_region_t *todo = b->stale;
 	if (cairo_region_is_empty(todo)) return;
-	/* (Many small ones are one large one sooner than one thinks.) */
-	int n = cairo_region_num_rectangles(todo);
-	if (n > 12) {
-		cairo_rectangle_int_t r;
-		cairo_region_get_extents(todo, &r);
-		cairo_region_union_rectangle(todo, &r);
-		n = 1;
-	}
-	cairo_t *cr = cairo_create(b->surface);
+	int n = pieces(b->surface, todo, under(pw, ph) ? PART_OVER : PART_ALL);
 	for (int i = 0; i < n; i++) {
 		cairo_rectangle_int_t r;
 		cairo_region_get_rectangle(todo, i, &r);
-		cairo_save(cr);
-		cairo_rectangle(cr, r.x, r.y, r.width, r.height);
-		cairo_clip(cr);
-		cairo_scale(cr, pw / win.w, ph / win.h);
-		cairo_rectangle_int_t only = to_points(r);
-		paint_card(cr, win.cw, win.ch, win.options->framed ? 0 : ROUND, win.scene->clear || !win.scene->root);
-		if (!win.scene->error) {
-			cairo_save(cr);
-			const float round_[4] = {ROUND, ROUND, ROUND, ROUND};
-			if (!win.scene->clear && !win.options->framed) rounded(cr, 0, 0, win.cw, win.ch, round_);
-			else cairo_rectangle(cr, 0, 0, win.cw, win.ch);
-			cairo_clip(cr);
-			scene_paint(win.scene, cr, &only);
-			cairo_restore(cr);
-		}
-		if (win.chrome) scene_paint(win.chrome, cr, &only);
-		if (win.tip.text[0] && win.tip.at < 0) tip_paint(cr);
-		cairo_restore(cr);
 		wl_surface_damage_buffer(win.surface, r.x, r.y, r.width, r.height);
 	}
-	cairo_destroy(cr);
-	cairo_surface_flush(b->surface);
 	cairo_region_destroy(b->stale);
 	b->stale = cairo_region_create();
 	b->busy = true;
@@ -319,7 +393,8 @@ static void draw(void) {
 /* ---- how big it is ---- */
 
 static void everything_again(void) {
-	damage_px(0, 0, 1 << 20, 1 << 20);
+	damage_px(0, 0, 1 << 20, 1 << 20, false);
+	damage_px(0, 0, 1 << 20, 1 << 20, true);
 	scene_damage_all(win.scene);
 	if (win.chrome) scene_damage_all(win.chrome);
 }
@@ -490,7 +565,7 @@ static void picture(const char *size) {
 		if (!win.scene->clear) rounded(cr, 0, 0, win.cw, win.ch, round_);
 		else cairo_rectangle(cr, 0, 0, win.cw, win.ch);
 		cairo_clip(cr);
-		scene_paint(win.scene, cr, &all);
+		scene_paint(win.scene, cr, &all, PART_ALL);
 	}
 	cairo_destroy(cr);
 	struct str png = {0}, line = {0};
