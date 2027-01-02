@@ -3079,6 +3079,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_turn(struct qoo_cursor *cursor);
+struct qoo_cursor *qoo_clip_owner(struct qoo_cursor *cursor);
 uint64_t qoo_clip_generation(struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
 void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here);
@@ -3086,11 +3087,16 @@ void qoo_clip_record(struct qoo_server *server, struct qoo_grant *grant, bool re
 bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant);
 bool qoo_clip_readable(struct qoo_cursor *cursor, struct qoo_grant *grant);
 #define QOO_CLIP_MOST (1024 * 1024) // of text, to or from outside
+#define QOO_CLIP_PNG_MOST (8 * 1024 * 1024)
 struct qoo_clip_read;
 typedef void (*qoo_clip_done)(void *data, const char *words, const char *why);
 bool qoo_clip_set(struct qoo_cursor *cursor, const char *words);
 bool qoo_clip_set_picture(struct qoo_cursor *cursor, const void *png, size_t size);
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
+	void *data, const char **why);
+/* The callback takes ownership of the bytes on success. */
+typedef void (*qoo_clip_picture_done)(void *data, char *png, size_t size, const char *why);
+struct qoo_clip_read *qoo_clip_read_picture(struct qoo_cursor *cursor, qoo_clip_picture_done done,
 	void *data, const char **why);
 void qoo_clip_read_end(struct qoo_clip_read *read);
 bool qoo_clip_is_text(const char *type);

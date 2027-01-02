@@ -71,14 +71,14 @@ async function photo(page) {
     buffer: Buffer.concat([jpeg.subarray(0, 2), header, exif, jpeg.subarray(2)]) };
 }
 
-async function open(browser, width, height, supported) {
+async function open(browser, width, height, features = {}, protocol = 'https') {
   const phone = width <= 800;
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
   page.setDefaultTimeout(5000);
   const errors = [], sent = [];
   let socket;
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(() => {
+  await page.addInitScript(getPicture => {
     window.calls = [];
     window.sample = 'Two lines\n茶';
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -92,7 +92,18 @@ async function open(browser, width, height, supported) {
           } }];
       }
     } });
-  });
+    if (!getPicture) return;
+    let trusted = false;
+    window.addEventListener('click', event => { trusted = event.isTrusted; }, true);
+    window.addEventListener('click', () => { trusted = false; });
+    navigator.clipboard.write = async items => {
+      const item = items[0];
+      calls.push(trusted && items.length === 1 && item instanceof ClipboardItem ? item.types.join() : 'invalid');
+      if (window.refuse) throw new Error('Refused');
+      try { window.copied = await item.getType(item.types[0]); }
+      catch (error) { window.cancelled = true; throw error; }
+    };
+  }, features.getPicture === true);
   await page.route('**/*', route => {
     const { pathname } = new URL(route.request().url());
     if (pathname === '/api/here') return route.fulfill({ json: { ok: true, people: [], main: true } });
@@ -105,12 +116,16 @@ async function open(browser, width, height, supported) {
     socket = ws;
     ws.onMessage(message => {
       if (message.startsWith('here ')) reply({ to: 'here', id: message.slice(5), ok: true,
-        screen: phone ? 'own' : 'main', visit: 'one', homeHint: true, ...(supported && { picture: true }) });
+        screen: phone ? 'own' : 'main', visit: 'one', homeHint: true, ...features });
       else if (!message.startsWith('size ')) sent.push(message);
     });
     ws.send(Buffer.from('ready'));
   });
-  await page.goto('https://qoo.invalid');
+  if (features.getPicture === true) {
+    const localTime = await page.evaluate(() => new Date(2026, 5, 7, 8, 9).getTime());
+    await page.clock.setFixedTime(localTime);
+  }
+  await page.goto(protocol + '://qoo.invalid');
   if (phone) await page.fill('#name', 'Alex');
   await page.click(phone ? '#join button' : '#main');
   await page.waitForSelector('#state.live', { state: 'attached' });
@@ -309,9 +324,164 @@ async function largePhoto({ page, sent }) {
   assert.equal(sent.length, 0);
 }
 
+async function request({ next }, command) {
+  const match = /^get-picture ([1-9]\d{0,8}) (formats|start)$/.exec(await next());
+  assert(match && match[2] === command, 'Expected get-picture ID ' + command);
+  return match[1];
+}
+
+async function formats(session, text = false) {
+  const { page, reply } = session;
+  const id = await request(session, 'formats');
+  reply({ to: 'get-picture', id, ok: true, text, png: true });
+  await page.waitForSelector('#get-picture:enabled');
+  await page.waitForSelector('#copy-device:enabled', { state: 'attached' });
+  assert.equal(await page.innerText('#get-picture'), 'Get picture');
+}
+
+async function receive(session, png, { direct = false, copied = false, name }) {
+  const { page, sent, next, reply, shot } = session;
+  const writes = await page.evaluate(() => calls.length);
+  await page.click(direct ? '#copy-device' : '#get-picture');
+  const id = await request(session, 'start');
+  if (direct && await page.evaluate(() => !!navigator.clipboard.write)) {
+    assert.deepEqual(await page.evaluate(n => calls.slice(n), writes), ['image/png'],
+      'The ClipboardItem write starts inside the press, before the first byte arrives');
+  }
+  assert(await page.isDisabled('#get-picture') && await page.isHidden('#save-picture'));
+  const size = png.length, limit = 48 * 1024;
+  for (let offset = 0; offset < size; offset += limit) {
+    const more = offset + limit < size;
+    const data = png.subarray(offset, offset + limit).toString('base64');
+    assert.equal(sent.length, 0, 'Only one chunk request at a time');
+    reply({ to: 'get-picture', id, ok: true, size, data, more });
+    if (more) {
+      assert.equal(await next(), 'get-picture ' + id + ' next');
+      if (!offset) {
+        await page.waitForSelector('#get-picture-progress');
+        assert(await page.isHidden('#save-picture'), 'Never save a partial picture');
+      }
+    }
+  }
+  await page.waitForSelector('#save-picture');
+  const link = page.locator('#save-picture');
+  assert.equal(await link.innerText(), 'Save to this device');
+  assert.equal(await link.getAttribute('download'), 'qoo-2026-06-07-0809.png');
+  const url = await link.getAttribute('href');
+  assert.match(url, /^blob:/);
+  const preview = page.locator('#get-picture-preview');
+  await preview.waitFor();
+  assert.equal(await preview.getAttribute('src'), url);
+  assert.deepEqual(await preview.evaluate(async img => {
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  }), [480, 800]);
+  if (copied) {
+    await page.locator('#get-picture-status').filter({ hasText: 'Copied to this device.' }).waitFor();
+  } else if (direct) {
+    await page.locator('#get-picture-status').filter({ hasText: /couldn.t copy/i }).waitFor();
+  }
+  if (name) await shot(name);
+  assert(await page.evaluate(async ({ encoded, url, copied }) => {
+    const bytes = atob(encoded);
+    const same = async blob => {
+      const data = new Uint8Array(await blob.arrayBuffer());
+      return blob.type === 'image/png' && data.length === bytes.length &&
+        data.every((byte, i) => byte === bytes.charCodeAt(i));
+    };
+    return await same(await (await fetch(url)).blob()) &&
+      (copied ? await same(window.copied) : !window.copied);
+  }, { encoded: png.toString('base64'), url, copied }), 'Save and clipboard match the original PNG');
+  if (!direct) assert.equal(await page.evaluate(() => calls.length), writes, 'Manual retrieval never writes');
+  await page.click('#done');
+  assert(await page.evaluate(url => fetch(url).then(() => false, () => true), url), 'Closing releases the blob URL');
+  assert.equal(sent.length, 0);
+}
+
+async function cancelGet(session, png) {
+  const { page, reply, next, sent, clipboard } = session;
+  await page.click('#copy-device');
+  const first = await request(session, 'start');
+  const piece = { to: 'get-picture', ok: true, size: png.length, more: true,
+    data: png.subarray(0, 48 * 1024).toString('base64') };
+  reply({ ...piece, id: first });
+  assert.equal(await next(), 'get-picture ' + first + ' next');
+  await page.keyboard.press('Escape');
+  assert.equal(await next(), 'get-picture ' + first + ' cancel');
+  await page.waitForFunction(() => window.cancelled);
+  await clipboard();
+  await formats(session);
+  assert(await page.isHidden('#save-picture') && await page.isHidden('#get-picture-preview'));
+  await page.click('#get-picture');
+  const second = await request(session, 'start');
+  assert.notEqual(first, second);
+  reply({ ...piece, id: first });
+  reply({ to: 'get-picture', id: second, ok: false, error: 'Screen locked.' });
+  await page.locator('#get-picture-status').filter({ hasText: 'Screen locked.' }).waitFor();
+  assert.equal(sent.length, 0, 'Ignore late chunks and stop after a refusal');
+  for (const bad of [{ size: 8 * 1024 * 1024 + 1 },
+    { data: png.subarray(0, 48 * 1024 + 1).toString('base64') }]) {
+    await page.click('#get-picture');
+    const id = await request(session, 'start');
+    reply({ ...piece, id, ...bad });
+    assert.equal(await next(), 'get-picture ' + id + ' cancel');
+    assert(await page.isHidden('#save-picture'));
+  }
+}
+
+async function getPictures(browser, width, height, png) {
+  const features = { picture: true, getPicture: true };
+  const session = await open(browser, width, height, features);
+  const { page, next, reply, shot, clipboard, errors } = session;
+  await formats(session);
+  await shot('get-before');
+  await page.evaluate(() => document.querySelector('#copy-device').click());
+  assert.deepEqual(await page.evaluate(() => calls), [], 'Synthetic clicks cannot write');
+  assert.equal(session.sent.length, 0);
+  await receive(session, png, { direct: true, copied: true, name: 'get-after' });
+
+  await page.evaluate(() => { window.copied = null; calls.length = 0; });
+  if (width === 390) {
+    await clipboard();
+    await formats(session, true);
+    await page.click('#copy-device');
+    assert.equal(await next(), 'copy');
+    assert.deepEqual(await page.evaluate(() => calls), ['text/plain']);
+    reply({ to: 'copy', ok: true, text: 'Tea 🍵' });
+    await page.locator('#received-direct').filter({ hasText: 'Copied to this device.' }).waitFor();
+    assert.equal(await page.evaluate(() => copied.text()), 'Tea 🍵');
+    await page.evaluate(() => { window.copied = null; });
+    await receive(session, png, { name: 'get-mixed' });
+  } else if (width === 700) {
+    await page.evaluate(() => { window.refuse = true; });
+    await clipboard();
+    await formats(session);
+    await receive(session, png, { direct: true, name: 'get-refused' });
+  } else if (width === 800) {
+    const http = await open(browser, width, height, features, 'http');
+    await formats(http);
+    assert(await http.page.isHidden('#copy-device'));
+    await receive(http, png, { name: 'get-http' });
+    assert.deepEqual(http.errors, []);
+    await http.page.close();
+  } else {
+    await clipboard();
+    await formats(session);
+    await cancelGet(session, png);
+    await page.click('#done');
+    await page.evaluate(() => { delete navigator.clipboard.write; });
+    await clipboard();
+    await formats(session);
+    await receive(session, png, { direct: true });
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function run(browser) {
   for (const [width, height] of [[390, 750], [700, 800], [800, 700], [1280, 800]]) {
-    const old = await open(browser, width, height, false);
+    const old = await open(browser, width, height);
+    assert(await old.page.isHidden('#get-picture'));
     assert(await old.page.isHidden('#pick-picture'));
     await old.shot('before');
     await text(old);
@@ -319,7 +489,9 @@ async function run(browser) {
     assert.deepEqual(old.errors, []);
     await old.page.close();
 
-    const session = await open(browser, width, height, true);
+    const session = await open(browser, width, height, width === 1280 ?
+      { picture: true, getPicture: 'true' } : { picture: true });
+    assert(await session.page.isHidden('#get-picture'));
     const { page, shot, errors, sent } = session;
     await page.waitForSelector('#pick-picture');
     assert.equal(await page.getAttribute('#picture-file', 'accept'), 'image/*');
@@ -328,7 +500,8 @@ async function run(browser) {
     const file = await photo(page);
     await pick(session, file);
     await shot('preview');
-    await checkPhoto(page, await send(session));
+    const png = await send(session);
+    await checkPhoto(page, png);
     await text(session);
     if (width === 390) {
       await cancel(session, file);
@@ -341,6 +514,7 @@ async function run(browser) {
     assert.equal(sent.length, 0);
     assert.deepEqual(errors, []);
     await page.close();
+    await getPictures(browser, width, height, png);
     console.log('PASS', browser.browserType().name(), width, height, 'picture Clipboard');
   }
 }

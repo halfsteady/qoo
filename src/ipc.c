@@ -21,6 +21,18 @@
 #include "qoo.h"
 #include "sound.h"
 
+/* Keep the original offer and authority through every piece, including a
+ * last reply which may still be waiting to go out after we free the PNG. */
+struct ipc_picture {
+	uint32_t cursor, serial, owner, locks;
+	uint32_t grant, revision, audience, audience_revision;
+	uint64_t generation;
+	bool answer;
+	struct wl_event_source *timer;
+	char *bytes;
+	size_t size, at;
+};
+
 struct ipc_client {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -62,6 +74,7 @@ struct ipc_client {
 	uint32_t type_in; // the one that has the window: another, in a home on a monitor
 	/* What is on a clipboard, being read; or put there, in several pieces. */
 	struct qoo_clip_read *clip;
+	struct ipc_picture picture;
 	char *clip_data;
 	size_t clip_size, clip_capacity;
 	uint32_t clip_serial; // (of the cursor it is for)
@@ -515,7 +528,9 @@ static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size);
 static void ipc_clip_done(void *data, const char *words, const char *why);
 
 #define NO_CLIP "there is no text on that clipboard"
-#define PNG_MOST (8 * 1024 * 1024)
+#define NO_PNG "there is no PNG on that clipboard"
+#define PNG_PIECE (48 * 1024)
+#define PNG_IDLE_MS 30000
 
 static void draft_drop(struct ipc_client *client) {
 	free(client->clip_data);
@@ -563,15 +578,16 @@ static bool png_piece(char *piece, size_t *size) {
 	return decoded == n / 4 * 3 - (n - digits);
 }
 
-/* Check the declared size and the PNG envelope without decompressing pixels
- * or metadata on the compositor thread. */
+/* Check the PNG envelope without decompressing pixels or metadata here.
+ * Only uploads declare a size and have a dimension limit. */
 static bool png_complete(const char *data, size_t size, const char *count) {
 	const png_byte *p = (const png_byte *)data;
-	if (size < 33 || !*count || count[strspn(count, "0123456789")] ||
-			strtoul(count, NULL, 10) != size || png_sig_cmp(p, 0, 8) ||
+	if (count && (!*count || count[strspn(count, "0123456789")] ||
+			strtoul(count, NULL, 10) != size)) return false;
+	if (size < 33 || png_sig_cmp(p, 0, 8) ||
 			png_get_uint_32(p + 8) != 13 || memcmp(p + 12, "IHDR", 4)) return false;
 	uint32_t width = png_get_uint_32(p + 16), height = png_get_uint_32(p + 20);
-	if (!width || width > 4096 || !height || height > 4096 ||
+	if (!width || !height || (count && (width > 4096 || height > 4096)) ||
 			p[26] || p[27] || p[28] > 1) return false;
 	unsigned depth = p[24], color = p[25];
 	if (color != 0 && color != 2 && color != 3 && color != 4 && color != 6) return false;
@@ -588,8 +604,75 @@ static bool png_complete(const char *data, size_t size, const char *count) {
 	return false;
 }
 
+static int picture_drop(void *data) {
+	struct ipc_picture *picture = data;
+	if (picture->timer) wl_event_source_remove(picture->timer);
+	picture->timer = NULL;
+	free(picture->bytes);
+	picture->bytes = NULL;
+	return 0;
+}
+
+/* Count jobs still reading their pipes too. At most four full pictures
+ * (32 MiB), with at most half of that held by agents. */
+static bool picture_room(struct ipc_client *client) {
+	int total = 0, agents = 0;
+	struct ipc_client *other;
+	wl_list_for_each(other, &client->server->ipc_clients, link) {
+		if (other->picture.timer) {
+			total++;
+			if (other->grant) agents++;
+		}
+	}
+	return total < 4 && (!client->grant || agents < 2);
+}
+
+static bool picture_current(struct ipc_client *client) {
+	struct ipc_picture *p = &client->picture;
+	struct qoo_server *server = client->server;
+	struct qoo_cursor *cursor = qoo_cursor_by_id(server, p->cursor);
+	if (!cursor || cursor->serial != p->serial || server->locked || server->locks != p->locks) {
+		return false;
+	}
+	struct qoo_cursor *owner = qoo_clip_owner(cursor);
+	if (owner->serial != p->owner || owner->clip_generation != p->generation) return false;
+	if (p->audience) {
+		/* Pausing a guest changes the loan even if their view stays the same. */
+		struct qoo_grant *guest = qoo_grant_for_cursor(server, cursor->id);
+		const char *why;
+		return guest && guest->id == p->grant && guest->revision == p->revision &&
+			qoo_audience_current(server, p->audience, p->audience_revision) &&
+			their_cursor(server, p->audience, &why) == cursor;
+	}
+	if (!client->grant) return true;
+	struct qoo_grant *loan = qoo_grant_by_id(server, client->grant);
+	return owner == cursor && loan && loan->id == p->grant &&
+		loan->revision == p->revision && qoo_clip_readable(cursor, loan);
+}
+
+static void picture_piece(struct ipc_client *client, FILE *out) {
+	struct ipc_picture *p = &client->picture;
+	size_t n = p->size - p->at;
+	bool more = n > PNG_PIECE;
+	if (more && wl_event_source_timer_update(p->timer, PNG_IDLE_MS) < 0) {
+		picture_drop(p);
+		reply_error(out, "could not wait for the next piece");
+		return;
+	}
+	if (more) n = PNG_PIECE;
+	char *encoded = g_base64_encode((const guchar *)p->bytes + p->at, n);
+	fprintf(out, "{\"ok\":true,\"size\":%zu,\"data\":\"%s\",\"more\":%s}",
+		p->size, encoded, more ? "true" : "false");
+	g_free(encoded);
+	p->answer = true;
+	p->at += n;
+	if (!more) picture_drop(p);
+}
+
+static void ipc_picture_done(void *data, char *png, size_t size, const char *why);
+
 static const char *draft_append(struct ipc_client *client, const char *piece, size_t n) {
-	size_t most = client->draft_png ? PNG_MOST : QOO_CLIP_MOST;
+	size_t most = client->draft_png ? QOO_CLIP_PNG_MOST : QOO_CLIP_MOST;
 	if (n > most - client->clip_size) {
 		return client->draft_png ? "that picture is too large" : "that is too much text";
 	}
@@ -1362,7 +1445,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "clip")) {
 		/* clip CURSOR: the text on its clipboard. clip CURSOR set TEXT, after as
 		 * many of clip CURSOR more TEXT as it takes: put it there. For a picture,
-		 * png-more BASE64 for each piece, then png-set BYTES for the whole. */
+		 * png-more BASE64 for each piece, then png-set BYTES for the whole.
+		 * formats lists the choices. png-read, then png-next while more. */
 		uint32_t theirs;
 		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		struct ipc_client *client = server->ipc_current;
@@ -1377,6 +1461,55 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		char *what = qoo_next_word(&rest);
+		struct ipc_picture *p = &client->picture;
+		if (!strcmp(what, "png-next")) {
+			if (!p->bytes || p->serial != cursor->serial || p->audience != theirs ||
+					!picture_current(client)) {
+				reply_error(out, NO_PNG);
+			} else {
+				picture_piece(client, out);
+			}
+			return;
+		}
+		bool formats = !strcmp(what, "formats");
+		if (formats || !strcmp(what, "png-read")) {
+			picture_drop(p);
+			struct qoo_cursor *owner = qoo_clip_owner(cursor);
+			if (loan && (owner != cursor || !qoo_clip_readable(cursor, loan))) {
+				reply_error(out, NO_PNG);
+				return;
+			}
+			struct qoo_grant *grant = theirs ? qoo_grant_for_cursor(server, cursor->id) : loan;
+			*p = (struct ipc_picture){.cursor = cursor->id, .serial = cursor->serial,
+				.owner = owner->serial, .generation = owner->clip_generation,
+				.locks = server->locks, .audience = theirs, .grant = grant ? grant->id : 0,
+				.revision = grant ? grant->revision : 0};
+			if (theirs) {
+				p->audience_revision = qoo_audience_revision(qoo_audience_by_id(server, theirs));
+			}
+			if (formats) {
+				struct wlr_data_source *clip = owner->clip;
+				fprintf(out, "{\"ok\":true,\"png\":%s,\"text\":%s}",
+					clip && qoo_clip_type(clip, "image/png") ? "true" : "false",
+					clip && qoo_clip_type(clip, "text/plain") ? "true" : "false");
+				p->answer = true;
+				return;
+			}
+			if (!picture_room(client)) {
+				reply_busy(out, "too many pictures being read");
+				return;
+			}
+			p->timer = wl_event_loop_add_timer(server->loop, picture_drop, p);
+			const char *why = "could not wait for the picture";
+			if (p->timer) {
+				client->clip = qoo_clip_read_picture(cursor, ipc_picture_done, client, &why);
+			}
+			if (!client->clip) {
+				picture_drop(p);
+				reply_error(out, why);
+			}
+			return;
+		}
 		if (!what[0]) {
 			if (loan && !qoo_clip_readable(cursor, loan)) {
 				reply_error(out, NO_CLIP);
@@ -1394,7 +1527,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		bool png = !strcmp(what, "png-more") || !strcmp(what, "png-set");
 		bool set = !strcmp(what, "set") || !strcmp(what, "png-set");
 		if (!png && !set && strcmp(what, "more")) {
-			reply_error(out, "usage: clip CURSOR [set|more TEXT | png-more BASE64 | png-set BYTES]");
+			reply_error(out, "usage: clip CURSOR [formats | png-read | png-next | "
+				"set|more TEXT | png-more BASE64 | png-set BYTES]");
 			return;
 		}
 		if (loan && (client->draft_lost || (client->clip_data &&
@@ -2577,6 +2711,7 @@ static void ipc_client_close(struct ipc_client *client) {
 	if (client->clip) {
 		qoo_clip_read_end(client->clip);
 	}
+	picture_drop(&client->picture);
 	draft_drop(client);
 	free(client->again);
 	if (client->again_timer) {
@@ -2808,6 +2943,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 	client->server->ipc_current = client;
 	client->asked = false;
 	client->clip_answer = false;
+	client->picture.answer = false;
 	client->shot_audience = 0;
 	char *whole = strdup(line); // (it is taken apart below)
 	char *reply = NULL;
@@ -2970,6 +3106,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 	}
 	fputc('\n', out);
 	fclose(out);
+	/* Any other command or a refused continuation abandons the rest. */
+	if (client->picture.bytes && !client->picture.answer) picture_drop(&client->picture);
 	if (client->wait && whole) {
 		client->again = whole;
 		whole = NULL;
@@ -3169,6 +3307,7 @@ static void write_withheld(FILE *out, const char *code) {
  * all of it has gone, so may the few words after it.) Any other answer has
  * no such end: false, and that is the end of the connection. */
 static bool ipc_cut(struct ipc_client *client) {
+	if (client->picture.answer) return picture_current(client);
 	const char *code = ipc_withheld(client);
 	if (client->clip_answer) {
 		struct qoo_grant *loan = qoo_grant_by_id(client->server, client->grant);
@@ -3199,6 +3338,35 @@ static bool ipc_cut(struct ipc_client *client) {
 	client->asked = false; // (what is left is not from the desktop)
 	client->shot_audience = 0;
 	return true;
+}
+
+static void ipc_picture_done(void *data, char *png, size_t size, const char *why) {
+	struct ipc_client *client = data;
+	struct ipc_picture *p = &client->picture;
+	client->clip = NULL;
+	p->bytes = png;
+	p->size = size;
+	if (!picture_current(client)) {
+		why = NO_PNG;
+	} else if (!why && !png_complete(png, size, NULL)) {
+		why = "incomplete or invalid PNG picture";
+	}
+	char *reply = NULL;
+	size_t length = 0;
+	FILE *out = open_memstream(&reply, &length);
+	if (why) {
+		picture_drop(p);
+		reply_error(out, why);
+	} else {
+		picture_piece(client, out);
+		if (p->answer && client->grant) {
+			qoo_clip_record(client->server, qoo_grant_by_id(client->server, client->grant), true);
+		}
+	}
+	fputc('\n', out);
+	fclose(out);
+	ipc_client_answer(client, reply);
+	free(reply);
 }
 
 /* What was on the clipboard is here, or is not to be had. */
