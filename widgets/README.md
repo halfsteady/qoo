@@ -44,8 +44,16 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 - **Try it**: what was made is there to be used. *Keep it*, *Change…* or *Dismiss*. A change is
   tried the same way, and what is not kept goes back to how it was, with everything in it.
 - **Move it** by any empty part of it, and make it larger at its edges.
-- **Right-click it** for its settings, a change, earlier versions, a copy, sharing, and to take
-  it away. One that was taken away can be brought back.
+- **Right-click it** for its settings, a change, its name and picture, earlier versions, a copy,
+  sharing, and to take it away. *Undo* is in its place for ten seconds then, and it can be put
+  back for a week.
+- **Call it what you like**: *Name and picture…* in its menu, or *…* on its card in the lists, is
+  the page of a widget. Its name, a description and its icon are kept as you type; cleared, they
+  are what its file says. Its picture is how it looks, unless you take one now, choose your own
+  (PNG, JPEG or WebP, up to 24 MB) or ask for one. That is for whoever may have it changed.
+- **Save it** to add it again, here or on another desktop, without what is in it. Everybody can
+  add what was saved. To rename one or take it off the list is for whoever saved it, and for
+  admins; one from before that was written down is for admins.
 - **Find them**: *Widgets* in Apps, *On the desktops*, has every one that you may see, with a
   picture of how it looks now. Go to one and it comes before the windows until you turn to
   something else; bring it to the desktop you are on; take it away, or put back what was taken
@@ -130,10 +138,25 @@ Each is one file in [`library/`](library), and a good place to start your own fr
   (the line, a busy model, an answer that does not work) keeps its *Try again*.
 - **What is made is checked** before it is shown: it is run out of sight, and what goes wrong is
   put right first. A version that does not run never replaces one that does.
-- **Sharing gives the file**, never what is in it.
+- **Sharing gives the file**, never what is in it. What it is called here is written into the copy
+  (its picture is not).
+- **Nobody but the process that draws looks into a picture.** The hub reads how large one says it is,
+  and hands it to a process like that of a widget, which can open nothing; what comes back is a
+  new, small PNG, and that is what is kept. So nothing of a file stays that is not to be seen, such
+  as where a photo was taken. The pictures in Pictures and Downloads, and paths, are for admins
+  who sit there themselves. Others give an address, and one in the network at home is refused.
 
 What is saved is in `~/.local/share/qoo/widgets`: a folder for each widget with its versions and
-its data, what was set for making them, and the history.
+its data (`on`, and `gone` for a week), those to be added again (`mine`, and `off` for a week), what
+was set for making them, and the history. What somebody called one is `own` in its `about.json`,
+beside what older versions read, and its picture is `picture.png`.
+
+A picture from somewhere else comes by the hub's socket: `{"op": "picture", "id": ID, "data":
+BASE64}`, one line of at most 8 MB, or `qoo-widgets picture ID FILE`. That is the place for one
+sent from a phone. What is missing for that is in the web page and not here: a button that
+opens the phone's own chooser, a way for the file through `qoo-share` to qoo, and that qoo says whose
+it is, so that the hub can ask `theirs` as it does for a press. Today that socket is for whoever
+runs qoo.
 
 | Variable | |
 |---|---|
@@ -146,7 +169,8 @@ its data, what was set for making them, and the history.
 ## Not there yet
 
 Sound, video and 3D; light colours chosen by themselves; a page of the network where shared
-widgets can be looked through; one widget that several machines have at the same time.
+widgets can be looked through; one widget that several machines have at the same time; a picture for
+one sent from a phone, dropped on its page or pasted there (what is copied reaches a widget as text).
 
 ## Licences
 
