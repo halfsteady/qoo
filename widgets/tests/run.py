@@ -887,6 +887,23 @@ def test_room():
         assert (now["x"], now["y"]) == (40, 60), now
 
 
+def test_nowhere_free():
+    """Where no place is free a new one hides as little of the others as it can: never one of them altogether, nor what its top says."""
+    with Session("nowhere_free", env={"QOO_HEADLESS_SIZE": "1920x1080"}) as q:
+        place = {"output": "HEADLESS-1", "desktop": 1, "x": 300, "y": 300}
+        for i in range(6):
+            q.call(op="try", source=HEARS.replace("300, 260", "480, 560"), by=1, place=place)
+            wait_for(lambda: len(q.run("list")["widgets"]) == i + 1 and all(w["state"] == "trial" for w in q.run("list")["widgets"]), lambda: q.run("list"))
+            time.sleep(0.4)
+        q.shot("nowhere_free")
+        all_ = [q.window(w["id"]) for w in q.run("list")["widgets"]]
+        assert len({(a["x"], a["y"]) for a in all_}) == 6, all_
+        for n, a in enumerate(all_): # (the later ones are above it)
+            assert a["x"] >= 0 and a["x"] + a["width"] <= 1920 and a["y"] + a["height"] <= 1080, a
+            seen = [x for x in range(a["x"] + 4, a["x"] + a["width"], 8) if not any(b["x"] <= x < b["x"] + b["width"] and b["y"] <= a["y"] + 20 < b["y"] + b["height"] for b in all_[n + 1:])]
+            assert len(seen) * 8 > a["width"] / 2, (n, len(seen) * 8, [(b["x"], b["y"]) for b in all_])
+
+
 def test_links():
     """A part of a text that can be pressed by itself, and the rest of it that cannot."""
     with Session("links") as q:
