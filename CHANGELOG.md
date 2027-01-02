@@ -148,6 +148,7 @@
 - If personal desktops can’t be read, or can’t be saved for a minute, qoo says so. It keeps trying to save them by itself.
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.
+- *Focus* says that the time is up also when you are on another desktop, and so does any widget with an alarm. It used to wait until somebody saw it.
 - A photo from a phone stands upright in a widget. It lay on its side if the phone had been turned.
 - The small question beside a widget, about what that may read, is no longer listed as a widget itself.
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.

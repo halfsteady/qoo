@@ -2253,7 +2253,7 @@ export default function Frames() {
 
 
 def test_clock_rests():
-    """A hidden useNow clock sleeps after one pending render, then reads the current time."""
+    """A hidden useNow clock wakes every five seconds and no more, then reads the current time."""
     with Session("clock-rests") as q:
         w = q.kept(q.source("""
 export const widget = {name: "Ticks", size: [300, 210]};
@@ -2278,13 +2278,36 @@ export default function Ticks() {
         time.sleep(2.4)  # one outstanding frame and the next tick
         hidden, start = len(ticks()), sleeps()
         time.sleep(2.3)
-        assert len(ticks()) == hidden
-        assert sleeps() - start <= 1, "the hidden clock kept waking every second"
+        assert len(ticks()) <= hidden + 1
+        assert sleeps() - start <= 4, "the hidden clock kept waking every second"
+        hidden = len(ticks())
         back = int(time.time() * 1000)
         q.cmd("desktop", 1, 1)
         wait_for(lambda: len(ticks()) >= hidden + 2, "the clock to resume and tick again")
         first, second = ticks()[hidden:hidden + 2]
         assert back <= first < second, (back, first, second)
+
+
+def test_an_alarm_out_of_sight():
+    """What is due in a widget happens as well when nobody sees it."""
+    with Session("alarm") as q:
+        said = lambda: [n["summary"] for n in q.cmd("notifications")["notifications"]]
+        focus = library_source("focus").replace('useStore("end", null)', 'useStore("end", SOON)')
+        assert "SOON" in focus
+        q.kept(q.source("const SOON = Date.now() + 4000;\n" + focus))
+        q.kept(q.source("""
+export const widget = {name: "Eggs", size: [200, 120]};
+export default function Eggs() {
+  const [left, setLeft] = useState(3);
+  useInterval(() => setLeft((n) => n - 1), left > 0 ? 1000 : null);
+  useEffect(() => { if (!left) notify("The eggs are ready"); }, [left]);
+  return <Text>{left}</Text>;
+}
+"""))
+        q.cmd("desktop", 1, 2)
+        wait_for(lambda: any("The eggs are ready" in n for n in said()), lambda: said(), 20)
+        wait_for(lambda: any("Time for a rest" in n for n in said()), lambda: said(), 20)
+        assert len(said()) == 2, said()
 
 
 def test_gallery_rests():

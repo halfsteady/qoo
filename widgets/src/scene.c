@@ -151,6 +151,7 @@ static JSValue n_say(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
 
 static JSValue n_dirty(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
 	of(ctx)->dirty = true;
+	if (!argc || !JS_ToBool(ctx, argv[0])) of(ctx)->due = true; // (else it is the time of day)
 	return JS_UNDEFINED;
 }
 
@@ -287,7 +288,7 @@ static JSValue n_pointers(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 }
 
 static const JSCFunctionListEntry natives[] = {
-	JS_CFUNC_DEF("say", 1, n_say), JS_CFUNC_DEF("dirty", 0, n_dirty), JS_CFUNC_DEF("frame", 0, n_frame),
+	JS_CFUNC_DEF("say", 1, n_say), JS_CFUNC_DEF("dirty", 1, n_dirty), JS_CFUNC_DEF("frame", 0, n_frame),
 	JS_CFUNC_DEF("now", 0, n_now), JS_CFUNC_DEF("zone", 2, n_zone), JS_CFUNC_DEF("warn", 1, n_warn), JS_CFUNC_DEF("log", 1, n_log), JS_CFUNC_DEF("copy", 1, n_copy), JS_CFUNC_DEF("ink", 1, n_ink),
 	JS_CFUNC_DEF("redraw", 0, n_redraw), JS_CFUNC_DEF("icon", 1, n_icon), JS_CFUNC_DEF("pointers", 0, n_pointers), JS_CFUNC_DEF("named", 2, n_named),
 };
@@ -1200,7 +1201,7 @@ static void up_to_date(struct scene *scene);
 bool scene_update(struct scene *scene) {
 	JSContext *ctx = scene->ctx;
 	for (int turn = 0; scene->dirty && !scene->error && turn < 8; turn++) {
-		scene->dirty = false;
+		scene->dirty = scene->due = false;
 		scene->smooth = false;
 		scene->renders++;
 		slice(scene, true);

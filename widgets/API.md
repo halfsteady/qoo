@@ -95,6 +95,8 @@ do not draw another card around everything. `look: "clear"` in `widget` leaves t
   the widget. Use it for whatever somebody would be sorry to lose.
 - `useNow("second" | "minute" | "hour" | "day")`: a Date, drawn again when that changes. Never set a
   timer for a clock. For anything else: `useInterval(fn, ms)`; null stops it.
+- An alarm: keep when it is due with `useStore`, and `notify` in an effect once `useNow` is past
+  that (`>=`, not `===`). It also goes off when nobody sees the widget, then up to 5 s late.
 - `useFetch(url, { every: 600, as: "json" })` → `{ data, error, loading, refresh }`. `every` in
   seconds. `as`: "json", "text" or "feed" (RSS or Atom: `{ title, items: [{ title, link, date,
   summary, image, source }] }`). GET only, no keys. A null url fetches nothing.

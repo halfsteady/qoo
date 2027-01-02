@@ -64,7 +64,7 @@ static struct win {
 	float w, h;            // all of it
 	int asked_w, asked_h;
 	bool resized;          // it is as big as somebody made it, not as big as it asks for
-	double size_at;
+	double size_at, frame_at;
 
 	struct scene *scene, *chrome;
 	const char *prelude, *chrome_js;
@@ -213,6 +213,7 @@ static const struct wl_callback_listener first_listener = {first_commit};
 
 static void commit_frame(void) {
 	win.frame = wl_surface_frame(win.surface);
+	win.frame_at = now_ms();
 	wl_callback_add_listener(win.frame, &frame_listener, NULL);
 	wl_surface_commit(win.surface);
 }
@@ -356,8 +357,24 @@ static void none_named(struct scene *scene) { // (what said who they are is not 
 	for (int i = 0; i < scene->npeople; i++) scene_named(scene, &scene->people[i], false);
 }
 
+static double sooner(double a, double b) { return a <= 0 ? b : b <= 0 ? a : fmin(a, b); }
+
+/* Out of sight no frame comes, and nothing is drawn. But an alarm in it is to go
+ * off there as well. So what a timer has changed is looked at, as it is awake by
+ * then, and a clock that has gone on every five seconds. (0: nothing to look at.) */
+static double unseen_at(void) {
+	struct scene *of[] = {win.scene, win.chrome};
+	double at = 0;
+	for (int i = 0; i < 2 && win.frame; i++) {
+		if (of[i] && of[i]->dirty) at = sooner(at, win.frame_at + (of[i]->due ? 250 : 5000));
+	}
+	return at;
+}
+
 static void draw(void) {
-	if (!win.configured || win.frame) return;
+	double at = unseen_at();
+	bool unseen = at > 0 && now_ms() >= at;
+	if (!win.configured || (win.frame && !unseen)) return;
 	bool any = scene_update(win.scene);
 	if (win.chrome) any |= scene_update(win.chrome);
 	bool scrolls = win.widget && (any || !win.shown) ? scene_scrolls(win.scene) || (win.chrome && scene_scrolls(win.chrome)) : win.scrolls;
@@ -366,6 +383,10 @@ static void draw(void) {
 		win.was_error = win.scene->error;
 		if (win.was_error) none_named(win.scene);
 		report(win.was_error ? "failed" : "well");
+	}
+	if (unseen) {
+		win.frame_at = now_ms();
+		return; // (it is painted once somebody sees it)
 	}
 	if (!any && win.shown) return;
 	int pw = roundf(win.w * win.scale), ph = roundf(win.h * win.scale);
@@ -1121,8 +1142,6 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
 static void global_gone(void *data, struct wl_registry *reg, uint32_t name) {}
 static const struct wl_registry_listener registry_listener = {global, global_gone};
 
-static double sooner(double a, double b) { return a <= 0 ? b : b <= 0 ? a : fmin(a, b); }
-
 int window_run(struct options *options, const char *prelude, const char *chrome) {
 	win.options = options;
 	win.prelude = prelude;
@@ -1189,6 +1208,7 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		double now = now_ms(), wait = 0;
 		if (!win.scene->error) wait = sooner(wait, scene_next(win.scene));
 		if (win.chrome) wait = sooner(wait, scene_next(win.chrome));
+		if (unseen_at() > 0) wait = sooner(wait, fmax(unseen_at() - now, 1));
 		if (win.repeat_at > 0) wait = sooner(wait, fmax(win.repeat_at - now, 1));
 		if (win.size_at > 0) wait = sooner(wait, fmax(win.size_at - now, 1));
 		if (up_at > 0) wait = sooner(wait, fmax(up_at - now, 1));

@@ -182,6 +182,7 @@ struct scene {
 	JSValue api; // what prelude.js hands back
 	struct node *root;
 	float w, h;
+	bool due; // something in it has made it dirty, and not only the time of day
 	bool dirty, redraw, clear, trusted, recolored, gamed;
 	struct rgba accent;
 	char *error;
