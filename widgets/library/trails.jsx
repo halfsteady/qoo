@@ -15,7 +15,7 @@ export const widget = {
 const SPEED = 128, BEND = 27;    // a second; and how tight one can turn
 const HEAD = 13, LINE = 8, HIT = 7; // how large they are drawn, and how near a line one's middle may come: nearer than it looks
 const FREE = 170, ON = 250, GAP = 58; // how far one gets before the line begins, how long it is then, until it leaves a gap
-const HOP = 0.5, LOAD = 4.5;     // seconds in the air, and until the next time
+const HOP = 0.5, MORE = 0.35, LOAD = 4.5; // seconds in the air, how much longer if there is a line below, and until the next time
 const CLOSE = 18, IN = 9;        // seconds until the walls come in, and how fast
 const CELL = 16;
 
@@ -63,7 +63,7 @@ function lay(g) { // everybody in a ring, in another order each time, and side b
 }
 function stand(g, p, a) {
   const line = { p, runs: [], on: false, gone: 0 };
-  Object.assign(p, { x: g.w / 2 + Math.cos(a) * g.w * 0.33, y: g.h / 2 + Math.sin(a) * g.h * 0.33, dir: a + 2.3, line, far: 0, air: 0, load: 0.4, fell: 0, met: null, wait: Math.random() * 0.2, late: false });
+  Object.assign(p, { x: g.w / 2 + Math.cos(a) * g.w * 0.33, y: g.h / 2 + Math.sin(a) * g.h * 0.33, dir: a + 2.3, line, far: 0, air: 0, more: 0, high: 0, load: 0.4, fell: 0, met: null, wait: Math.random() * 0.2, late: false });
   g.lines.push(line);
 }
 function join(g, p) { // (in the middle of a round: they are in for the next one)
@@ -73,10 +73,33 @@ function join(g, p) { // (in the middle of a round: they are in for the next one
 }
 function leave(g, p) { if (p.line) p.line.gone ||= g.now; }
 
-function press(g, p) {
+function hop(g, p) {
   if (p.fell || p.load > 0 || g.over) return;
   p.air = HOP;
+  p.more = MORE;
   p.load = LOAD;
+}
+
+/* A finger has to press to steer, and a mouse has not. So it is a tap that counts, and not a press that is held or dragged.
+   Only who has been pointing about without a press, as no finger can, does not have to wait until they let go. */
+function glides(g) {
+  for (const p of g.players) {
+    const held = p.down || g.now - (p.let ?? 0) < 120; // (the last bit of a slide comes late)
+    if (held) p.free = 0;
+    else if (!p.free && p.rest && Math.hypot(p.at.x - p.rest[0], p.at.y - p.rest[1]) > 4) p.free = g.now;
+    if (held || p.free || !p.rest) p.rest = [p.at.x, p.at.y];
+  }
+}
+function press(g, p, x, y, e) {
+  p.tap = null;
+  if (e.button === 2) return; // (also a finger that rests for a second, from the page on a phone)
+  if (e.key || (p.free && g.now - p.free > 80)) hop(g, p); else p.tap = { x, y, at: g.now }; // (a finger comes from nowhere)
+}
+function release(g, p, x, y, e) {
+  const { tap } = p;
+  p.tap = null;
+  p.let = g.now;
+  if (tap && !e.cancelled && g.now - tap.at < 220 && Math.hypot(x - tap.x, y - tap.y) < 12) hop(g, p);
 }
 
 /* Towards the pointer, but not round and round it: whoever has been there goes straight on until it moves again, and so
@@ -113,14 +136,16 @@ function steer(g, p, dt) {
   }
 }
 
+const above = (g, p, text) => g.float(clamp(p.x, 36, g.w - 36), Math.max(p.y - 24, 14), text, p.color); // (also of who rides along a wall)
 function fall(g, p, by) {
   g.burst(p.x, p.y, p.color, 20);
   for (const run of p.line.runs) for (let i = 0; i < run.length; i += 8) g.burst(run[i], run[i + 1], p.color, 1);
-  for (const o of riding(g)) { o.points++; if (o !== by) g.float(o.x, o.y - 24, "+1", o.color); }
-  if (by && by !== p) { by.points++; g.float(by.x, by.y - 24, by.fell ? "+1" : "+2", by.color); } // (it was their line)
+  for (const o of riding(g)) { o.points++; if (o !== by) above(g, o, "+1"); }
+  if (by && by !== p) { by.points++; above(g, by, by.fell ? "+1" : "+2"); } // (it was their line)
 }
 
 function step(g, dt) {
+  glides(g);
   if (g.over) { // a moment to see who it was
     if ((g.over -= dt) > 0) return;
     g.over = 0;
@@ -139,7 +164,7 @@ function step(g, dt) {
       p.load = Math.max(0, p.load - h);
       if (p.air > 0) {
         p.air -= h;
-        if (p.air <= 0 && p.air > -0.2 && touches(g, p, p.x, p.y, HIT + 2)) p.air = Math.max(1e-4, p.air + h); // (nobody comes down on a line)
+        if (p.air <= 0 && p.more > 0 && touches(g, p, p.x, p.y, HIT + 2)) { p.more -= h; p.air = 1e-4; } // (nobody comes down on a line that they are about to have crossed; but they cannot ride along on it)
       }
       draws(g, p);
     }
@@ -152,6 +177,7 @@ function step(g, dt) {
     for (const [p, by] of out) fall(g, p, by);
     if (riding(g).length < 2) break;
   }
+  for (const p of g.players) p.high += ((p.air > 0.07 || (p.air > 0 && touches(g, p, p.x, p.y, HIT + 2)) ? 1 : 0) - p.high) * (1 - Math.exp(-dt * 22)); // (one sees for as long as it lasts that they are up)
   const left = riding(g);
   if (left.length < 2) {
     g.over = 1.7;
@@ -192,10 +218,14 @@ function think(g, p, dt) {
   p.met = null;
   p.at.x = p.x + Math.cos(to) * 120;
   p.at.y = p.y + Math.sin(to) * 120;
-  if (free < 45 && !p.load && Math.random() < 0.7) press(g, p);
+  if (free < 45 && !p.load && Math.random() < 0.7) hop(g, p);
 }
 
 /* ---- how it looks ---- */
+
+/* Their letter, and the next one too where somebody else has the same. */
+const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
 
 function ground(c, g) {
   const deep = c.createRadialGradient(g.w / 2, g.h / 2, 40, g.w / 2, g.h / 2, Math.max(g.w, g.h) * 0.7);
@@ -207,8 +237,10 @@ function ground(c, g) {
   for (let y = 20; y < g.h; y += 32) for (let x = 20; x < g.w; x += 32) { c.beginPath(); c.arc(x, y, 1.3, 0, 7); c.fill(); }
 }
 
+/* Who is out stays for a moment, pale, so that one sees what they ran into. */
+const fades = (g, since) => (since ? 0.6 * clamp(1 - (g.now - since - 700) / 350, 0, 1) : 1);
 function trail(c, g, line) {
-  const k = line.gone ? clamp(1 - (g.now - line.gone) / 600, 0, 1) : 1, { p } = line;
+  const k = fades(g, line.gone), { p } = line;
   if (k <= 0) return;
   c.lineCap = "round";
   c.lineJoin = "round";
@@ -223,17 +255,17 @@ function trail(c, g, line) {
   c.lineWidth = LINE + 9;
   c.stroke();
   c.globalAlpha = k;
-  c.lineWidth = LINE * (line.gone ? 0.4 + 0.6 * k : 1);
+  c.lineWidth = LINE * (line.gone ? 0.6 : 1);
   c.stroke();
   c.globalAlpha = 1;
 }
 
 function rider(c, g, p, first) {
-  const k = p.fell ? clamp(1 - (g.now - p.fell) / 400, 0, 1) : 1;
+  const k = fades(g, p.fell);
   if (k <= 0) return;
-  const up = p.air > 0 ? Math.sin(clamp(p.air / HOP, 0, 1) * 3.1416) : 0, r = HEAD * (1 + up * 0.45), y = p.y - up * 9;
+  const up = p.high, r = HEAD * (1 + up * 0.45), y = p.y - up * 9;
   c.globalAlpha = k;
-  if (up) { c.fillStyle = "#000000/45"; c.beginPath(); c.arc(p.x + 3, p.y + 7 * up, HEAD, 0, 7); c.fill(); }
+  if (up > 0.02) { c.fillStyle = "#000000/45"; c.beginPath(); c.arc(p.x + 3, p.y + 7 * up, HEAD, 0, 7); c.fill(); }
   c.fillStyle = p.color;
   c.beginPath(); c.arc(p.x, y, r + 2.5, 0, 7); c.fill();
   c.fillStyle = "#0b1120";
@@ -247,14 +279,36 @@ function rider(c, g, p, first) {
     c.beginPath(); c.arc(p.x, y, r + 0.5, -1.5708, -1.5708 + ready * 6.2832); c.stroke();
   }
   c.fillStyle = p.ink;
-  c.font = `700 ${Math.round(r * 1.15)}px sans`;
+  const text = sign(g, p);
+  c.font = `700 ${Math.round(r * (text.length > 1 ? 0.92 : 1.15))}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x, y + 0.5);
+  c.fillText(text, p.x, y + 0.5);
   c.globalAlpha = 1;
   if (p.fell) return;
   if (first) g.icon(c, "crown", p.x, y - 26, 18, "#ffd23f", true);
   else if (g.t < 2.5) { c.globalAlpha = clamp((2.5 - g.t) * 2, 0, 1); g.name(c, p, p.x, y - 29); c.globalAlpha = 1; } // (then it would be in the way)
+}
+
+/* Where somebody points. In the countdown too, when the game does not ask yet. */
+function aimed(g, p) {
+  const at = g.phase === "ready" && pointers().find((a) => a.by.id === p.id), { width, height } = g.size, k = width / g.w;
+  return at ? { x: at.x / k, y: (at.y - (height - g.h * k)) / k } : p.at;
+}
+/* A dotted line to there before it begins. It goes on for two fingers at least: so one sees that one can point far ahead,
+   where the hand does not lie on what one looks at. */
+function aims(c, g) {
+  const a = g.phase === "ready" ? 1 : g.phase === "play" && !g.over ? clamp((1 - g.t) / 0.6, 0, 1) : 0;
+  if (a) for (const p of riding(g)) {
+    if (p.bot || p.away) continue;
+    const to = aimed(g, p), dx = to.x - p.x, dy = to.y - p.y, d = Math.hypot(dx, dy) || 1, far = Math.max(d, (110 * g.w) / g.size.width);
+    c.fillStyle = c.strokeStyle = p.color;
+    c.globalAlpha = 0.9 * a;
+    for (let s = HEAD + 11; s < far; s += 13) if (Math.abs(s - d) > 11) { c.beginPath(); c.arc(p.x + (dx / d) * s, p.y + (dy / d) * s, 2.4, 0, 7); c.fill(); }
+    c.lineWidth = 2.5;
+    c.beginPath(); c.arc(to.x, to.y, 7, 0, 7); c.stroke();
+  }
+  c.globalAlpha = 1;
 }
 
 function draw(c, g) {
@@ -265,6 +319,7 @@ function draw(c, g) {
   c.strokeStyle = soon ? "#ff8a7a" : "#9fc4ff/70";
   c.lineWidth = soon ? 3.5 : 2;
   c.beginPath(); c.roundRect(d + 1.5, d + 1.5, g.w - d * 2 - 3, g.h - d * 2 - 3, 6); c.stroke();
+  aims(c, g);
   for (const p of g.players) if (p.fell && !p.late) rider(c, g, p);
   for (const p of g.players) if (!p.fell) rider(c, g, p, p === g.won);
   c.textBaseline = "middle";
@@ -302,7 +357,10 @@ export default function Trails({ settings }) {
     leave,
     step,
     press,
+    release,
     bot: think,
   });
-  return <Game of={game} how="Go to your pointer and do not touch a line. Press to hop over one." back={ground} draw={draw} />;
+  game.size = useSize();
+  useEffect(() => { if (game.phase === "ready") game.animate(2600); }, [game.phase]); // (so that one sees in the countdown where one points)
+  return <Game of={game} how="Point or drag far ahead to steer. Do not touch a line. Tap to hop over one." back={ground} draw={draw} />;
 }

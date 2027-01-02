@@ -7063,6 +7063,17 @@ export default function Quits() {
                 assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
 
 
+def test_game_letters():
+    """Where a letter on a piece says whose it is, two who begin with the same one have the next one too."""
+    for name in ("airhockey", "paint", "ring", "trails"):
+        r = kit_alone(library_source(name), """sit(g, 4);
+          ["Alex", "Kim", " ana", "Émile"].forEach((n, i) => { if (g.players[i]) g.players[i].name = n; });
+          const all = g.players.map((p) => sign(g, p));
+          g.players[2].name = "A";
+          return [...all, sign(g, g.players[2])];""", '{"others": 2}')
+        assert r == ["Al", "K", "An", "É", "A"], (name, r)
+
+
 KIT_ALONE = """
 const ALONE = (() => {
   let t = 1000, ids = 0, timers = [], one = null;
@@ -7137,9 +7148,25 @@ def kit_alone(source, script, settings="{}"):
 
 
 def test_game_airhockey():
-    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner; each side can
-    win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
+    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner, no puck gets
+    into a hand or jumps, also between two that hold it; each side can win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
     source = library_source("airhockey")
+    # How near the pucks have come to a hand (1: they touch), and how much further than they can fly and were pushed they got in a picture.
+    watch = """const last = new Map(), seen = { near: 9, jump: -9 }, check = (g, dt = 1 / 60) => {
+        for (const b of g.pucks) {
+          const was = g.table === last.table && last.get(b);
+          let push = 0;
+          for (const p of g.players) {
+            const d = Math.hypot(b.x - p.x, b.y - p.y) / BOTH;
+            seen.near = Math.min(seen.near, d);
+            if (d < 1.9) push = Math.max(push, Math.hypot(p.mx ?? 0, p.my ?? 0));
+          }
+          if (was) seen.jump = Math.max(seen.jump, Math.hypot(b.x - was[0], b.y - was[1]) - FASTEST * dt - push);
+          last.set(b, [b.x, b.y]);
+        }
+        last.table = g.table;
+      };
+      """
     r = kit_alone(source, """
       const { on } = sit(g, 2), p = g.players[0], t = g.table, x0 = t.cx, y0 = t.cy + t.hh * 0.5, r = { through: 0, missed: 0, held: 0, hard: [], over: 0 };
       const put = (x, y, hx, hy, vx = 0, vy = 0) => {
@@ -7181,24 +7208,77 @@ def test_game_airhockey():
     assert r["through"] == 0 and r["missed"] == 0 and r["held"] < 1, r
     assert 100 < r["hard"][0] < 260 and 350 < r["hard"][1] < 650 and r["hard"][1] + 60 < r["hard"][2] <= 760, r
     assert r["over"] < -30 and r["moved"] > 20, r
+    for people, where in ((2, "[i % 2 ? 1 : -1, 0]"), (4, "[i % 2 ? 1 : -1, i % 4 > 1 ? 1 : -1]")): # two of them hold it: with two at a long side, with four in a corner
+        r = kit_alone(source, watch + """const { on } = sit(g, PEOPLE), t = g.table, two = t.two, held = [];
+          for (let i = 0; i < 60; i++) {
+            const [a, b] = WHERE, x = t.cx + a * (two ? t.hw - PUCK : t.hw * 0.75), y = t.cy + b * t.hh * 0.75, dt = i % 3 ? 1 / 60 : 0.05;
+            g.pucks = [];
+            g.calm = 0;
+            serve(g);
+            const one = Object.assign(g.pucks[0], { x: x - a * 20, y: y - b * 20, vx: 0, vy: 0, wait: 0 });
+            for (const p of g.players) { p.points = 0; [p.x, p.y] = home(place(g, p), 60); }
+            const away = (p) => Math.hypot(place(g, p).x - x, place(g, p).y - y), both = [...g.players].sort((p, q) => away(p) - away(q)).slice(0, 2);
+            const to = both.map(() => [(Math.random() - 0.5) * 50, (Math.random() - 0.5) * 50]);
+            let n = 0;
+            for (let k = 0; k * dt < 3; k++) {
+              on((g, p) => { const j = both.indexOf(p), [hx, hy] = home(place(g, p)); p.at = j < 0 ? { x: hx, y: hy } : i % 4 > 2 ? { x: one.x + to[j][0], y: one.y + to[j][1] } : { x: x + to[j][0], y: y + to[j][1] }; }, dt);
+              check(g, dt);
+              if (g.pucks.includes(one) && Math.hypot(one.x - x, one.y - y) < 90) n++;
+            }
+            held.push(n * dt);
+            if (i % 10 === 0) yield;
+          }
+          return { ...seen, mean: held.reduce((a, v) => a + v, 0) / held.length };""".replace("PEOPLE", str(people)).replace("WHERE", where))
+        assert r["near"] > 0.8 and r["jump"] < 1 and r["mean"] < 2, (people, r)
+    r = kit_alone(source, """const { on } = sit(g, 2), { cx, cy } = g.table; // a new one while both hands, and their pointers, are in the middle
+      for (let k = 0; k < 90; k++) on((g, p) => { p.at = { x: cx, y: cy }; g.pucks = []; });
+      serve(g);
+      const [b] = g.pucks, was = [b.x, b.y], free = Math.min(...g.players.map((p) => Math.hypot(p.x - b.x, p.y - b.y))) - BOTH;
+      for (let k = 0; k < 40; k++) on((g, p) => { p.at = { x: b.x, y: b.y }; }); // (and nobody gets into it while it waits)
+      return { free, off: Math.hypot(b.x - cx, b.y - cy), still: b.x === was[0] && b.y === was[1], near: Math.min(...g.players.map((p) => Math.hypot(p.x - b.x, p.y - b.y))) / BOTH };""")
+    assert r["free"] > 5 and r["off"] < 170 and r["still"] and r["near"] > 0.99, r
     for people in (2, 3, 4):
-        rounds = kit_alone(source, """const all = [];
+        rounds = kit_alone(source, watch + """const all = [];
           for (let i = 0; i < 20; i++) {
-            let calm = 0, longest = 0, out = 0, was = 0;
+            let calm = 0, longest = 0, out = 0;
+            Object.assign(seen, { near: 9, jump: -9 });
+            last.clear();
             all.push({...yield* round(g, { people: PEOPLE, seed: 50 + i, watch(g) {
-              const { cx, cy, hw, hh } = g.table, sum = g.players.reduce((a, p) => a + p.points, 0);
+              const { cx, cy, hw, hh } = g.table;
+              check(g);
               if (g.pucks.some((b) => Math.abs(b.x - cx) > hw + 30 || Math.abs(b.y - cy) > hh + 30)) out++;
               calm = g.pucks.some((b) => b.wait > 0 || Math.hypot(b.vx, b.vy) > 60) ? 0 : calm + 1 / 60;
               longest = Math.max(longest, calm);
-            } }), longest, out, table: g.table.two });
+            } }), ...seen, longest, out, table: g.table.two });
           }
           return all;""".replace("PEOPLE", str(people)))
         assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
-        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
+        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and x["near"] > 0.8 and x["jump"] < 1 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
 
+    # They play for a while, and then nobody does anything any more: what is on its way then does not roll about, but goes into a goal.
+    for people in (2, 4):
+        r = kit_alone(source, """let longest = 0, goals = 0;
+          for (let i = 0; i < 16; i++) {
+            const { on } = sit(g, PEOPLE, 100 + i * 37), since = new Map();
+            for (let k = 0; k < 200 + i * 40; k++) { for (const p of g.players) p.points = 0; on(think); }
+            for (let k = 0; k < 60 * 20; k++) {
+              for (const p of g.players) p.points = 0;
+              const were = g.pucks;
+              on((g, p) => { [p.at.x, p.at.y] = home(place(g, p), 200); p.at.x += place(g, p).tx * 200; p.at.y += place(g, p).ty * 200; }); // (out of the way)
+              goals += were.filter((b) => !g.pucks.includes(b)).length;
+              for (const b of g.pucks) {
+                const met = b.wait > 0 || g.players.some((p) => Math.hypot(p.x - b.x, p.y - b.y) < BOTH + 1);
+                since.set(b, met ? 0 : (since.get(b) ?? 0) + 1 / 60);
+                longest = Math.max(longest, since.get(b));
+              }
+              if (k % 300 === 0) yield;
+            }
+          }
+          return { longest, goals };""".replace("PEOPLE", str(people)))
+        assert r["longest"] < 5 and r["goals"] > 16 * 4, (people, r)
     straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
     with Session("game-airhockey") as q:
-        g = Played(q, straight, "(g) => ({board: {two: g.table.two, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
+        g = Played(q, straight, "(g) => ({board: {two: g.table.two, clock: Math.round(g.clock), at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
         ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
         for one in (ana, kim):
             g.press(one)
@@ -7237,7 +7317,9 @@ def test_game_airhockey():
             time.sleep(0.2)
         g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
         g.move(ana, 30, 320)
-        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        began = g.board["clock"] # (theirs: where pictures come slowly it is slower than ours)
+        g.until(lambda: g.phase == "lobby" or g.board["clock"] - began > 45, "the end", timeout=300)
+        assert g.phase == "lobby", (began, g.board, g.points, g.players)
         most = max(p["points"] for p in g.players)
         assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
 
@@ -7298,12 +7380,12 @@ def test_game_paint():
     assert r["points"][0] == r["points"][1], r
     for people, others in ((1, 4), (2, 1), (5, 1), (8, 1)):
         rounds = kit_alone(source, """const all = [];
-          for (let i = 0; i < 20; i++) {
+          for (let i = 0; i < ROUNDS; i++) {
             let least = 1e9;
             const r = yield* round(g, { people: PEOPLE, seed: 31 + i, watch: (g) => { for (const p of g.players) least = Math.min(least, p.x, p.y, g.w - p.x, g.h - p.y); } });
             all.push({ ...r, least, sum: r.points.reduce((a, v) => a + v, 0) });
           }
-          return all;""".replace("PEOPLE", str(people)), json.dumps({"others": others}))
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(12 + 4 * max(people, others))), json.dumps({"others": others}))
         assert {w for x in rounds for w in x["won"]} == set(range(max(people, others))), (people, [x["won"] for x in rounds])
         assert all(74 <= x["seconds"] <= 77 and min(x["points"]) > 0 and 60 < x["sum"] <= 104 and x["least"] >= 12 for x in rounds), rounds
 
@@ -7359,23 +7441,23 @@ def test_game_ring():
       p.at.x += 260;
       for (let k = 0; k < 40; k++) on();
       r.rolls = fast(p);
-      press(g, p);
+      thrust(g, p);
       r.thrust = fast(p);
       for (let k = 0; k < 12; k++) on();
       const was = p.load;
-      press(g, p);
+      thrust(g, p);
       r.again = p.load === was;
       for (let k = 0; k < 90; k++) on();
       r.loaded = p.load;
       put([-90, 0], [0, 0]); // from behind, at somebody who stands still
       p.at.x = g.cx + 30;
-      press(g, p);
+      thrust(g, p);
       for (let k = 0; k < 20; k++) on();
       r.passed = [fast(o), fast(p), Math.round(o.x - g.cx)];
       put([g.full - 90, 0], [g.full - 30, 0], [0, -100]); // and one at the edge
       p.at.x = g.cx + g.full + 60;
       o.at.x = g.cx;
-      press(g, p);
+      thrust(g, p);
       r.edge = [];
       for (let k = 0; k < 120 && !o.fell; k++) { on(); p.at.x = p.x - 40; if (!o.fell && Math.hypot(o.x - g.cx, o.y - g.cy) > g.size) r.edge.push(Math.hypot(o.x - g.cx, o.y - g.cy) - g.size); }
       r.fell = !!o.fell;
@@ -7385,8 +7467,38 @@ def test_game_ring():
       g.falls = 0.5;
       for (let k = 0; k < 40; k++) on();
       r.less = size - g.size;
+      // A finger that is held, or slides, only steers; a tap does it when it is let go. Who points about without a press does it at once.
+      const by = { id: 1, who: "w0", name: "Ana", color: "#4299ff" }, e = g.$, finger = (phase, x, y, button = 0) => e.drag({ phase, by, x, y, dx: 0, dy: 0, button });
+      const wait = (n, each) => { for (let k = 0; k < n; k++) on((g, q) => { if (q === p) each?.(k); }); }, does = (fn) => { p.load = 0; fn(); return p.load > 0; };
+      put([0, 0], [0, 150]);
+      g.falls = 1e9;
+      finger("start", 300, 120);
+      finger("end", 300, 120);
+      wait(50);
+      r.finger = [does(() => { finger("start", 300, 120); wait(30); finger("end", 300, 120); }), does(() => { wait(12); finger("start", 100, 120); wait(3); finger("end", 200, 160); }),
+        does(() => { wait(12); finger("start", 300, 300); wait(1); p.held = p.load; wait(4); finger("end", 302, 300); }), p.held,
+        does(() => { wait(12); finger("start", 300, 300, 2); wait(4); finger("end", 300, 300, 2); })]; // (so a finger that has rested arrives)
+      r.mouse = does(() => { wait(20, (k) => { p.at.x = 200 + k * 3; }); finger("start", 240, 300); });
+      finger("end", 240, 300);
       return r;""", '{"others": 2, "rounds": 1}')
+    # Who is out first of four or more does not watch for long: the floor goes soon, with the same sign. Of three it goes as ever.
+    for people in (3, 4, 8):
+        seen = kit_alone(source, """const { on } = sit(g, PEOPLE), [p] = g.players, far = (i) => (i / (PEOPLE - 1)) * 6.283;
+          const still = (g, q) => { const i = g.players.indexOf(q); q.at = i ? { x: g.cx + Math.cos(far(i)) * 78, y: g.cy + Math.sin(far(i)) * 78 } : { x: g.cx, y: -900 }; }; // (one walks off, and the others do nothing)
+          g.players.forEach((q, i) => { if (i) { q.x = g.cx + Math.cos(far(i)) * 78; q.y = g.cy + Math.sin(far(i)) * 78; } });
+          let first = 0, least = 9, was = [], told = 0;
+          while (!g.over && g.t < 90) {
+            on(still);
+            if (p.fell && !first) first = g.t;
+            if (was[0] > g.size) least = Math.min(least, told); // (for how long one saw that just this would fall)
+            if (was[0] !== g.size || was[1] !== g.band) told = 0;
+            if (g.falls < WARN) told += 1 / 60;
+            was = [g.size, g.band];
+          }
+          return { watched: g.t - first, haste: g.haste, least };""".replace("PEOPLE", str(people)), '{"others": 2, "rounds": 1}')
+        assert seen["haste"] == (people > 3) and (seen["watched"] < 10.6 if people > 3 else seen["watched"] > 14) and seen["least"] > 1.5, (people, seen)
     assert 120 < r["rolls"] < 170 and r["thrust"] > 300 and r["again"] and r["loaded"] == 0, r
+    assert r["finger"] == [False, False, True, 0, False] and r["mouse"], r
     assert r["passed"][0] > 2 * r["passed"][1] and r["passed"][2] > 30, r
     assert r["fell"] and r["points"] == [2, 0, 1] and r["less"] == 32, r
     for people, others in ((1, 2), (2, 2), (5, 2), (8, 2)):
@@ -7411,11 +7523,16 @@ def test_game_ring():
             g.press(one, 240, 303)
             time.sleep(0.2)
         g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
-        # A finger comes down: that is a thrust, and where it slides they go.
+        # A finger that is held only steers, and a tap is a thrust.
         q.cmd("move", kim.cursor, *g.spot(kim, 240, 303))
         q.cmd("button", kim.cursor, "left", "down")
-        g.until(lambda: g.board["load"]["Kim"], "a thrust")
+        time.sleep(0.6)
         q.cmd("button", kim.cursor, "left", "up")
+        time.sleep(0.3)
+        assert not g.board["load"]["Kim"], g.board
+        q.cmd("move", kim.cursor, *g.spot(kim, 250, 330))
+        q.cmd("button", kim.cursor, "left")
+        g.until(lambda: g.board["load"]["Kim"], "a thrust")
         # Robin comes in, in place of one of the computer's: that is for the next round.
         robin = q.s.new_cursor("Robin")
         time.sleep(2)
@@ -7469,9 +7586,17 @@ def test_game_trails():
       put(p, 120, 400, 0);
       p.load = 0;
       let pressed = 0;
-      run(2.6, () => { if (p.x > 368 && !pressed++) press(g, p); if (pressed && !(p.air > 0)) { press(g, p); r.twice ||= p.air > 0; } });
+      run(2.6, () => { if (p.x > 368 && !pressed++) hop(g, p); if (pressed && !(p.air > 0)) { hop(g, p); r.twice ||= p.air > 0; } });
       const mine = g.dots.flat().filter((d) => d.line === p.line).map((d) => d.x);
       r.hop = [!!p.fell, p.x > 415, mine.some((a) => a > 320 && a < 366), mine.some((a) => a > 376 && a < 424)];
+      fresh(); // onto a line and along it: that is good for getting across, not for riding
+      run(3.7);
+      put(p, 400, 285, Math.PI / 2);
+      p.load = 0;
+      hop(g, p);
+      let air = 0, high = 1;
+      run(1.2, (t) => { if (p.air > 0 && !p.fell) { air += 1 / 60; if (t > 0.15) high = Math.min(high, p.high); } });
+      r.along = [!!p.fell, air > 0.7 && air < 0.9, high > 0.8];
       fresh(); // one's own is a line like any other
       put(p, 200, 300, 0);
       p.far = 170;
@@ -7499,12 +7624,28 @@ def test_game_trails():
       put(p, 300, 90, -Math.PI / 2);
       run(1.6);
       r.wall = [!!p.fell, Math.round(p.y), Math.abs(p.x - 300) > 60];
+      // A finger that is held, or slides, only steers; a tap does it when it is let go. Who points about without a press does it at once.
+      const by = { id: 1, who: "w0", name: "Ana", color: "#4299ff" }, e = g.$, finger = (phase, x, y, button = 0) => e.drag({ phase, by, x, y, dx: 0, dy: 0, button });
+      const wait = (n, each) => { for (let k = 0; k < n; k++) on((g, q) => { if (q === p) each?.(k); }); }, does = (fn) => { p.load = 0; fn(); return p.load > 0; };
+      fresh();
+      put(p, 100, 560, 0);
+      g.t = -99;
+      finger("start", 300, 120);
+      finger("end", 300, 120);
+      wait(50);
+      r.finger = [does(() => { finger("start", 300, 120); wait(30); finger("end", 300, 120); }), does(() => { wait(12); finger("start", 100, 120); wait(3); finger("end", 200, 160); }),
+        does(() => { wait(12); finger("start", 300, 300); wait(1); p.held = p.load; wait(4); finger("end", 302, 300); }), p.held,
+        does(() => { wait(12); finger("start", 300, 300, 2); wait(4); finger("end", 300, 300, 2); })]; // (so a finger that has rested arrives)
+      r.mouse = does(() => { wait(20, (k) => { p.at.x = 200 + k * 3; }); finger("start", 240, 300); });
+      finger("end", 240, 300);
       return r;""", '{"others": 2, "rounds": 1}')
     assert r["through"][:5] == [True, False, False, "0,2,1", True] and r["through"][5] < 410, r
     assert r["line"] == [True, False] and r["gap"] == [False, True], r
     assert r["wall"] == [False, 13, True], r
     assert not r["beside"] and r["on"], r
     assert r["hop"] == [False, True, True, False] and not r.get("twice"), r
+    assert r["finger"] == [False, False, True, 0, False] and r["mouse"], r
+    assert r["along"] == [True] * 3, r
     assert r["own"] == [True, False, False, "0,1,1", True], r
     assert r["both"] == [True, True, False, "1,1,2"], r
     assert r["rests"] == [True] * 4 and r["round"], r
@@ -7512,26 +7653,45 @@ def test_game_trails():
         many = max(people, others)
         rounds = kit_alone(source, """const all = [];
           for (let i = 0; i < ROUNDS; i++) {
-            let longest = 0, out = 0;
-            all.push({ ...yield* round(g, { people: PEOPLE, seed: 50 + i, watch: (g) => { longest = Math.max(longest, g.t); for (const p of g.players) if (!p.fell && !(p.x > 9 && p.y > 9 && p.x < g.w - 9 && p.y < g.h - 9)) out++; } }), longest, out, game: g.game });
+            let longest = 0, out = 0, air = 0;
+            all.push({ ...yield* round(g, { people: PEOPLE, seed: 50 + i, watch: (g) => { longest = Math.max(longest, g.t); for (const p of g.players) { p.flown = p.air > 0 && !p.fell && !g.over ? (p.flown ?? 0) + 1 / 60 : 0; air = Math.max(air, p.flown); } for (const p of g.players) if (!p.fell && !(p.x > 9 && p.y > 9 && p.x < g.w - 9 && p.y < g.h - 9)) out++; } }), longest, out, air, game: g.game });
           }
           return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(10 + 4 * many)), json.dumps({"others": others}))
         assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
-        assert all(x["seconds"] < 240 and x["longest"] < 60 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
+        assert all(x["seconds"] < 240 and x["longest"] < 60 and 0.45 < x["air"] < 0.9 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
 
+    says = "function aims(c, g) {\n"
+    assert source.count(says) == 1
+    tells = source.replace(says, says + '  if (g.phase === "ready") for (const p of riding(g)) console.log(`aims ${p.name} ${Math.round((aimed(g, p).x / g.w) * 480)} ${Math.round(46 + (aimed(g, p).y / g.h) * 514)}`);\n')
     with Session("game-trails") as q:
-        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", source), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])),
+        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", tells), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])), 
             at: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, Math.cos(p.dir), Math.sin(p.dir)]]))}})""", often=True)
         kim = Own(q.s, "Kim", "1000x800")
         ana = q.s.new_cursor("Ana")
         for one in (ana, kim, ana):
             g.press(one, 240, 303)
             time.sleep(0.2)
-        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
-        # A finger comes down: that is a hop, and they turn to where it is.
+        g.until(lambda: g.phase != "lobby" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        # In the countdown a dotted line goes to where each of them points, at once and not with the next number.
+        def drawn():
+            with open(q.log) as f:
+                return [(int(x), int(y)) for x, y in re.findall(r"widget: aims Kim (-?\d+) (-?\d+)", f.read())]
+        wait_for(drawn, "the countdown")
+        time.sleep(0.5) # (until nothing else has it drawn)
+        before = len(drawn())
+        for i in range(21):
+            g.move(kim, 100 + i * 10, 200)
+            time.sleep(0.05)
+        went = set(drawn()[before:])
+        went = [x for x, y in went if 98 < x < 302 and abs(y - 200) < 3]
+        assert len(went) > 12, went
+        g.until(lambda: g.phase == "play", "it to begin")
+        # A tap is a hop. A finger that is held only steers: they turn to where it is.
+        q.cmd("move", kim.cursor, *g.spot(kim, 40, 70))
+        q.cmd("button", kim.cursor, "left")
+        g.until(lambda: g.board["load"]["Kim"] > 2, "a hop")
         q.cmd("move", kim.cursor, *g.spot(kim, 20, 60))
         q.cmd("button", kim.cursor, "left", "down")
-        g.until(lambda: g.board["load"]["Kim"] > 2, "a hop")
         g.until(lambda: "Kim" not in g.board["on"] or g.board["at"]["Kim"][0] < 0.35 or g.board["at"]["Kim"][2] < -0.3, "Kim to turn to the finger")
         q.cmd("button", kim.cursor, "left", "up")
         robin = q.s.new_cursor("Robin")

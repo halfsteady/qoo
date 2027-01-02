@@ -17,6 +17,7 @@ const SPEED = 165, GRIP = 3.1;    // a second: how fast one rolls, and how soon
 const THRUST = 300, LOAD = 1.5;   // how hard a press pushes, and how long until the next
 const BAND = 32;                  // how much of the floor falls at a time
 const FIRST = 7, NEXT = 4, WARN = 2; // seconds until the first of it falls, between two of them, and how long one is told before
+const MANY = 4, LAST = 10.2, HASTE = 1.6; // with so many it is over so long after the first one is out (who has to watch), and then it falls so fast
 
 const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
 
@@ -37,6 +38,10 @@ function lay(g) { // everybody stands in a ring again, in another order each tim
   g.size = g.full;
   g.t = 0;
   g.falls = FIRST;
+  g.band = BAND;
+  g.many = g.players.length;
+  g.watched = 0;
+  g.haste = false;
   const n = g.players.length, turn = Math.random() * 7;
   g.players.forEach((p, i) => stand(g, p, turn + (i / n) * 6.283));
 }
@@ -54,7 +59,7 @@ const aim = (g, p) => { // where they want to go: to the pointer, or as the arro
   const keys = p.way.x || p.way.y, dx = keys ? p.way.x : p.at.x - p.x, dy = keys ? p.way.y : p.at.y - p.y, d = Math.hypot(dx, dy);
   return d < 1 ? [Math.cos(p.dir), Math.sin(p.dir), 0] : [dx / d, dy / d, keys ? 1e9 : d];
 };
-function press(g, p) {
+function thrust(g, p) {
   if (p.fell || p.load > 0 || g.over) return;
   const [ax, ay] = aim(g, p);
   p.vx = p.vx * 0.4 + ax * THRUST;
@@ -62,6 +67,28 @@ function press(g, p) {
   p.load = LOAD;
   p.rush = 0.34;
   for (let i = 0; i < 6; i++) g.bits.push({ x: p.x - ax * R, y: p.y - ay * R, vx: -ax * (60 + Math.random() * 90) + (Math.random() - 0.5) * 90, vy: -ay * (60 + Math.random() * 90) + (Math.random() - 0.5) * 90, age: 0, life: 0.45, r: 3 + Math.random() * 4, color: "#ffffff" });
+}
+
+/* A finger has to press to steer, and a mouse has not. So it is a tap that counts, and not a press that is held or dragged.
+   Only who has been pointing about without a press, as no finger can, does not have to wait until they let go. */
+function glides(g) {
+  for (const p of g.players) {
+    const held = p.down || g.now - (p.let ?? 0) < 120; // (the last bit of a slide comes late)
+    if (held) p.free = 0;
+    else if (!p.free && p.rest && Math.hypot(p.at.x - p.rest[0], p.at.y - p.rest[1]) > 4) p.free = g.now;
+    if (held || p.free || !p.rest) p.rest = [p.at.x, p.at.y];
+  }
+}
+function press(g, p, x, y, e) {
+  p.tap = null;
+  if (e.button === 2) return; // (also a finger that rests for a second, from the page on a phone)
+  if (e.key || (p.free && g.now - p.free > 80)) thrust(g, p); else p.tap = { x, y, at: g.now }; // (a finger comes from nowhere)
+}
+function release(g, p, x, y, e) {
+  const { tap } = p;
+  p.tap = null;
+  p.let = g.now;
+  if (tap && !e.cancelled && g.now - tap.at < 220 && Math.hypot(x - tap.x, y - tap.y) < 12) thrust(g, p);
 }
 
 function bump(g, p, o) {
@@ -89,6 +116,7 @@ function fall(g, p) {
 }
 
 function step(g, dt) {
+  glides(g);
   for (const b of g.bits) { b.age += dt; if (!b.ring && !b.band) { b.x += b.vx * dt; b.y += b.vy * dt; } }
   g.bits = g.bits.filter((b) => b.age < b.life);
   const n = Math.ceil((dt * 700) / 10), h = dt / n;
@@ -120,10 +148,18 @@ function step(g, dt) {
     return g.ready();
   }
   g.t += dt;
+  const many = inside(g).length;
+  if (g.many >= MANY && many < g.many) g.watched += dt;
+  if (!g.haste && g.watched > 0 && (many < 3 || g.watched > LAST / 2)) { // the end: all that is left of it in three or four pieces
+    g.haste = true;
+    g.band = Math.max(BAND, g.size / clamp(1 + Math.floor((LAST - g.watched - WARN) / HASTE), 3, 4));
+    g.falls = WARN; // (also if a narrow one was about to: what one is told is to hold)
+  }
   if ((g.falls -= dt) <= 0) {
-    g.falls = NEXT;
-    g.bits.push({ band: g.size, to: Math.max(0, g.size - BAND), age: 0, life: 0.8 });
-    g.size = Math.max(0, g.size - BAND);
+    g.falls = g.haste ? HASTE : NEXT;
+    const to = g.size - g.band < 1 ? 0 : g.size - g.band;
+    g.bits.push({ band: g.size, to, age: 0, life: 0.8 });
+    g.size = to;
   }
   const far = (p) => Math.hypot(p.x - g.cx, p.y - g.cy);
   for (const p of inside(g).sort((a, b) => far(b) - far(a))) if (far(p) > g.size + 4 && inside(g).length > 1) fall(g, p); // (not before one's middle is over the edge)
@@ -142,12 +178,12 @@ const best = (g) => { const most = Math.max(...g.players.map((p) => p.points)); 
 function think(g, p, dt) {
   if (p.fell || (p.wait -= dt) > 0) return;
   p.wait = 0.16 + Math.random() * 0.16;
-  const out = Math.hypot(p.x - g.cx, p.y - g.cy), safe = g.falls < WARN ? g.size - BAND : g.size;
+  const out = Math.hypot(p.x - g.cx, p.y - g.cy), safe = g.falls < WARN ? g.size - g.band : g.size;
   const ahead = { x: p.x + p.vx * 0.35, y: p.y + p.vy * 0.35 }, soon = Math.hypot(ahead.x - g.cx, ahead.y - g.cy);
   if (soon > safe - R * 1.1) { // back, and with a push if it is late for that
     p.at.x = g.cx;
     p.at.y = g.cy;
-    if (soon > safe - 4 && !p.load && Math.random() < 0.6) press(g, p);
+    if (soon > safe - 4 && !p.load && Math.random() < 0.6) thrust(g, p);
     return;
   }
   let best = null, most = -1e9;
@@ -162,7 +198,7 @@ function think(g, p, dt) {
   if (outward > 0.1 || Math.hypot(x - g.cx, y - g.cy) < 50) { // it pushes that one outwards from there
     p.at.x = x;
     p.at.y = y;
-    if (!p.load && d < 150 && Math.random() < 0.5) press(g, p);
+    if (!p.load && d < 150 && Math.random() < 0.5) thrust(g, p);
   } else { // it goes round to the inner side first
     p.at.x = x + (g.cx - x) * 0.45;
     p.at.y = y + (g.cy - y) * 0.45;
@@ -170,6 +206,10 @@ function think(g, p, dt) {
 }
 
 /* ---- how it looks ---- */
+
+/* Their letter, and the next one too where somebody else has the same. */
+const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
 
 function ground(c, g) {
   const sky = c.createRadialGradient(g.cx, g.cy, 40, g.cx, g.cy, Math.max(g.w, g.h) * 0.75);
@@ -202,7 +242,7 @@ function floor(c, g) {
     const k = 1 - g.falls / WARN;
     c.strokeStyle = "#ff6b5e";
     c.globalAlpha = 0.25 + 0.5 * k;
-    const wide = Math.min(BAND, size);
+    const wide = Math.min(g.band, size);
     c.lineWidth = wide;
     c.beginPath(); c.arc(cx, cy, size - wide / 2, 0, 7); c.stroke();
     c.globalAlpha = 1;
@@ -246,7 +286,7 @@ function piece(c, g, p, first) {
   c.font = `700 ${(17 * r) / R}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x, p.y + 0.5);
+  c.fillText(sign(g, p), p.x, p.y + 0.5);
   c.globalAlpha = 1;
   if (p.fell) return;
   if (first) g.icon(c, "crown", p.x, p.y - R - 11, 18, "#ffd23f", true);
@@ -295,7 +335,8 @@ export default function Ring({ settings }) {
     join,
     step,
     press,
+    release,
     bot: think,
   });
-  return <Game of={game} how="Go to your pointer, press to thrust, and push the others over the edge." back={ground} draw={draw} />;
+  return <Game of={game} how="Point or drag to steer, and tap to thrust. Push the others over the edge." back={ground} draw={draw} />;
 }
