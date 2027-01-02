@@ -75,7 +75,7 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 |---|---|
 | Every day | clock, weather, calendar, countdown, focus timer, habits, world clocks, picture, moon |
 | Together | to-do, drawing, note, text pad, shapes and callouts, poll, board, score, who is here |
-| To play, for several at once | dots and boxes, chess |
+| To play, for several at once | dots and boxes, chess, fireflies (a race with a die) |
 | To read | news and feeds, Hacker News, on this day, links, a page of HTML |
 | Numbers | this computer, currencies, coins, a repository |
 

@@ -5449,6 +5449,118 @@ export default function Ends() {
     assert all(x["moves"] > 8 and (x["mate"] >= 0 or x["how"].startswith("A draw: ")) for x in told), told
 
 
+def test_game_fireflies():
+    """A race with a die: what goes by itself, what one chooses by finger, caught and not caught, a six, somebody who is away,
+    qoo that starts anew, all home; and the computer, quick, and against itself."""
+    source = library_source("fireflies")
+    with Session("game-fireflies") as q:
+        known = (source.replace("1 + Math.floor(Math.random() * 6)", "(DICE.shift() ?? 1 + Math.floor(Math.random() * 6))")
+                 .replace("p.lights = Array(LIGHTS).fill(0);", "{ p.lights = g.round > 1 ? [0, 0, 0, 0] : [[0, 10, 25, 25], [0, 2, 25, 25]][p.seat]; p.points = p.lights.filter((n) => n === HOME).length; }")
+                 + "\nconst DICE = [4, 6, 4, 2, 1, 6, 5, 1, 6, 6, 6, 6, 1];\n")
+        assert known.count("DICE.shift()") == 1 and "[0, 10, 25, 25]" in known
+        g = Heard(q, known, """(g) => ({board: {step: g.step, die: g.die?.n, lights: g.players.map((p) => p.lights),
+            can: choices(g, g.turn).map((c) => [c.n, ...(c.n ? spot(g, g.turn, c.i, c.n) : grass(corner(g, g.turn)))])}})""")
+        k = min((460 - 24) / 480, (560 - 70) / 550)
+        at = lambda x, y: (230 + (x - 240) * k, 46 + 257 + (y - 275) * k)
+        where = lambda n: at(*next(c[1:] for c in g.board["can"] if c[0] == n))
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        def throw(who, n, *can):
+            g.press(who, *at(240, 275))
+            g.until(lambda: g.board["step"] != "roll" and g.board["die"] == n, f"a {n}", timeout=2)
+            if can:
+                g.until(lambda: sorted(c[0] for c in g.board["can"]) == list(can), f"{can} to choose from")
+                time.sleep(0.65) # (it comes to rest)
+        def now(turn, *lights):
+            g.until(lambda: g.turn == turn and g.board["step"] == "roll" and g.board["lights"] == list(lights), f"{turn}: {lights}", timeout=4)
+        for one in (ana, kim, ana):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin")
+        g.press(kim, *at(240, 275))
+        g.stays("it is not their turn")
+        throw(ana, 4, 0, 10)
+        g.press(ana, *at(240, 275))
+        g.stays("nobody is there")
+        q.shot("game-fireflies")
+        g.press(ana, *where(10))
+        now("Kim", [0, 14, 25, 25], [0, 0, 25, 25]) # (Kim’s was there: caught)
+        # With nothing to choose it goes by itself. After a six it is theirs again.
+        throw(kim, 6)
+        now("Kim", [0, 14, 25, 25], [0, 6, 25, 25])
+        throw(kim, 4, 0, 6)
+        # Kim goes and comes back, puts a finger on one of them, and thinks better of it.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *at(240, 275))
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.move(kim, *where(6))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.move(kim, *where(0))
+        g.stays("the finger is still down")
+        q.cmd("button", kim.cursor, "left", "up")
+        now("Ana", [0, 14, 25, 25], [4, 6, 25, 25])
+        # On a flower nobody is caught.
+        throw(ana, 2, 0, 14)
+        g.press(ana, *where(14))
+        now("Kim", [0, 16, 25, 25], [4, 6, 25, 25])
+        # qoo starts anew while Kim chooses: the die lies as it lay.
+        throw(kim, 1, 4, 6)
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.turn == "Kim" and g.board["die"] == 1 and len(g.board["can"]) == 2 and g.one("Kim")["away"], "the same game")
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.move(one, *at(240, 275))
+        g.until(lambda: not g.names(away=True), "both to be back")
+        g.press(kim, *where(6))
+        now("Ana", [0, 16, 25, 25], [4, 7, 25, 25])
+        # On to the end. (The same numbers again, since it has begun anew.) Who comes past the last leaf is home, whatever is left of it.
+        for who, n, can, take, lights in ((ana, 4, (0, 16), 16, ([0, 20, 25, 25], [4, 7, 25, 25])), (kim, 6, (4, 7), 7, ([0, 20, 25, 25], [4, 13, 25, 25])),
+                                          (kim, 4, (4, 13), 13, ([0, 20, 25, 25], [4, 17, 25, 25])), (ana, 2, (0, 20), 20, ([0, 22, 25, 25], [4, 17, 25, 25])),
+                                          (kim, 1, (4, 17), 4, ([0, 22, 25, 25], [5, 17, 25, 25])), (ana, 6, (0, 22), 22, ([0, 25, 25, 25], [5, 17, 25, 25])),
+                                          (ana, 5, (), None, ([5, 25, 25, 25], [5, 0, 25, 25])), (kim, 1, (0, 5), 5, ([5, 25, 25, 25], [6, 0, 25, 25])),
+                                          (ana, 6, (), None, ([11, 25, 25, 25], [6, 0, 25, 25])), (ana, 6, (), None, ([17, 25, 25, 25], [6, 0, 25, 25])),
+                                          (ana, 6, (), None, ([23, 25, 25, 25], [6, 0, 25, 25]))):
+            throw(who, n, *can)
+            if can:
+                g.press(who, *where(take))
+            now("Ana" if (who is ana) == (n == 6) else "Kim", *lights)
+        assert g.one("Ana")["points"] == 3 and g.one("Kim")["points"] == 2, g.players
+        throw(ana, 6)
+        g.until(lambda: g.phase == "lobby", "all home")
+        g.won(Ana=1, Kim=0)
+        # The same one against the computer: that is done in a moment.
+        time.sleep(1.6)
+        g.press(ana)
+        time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names(bot=True), "the computer")
+        for _ in range(12): # (as often as she has a six)
+            if g.turn != "Ana":
+                break
+            g.press(ana, *at(240, 275))
+            time.sleep(0.8)
+            if len(g.board["can"]) > 1:
+                g.press(ana, *where(0))
+            time.sleep(0.9)
+        g.until(lambda: g.turn == "Ana" and sum(g.board["lights"][1]) > 0, "its turn to be over", timeout=3.5)
+    more = "(g) => ({lights: g.players.map((p) => p.lights), throws: g.throws})"
+    counted = source.replace("  g.step = \"go\";\n", "  g.step = \"go\"; g.throws = (g.throws ?? 0) + 1;\n")
+    assert counted != source
+    told = alone(counted, 30, more=more)
+    for x in told:
+        assert x["points"][x["won"][0]] == 4 and sorted(x["points"])[-2] < 4 and all(0 <= n <= 25 for l in x["lights"] for n in l), x
+    for n, most in ((2, 110), (3, 180), (4, 250)): # (nobody should sit at it for ever)
+        long = [x["throws"] for x in told if x["count"] == n]
+        assert len(long) == 10 and sum(long) / 10 < most, (n, long)
+    told = alone(counted, 30, people=2, more=more)
+    assert all(8 <= sum(x["won"] == [seat] for x in told) <= 22 for seat in (0, 1)), told
+    # It does not play by chance: against one that does it wins nearly always.
+    told = alone(source.replace("go(g, p, pick(g, p, all))", "go(g, p, p.seat ? all[Math.floor(Math.random() * all.length)] : pick(g, p, all))"), 30, people=2)
+    assert sum(x["won"] == [0] for x in told) >= 22, [x["won"] for x in told]
+
+
 def told_by(source, js):
     """What a widget without a window says (`tell(…)`), once it has done what `js` says."""
     path = os.path.join(tempfile.mkdtemp(), "alone.jsx")
