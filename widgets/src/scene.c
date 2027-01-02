@@ -346,6 +346,11 @@ static void font_parse(const char *s, float out[4]) {
 	if (strstr(s, "mono") || strstr(s, "ourier")) out[2] = 1;
 	else if (strstr(s, "serif") && !strstr(s, "sans")) out[2] = 2;
 	else if (strstr(s, "eorgia") || strstr(s, "imes")) out[2] = 2;
+	/* Each size there was stays in the caches of Pango and Cairo, 40 KB or so, until there
+	 * are a thousand of them. One that grows or shrinks goes by these: 8, 8.25, … 16, 16.5, … */
+	int twice;
+	float part = frexpf(out[0], &twice);
+	out[0] = ldexpf(roundf(part * 64) / 64, twice);
 }
 
 static JSValue c_set(JSContext *ctx, JSValueConst self, JSValueConst value, int op) {

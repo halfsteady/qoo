@@ -5772,6 +5772,24 @@ def test_cut_in_the_middle():
         assert len(inked) > 60 and wide <= 5 * k, (i, wide, path)
 
 
+def test_text_that_grows():
+    """A size that is new in each picture is one of a few, so that the fonts that are kept do not become many. The usual ones are as they were asked for."""
+    source = """
+export const widget = {name: "Grows", size: [300, 200]};
+export default function Grows() { return <Canvas w={300} h={200} draw={draw} />; }
+function draw(c) {
+  const wide = (size) => { c.font = `600 ${size}px sans`; return c.measureText("As wide as this is").width; };
+  const sizes = (from, to) => { const all = new Set(); for (let i = 0; i < 400; i++) all.add(wide(from + (to - from) * i / 400)); return all.size; };
+  console.log("sizes " + JSON.stringify({grows: sizes(8, 32), some: sizes(11, 12), one: [9, 11.5, 14, 22, 30].map((n) => wide(n) === wide(n * 1.004)), small: sizes(1, 2)}));
+}
+"""
+    with Session("text-that-grows") as q:
+        q.source(source)
+        said = wait_for(lambda: re.search(r"widget: sizes (.*)", open(q.log).read()), "what it says")
+        said = json.loads(said[1])
+    assert said == {"grows": 65, "some": 5, "one": [True] * 5, "small": 33}, said
+
+
 def test_long_names():
     """Two names that differ at their end only are told apart on a phone: on the desktops, on the page of one, among those to add, in the history and when they have gone."""
     seen = {}
