@@ -911,7 +911,7 @@ static uint64_t words_sum(struct node *n) {
 static void inherit(struct table *old, struct node *n) {
 	struct node *was = table_get(old, n->id);
 	if (was && was->kind == n->kind) {
-		if (n->scroll) n->scrolled = was->scrolled;
+		if (n->scroll || was->scroll) n->scrolled = was->scrolled; // (that all of it scrolls turns out with its layout only)
 		if (n->kind == N_TEXT && was->layout && words_sum(was) == words_sum(n)) {
 			n->layout = was->layout;
 			n->layout_w = was->layout_w;
