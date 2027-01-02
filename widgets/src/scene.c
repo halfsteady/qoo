@@ -1337,6 +1337,10 @@ static JSValue person_js(struct scene *scene, struct person *who) {
 
 void scene_known(struct scene *scene, struct person *who) {
 	if (scene->error) return;
+	if (who->away) { // The game hears they have left, but they keep what they were writing.
+		tell_id(scene, "gone", who->id, NULL);
+		return;
+	}
 	JSContext *ctx = scene->ctx;
 	JSValue by = person_js(scene, who);
 	slice(scene, true);

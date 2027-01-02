@@ -492,8 +492,10 @@ static void chrome_tell(const char *json) { // "null": there is none
 		for (int i = 0; i < win.scene->npeople; i++) { // who is here
 			struct person *from = &win.scene->people[i], *to = scene_person(win.chrome, from->id);
 			memcpy(to->name, from->name, sizeof(to->name));
+			memcpy(to->as, from->as, sizeof(to->as));
 			to->color = from->color;
 			to->agent = from->agent;
+			to->away = from->away;
 			to->typing = from->typing;
 		}
 		scene_size(win.chrome, win.w, win.h);
@@ -551,6 +553,7 @@ static bool load(const char *source) {
 			memcpy(to->as, from->as, sizeof(to->as));
 			to->color = from->color;
 			to->agent = from->agent;
+			to->away = from->away;
 			to->typing = from->typing;
 			to->in = from->in;
 			to->x = from->x;
@@ -936,6 +939,7 @@ static void q_person(void *data, struct qoo_widget_v1 *w, uint32_t id, const cha
 		snprintf(p->name, sizeof(p->name), "%s", name);
 		p->color = (struct rgba){(color >> 16 & 255) / 255.f, (color >> 8 & 255) / 255.f, (color & 255) / 255.f, 1};
 		p->agent = flags & QOO_WIDGET_V1_FLAG_AGENT;
+		p->away = flags & QOO_WIDGET_V1_FLAG_AWAY;
 		scene_known(scene, p);
 	}
 }

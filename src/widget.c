@@ -61,7 +61,7 @@ struct hand {
 	bool named; // it says itself who that is, for as long as they are in it
 	char name[64], as[17];
 	struct { uint32_t id, seat; uint64_t enrollment; } who; // whom `as` was made of
-	uint32_t color;
+	uint32_t color, flags;
 	uint32_t acted_at, pasted_at; // (the second: when they asked for what they have copied)
 	uint32_t pressed_at; // what the program that runs it has not asked about yet
 	bool spent; // it has, about this press
@@ -288,11 +288,13 @@ static void known_as(struct qoo_person *who, char as[17]) {
 static void hand_said(struct hand *hand, struct qoo_cursor *cursor) {
 	const char *name = qoo_cursor_called(cursor);
 	uint32_t color = color_of(cursor);
-	if (strcmp(hand->name, name) || hand->color != color) {
+	uint32_t flags = (cursor->who->agent ? QOO_WIDGET_V1_FLAG_AGENT : 0) |
+		(cursor->widget_away ? QOO_WIDGET_V1_FLAG_AWAY : 0);
+	if (strcmp(hand->name, name) || hand->color != color || hand->flags != flags) {
 		snprintf(hand->name, sizeof(hand->name), "%s", name);
 		hand->color = color;
-		qoo_widget_v1_send_person(hand->of->resource, hand->person, hand->name, color,
-			cursor->who->agent ? QOO_WIDGET_V1_FLAG_AGENT : 0);
+		hand->flags = flags;
+		qoo_widget_v1_send_person(hand->of->resource, hand->person, hand->name, color, flags);
 	}
 	struct qoo_person *who = cursor->who;
 	if (hand->who.id != who->id || hand->who.seat != who->seat ||
@@ -365,8 +367,8 @@ static void hand_free(struct hand *hand) {
 /* May they, just now? (Nobody while the screen is locked, nor who is paused.) */
 static bool may(struct qoo_hands *hands, struct qoo_cursor *cursor, enum qoo_level level) {
 	struct qoo_grant *grant = qoo_grant_for_cursor(cursor->server, cursor->id);
-	return !cursor->server->locked && !(grant && grant->paused) && hands->toplevel &&
-		hands->toplevel->mapped && qoo_may(cursor, hands->toplevel, level);
+	return !cursor->widget_away && !cursor->server->locked && !(grant && grant->paused) &&
+		hands->toplevel && hands->toplevel->mapped && qoo_may(cursor, hands->toplevel, level);
 }
 
 /* They do something in it. For the program that runs it that is one thing, however long a
@@ -464,6 +466,14 @@ bool qoo_widget_still(struct qoo_toplevel *toplevel) {
 	return toplevel && toplevel->widget && toplevel->hands && !toplevel->hands->scrolls;
 }
 
+static void hand_unfocus(struct hand *hand) {
+	hand_lets_go(hand);
+	if (hand->typing) {
+		hand->typing = false;
+		qoo_widget_v1_send_focus(hand->of->resource, hand->person, 0);
+	}
+}
+
 /* Who types in it may have changed. */
 void qoo_widget_focused(struct qoo_toplevel *toplevel) {
 	struct qoo_hands *hands = toplevel->hands;
@@ -476,9 +486,7 @@ void qoo_widget_focused(struct qoo_toplevel *toplevel) {
 		cursor = qoo_cursor_by_id(toplevel->server, hand->person);
 		if (hand->typing && (!cursor || cursor->focus != toplevel ||
 				!may(hands, cursor, QOO_USE))) {
-			hand->typing = false;
-			hand_lets_go(hand);
-			qoo_widget_v1_send_focus(hands->resource, hand->person, 0);
+			hand_unfocus(hand);
 		}
 	}
 	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
@@ -539,6 +547,7 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	if (!qoo_widget_typing(cursor)) {
 		return false;
 	}
+	if (cursor->widget_away) return true;
 	struct qoo_hands *hands = cursor->focus->hands;
 	struct hand *hand = hand_get(hands, cursor);
 	int at = 0;
@@ -647,6 +656,28 @@ static int hand_repeats(void *data) {
 	qoo_repeat_own(kb, &delay, &every);
 	wl_event_source_timer_update(hand->repeat, every);
 	return 0;
+}
+
+/* Keep their place and what they were writing. Even a widget they are no
+ * longer pointing at may be waiting for them to take their turn. */
+void qoo_widget_away(struct qoo_cursor *cursor, bool away) {
+	if (cursor->widget_away == away) return;
+	cursor->widget_away = away;
+	if (away && cursor->in) {
+		qoo_widget_leave(cursor); // cancel a drag before releasing the button
+		if (cursor->buttons_down) qoo_cursor_drop_buttons(cursor);
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
+		struct hand *hand = toplevel->hands ? hand_of(toplevel->hands, cursor->id) : NULL;
+		if (!hand) continue;
+		if (away) hand_unfocus(hand);
+		hand_said(hand, cursor);
+	}
+	if (!away) {
+		if (cursor->focus) qoo_widget_focused(cursor->focus);
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
 }
 
 /* They have gone, or are called something else, or may do less than before. */

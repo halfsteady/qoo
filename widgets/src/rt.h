@@ -161,7 +161,7 @@ struct person {
 	uint32_t id;
 	char name[64], as[20]; // (the second: who they are, also with another number)
 	struct rgba color;
-	bool agent, in;
+	bool agent, away, in;
 	bool named;           // the widget says itself who that is: their name is not beside their pointer
 	float x, y;
 	uint64_t over, press; // what they point at, and what they hold down

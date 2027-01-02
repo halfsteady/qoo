@@ -42,6 +42,7 @@
   <interface name="qoo_widget_v1" version="2">
     <enum name="flag" bitfield="true">
       <entry name="agent" value="1" summary="it is an agent"/>
+      <entry name="away" value="2" summary="they are away for a while"/>
     </enum>
     <enum name="mod" bitfield="true">
       <entry name="shift" value="1"/>
@@ -116,7 +117,12 @@
     </request>
 
     <event name="person">
-      <description summary="somebody who is in it now for the first time, or is called something else"/>
+      <description summary="who is here, and when their name, colour or flags change">
+        While away they keep their number, who they are (`known`) and what they began to
+        write. Another `person` with away clear says they are back. They can still be
+        `gone` while away. Ignore flags you do not know. Older widgets ignore away and
+        older versions of qoo leave it clear.
+      </description>
       <arg name="id" type="uint"/>
       <arg name="name" type="string"/>
       <arg name="color" type="uint" summary="0xrrggbb"/>

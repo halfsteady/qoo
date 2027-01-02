@@ -133,6 +133,7 @@ struct qoo_audience {
 	struct wl_event_source *door_source;
 	bool waiting_for_frame; // leave the viewer connected until the lock picture is safe
 	struct wl_list watchers;
+	uint32_t asleep_at; // since the last viewer left or put the page away
 
 	/* A screen of somebody's own (own.c): what there is on it besides. */
 	bool own;

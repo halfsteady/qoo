@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import run as qoo_tests  # noqa: E402
+from cases.pictures import OwnPage  # noqa: E402
 from run import Own, pick, mine_rows, sheet, sheet_row, click_row  # noqa: E402
 
 OUT = os.environ.get("OUT", "/out")
@@ -6048,6 +6049,147 @@ function useTold(g, more) {
         """So often, each of them. (That is written down.)"""
         got = lambda: {x["name"]: x["won"] for x in self.q.data(self.id).get("standings", {"by": {}})["by"].values()}
         wait_for(lambda: got() == by, lambda: f"{by} to have won: {got()}")
+
+
+def player_page(q):
+    """A bound screen looking at the widget on the shared desktop."""
+    page = OwnPage(q.s, "Ana")
+    page.cmd("desktop", 1)
+    return page
+
+
+def test_page_draft():
+    """The caret leaves, but the field keeps what only Ana had begun to write."""
+    with Session("page-draft") as q:
+        id = q.source(HEARS.replace("value={text} ", "")) # the field's own text, not the store's
+        w = q.kept(id)
+        ana = player_page(q)
+        field = ana.spot(w["title"], 240, 162)
+        ana.cmd("click", *field)
+        q.cmd("type", ana.cursor, text="We could")
+        wait_for(lambda: q.data(id).get("text") == "We could", "the first words")
+        def line():
+            return qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).resize((300, 260)).crop((24, 154, 180, 181)).tobytes()
+        typing = line()
+        ana.visibility("away")
+        time.sleep(4.5)
+        assert line() == typing, "the caret went away early"
+        wait_for(lambda: line() != typing, "the caret to leave the field", timeout=2)
+        ana.visibility("front") # no click to give the field its focus again
+        q.cmd("type", ana.cursor, text=" go")
+        ana.cmd("key", "Return")
+        assert wait_for(lambda: q.heard(id, "enter"), "the whole sentence") == [["enter", "We could go"]]
+
+
+def test_page_held():
+    """A page hidden with an arrow down comes back without it, with no key-up from the viewer."""
+    with Session("page-held") as q:
+        id = q.source(HELD)
+        w = q.kept(id)
+        ana = player_page(q)
+        ana.cmd("click", *ana.spot(w["title"], 40, 40))
+        ana.cmd("key", "Left", "down")
+        held = lambda: q.data(id).get("now", {}).get("Ana")
+        wait_for(lambda: held() == "ArrowLeft", "Ana to hold the arrow")
+        ana.visibility("away")
+        wait_for(lambda: held() == "", "the arrow to be released", timeout=8)
+        ana.visibility("front")
+        ana.cmd("key", "d", "down")
+        wait_for(lambda: held() == "d", lambda: f"only the new key held: {q.data(id)}")
+
+
+def test_page_drag():
+    """The last viewer disconnects in a drag. The widget sees one cancelled end."""
+    with Session("page-drag") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        ana = player_page(q)
+        ana.cmd("move", *ana.spot(w["title"], 60, 90))
+        ana.cmd("button", "left", "down")
+        ana.cmd("move", *ana.spot(w["title"], 100, 90))
+        wait_for(lambda: q.heard(id, "drag"), "Ana to drag")
+        ana.viewer.line.close()
+        ends = lambda: [d for d in q.heard(id, "drag") if d[2] == "end"]
+        wait_for(ends, "the abandoned drag to end", timeout=8)
+        assert [d[4] for d in ends()] == [True], ends()
+
+
+def page_round(q, two=False):
+    """A timed round for one or a turn for Ana with Kim waiting."""
+    source = """
+export const widget = {name: "Round", size: [480, 420]};
+export default function Round() {
+  const game = useGame({RULES, press(g, p) { p.points++; }});
+  return <Game of={game} draw={() => {}} />;
+}
+""".replace("RULES", "players: 2, turns: true" if two else "players: 1, time: 60, step() {}")
+    g = Heard(q, source, """(g) => ({board: {paused: g.$.paused, time: g.time, notice: g.$.gap?.p.name ?? null,
+        colors: g.players.map(p => p.color)}})""", often=not two)
+    ana = player_page(q)
+    g.press(ana)
+    if two:
+        g.press(q.s.new_cursor("Kim"))
+    g.until(lambda: g.phase == "play", "the round to begin")
+    g.press(ana)
+    g.until(lambda: g.one("Ana")["points"] == 1, "a point for Ana")
+    return g, ana
+
+
+def leave_and_return(g, ana, two):
+    players, colors = g.players, g.board["colors"]
+    assert g.names() == (["Ana", "Kim"] if two else ["Ana"]), players
+    ana.visibility("away")
+    time.sleep(2)
+    assert g.players == players and not g.board["paused"] and not g.board["notice"], g.now()
+    ana.visibility("front")
+    # A second absence has its own five seconds, even if the first timer would expire midway.
+    ana.visibility("away")
+    time.sleep(4.5)
+    assert g.players == players and not g.board["paused"] and not g.board["notice"], g.now()
+    g.until(lambda: g.names(away=True) == ["Ana"], "Ana alone to be away", timeout=2)
+    if two:
+        assert g.turn == "Ana" and g.board["notice"] == "Ana", g.now()
+    else:
+        g.until(lambda: g.board["paused"], "the round to pause", timeout=1)
+        stopped = g.board["time"]
+        assert 0 < stopped < 60, stopped
+        time.sleep(1)
+        assert g.board["time"] == stopped, g.now()
+    ana.visibility("front")
+    g.until(lambda: g.players == players, "the same places and points without another player", timeout=1)
+    assert g.board["colors"] == colors and g.round == 1 and not g.board["notice"], g.now()
+    if not two:
+        assert g.board["time"] == stopped, g.now()
+        g.press(ana)
+        g.until(lambda: g.board["time"] < stopped, "play to resume")
+
+
+def test_page_round_one():
+    with Session("page-round-one") as q:
+        g, ana = page_round(q)
+        q.cmd("desktop", 1, 2) # nobody else is watching, so only one frame a second
+        leave_and_return(g, ana, two=False)
+
+
+def test_page_round_two():
+    with Session("page-round-two") as q:
+        leave_and_return(*page_round(q, two=True), two=True)
+
+
+def test_page_second_device():
+    """One viewer hidden for longer than five seconds, with another still in front."""
+    with Session("page-second-device") as q:
+        g, ana = page_round(q, two=True)
+        second = qoo_tests.Wire(ana.told["socket"])
+        q.cmd("audience", ana.id, "viewer", ana.name, "away")
+        assert not ana.now()["sleeping"]
+        time.sleep(5.5)
+        assert g.names(away=False) == ["Ana", "Kim"] and not g.board["notice"], g.now()
+        second.line.close()
+        wait_for(lambda: ana.now()["sleeping"], "the last viewer to go")
+        g.until(lambda: g.names(away=True) == ["Ana"], "Ana to be away without either viewer", timeout=7)
+        ana.visibility("front")
+        g.until(lambda: g.names(away=False) == ["Ana", "Kim"], "both back", timeout=1)
 
 
 def api_game():

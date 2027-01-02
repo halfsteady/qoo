@@ -905,6 +905,7 @@ struct qoo_cursor {
 	/* Pointer: the client seat this cursor is currently driving, if any. */
 	struct qoo_cseat *pointer_cseat;
 	struct qoo_toplevel *in; // or the widget it is in, that has no need of one
+	bool widget_away; // nobody has looked at their own screen for a while
 	uint32_t buttons_down;
 	uint32_t forwarded[QOO_MAX_FORWARDED_BUTTONS];
 	int nforwarded;
@@ -2590,6 +2591,7 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	const struct wlr_keyboard_key_event *event, const struct qoo_app_key *key);
 void qoo_widget_focused(struct qoo_toplevel *toplevel);
 void qoo_widget_person(struct qoo_cursor *cursor, bool gone);
+void qoo_widget_away(struct qoo_cursor *cursor, bool away);
 struct qoo_cursor *qoo_widget_asker(struct qoo_toplevel *toplevel);
 void qoo_widget_limits(struct qoo_toplevel *toplevel);
 bool qoo_widget_put(struct qoo_toplevel *toplevel);

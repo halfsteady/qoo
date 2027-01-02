@@ -55,6 +55,7 @@
 #include "shell.h"
 
 #define LOOK_MS 100      // how often to see whether anything has changed
+#define AWAY_MS 5000     // a glance at another tab is no reason to leave a game
 
 /* (What the levels of access.c are called for an audience.) */
 static const char *sight_name(enum qoo_level level) {
@@ -687,6 +688,21 @@ static void quiet_tick(struct qoo_server *server) {
 	}
 }
 
+/* The last viewer to leave starts the wait. The first one back ends it
+ * immediately, even if both happen between two looks. A shot or somebody
+ * else working on the same desktop says nothing about this person. */
+static void watchers_changed(struct qoo_audience *a) {
+	qoo_audience_clocks(a->server);
+	if (!a->cursor) return;
+	if (!sleeping(a)) {
+		a->asleep_at = 0;
+		qoo_widget_away(a->cursor, false);
+	} else if (!a->asleep_at && !a->cursor->widget_away) {
+		a->asleep_at = qoo_now_msec();
+		if (!a->asleep_at) a->asleep_at = 1;
+	}
+}
+
 static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) {
 	if (!can_sleep(audience) || audience->keeper != audience->server->ipc_current) {
 		return "only the keeper of this screen can put it to sleep";
@@ -698,11 +714,11 @@ static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) 
 		if (!strcmp(what, "away")) {
 			watcher->away = true;
 			watcher->waiting = false;
-			qoo_audience_clocks(audience->server);
+			watchers_changed(audience);
 		} else if (!strcmp(what, "front")) {
 			watcher->away = false;
 			watcher->waiting = true;
-			qoo_audience_clocks(audience->server);
+			watchers_changed(audience);
 			/* Even on a still desktop, get a whole new frame to this viewer. */
 			struct wlr_output *output = audience->wlr_output;
 			pixman_region32_t all;
@@ -799,6 +815,10 @@ static int audience_look(void *data) {
 	if (audience->prompted && qoo_now_msec() - audience->prompted >= 1000) {
 		audience->prompted = 0;
 		qoo_audience_clocks(audience->server);
+	}
+	if (audience->asleep_at && qoo_now_msec() - audience->asleep_at >= AWAY_MS) {
+		audience->asleep_at = 0;
+		qoo_widget_away(audience->cursor, true);
 	}
 	quiet_tick(audience->server);
 	if (!audience->door && !audience->visiting) {
@@ -897,7 +917,7 @@ static void watcher_destroy(struct wl_listener *listener, void *data) {
 	qoo_lock_forget_view(watcher->audience);
 	wl_list_remove(&watcher->destroy.link);
 	wl_list_remove(&watcher->link);
-	qoo_audience_clocks(watcher->audience->server);
+	watchers_changed(watcher->audience);
 	free(watcher);
 }
 
@@ -995,7 +1015,7 @@ static int door_open(int fd, uint32_t mask, void *data) {
 	watcher->destroy.notify = watcher_destroy;
 	wl_client_add_destroy_listener(watcher->client, &watcher->destroy);
 	wl_list_insert(&audience->watchers, &watcher->link);
-	qoo_audience_clocks(server);
+	watchers_changed(audience);
 	wlr_output_schedule_frame(audience->wlr_output);
 	if (audience->input) {
 		qoo_cseat_handle(server, watcher->client);
@@ -1809,7 +1829,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		}
 		qoo_homes_say(server, audience->cursor);
 		audience->keeper = bound ? server->ipc_current : NULL;
-		qoo_audience_clocks(server);
+		watchers_changed(audience);
 	}
 	fprintf(out, "{\"ok\":true,\"joined\":%s,", there ? "true" : "false");
 	if (bound && qoo_own_home_hint(audience)) fputs("\"home_hint\":true,", out);
