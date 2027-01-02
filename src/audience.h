@@ -59,6 +59,9 @@ struct near {
 
 struct watcher { // a program that came in by their door
 	bool away, waiting; // hidden, or back and waiting for a fresh capture
+	struct wl_event_source *wake; // let the windows draw before the first capture
+	struct wl_event_source *hangup; // a new connection waiting to be let in
+	int fd;
 	struct wl_list link;
 	struct qoo_audience *audience;
 	struct wl_client *client;

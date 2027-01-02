@@ -3,6 +3,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -1296,3 +1297,96 @@ def test_two_viewers_miss_nothing(s):
         for viewer in (first, second):
             same(viewer, (size, viewer is first, "and an app"))
     s.alive()
+
+
+def sleeping_film(s):
+    page = OwnPage(s, "Alex")
+    film = Film(s, page)
+    time.sleep(1.1)  # opening the window let it draw at full speed for a second
+    page.visibility("away")
+    film.waiting()
+    film.listen()
+    wait_for(lambda: film.heard("painted"), "a sleeping tick", 1.5, interval=.005)
+    time.sleep(.025)  # Let the next frame request reach qoo.
+    film.listen()
+    return page, film
+
+
+def test_away_again_while_waking(s):
+    page, film = sleeping_film(s)
+
+    def tell(state):
+        return s.cmd("audience", page.id, "viewer", page.name, state)
+
+    # Put both in one write so no extra frame slips between the two.
+    who = f"audience {page.id} viewer {page.name}"
+    s.q.sock.sendall(f"{who} front\n{who} away\n".encode())
+    front, away = (json.loads(s.q.file.readline()) for _ in range(2))
+    assert front.get("waking") and away["ok"] and not away.get("waking")
+    assert page.now()["sleeping"]
+    time.sleep(.15)
+    assert len(film.heard("painted")) == 1, film.times()
+    assert tell("front").get("waking")
+    wait_for(lambda: not tell("ready").get("waking"), "the new wait to end")
+    film.full_speed("after a second return")
+
+
+def test_lock_while_waking(s):
+    page, film = sleeping_film(s)
+    assert s.cmd("audience", page.id, "viewer", page.name, "front").get("waking")
+    assert s.cmd("lock")["locked"]
+    for state in ("ready", "away", "front"):
+        assert not s.cmd("audience", page.id, "viewer", page.name, state).get("waking")
+    assert not page.see()["windows"]
+
+
+test_lock_while_waking.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_two_viewers_waking(s):
+    page, film = sleeping_film(s)
+    other = "qoo-viewer-" + os.urandom(12).hex()
+    second = Wire(page.told["socket"], other)
+
+    def tell(name, state):
+        return s.cmd("audience", page.id, "viewer", name, state)
+
+    tell(other, "away")
+    film.waiting()
+    assert tell(page.name, "front").get("waking")
+    assert not tell(other, "front").get("waking")
+    page.viewer.line.close()
+    wait_for(lambda: page.now()["watching"] == 1, "the first viewer to leave")
+    assert not page.now()["sleeping"]
+    film.full_speed("for the second viewer")
+    second.line.close()
+    wait_for(lambda: page.now()["sleeping"], "both viewers to be gone")
+
+
+def test_away_before_the_first_picture(s):
+    """The keeper can hide a new viewer before the first Wayland round trip."""
+    page, film = sleeping_film(s)
+    name = "qoo-viewer-" + os.urandom(12).hex()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as line:
+        line.bind("\0" + name)
+        line.connect(page.told["socket"])
+        wait_for(lambda: page.now()["watching"] == 2, "the new viewer", interval=.001)
+        assert not s.cmd("audience", page.id, "viewer", name, "away").get("waking")
+        assert page.now()["sleeping"]
+    wait_for(lambda: page.now()["watching"] == 1, "the new viewer to leave")
+    page.visibility("front")
+    film.full_speed("after the new viewer left")
+
+
+def test_waking_on_a_zoomed_monitor(s):
+    """Somebody else can see the app on a monitor, even when it is a scaled copy."""
+    page = OwnPage(s, "Alex")
+    s.cmd("person", page.who, "level", "all")
+    page.cmd("desktop", 1)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("view", 1, "zoom", .8)
+    film = Film(s, page)
+    time.sleep(1.1)
+    page.visibility("away")
+    film.full_speed("on the monitor")
+    assert not s.cmd("audience", page.id, "viewer", page.name, "front").get("waking")

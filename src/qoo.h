@@ -2671,7 +2671,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view);
 bool qoo_cursor_kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
-bool qoo_came_from(struct wl_client *client, const char *name);
+bool qoo_came_from(int fd, const char *name);
 bool qoo_viewer_line(const struct wl_client *client);
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name);
 bool qoo_viewer_owner(struct qoo_server *server, const char *name);

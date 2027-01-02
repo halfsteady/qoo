@@ -1597,19 +1597,19 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 /* Did it connect from a socket with that name? (An abstract one: it is what whoever
  * started the program has called it, and nobody else can have it meanwhile. Its number
  * would not do, for in a container that is another one.) */
-static size_t abstract_name(struct wl_client *client, struct sockaddr_un *at) {
+static size_t abstract_name(int fd, struct sockaddr_un *at) {
 	socklen_t size = sizeof(*at);
 	size_t before = offsetof(struct sockaddr_un, sun_path) + 1;
-	if (getpeername(wl_client_get_fd(client), (struct sockaddr *)at, &size) ||
+	if (getpeername(fd, (struct sockaddr *)at, &size) ||
 			at->sun_family != AF_UNIX || size <= before || size > sizeof(*at) || at->sun_path[0]) {
 		return 0;
 	}
 	return size - before;
 }
 
-bool qoo_came_from(struct wl_client *client, const char *name) {
+bool qoo_came_from(int fd, const char *name) {
 	struct sockaddr_un at;
-	size_t len = abstract_name(client, &at);
+	size_t len = abstract_name(fd, &at);
 	return len && len == strlen(name) && !memcmp(at.sun_path + 1, name, len);
 }
 
@@ -1617,7 +1617,7 @@ bool qoo_came_from(struct wl_client *client, const char *name) {
 bool qoo_viewer_line(const struct wl_client *client) {
 	static const char prefix[] = "qoo-viewer-";
 	struct sockaddr_un at;
-	return abstract_name((struct wl_client *)client, &at) == sizeof(prefix) - 1 + 24 &&
+	return abstract_name(wl_client_get_fd((struct wl_client *)client), &at) == sizeof(prefix) - 1 + 24 &&
 		!memcmp(at.sun_path + 1, prefix, sizeof(prefix) - 1);
 }
 
@@ -1635,7 +1635,7 @@ bool qoo_viewer_owner(struct qoo_server *server, const char *name) {
 static bool is_owners(struct qoo_server *server, struct wl_client *client) {
 	bool is = false;
 	for (int i = 0; i < 24; i++) {
-		is = is || (server->owners[i][0] && qoo_came_from(client, server->owners[i]));
+		is = is || (server->owners[i][0] && qoo_came_from(wl_client_get_fd(client), server->owners[i]));
 	}
 	return is;
 }
@@ -1646,7 +1646,7 @@ static bool is_owners(struct qoo_server *server, struct wl_client *client) {
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name) {
 	struct qoo_device *device, *of[] = {[QOO_DEVICE_POINTER] = NULL, [QOO_DEVICE_KEYBOARD] = NULL};
 	wl_list_for_each(device, &server->devices, link) {
-		if (device->by && !device->guest && !device->shut && qoo_came_from(device->by, name)) {
+		if (device->by && !device->guest && !device->shut && qoo_came_from(wl_client_get_fd(device->by), name)) {
 			of[device->kind] = device;
 		}
 	}

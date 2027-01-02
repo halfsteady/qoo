@@ -2684,3 +2684,76 @@ def test_somebody_who_signs_in(s):
     assert not agent.cmd("person", kim["id"], "enter", "on")["ok"]
     assert "example.com" not in json.dumps(agent.cmd("people")), "their logins are none of its business"
     s.alive()
+
+
+def queued_picture(s, reconnect):
+    _, port = the_door(s, "--stay", "30")
+
+    line = Browser(port, "screen=own&name=Alex&width=800&height=600")
+    line.line.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    viewer = line.viewer()
+    screen = lambda: s.cmd("audiences")["audiences"][0]
+    audience = screen()["id"]
+    app = Told(s, screen()["cursor"])  # Only this page sees the home desktop.
+    app.new("film")
+    film = next(w for w in s.cmd("audience", audience, "see")["windows"] if w["title"] == "film")
+    spot = film["x"] + 40, film["y"] + 40
+    blue, green = (0x33, 0x66, 0x99), (0x22, 0xcc, 0x22)
+    wait_for(lambda: viewer.frame()[0](*spot) == blue, "the blue film")
+
+    def away():
+        viewer.s.send(1, b"away")
+        wait_for(lambda: screen()["sleeping"], "the picture to sleep")
+
+    def front(number):
+        began = time.monotonic()
+        viewer.s.send(1, f"front {number}".encode())
+        while (reply := viewer.s.message())[0] == 9:
+            viewer.s.send(10, reply[1])
+        elapsed = time.monotonic() - began
+        assert reply[0] == 1 and json.loads(reply[1]) == {"to": "front", "id": str(number), "ok": True}, reply
+        return elapsed, viewer.frame()[0](*spot)
+
+    time.sleep(1.1)  # Let the full-speed second after mapping expire.
+    still = []
+    if reconnect:
+        viewer.close()
+        wait_for(lambda: not screen()["watching"] and screen()["sleeping"], "the last viewer to leave")
+    else:
+        for n in range(3):
+            away()
+            elapsed, color = front(n)
+            assert color == blue, color
+            still.append(elapsed)
+        away()
+
+    # Start just after a sleeping tick, with three more callbacks needed
+    # before the app draws green and stops asking for frames.
+    app.do("frames", "film", "336699", 4, "then", "22cc22")
+    wait_for(lambda: app.heard("painted"), "a sleeping tick", interval=.01)
+    time.sleep(.025)  # The client logs the callback before committing the next frame.
+    assert len(app.heard("painted")) == 1, app.heard("painted")
+    if reconnect:
+        # Just connecting should give the app its turns before the first
+        # request on the new Wayland line, even without a front message.
+        direct = Wire(screen()["socket"])
+        assert len(app.heard("painted")) == 4, app.heard("painted")
+        assert shot_image(s.cmd("shot", "audience", audience)).getpixel(spot) == green
+        direct.line.close()
+    else:
+        elapsed, color = front(3)
+        assert color == green, (color, app.heard("painted"))
+        assert min(still) < elapsed, (still, elapsed)
+        viewer.close()
+    assert screen()["id"] == audience and len(app.heard("painted")) == 4
+    s.alive()
+
+
+def test_queued_pictures_at_the_door(s):
+    """Give the app its turns before the first picture back. A still window needn't wait for them."""
+    queued_picture(s, reconnect=False)
+
+
+def test_queued_pictures_on_a_new_connection(s):
+    """The first picture on a new line also includes the last buffer drawn on waking."""
+    queued_picture(s, reconnect=True)

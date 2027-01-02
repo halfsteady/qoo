@@ -55,6 +55,7 @@
 #include "shell.h"
 
 #define LOOK_MS 100      // how often to see whether anything has changed
+#define WAKE_MS 48       // a browser can need three turns to catch up (the first is now)
 #define AWAY_MS 5000     // a glance at another tab is no reason to leave a game
 
 /* (What the levels of access.c are called for an audience.) */
@@ -546,22 +547,26 @@ bool qoo_audience_finds(struct qoo_audience *audience, struct qoo_toplevel *topl
 
 /* The apps that are seen here and on no screen can go on to their next
  * picture. (The others are told by the screen they are on.) */
-static void frame_done(struct wlr_scene_node *node, bool on_screen,
-		struct timespec *now) {
+static bool frame_done(struct wlr_scene_node *node, bool on_screen,
+		struct timespec *now, struct wlr_scene_output *waking) {
+	bool sent = false;
 	if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
 			if (child->enabled) {
-				frame_done(child, on_screen, now);
+				sent |= frame_done(child, on_screen, now, waking);
 			}
 		}
 	} else if (node->type == WLR_SCENE_NODE_BUFFER) {
 		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
 		struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
-		if (surface && !(on_screen && buffer->primary_output)) {
+		if (surface && (!on_screen || !buffer->primary_output || buffer->primary_output == waking) &&
+				!wl_list_empty(&surface->surface->current.frame_callback_list)) {
+			sent = true;
 			wlr_surface_send_frame_done(surface->surface, now);
 		}
 	}
+	return sent;
 }
 
 /* The picture as things are, now, and not when the next one is due. */
@@ -580,13 +585,24 @@ static bool can_sleep(struct qoo_audience *audience) {
 		audience->server->capture_global;
 }
 
-static bool sleeping(struct qoo_audience *audience) {
-	if (!can_sleep(audience)) return false;
+/* While waking, the apps run at full speed but the sender needn't
+ * see their intermediate pictures. Another viewer can still watch. */
+enum pace { ASLEEP, WAKING, WATCHING };
+
+static enum pace pace(struct qoo_audience *audience) {
+	if (!can_sleep(audience)) return WATCHING;
+	enum pace state = ASLEEP;
 	struct watcher *watcher;
 	wl_list_for_each(watcher, &audience->watchers, link) {
-		if (!watcher->away) return false;
+		if (watcher->away) continue;
+		if (!watcher->wake) return WATCHING;
+		state = WAKING;
 	}
-	return true;
+	return state;
+}
+
+static bool sleeping(struct qoo_audience *audience) {
+	return pace(audience) == ASLEEP;
 }
 
 /* Only slow a shadow when every cursor keeping it alive belongs to a sleeping
@@ -656,17 +672,20 @@ void qoo_audience_input(struct qoo_cursor *cursor) {
 	qoo_audience_prompt(output, desktop);
 }
 
-static void pace_mirrors(struct qoo_audience *audience, struct timespec *now) {
+static bool pace_mirrors(struct qoo_audience *audience, struct timespec *now,
+		struct wlr_scene_output *waking) {
+	bool sent = false;
 	for (int i = 0; i < audience->nitem; i++) {
 		struct qoo_toplevel *toplevel = audience->item[i].mirror ?
 			qoo_toplevel_by_id(audience->server, audience->item[i].id) : NULL;
 		if (toplevel) {
 			/* (Switched off, it still names the screen it was last on.) */
 			int x, y;
-			frame_done(&toplevel->tree->node,
-				wlr_scene_node_coords(&toplevel->tree->node, &x, &y), now);
+			sent |= frame_done(&toplevel->tree->node,
+				wlr_scene_node_coords(&toplevel->tree->node, &x, &y), now, waking);
 		}
 	}
+	return sent;
 }
 
 /* The first look in each second serves all the sleeping screens together.
@@ -684,7 +703,7 @@ static void quiet_tick(struct qoo_server *server) {
 	}
 	struct qoo_audience *a;
 	wl_list_for_each(a, &server->audiences, link) {
-		if (!a->prompted && sleeping(a)) pace_mirrors(a, &now);
+		if (!a->prompted && sleeping(a)) pace_mirrors(a, &now, NULL);
 	}
 }
 
@@ -703,6 +722,52 @@ static void watchers_changed(struct qoo_audience *a) {
 	}
 }
 
+static void first_picture(struct qoo_audience *audience) {
+	/* Even on a still desktop, get a whole new frame to this viewer. */
+	struct wlr_output *output = audience->wlr_output;
+	pixman_region32_t all;
+	pixman_region32_init_rect(&all, 0, 0, output->width, output->height);
+	struct wlr_output_event_damage event = {.output = output, .damage = &all};
+	wl_signal_emit_mutable(&output->events.damage, &event);
+	pixman_region32_fini(&all);
+	audience->dirty = true;
+	wlr_output_schedule_frame(output);
+}
+
+static bool let_in(struct watcher *watcher);
+
+static void stop_wake(struct watcher *watcher) {
+	if (watcher->wake) {
+		wl_event_source_remove(watcher->wake);
+		watcher->wake = NULL;
+	}
+}
+
+static int awake(void *data) {
+	struct watcher *watcher = data;
+	stop_wake(watcher);
+	first_picture(watcher->audience);
+	if (!watcher->client) let_in(watcher);
+	return 0;
+}
+
+/* Before adding the first viewer, while we still know who was asleep.
+ * Give waiting surfaces their turn now, including those on the shadow.
+ * A browser can have several old frames queued behind that one. */
+static void wake(struct watcher *watcher) {
+	struct qoo_audience *a = watcher->audience;
+	if (a->server->locked || a->prompted || !sleeping(a)) return;
+	struct qoo_shadow *shadow = qoo_view_of(a->output, a->desktop);
+	if (!shadow || !shadow->quiet) return;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (!pace_mirrors(a, &now, shadow->scene_output)) return;
+	watcher->wake = wl_event_loop_add_timer(a->server->loop, awake, watcher);
+	if (watcher->wake && wl_event_source_timer_update(watcher->wake, WAKE_MS) < 0) {
+		stop_wake(watcher);
+	}
+}
+
 static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) {
 	if (!can_sleep(audience) || audience->keeper != audience->server->ipc_current) {
 		return "only the keeper of this screen can put it to sleep";
@@ -710,28 +775,24 @@ static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) 
 	char *name = qoo_next_word(&rest), *what = qoo_next_word(&rest);
 	struct watcher *watcher;
 	wl_list_for_each(watcher, &audience->watchers, link) {
-		if (!qoo_came_from(watcher->client, name)) continue;
+		if (!qoo_came_from(watcher->fd, name)) continue;
 		if (!strcmp(what, "away")) {
+			stop_wake(watcher);
 			watcher->away = true;
 			watcher->waiting = false;
 			watchers_changed(audience);
+			if (!watcher->client && !let_in(watcher)) return "no such viewer";
 		} else if (!strcmp(what, "front")) {
+			wake(watcher);
 			watcher->away = false;
 			watcher->waiting = true;
 			watchers_changed(audience);
-			/* Even on a still desktop, get a whole new frame to this viewer. */
-			struct wlr_output *output = audience->wlr_output;
-			pixman_region32_t all;
-			pixman_region32_init_rect(&all, 0, 0, output->width, output->height);
-			struct wlr_output_event_damage event = {.output = output, .damage = &all};
-			wl_signal_emit_mutable(&output->events.damage, &event);
-			pixman_region32_fini(&all);
-			audience->dirty = true;
-			wlr_output_schedule_frame(output);
+			if (!watcher->wake) first_picture(audience);
 		} else if (strcmp(what, "ready")) {
 			return "expected away, front or ready";
 		}
-		fprintf(out, "{\"ok\":true,\"ready\":%s}", watcher->waiting ? "false" : "true");
+		fprintf(out, "{\"ok\":true,\"ready\":%s%s}", watcher->waiting ? "false" : "true",
+			watcher->wake ? ",\"waking\":true" : "");
 		return NULL;
 	}
 	return "no such viewer";
@@ -746,8 +807,8 @@ static void audience_frame(struct wl_listener *listener, void *data) {
 	} else if (audience->moved) {
 		qoo_own_people(audience); // (that is all that is another)
 	}
-	bool asleep = sleeping(audience);
-	if (asleep || (audience->visit && qoo_visit_asleep(audience->visit))) {
+	enum pace viewers = pace(audience);
+	if (viewers != WATCHING || (audience->visit && qoo_visit_asleep(audience->visit))) {
 		/* As for a shadow, pace the apps without drawing a buffer.
 		 * Damage stays until somebody asks or the monitor wakes. */
 		if (audience->wlr_output->needs_frame) {
@@ -759,10 +820,10 @@ static void audience_frame(struct wl_listener *listener, void *data) {
 	} else {
 		audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
 	}
-	if (!asleep || audience->prompted) {
+	if (viewers != ASLEEP || audience->prompted) {
 		struct timespec now;
 		clock_gettime(CLOCK_MONOTONIC, &now);
-		pace_mirrors(audience, &now);
+		pace_mirrors(audience, &now, NULL);
 	}
 }
 
@@ -912,20 +973,32 @@ static void view_fit(struct qoo_audience *audience) {
 
 /* ---- their door ------------------------------------------------------------ */
 
-static void watcher_destroy(struct wl_listener *listener, void *data) {
-	struct watcher *watcher = wl_container_of(listener, watcher, destroy);
+static void watcher_drop(struct watcher *watcher) {
+	stop_wake(watcher);
+	if (watcher->hangup) wl_event_source_remove(watcher->hangup);
+	if (!watcher->client) close(watcher->fd);
 	qoo_lock_forget_view(watcher->audience);
-	wl_list_remove(&watcher->destroy.link);
+	if (watcher->client) wl_list_remove(&watcher->destroy.link);
 	wl_list_remove(&watcher->link);
 	watchers_changed(watcher->audience);
 	free(watcher);
+}
+
+static void watcher_destroy(struct wl_listener *listener, void *data) {
+	struct watcher *watcher = wl_container_of(listener, watcher, destroy);
+	watcher_drop(watcher);
+}
+
+static int left_early(int fd, uint32_t mask, void *data) {
+	watcher_drop(data);
+	return 0;
 }
 
 void qoo_audience_captured(struct wl_client *client, struct wlr_output *output) {
 	struct wl_listener *listener = wl_client_get_destroy_listener(client, watcher_destroy);
 	if (!listener) return;
 	struct watcher *watcher = wl_container_of(listener, watcher, destroy);
-	if (watcher->audience->wlr_output == output) watcher->waiting = false;
+	if (!watcher->wake && watcher->audience->wlr_output == output) watcher->waiting = false;
 }
 
 /* Is this what that client may find here? The answer for every program there
@@ -980,6 +1053,26 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 	return global != server->capture_global;
 }
 
+static bool let_in(struct watcher *watcher) {
+	struct qoo_audience *audience = watcher->audience;
+	struct qoo_server *server = audience->server;
+	if (watcher->hangup) {
+		wl_event_source_remove(watcher->hangup);
+		watcher->hangup = NULL;
+	}
+	server->audience_coming = true; // (it is not one more app: no seat for it)
+	watcher->client = wl_client_create(server->display, watcher->fd);
+	server->audience_coming = false;
+	if (!watcher->client) {
+		watcher_drop(watcher);
+		return false;
+	}
+	watcher->destroy.notify = watcher_destroy;
+	wl_client_add_destroy_listener(watcher->client, &watcher->destroy);
+	if (audience->input) qoo_cseat_handle(server, watcher->client);
+	return true;
+}
+
 static int door_open(int fd, uint32_t mask, void *data) {
 	struct qoo_audience *audience = data;
 	struct qoo_server *server = audience->server;
@@ -1003,23 +1096,20 @@ static int door_open(int fd, uint32_t mask, void *data) {
 		}
 		return 0;
 	}
-	server->audience_coming = true; // (it is not one more app: no seat for it)
-	watcher->client = wl_client_create(server->display, client_fd);
-	server->audience_coming = false;
-	if (!watcher->client) {
-		close(client_fd);
-		free(watcher);
-		return 0;
-	}
 	watcher->audience = audience;
-	watcher->destroy.notify = watcher_destroy;
-	wl_client_add_destroy_listener(watcher->client, &watcher->destroy);
+	watcher->fd = client_fd;
+	wake(watcher);
 	wl_list_insert(&audience->watchers, &watcher->link);
 	watchers_changed(audience);
 	wlr_output_schedule_frame(audience->wlr_output);
-	if (audience->input) {
-		qoo_cseat_handle(server, watcher->client);
+	/* A new sender can ask for pixels as soon as it gets its globals.
+	 * Until then watch only for a disconnect, leaving its requests queued. */
+	if (watcher->wake) {
+		watcher->hangup = wl_event_loop_add_fd(server->loop, client_fd, 0, left_early, watcher);
+		if (watcher->hangup) return 0;
+		stop_wake(watcher);
 	}
+	let_in(watcher);
 	return 0;
 }
 
@@ -1032,7 +1122,8 @@ static void door_shut(struct qoo_audience *audience) {
 	}
 	struct watcher *watcher, *tmp;
 	wl_list_for_each_safe(watcher, tmp, &audience->watchers, link) {
-		wl_client_destroy(watcher->client);
+		if (watcher->client) wl_client_destroy(watcher->client);
+		else watcher_drop(watcher);
 	}
 	if (audience->door_source) {
 		audience->waiting_for_frame = false;
@@ -1287,6 +1378,16 @@ void qoo_audiences_locked(struct qoo_server *server) {
 	wl_list_for_each(audience, &server->audiences, link) {
 		if (audience->strict) {
 			settle(audience, true);
+		} else {
+			struct watcher *watcher, *tmp;
+			wl_list_for_each_safe(watcher, tmp, &audience->watchers, link) {
+				if (!watcher->wake) continue;
+				if (!watcher->client && !qoo_audience_present(audience)) {
+					watcher_drop(watcher);
+				} else {
+					awake(watcher);
+				}
+			}
 		}
 	}
 }

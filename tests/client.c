@@ -36,9 +36,10 @@
  *     drop NAME                    end it for good: nothing of it is left
  *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
- *     frames NAME RRGGBB N [idle|paced]
+ *     frames NAME RRGGBB N [idle|paced|then RRGGBB]
  *                                  draw N times, waiting for the next frame each time (idle only waits).
  *                                  With paced, report callback times and wait even to answer a resize
+ *                                  With then, draw the new colour on the last callback
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME                   draw it twice as sharp
  *     opaque NAME [oversized|partial]  draw in ARGB and say which of it is opaque
@@ -124,7 +125,7 @@ struct surface {
 	bool fixed; // ignores requests to resize, like a dialog already at its minimum
 	bool fits; // it takes no more than it is told there is
 	int width, height;
-	uint32_t color;
+	uint32_t color, final_color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
 	int nspot, frames, round;
 	bool idle, paced;
@@ -410,6 +411,10 @@ static void painted(void *data, struct wl_callback *callback, uint32_t time) {
 	}
 	if (--surface->frames > 0 && surface->wl) {
 		next_frame(surface);
+	} else if (surface->final_color && surface->wl) {
+		surface->color = surface->final_color;
+		surface->final_color = 0;
+		draw(surface);
 	}
 }
 
@@ -1481,6 +1486,7 @@ static void obey(struct wl_display *display, char *line) {
 		it->frames = atoi(word[3]);
 		it->idle = !strcmp(word[4], "idle");
 		it->paced = !strcmp(word[4], "paced");
+		it->final_color = !strcmp(word[4], "then") ? color_of(word[5]) : 0;
 		next_frame(it);
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
