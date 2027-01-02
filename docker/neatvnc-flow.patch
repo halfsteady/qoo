@@ -1,4 +1,4 @@
-How much neatvnc 0.9.6 sends before a viewer has answered: three corrections.
+How much neatvnc 0.9.6 sends before a viewer has answered: four corrections.
 
 1. All of a picture counts as on its way, not only what is left of it.
    stream_send() writes what there is room for at once, and sets the size of
@@ -16,6 +16,14 @@ How much neatvnc 0.9.6 sends before a viewer has answered: three corrections.
    answered faster than anything before it, that came out below zero, and the
    viewer got no other picture. (As in neatvnc's master since 2026-12-29.)
 
+4. How long the line takes is measured over the line. neatvnc took that from the
+   greeting, and qoo's door gives that in the browser's place, to save the time. So
+   every line seemed to take nothing, all that it did take was put down to how
+   little it could carry, and there was one picture for each round trip: 12 a
+   second at 80 ms. Now it is a fence that is sent when nothing else is on its
+   way. And it is the least of the last 5 to 10 seconds: a phone that leaves the
+   house keeps its connection, over a longer way.
+
 diff --git a/include/bandwidth.h b/include/bandwidth.h
 index 5b4e1f1..ce9f262 100644
 --- a/include/bandwidth.h
@@ -26,11 +34,44 @@ index 5b4e1f1..ce9f262 100644
  void bwe_update_rtt_min(struct bwe* self, int rtt_min);
 -int bwe_get_estimate(const struct bwe* self);
 +double bwe_get_estimate(const struct bwe* self);
+diff --git a/include/common.h b/include/common.h
+index 92dd1d8..2c37c3f 100644
+--- a/include/common.h
++++ b/include/common.h
+@@ -131,6 +131,9 @@ struct nvnc_client {
+ 	} pending_fence;
+ 	int32_t last_ping_time;
+ 	int32_t min_rtt;
++	int32_t next_min_rtt; // the least since next_min_rtt_time
++	int32_t next_min_rtt_time;
++	bool is_rtt_measured; // with the client itself, by a fence
+ 	struct bwe* bwe;
+ 	int32_t inflight_bytes;
+ 	struct aml_idle* close_task;
 diff --git a/src/bandwidth.c b/src/bandwidth.c
-index 2786328..78c222a 100644
+index 2786328..20328d4 100644
 --- a/src/bandwidth.c
 +++ b/src/bandwidth.c
-@@ -100,7 +100,7 @@ void bwe_update_rtt_min(struct bwe* self, int rtt_min)
+@@ -46,7 +46,8 @@ static double estimate_non_congested_bandwidth(const struct bwe* self)
+ 		const struct bwe_sample* s = get_sample(self, i);
+ 
+ 		int rtt = s->arrival_time - s->departure_time;
+-		int bw_delay = rtt - self->rtt_min;
++		// (the line may have been faster when this one went over it)
++		int bw_delay = rtt > self->rtt_min ? rtt - self->rtt_min : 0;
+ 
+ 		bytes_total += s->bytes;
+ 		bw_delay_total += bw_delay;
+@@ -72,7 +73,7 @@ static double estimate_congested_bandwidth(const struct bwe* self)
+ 	}
+ 
+ 	int rtt = s1->arrival_time - s0->departure_time;
+-	int bw_delay = rtt - self->rtt_min;
++	int bw_delay = rtt > self->rtt_min ? rtt - self->rtt_min : 0;
+ 
+ 	return (double)bytes_total / (bw_delay * 1e-6);
+ }
+@@ -100,7 +101,7 @@ void bwe_update_rtt_min(struct bwe* self, int rtt_min)
  	self->rtt_min = rtt_min;
  }
  
@@ -41,7 +82,7 @@ index 2786328..78c222a 100644
 +	return self->estimate;
  }
 diff --git a/src/server.c b/src/server.c
-index 197e9b0..4474a77 100644
+index 197e9b0..4b27374 100644
 --- a/src/server.c
 +++ b/src/server.c
 @@ -912,11 +912,11 @@ static void process_fb_update_requests(struct nvnc_client* client)
@@ -59,7 +100,81 @@ index 197e9b0..4474a77 100644
  
  		// If there is already more data inflight than the link can
  		// handle, let's not put more load on it:
-@@ -2473,12 +2473,15 @@ static void finish_fb_update(struct nvnc_client* client,
+@@ -1800,6 +1800,32 @@ static bool on_fence_request(struct nvnc_client* client,
+ 	return true;
+ }
+ 
++/* How long the line takes with nothing else on it. What the handshake said does
++ * not count any more: a proxy can have answered that in the client's place. And it
++ * is the least of the last 5 to 10 seconds, not of all time: a phone that leaves
++ * the house keeps its connection, over a longer way.
++ */
++static void update_line_rtt(struct nvnc_client* client, int32_t now, int32_t rtt)
++{
++	if (rtt < client->next_min_rtt)
++		client->next_min_rtt = rtt;
++
++	bool is_due = now - client->next_min_rtt_time >= 5000000;
++
++	if (!client->is_rtt_measured || is_due)
++		client->min_rtt = client->next_min_rtt;
++	else if (rtt < client->min_rtt)
++		client->min_rtt = rtt;
++
++	if (!client->is_rtt_measured || is_due) {
++		client->next_min_rtt = INT32_MAX;
++		client->next_min_rtt_time = now;
++	}
++
++	client->is_rtt_measured = true;
++	bwe_update_rtt_min(client->bwe, client->min_rtt);
++}
++
+ static void on_fence_response(struct nvnc_client* client,
+ 		enum rfb_fence_flags flags, const void* payload, size_t length)
+ {
+@@ -1816,9 +1842,6 @@ static void on_fence_response(struct nvnc_client* client,
+ 	int32_t departure_time = ntohl(departure_time_be);
+ 	uint32_t frame_size = ntohl(frame_size_be);
+ 
+-	if (frame_size == 0)
+-		return;
+-
+ 	int32_t now = gettime_us(CLOCK_MONOTONIC);
+ 	int32_t rtt = now - departure_time;
+ 	if (rtt < 0) {
+@@ -1826,6 +1849,11 @@ static void on_fence_response(struct nvnc_client* client,
+ 		return;
+ 	}
+ 
++	if (frame_size == 0) {
++		update_line_rtt(client, now, rtt);
++		return;
++	}
++
+ 	if (rtt < client->min_rtt) {
+ 		client->min_rtt = rtt;
+ 		bwe_update_rtt_min(client->bwe, rtt);
+@@ -2025,6 +2053,7 @@ static void on_connection(void* obj)
+ 	client->quality = 10; /* default to lossless */
+ 	client->led_state = -1; /* trigger sending of initial state */
+ 	client->min_rtt = INT32_MAX;
++	client->next_min_rtt = INT32_MAX;
+ 	client->bwe = bwe_create(INT32_MAX);
+ 
+ 	/* default extended clipboard capabilities */
+@@ -2442,6 +2471,10 @@ static void finish_fb_update(struct nvnc_client* client,
+ 		goto complete;
+ 	}
+ 
++	// With nothing else on its way, this is how long the line itself takes
++	if (client->inflight_bytes == 0)
++		send_ping(client, 0);
++
+ 	DTRACE_PROBE2(neatvnc, send_fb_start, client, pts);
+ 	frame->n_rects += will_send_pts(client, frame->pts) ? 1 : 0;
+ 
+@@ -2473,12 +2506,15 @@ static void finish_fb_update(struct nvnc_client* client,
  	if (send_pts_rect(client, frame->pts) < 0)
  		goto complete;
  
