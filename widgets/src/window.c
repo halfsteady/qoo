@@ -401,8 +401,12 @@ static void chrome_tell(const char *json) { // "null": there is none
 
 /* ---- a new version of it, or another widget ---- */
 
+static char called[200]; // what somebody calls it, whatever it says itself (see 'N')
+
 static void title(void) { // it is called what it says it is
-	if (!win.toplevel || !win.scene->meta || win.options->app) return;
+	if (!win.toplevel || win.options->app) return;
+	if (called[0]) xdg_toplevel_set_title(win.toplevel, called);
+	if (called[0] || !win.scene->meta) return;
 	JSContext *ctx = win.scene->ctx;
 	JSValue m = JS_ParseJSON(ctx, win.scene->meta, strlen(win.scene->meta), "meta"), name = JS_GetPropertyStr(ctx, m, "name");
 	const char *s = JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
@@ -547,6 +551,10 @@ static void from_hub(void) {
 			free(items);
 			break;
 		}
+		case 'N': // N NAME, or nothing: as it says itself
+			snprintf(called, sizeof(called), "%s", line[1] ? line + 2 : "");
+			title();
+			break;
 		case 'S': // what it starts with
 			free(win.start);
 			win.start = strdup(line + 1);

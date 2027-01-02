@@ -103,6 +103,29 @@ function Settings({ now, height }) {
   );
 }
 
+// It was duplicated, and this is the other one. What it is called can be said here, or not at all.
+function Copy({ now, height }) {
+  const [name, setName] = useState(now.name), [at, setAt] = useState(0);
+  useEffect(() => { const t = setTimeout(() => hub({ op: "done" }), at ? 30000 : 12000); return () => clearTimeout(t); }, [at]);
+  return <Bar now={now} height={height}><Line pl={6}><Text color="dim" lines={1}>Copied as</Text>
+    <Field flex={1} h={now.tap ?? 30} minH={now.tap ?? 30} weight="medium" value={name} onChange={(t) => { setName(t.slice(0, 40)); setAt(at + 1); hub({ op: "call", name: t.slice(0, 40) }); }} onSubmit={() => hub({ op: "done" })} placeholder="What is it called?" />
+    <Action now={now} kind="quiet" icon="ellipsis" tip="Name, picture and more" onClick={() => hub({ op: "name" })} /><Action now={now} onClick={() => hub({ op: "done" })}>Done</Action></Line></Bar>;
+}
+
+// There is one of that name among those that were saved.
+function Same({ now, height }) {
+  const [name, setName] = useState(now.free), go = () => name.trim() && hub({ op: "save", as: name });
+  return (
+    <Bar now={now} height={height} tall>
+      <Text px={5} h={now.tap && 24} weight="medium" lines={1}>“{now.name}” is saved already{now.by ? ", by " + now.by : ""}</Text>
+      <Field value={name} onChange={(t) => setName(t.slice(0, 40))} onSubmit={go} h={now.tap ?? 34} minH={now.tap ?? 34} placeholder="Another name" />
+      <Line><Action now={now} kind="quiet" onClick={() => hub({ op: "done" })}>Back</Action><Spacer />
+        {now.may && <Action now={now} tip="The one before can be put back for a week" onClick={() => hub({ op: "save", replace: true })}>Replace it</Action>}
+        <Action now={now} kind="primary" icon="bookmark-plus" disabled={!name.trim()} onClick={go}>Save as new</Action></Line>
+    </Bar>
+  );
+}
+
 function Said({ now, height, icon = "check", text, children }) {
   useEffect(() => { const t = setTimeout(() => hub({ op: "done" }), 8000); return () => clearTimeout(t); }, [text]);
   return <Bar now={now} height={height}><Line pl={6}><Icon name={icon} size={16} color={icon === "check" ? "good" : "warn"} /><Text flex={1} lines={1} weight="medium">{text}</Text>{children}</Line></Bar>;
@@ -131,7 +154,11 @@ export default function Chrome({ settings, width, height }) {
     case "kept":
       return <Said now={now} height={height} text="Kept"><Action now={now} icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Action><Action now={now} icon="share-2" onClick={() => hub({ op: "share" })}>Give a copy…</Action></Said>;
     case "saved":
-      return <Said now={now} height={height} text="Saved to your widgets"><Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Said>;
+      return <Said now={now} height={height} text="Saved to your widgets"><Action now={now} icon="pencil" tip="Name, description and picture" onClick={() => hub({ op: "name-saved" })} /><Action now={now} kind="quiet" onClick={() => hub({ op: "done" })}>Done</Action></Said>;
+    case "copy":
+      return <Copy now={now} height={height} />;
+    case "same":
+      return <Same now={now} height={height} />;
     case "said":
       return <Said now={now} height={height} text={now.text} icon={now.bad ? "circle-alert" : "check"} />;
     case "share":

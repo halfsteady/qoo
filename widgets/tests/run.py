@@ -838,7 +838,7 @@ def test_from_its_menu():
         q.shot("desktop-menu")
         click_row(q.s, f"widget-{w['id']}")
         click_row(q.s, "remove")
-        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+        wait_for(lambda: q.window_of(f"qoo.widget.{id}") is None, "it to go")
 
 
 def test_any_window():
@@ -1121,7 +1121,7 @@ def test_home():
         place = next(w["place"] for w in q.run("list")["widgets"] if w["id"] == note)
         assert place["home"] is True, place
         q.call(op="do", id=note, what="duplicate", by=alex.cursor)
-        wait_for(lambda: h.titles(alex).count("Sticky note") == 2, lambda: h.titles(alex))
+        wait_for(lambda: {"Sticky note", "Sticky note 2"} <= set(h.titles(alex)), lambda: h.titles(alex))
         q.cmd("place", w["id"], 520, 340)
         wait_for(lambda: "x=520" in q.about(note)["kept"], lambda: q.about(note))
         time.sleep(0.6)
@@ -1463,8 +1463,8 @@ def test_home_unnamed():
         past = history.History()
         n = past.add("made", id=ids[0], name="Budget", text="what I owe to whom", why="no", model="m", effort="low")
         past.more(n, who="Alex")
-        its = SimpleNamespace(soon=lambda work: work.close(), people=people, widgets={}, held={"abc123": None}, took={ids[0]: 2}, history=past, built_in="/nowhere", qoo=SimpleNamespace(cmd=cmd),
-                              may_have_made=may_have_made, maker=SimpleNamespace(told=lambda *a: None, looked=0))
+        its = SimpleNamespace(soon=lambda work: work.close(), people=people, widgets={}, held={"abc123": None}, took={ids[0]: 2}, took_by={}, drawing={}, history=past, built_in="/nowhere", qoo=SimpleNamespace(cmd=cmd), in_folder=hub.Hub.in_folder,
+                              is_theirs=lambda id, who: hub.Hub.is_theirs(its, id, who), may_have_made=may_have_made, maker=SimpleNamespace(told=lambda *a: None, looked=0))
 
         async def lists(person):
             g = hub.Gallery(its, person, person, None)
@@ -1960,7 +1960,7 @@ def test_gallery_removed():
 
     async def run():
         who = {"id": 1, "cursor": 1, "admin": True}
-        h = SimpleNamespace(widgets={}, held={}, took={}, people=AsyncMock(return_value=[who]),
+        h = SimpleNamespace(widgets={}, held={}, took={}, took_by={}, is_theirs=lambda id, who: hub.Hub.is_theirs(h, id, who), people=AsyncMock(return_value=[who]),
                             qoo=SimpleNamespace(cmd=AsyncMock(return_value={})),
                             may_have_made=AsyncMock(return_value=True), maker=SimpleNamespace(told=lambda *a: None, looked=0))
         g = hub.Gallery(h, 1, 1, None)
@@ -2939,10 +2939,12 @@ def test_history_numbers():
         gallery_shows(q, gallery, "Clear…", lambda image:
                       image.crop((image.width - 86, 163, image.width - 26, 181)).getextrema()[0][1] > 115)
         press(gallery["width"] - 58, 171) # Clear…
-        gallery_shows(q, gallery, "the red confirmation", lambda image:
-                      image.crop((image.width - 120, 163, image.width - 65, 181)).getextrema()[0][1] > 180)
+        gallery_shows(q, gallery, "the question whether that is meant", lambda image: image.crop((100, 268, 170, 288)).getextrema()[0][1] > 180)
         q.shot("history-clear")
-        press(gallery["width"] - 58, 171) # (that is where it asks: again, for yes)
+        press(gallery["width"] - 58, 171) # (once more in the same place is no yes)
+        time.sleep(0.3)
+        assert q.run("history")["history"]
+        press(250, 278) # (the widget on trial lies over the rest of it)
         wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
         q.stop()
         q.serve()
@@ -4673,6 +4675,601 @@ export default function A() { useEffect(() => { setInterval(() => {}, 1000); set
             r = q.call(op="try", source='export const widget = {name: "Odd", size: %s, settings: 3};\nexport default () => <Col gap={NaN} w={-1e30}><Text lines={1e30}>a</Text><Canvas w={1e9} h={-3} draw={(c) => { c.font = "1e30px x"; c.fillText("a", 0, 0); c.setLineDash([1e-30, NaN]); c.stroke(); }} /></Col>;' % size)
             assert r["ok"] or r["error"], r
         assert len(q.run("list")["widgets"]) >= 4 and q.hub.poll() is None
+
+
+def hub_alone(run, people, **env):
+    """The program that runs the widgets, by itself: `run(hub, h)` with qoo's part of it said here (`people`: who is there)."""
+    import asyncio
+    import tempfile
+    from unittest.mock import AsyncMock, patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"QOO_WIDGETS_DATA": folder + "/data", "XDG_RUNTIME_DIR": folder, "QOO_SOCKET": folder + "/none", "QOO_WIDGETS_MAKER": f"{HERE}/fake-maker",
+                                                                          "QOO_FAKE_ANSWERS": folder, "HOME": folder, "PATH": f"{FROM}:{os.environ['PATH']}", **env}):
+        from hub import hub
+
+        async def all_():
+            h = hub.Hub()
+            h.qoo.cmd = AsyncMock(side_effect=lambda what, *_, **__: {"ok": True, "people": people} if what == "people" else {"ok": True})
+            h.hear_of = lambda g: None
+            await run(hub, h)
+        asyncio.run(all_())
+
+
+def somebody(n, name=None, **more):
+    return {"id": n, "cursor": n, "name": name or str(n), **({"known": True} if name else {}), "here": True, **more}
+
+
+def page_of_one(q, id):
+    """"Name and picture…" in its menu; gives how to press something on that page."""
+    q.cmd("sheet", 1, "window", q.window(id)["id"])
+    click_row(q.s, "do-name")
+    w = wait_for(lambda: q.window_of("qoo.widgets"), "the page")
+    gallery_shows(q, w, "its name", lambda image: image.crop((390, 160, 830, 195)).convert("L").getextrema()[1] > 200)
+
+    def press(x, y):
+        at = q.window_of("qoo.widgets")
+        q.cmd("click", 1, at["x"] + x, at["y"] + y)
+    return press
+
+
+def test_own_name():
+    """What somebody called it stays, whatever becomes of its file: changed, another version, another time, copied."""
+    with Session("own_name") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        title = lambda: q.window(id)["title"]
+        is_called = lambda what: wait_for(lambda: title() == what, lambda: title())
+        assert q.run("name", id, "Doorbell")["ok"]
+        is_called("Doorbell")
+        q.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+        assert "Doorbell" in [r.get("label") for r in sheet(q.s)["rows"]], sheet(q.s)["rows"]
+        q.cmd("key", 1, "Escape")
+        put(q.answers + "/1", HEARS.replace('"Hears"', '"Hears more"'))
+        q.call(op="do", id=id, what="ask", by=1, args={"text": "hear more"})
+        wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"), timeout=12)
+        is_called("Doorbell")
+        q.kept(id)
+        about = q.about(id)
+        assert about["version"] == 2 and about["name"] == "Doorbell" and about["own"] == {"name": "Doorbell"}, about
+        q.call(op="do", id=id, what="version", args={"version": 1})
+        wait_for(lambda: q.about(id)["version"] == 1, lambda: q.about(id))
+        is_called("Doorbell")
+        q.stop()
+        q.serve("--kept")
+        is_called("Doorbell")
+        q.call(op="do", id=id, what="remove")
+        wait_for(lambda: not q.run("list")["widgets"], "it to go")
+        assert q.run("back", id)["ok"]
+        is_called("Doorbell")
+        # And nothing of its own: as its file says, as ever.
+        q.run("name", id)
+        is_called("Hears")
+        assert not q.about(id)["own"], q.about(id)
+
+
+def test_named_on_its_page():
+    """Its page opens from its menu. All the letters count, however fast they come; a new icon is found by what it is like."""
+    with Session("its_page") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        press = page_of_one(q, id)
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text="The bell of the house next door")
+        wait_for(lambda: q.window(id)["title"] == "The bell of the house next door", lambda: q.about(id))
+        press(500, 270)
+        q.cmd("type", 1, text="It rings.")
+        wait_for(lambda: q.about(id)["own"].get("about") == "It rings.", lambda: q.about(id))
+        press(600, 377)
+        time.sleep(0.5)
+        q.cmd("type", 1, text="bell")
+        time.sleep(0.5)
+        q.shot("its-icons")
+        press(403, 245)
+        wait_for(lambda: "bell" in q.about(id).get("icon", ""), lambda: q.about(id))
+        assert q.about(id)["own"]["icon"] == q.about(id)["icon"], q.about(id)
+        # Cleared, it has what its file says.
+        press(500, 177)
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("key", 1, "BackSpace")
+        wait_for(lambda: q.window(id)["title"] == "Hears", lambda: q.about(id))
+        # Who may use it, and no more, has no page for it; nor can they call a copy something, in the line under it.
+        q.cmd("close", q.window_of("qoo.widgets")["id"])
+        wait_for(lambda: not q.window_of("qoo.widgets"), "the page to close")
+        kim = q.s.new_cursor("Kim")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim)
+        q.cmd("person", person, "admin", "off")
+        q.call(op="do", id=id, what="duplicate", by=1)
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        wait_for(lambda: chrome(q, copy) == "copy" and q.window(copy)["height"] > 260, lambda: q.run("list"))
+        q.cmd("person", person, "window", q.window(copy)["id"], "use")
+        q.cmd("sheet", kim, "window", q.window(copy)["id"])
+        rows = (sheet(q.s, kim) or {}).get("rows", [])
+        assert not any(r["id"].startswith("do-") and r["enabled"] for r in rows), rows
+        q.cmd("key", kim, "Escape")
+        for who, title in ((kim, "Hears 2"), (1, "Ours")):
+            w = q.window(copy)
+            q.cmd("click", who, *q.at(w, 200, w["height"] - 20))
+            q.cmd("key", who, "ctrl+a")
+            q.cmd("type", who, text="Ours")
+            time.sleep(1)
+            assert q.window(copy)["title"] == title, (who, q.about(copy))
+
+    async def run(hub, h):
+        names = [n.split() for n in h.icons()]
+        assert len(names) > 1000 and len({n for some in names for n in some}) == sum(map(len, names))
+        assert next(n for n in names if "house" in n) == next(n for n in names if "home" in n), "the same drawing twice"
+    hub_alone(run, [])
+
+
+def test_named_by_touch():
+    """On a phone "…" has room for a finger: beside it the whole card adds the widget. So has what brings one back."""
+    with Session("by_touch", env={"QOO_HEADLESS_SIZE": "390x780"}) as q:
+        alex = Own(q.s, "Alex", "390x780@2", touch=True)
+        q.cmd("person", alex.who, "level", "all")
+        id = q.call(op="try", source=HEARS.replace('name: "Hears"', 'name: "Hears", about: "What it hears is written down."'), by=alex.cursor, place={"output": "HEADLESS-1", "desktop": 1, "x": 16, "y": 60})["id"]
+        q.kept(id)
+        q.call(op="do", id=id, what="save", by=alex.cursor)
+        q.call(op="do", id=id, what="done")
+        q.call(op="open", by=alex.cursor)
+        w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and w["width"] <= 390 and w, "the gallery to fit")
+        picture = lambda: qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).resize((w["width"], w["height"])).convert("L")
+        click = lambda x, y, title="Widgets": alex.cmd("click", *alex.spot(title, x, y))
+        library_shown(q, w)
+        click(75, 280) # Yours
+        time.sleep(2)
+        click(343 + 14, 495 - 16)
+        wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
+        time.sleep(0.6)
+        q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
+        assert q.window_of("qoo.widgets") and len(q.run("list")["widgets"]) == 1, "it was added"
+        q.cmd("close", w["id"])
+        q.call(op="do", id=id, what="remove", by=alex.cursor)
+        wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        time.sleep(0.5)
+        q.cmd("shot", "audience", alex.id, f"{OUT}/touch-undo.png")
+        click(245, 31 - 19, "Taken away")
+        wait_for(lambda: q.run("list")["widgets"], "it to come back")
+
+
+def pictures_in(folder):
+    """Pictures as somebody has them: {name: path}."""
+    from PIL import Image
+    os.makedirs(folder, exist_ok=True)
+    there = {}
+    for name, size, colour, more in (("wide.png", (1600, 800), "#e07a5f", {}), ("phone.jpg", (400, 200), "#3d405b", {"exif": 6}), ("other.jpg", (400, 200), "#3d405b", {"exif": 8}), ("small.webp", (64, 64), "#81b29a", {})):
+        im = Image.new("RGB", size, colour)
+        im.paste("white", (0, 0, size[0] // 4, size[1])) # (its left)
+        if "exif" in more:
+            more = {"exif": Image.Exif(), "way": more["exif"]}
+            more["exif"][0x0112] = more.pop("way") # (held upright: what is left in it is the top, or the bottom)
+        im.save(os.path.join(folder, name), **more)
+        there[name] = os.path.join(folder, name)
+    return there
+
+
+def test_own_picture():
+    """One's own picture stands for it in the lists: read by nobody but the process that draws it, as it was held."""
+    import io
+    from PIL import Image
+    with Session("own_picture") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        there, path = pictures_in(os.path.join(q.dir, "some")), os.path.join(q.dir, "data", "on", id, "picture.png")
+        for name, size in (("wide.png", (720, 360)), ("phone.jpg", (200, 400)), ("small.webp", (64, 64))):
+            assert q.run("picture", id, there[name])["ok"], name
+            at, im = q.about(id)["picture"], Image.open(path)
+            assert at["kind"] == "own" and im.size == (at["w"], at["h"]) == size, (name, at, im.size)
+        for name, white in (("other.jpg", 380), ("phone.jpg", 20)):
+            q.run("picture", id, there[name])
+            im = Image.open(path).convert("L")
+            assert [y for y in (20, 200, 380) if im.getpixel((100, y)) > 240] == [white] and im.size == (200, 400), ("it lies on its side", name, im.size)
+        # Nothing in it but the picture: not where it was taken, either.
+        assert b"Exif" not in open(path, "rb").read() and not Image.open(path).info.get("exif")
+        was = open(path, "rb").read()
+        for what, data in (("words", b"hello"), ("broken", open(there["wide.png"], "rb").read()[:60] + b"\0" * 500), ("svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+                           ("huge", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\1\0\0\0\1\0\0\x08\x06\0\0\0")):
+            with open(os.path.join(q.dir, what), "wb") as f:
+                f.write(data)
+            said = q.run("picture", id, os.path.join(q.dir, what))
+            assert not said["ok"] and "picture" in said["error"], (what, said)
+            assert open(path, "rb").read() == was, what
+        # A copy has it too, and so has what is saved.
+        q.call(op="do", id=id, what="duplicate", by=1)
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        q.call(op="do", id=id, what="save", by=1)
+        for other in (f"{q.dir}/data/on/{copy}/picture.png", f"{q.dir}/data/mine/hears/picture.png"):
+            wait_for(lambda: os.path.exists(other) and open(other, "rb").read() == was, other)
+        assert q.run("picture", id)["ok"] and not os.path.exists(path) and "picture" not in q.about(id)
+
+
+def test_picture_from_here():
+    """An admin chooses among the newest in Pictures and Downloads, on its page. Nobody else gets at a file of this computer."""
+    with Session("from_here") as q:
+        pictures_in(os.path.join(q.env["HOME"], "Pictures"))
+        os.symlink("/etc/hostname", os.path.join(q.env["HOME"], "Pictures", "link.png"))
+        id = q.source(HEARS)
+        q.kept(id)
+        press = page_of_one(q, id)
+        press(90, 418)
+        time.sleep(2)
+        q.shot("from-here")
+        press(460, 290)
+        picture = wait_for(lambda: q.about(id).get("picture"), lambda: q.about(id))
+        assert picture["kind"] == "own", picture
+
+    async def run(hub, h):
+        path = os.path.join(os.environ["HOME"], "mine.png")
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG")
+        assert await h.picture_from(path, 1, {}) == b"\x89PNG"
+        for by, said in ((2, path), (2, "~/mine.png"), (2, "file://" + path), (3, path), (1, "/dev/zero"), (1, "ftp://example.org/a.png"), (2, "file:abc"), (1, "http://127.0.0.1:1/a.png"), (2, "http://localhost/a.png")):
+            try:
+                await h.picture_from(said, by, {})
+            except ValueError:
+                continue
+            raise AssertionError((by, said))
+        # And the list of them is not given to anybody else either.
+        for by, some in ((1, True), (2, False), (3, False)):
+            g = hub.Gallery(h, by, by, None)
+            g.send = lambda line, data=b"": None
+            from hub import library
+            kept = library.Kept.new({"version": 1, "name": "One"})
+            g.theirs = lambda by, id: asyncio_done((kept, None))
+            os.makedirs(os.path.join(os.environ["HOME"], "Pictures"), exist_ok=True)
+            with open(os.path.join(os.environ["HOME"], "Pictures", "a.png"), "wb") as f:
+                f.write(b"\x89PNG")
+            await g.change("pictures", by, {"id": kept.id})
+            assert bool(g.files) == some, (by, g.files)
+    hub_alone(run, [somebody(1, admin=True), somebody(2, "Kim"), somebody(3, "Helper", admin=True, agent=True)])
+
+
+async def asyncio_done(what):
+    return what
+
+
+def test_asked_picture():
+    """A picture is drawn for it by the maker, put right if it does not work, and kept; that is in the history. Whoever may have
+    nothing made has none drawn either."""
+    still = 'export const widget = { name: "P", size: [320, 200], look: "clear" };\nexport default () => <Box w={320} h={200} bg="#e07a5f" />;\n'
+    with Session("asked_picture", env={"QOO_FAKE_PACE": "0.3"}) as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        press = page_of_one(q, id)
+        put(q.answers + "/1", still.replace("Box w", "Boxx w"))
+        put(q.answers + "/2", still)
+        press(270, 418)
+        time.sleep(0.6)
+        q.cmd("type", 1, text="A red bell")
+        q.cmd("key", 1, "ctrl+Return")
+        time.sleep(0.3)
+        if not q.run("history")["history"][0]["what"] == "pictured":
+            press(790, 357)
+        picture = wait_for(lambda: q.about(id).get("picture"), lambda: q.run("history"), timeout=12)
+        assert picture["kind"] == "asked" and picture["text"] == "A red bell" and (picture["w"], picture["h"]) == (640, 400), picture
+        asked = open(q.answers + "/asked1").read()
+        assert "A red bell" in asked and "Hears" in asked and "one still drawing" in asked.replace("\n", " "), asked[-900:]
+        was = wait_for(lambda: (h := q.run("history")["history"][0])["end"] == "kept" and h, lambda: q.run("history"))
+        assert was["what"] == "pictured" and was["text"] == "A red bell" and was["times"] == 2 and was["who"] == "1", was
+        assert q.about(id)["version"] == 1, "it is the widget that was changed"
+
+    async def run(hub, h):
+        from hub import library
+        kept = library.Kept.new({"version": 1, "name": "One"})
+        drawn = []
+        h.draw = lambda *a: drawn.append(a)
+        h.maker.look = lambda *a, **kw: asyncio_done(None)
+        h.qoo.cmd.side_effect = lambda what, *a, **__: {"ok": True, "people": people} if what == "people" else {"ok": True, "value": "admins"}
+        for by in (2, 1):
+            h.may_have_made = lambda by: asyncio_done(by == 1)
+            g = hub.Gallery(h, by, by, None)
+            g.send = lambda line, data=b"": None
+            g.theirs = lambda by, id: asyncio_done((kept, None))
+            await g.change("ask-picture", by, {"id": kept.id, "text": "x"})
+            assert len(drawn) == (by == 1), (by, drawn)
+    people = [somebody(1, admin=True), somebody(2, "Kim")]
+    hub_alone(run, people)
+
+
+def test_copies_told_apart():
+    """A copy has a name of its own from the start, and can be given another right there. Saved under a name that is there
+    already, it is asked which: in its place, or beside it."""
+    with Session("copies") as q:
+        saved = lambda: {w["name"]: w for w in q.run("library")["widgets"] if w["mine"]}
+        id = q.source(HEARS)
+        q.kept(id)
+        q.cmd("sheet", 1, "window", q.window(id)["id"])
+        click_row(q.s, "do-duplicate")
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        wait_for(lambda: q.window(copy)["title"] == "Hears 2" and chrome(q, copy) == "copy", lambda: q.run("list"))
+        time.sleep(0.5)
+        w = q.window(copy)
+        assert w["height"] > 260, w
+        q.shot("copied")
+        q.cmd("click", 1, *q.at(w, 200, w["height"] - 20))
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text="Hears for Kim")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: q.window(copy)["title"] == "Hears for Kim", lambda: q.about(copy))
+        wait_for(lambda: chrome(q, copy) is None and q.window(copy)["height"] == 260, lambda: (chrome(q, copy), q.window(copy)))
+        assert q.window(id)["title"] == "Hears", q.about(id)
+        q.call(op="do", id=id, what="duplicate", by=1)
+        third = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] not in (id, copy)), None), "another")
+        wait_for(lambda: q.window(third)["title"] == "Hears 2", lambda: q.about(third))
+        # The same again is no question; something else under that name is one.
+        for _ in range(2):
+            q.call(op="do", id=id, what="save", by=1)
+            wait_for(lambda: list(saved()) == ["Hears"] and chrome(q, id) == "saved", lambda: (saved(), chrome(q, id)))
+        q.source(HEARS.replace("Press", "Ring"), id)
+        q.kept(id)
+        q.call(op="do", id=id, what="save", by=1)
+        wait_for(lambda: chrome(q, id) == "same", lambda: q.run("list"))
+        time.sleep(0.4)
+        q.shot("same-name")
+        assert len(saved()) == 1 and "Ring" not in open(saved()["Hears"]["file"]).read()
+        q.call(op="do", id=id, what="save", by=1, args={"as": "Hears 2"})
+        wait_for(lambda: set(saved()) == {"Hears", "Hears 2"} and q.window(id)["title"] == "Hears 2", lambda: (saved(), q.about(id)))
+        assert "Ring" in open(saved()["Hears 2"]["file"]).read() and "Ring" not in open(saved()["Hears"]["file"]).read()
+        q.run("name", id)
+        q.call(op="do", id=id, what="save", by=1, args={"replace": True})
+        wait_for(lambda: "Ring" in open(saved()["Hears"]["file"]).read(), saved)
+        off = f"{q.dir}/data/off"
+        assert len(saved()) == 2 and [open(f"{off}/{d}/widget.jsx").read() for d in os.listdir(off)] == [HEARS], "the one before is not kept"
+
+
+def test_whose_it_is():
+    """Everybody can add what was saved; called something else, or taken off, it is by whoever saved it, or by admins."""
+    async def run(hub, h):
+        from hub import library
+        people[:] = [somebody(1, admin=True), somebody(2, "Ana"), somebody(3, "Kim"), somebody(4)]
+        ids = {}
+        for by, name in ((2, "Notes"), (3, "Tally"), (4, "Guest"), (None, "Older")):
+            kept = library.Kept.new({"version": 0, "name": name})
+            kept.add_version(HEARS.replace("Hears", name))
+            w = hub.Widget(h, kept)
+            h.widgets[kept.id] = w
+            await h.save(w, by or 0, {})
+            ids[name] = w.saved
+        assert {n: library.Saved(i.removeprefix("mine/")).by for n, i in ids.items()} == {"Notes": {"key": "n:Ana", "name": "Ana"}, "Tally": {"key": "n:Kim", "name": "Kim"}, "Guest": {"key": "c:4", "name": "4"}, "Older": {}}
+        galleries = {}
+        for by in (1, 2, 3, 4):
+            g = galleries[by] = hub.Gallery(h, by, by, None)
+            g.told_ = []
+            g.send = lambda line, data=b"", g=g: g.told_.append(json.loads(line[1:])) if line[0] == "B" else None
+            await g.fill()
+            cards = {w["name"]: w for w in g.told_[-1]["widgets"] if w["mine"]}
+            own = {1: None, 2: "Notes", 3: "Tally", 4: "Guest"}[by]
+            assert set(cards) == set(ids), (by, cards)
+            assert {n for n, c in cards.items() if c["may"]} == (set(ids) if by == 1 else {own}), (by, cards)
+            assert cards["Notes"]["by"] == (None if by == 2 else "Ana") and cards["Older"]["by"] is None, (by, cards)
+        # Who else tries it gets nowhere, whatever their window says.
+        kim = galleries[3]
+        for m in ({"op": "one"}, {"op": "call", "name": "Mine now"}, {"op": "picture"}, {"op": "own-picture", "from": "https://example.org/a.png"}, {"op": "ask-picture"}, {"op": "forget"}):
+            await kim.pressed(3, {**m, "id": ids["Notes"]})
+            assert "not yours" in (kim.told_[-1].get("trouble") or ""), (m, kim.told_[-1])
+        assert library.Saved("notes").name == "Notes" and library.saved("off") == []
+        # A name that somebody else has used is not theirs to take.
+        kept = library.Kept.new({"version": 0})
+        kept.add_version(HEARS.replace("Hears", "Notes").replace("Press", "Ring"))
+        w = h.widgets[kept.id] = hub.Widget(h, kept)
+        same = await h.save(w, 3, {"replace": True})
+        assert same and not same["may"] and same["by"] == "Ana" and same["free"] == "Notes 2", same
+        assert "Ring" not in library.Saved("notes").source()
+        # An admin has another put in its place: it is still hers, who began it.
+        assert await h.save(w, 1, {"replace": True}) is None
+        assert "Ring" in library.Saved("notes").source() and library.Saved("notes").by["key"] == "n:Ana"
+        # Taken off the list by her, it is for her to put back, and for no other; and then under a name that is free.
+        ana = galleries[2]
+        await ana.pressed(2, {"op": "call", "id": ids["Notes"], "name": "Ana’s notes"})
+        await ana.pressed(2, {"op": "forget", "id": ids["Notes"]})
+        assert ana.told_[-1]["undo"]["text"] == "“Ana’s notes” is off the list", ana.told_[-1]
+        off = next(o["id"] for o in ana.told_[-1]["off"] if o["name"] == "Ana’s notes")
+        await kim.show("add")
+        assert not kim.told_[-1]["off"], kim.told_[-1]["off"]
+        await kim.pressed(3, {"op": "list-again", "id": off})
+        assert len(library.saved()) == 3
+        # She is called something else by now: it goes along. And when nobody is that any more, it is for admins.
+        people[1]["name"] = "Anna"
+        await h.people()
+        await ana.pressed(2, {"op": "undo"})
+        assert {w.name: w.by for w in library.saved()}["Ana’s notes"] == {"key": "n:Anna", "name": "Anna"}, [w.about for w in library.saved()]
+        del people[1]
+        await h.people()
+        left = next(w for w in library.saved() if w.name == "Ana’s notes")
+        assert "key" not in left.by and h.may(left, people[0]) and not h.may(left, people[1]), left.by
+    people = []
+    hub_alone(run, people)
+
+
+def test_taken_away_by_mistake():
+    """Taken away on its page, it is asked first, in words; two quick presses are no yes; and it comes back with one."""
+    with Session("by_mistake", env={"QOO_WIDGETS_STAYS": "4"}) as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        there = lambda: [w["id"] for w in q.run("list")["widgets"]]
+        press = page_of_one(q, id)
+        press(450, 520)
+        press(690, 545)
+        time.sleep(0.6)
+        assert there() == [id], "nobody can have read it yet"
+        press(690, 545)
+        wait_for(lambda: not there(), "it to be taken away")
+        assert not q.window_of("qoo.widget.question"), "it is asked in two places"
+        time.sleep(0.5)
+        q.shot("taken-away")
+        press(770, 155)
+        wait_for(lambda: there() == [id], "it to come back")
+        # From its own menu, and with what was in it: where it was there is a small window for a moment.
+        q.cmd("close", q.window_of("qoo.widgets")["id"])
+        wait_for(lambda: not q.window_of("qoo.widgets"), "the page to close")
+        w = q.window(id)
+        q.cmd("click", 1, *q.at(w, 60, 30))
+        wait_for(lambda: q.heard(id, "click"), "the press")
+        q.cmd("sheet", 1, "window", w["id"])
+        click_row(q.s, "remove")
+        undo = wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        assert abs(undo["x"] + undo["width"] // 2 - w["x"] - w["width"] // 2) < 40 and abs(undo["y"] + 31 - w["y"] - w["height"] // 2) < 40, (undo, w)
+        q.shot("undo-window")
+        # That is not one of the widgets: it is in no list.
+        assert not q.cmd("widgets", 1)["widgets"], q.cmd("widgets", 1)
+        q.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+        assert not any(r["id"].startswith("widget-") and r["id"] != "widget-add" for r in sheet(q.s)["rows"]), sheet(q.s)["rows"]
+        q.cmd("key", 1, "Escape")
+        q.cmd("click", 1, undo["x"] + 265, undo["y"] + 31)
+        wait_for(lambda: there() == [id], "it to come back from there")
+        assert q.heard(id, "click") and (q.window(id)["x"], q.window(id)["y"]) == (w["x"], w["y"]), q.window(id)
+        wait_for(lambda: not q.window_of("qoo.widget.question"), "that window to go")
+        # It does not stay for long; and where nobody pressed anything there is none.
+        q.call(op="do", id=id, what="remove", by=1)
+        wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        wait_for(lambda: not q.window_of("qoo.widget.question"), "that to go by itself", timeout=8)
+        q.run("back", id)
+        q.window(id)
+        q.run("remove", id)
+        wait_for(lambda: not there(), "it to go")
+        time.sleep(0.6)
+        assert not q.window_of("qoo.widget.question")
+        # What was on trial, and was dismissed, comes back to be tried.
+        new = q.source(HEARS)
+        q.window(new)
+        q.call(op="do", id=new, what="dismiss", by=1)
+        undo = wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        time.sleep(0.4)
+        q.cmd("click", 1, undo["x"] + 265, undo["y"] + 31)
+        wait_for(lambda: there() == [new] and chrome(q, new) == "trial", lambda: q.run("list"))
+
+
+def test_off_the_list():
+    """A saved one that was taken off is kept for a week, and put back from the list, or from the history."""
+    with Session("off_the_list") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        saved = lambda: [w["name"] for w in q.run("library")["widgets"] if w["mine"]]
+        q.cmd("place", q.window(id)["id"], 20, 60)
+        q.call(op="do", id=id, what="save", by=1)
+        wait_for(saved, "it to be saved")
+        w = gallery_of(q)
+        def press(x, y):
+            q.cmd("click", 1, w["x"] + x, w["y"] + y)
+        press(504, 264) # Yours
+        time.sleep(1)
+        q.shot("yours")
+        # What was the bin there opens its page, and takes nothing away.
+        press(269, 473)
+        gallery_shows(q, w, "its page", lambda image: image.crop((390, 160, 830, 195)).convert("L").getextrema()[1] > 200)
+        assert saved() == ["Hears"]
+        press(450, 520)
+        time.sleep(0.6)
+        q.shot("off-sure")
+        press(690, 545)
+        wait_for(lambda: not saved(), "it to be off the list")
+        assert [x["id"] for x in q.run("list")["widgets"]] == [id], "that on the desktop is still there"
+        press(690, 61) # History
+        time.sleep(1)
+        q.shot("off-history")
+        press(780, 223)
+        wait_for(lambda: saved() == ["Hears"], "it to be on the list again")
+        assert not os.listdir(f"{q.dir}/data/off")
+    async def run(hub, h):
+        from hub import library
+        kept = library.Kept.new({"version": 0})
+        kept.add_version(HEARS)
+        names = []
+        for age in (8, 6):
+            new, _ = library.save_mine(kept, by={"key": "c:1", "name": "1"})
+            names.append(new.off("c:1"))
+            at = time.time() - age * 86400
+            os.utime(os.path.join(library.home(), "off", names[-1]), (at, at))
+        library.expire_removed()
+        assert os.listdir(os.path.join(library.home(), "off")) == names[1:], "how long they are kept"
+        # Another of that name came meanwhile: nothing takes the place of anything.
+        library.save_mine(kept)
+        back = library.saved("off")[0].back()
+        assert sorted(w.name for w in library.saved()) == ["Hears", "Hears 2"] and back.name == "Hears 2", [w.about for w in library.saved()]
+    hub_alone(run, [somebody(1, admin=True)])
+
+
+def test_given_with_its_name():
+    """The file that is given to somebody says what it is called here; one that is written in some other way is given as it is."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import library
+    about = {"own": {"name": 'Ana\'s "bell" {1}', "about": "Rings: twice, and {again}", "icon": "bell"}}
+    for source in (HEARS, HEARS.replace('name: "Hears"', "name: 'He\\'rs', about: 'name: \"x\"', icon: \"ear\""), HEARS.replace("{name:", "{ /* what it is } */ size: [1, 2], // {\n name:").replace("settings: {", "other: {name: \"inner\"}, settings: {")):
+        new = library.dressed(source, about)
+        says = library.meta(new)
+        assert {k: says[k] for k in ("name", "about", "icon")} == about["own"], new[:400]
+        assert new.split("export default")[1] == source.split("export default")[1]
+        assert 'other: {name: "inner"}' in new or "inner" not in source
+    for source in (HEARS.replace('name: "Hears"', "name: CALLED"), HEARS.replace("{name:", "{other: {name: \"inner\"}, name:"), HEARS.replace("export const widget = {", "export const widget = make({")):
+        assert library.dressed(source, about) == source, library.dressed(source, about)[:300]
+    assert library.dressed(HEARS, {}) == HEARS
+    with Session("given") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        q.run("name", id, "Doorbell")
+        q.call(op="do", id=id, what="share", by=1)
+        q.call(op="do", id=id, what="share-file", by=1)
+        given = wait_for(lambda: [os.path.join(d, f) for d, _, fs in os.walk(q.env["HOME"]) if "/data" not in d for f in fs if f.endswith(".jsx") and "one.jsx" not in f], "the file")
+        assert library.meta(open(given[0]).read())["name"] == "Doorbell" and "doorbell" in given[0], given
+        again = q.source(open(given[0]).read())
+        wait_for(lambda: q.window(again)["title"] == "Doorbell", lambda: q.about(again))
+
+
+def test_read_by_older_and_newer():
+    """What was saved before there were names and pictures is as it was; and what is written now has all that an older one reads."""
+    async def run(hub, h):
+        from hub import library
+        mine, on = (os.path.join(library.home(), *p) for p in (("mine", "old"), ("on", "abc234")))
+        for path, name, about in ((mine, "widget.jsx", {"settings": {"big": True}, "hosts": [], "agreed": []}), (on, "versions/1.jsx", {"version": 1, "name": "Hears", "icon": "ear", "settings": {}, "hosts": [], "agreed": [], "asks": []})):
+            os.makedirs(os.path.dirname(os.path.join(path, name)))
+            put(os.path.join(path, name), HEARS)
+            put(os.path.join(path, "about.json"), json.dumps(about))
+        old, = library.saved()
+        assert old.name == "Hears" and not old.by and h.may(old, people[0]) and not h.may(old, people[1]) and old.told()["settings"] == {"big": True}, old.told()
+        kept = library.Kept("abc234")
+        assert kept.name == "Hears" and not library.given(kept.about) and not kept.picture() and library.last_asked(kept.about) is None
+        # (It reads name and icon there, and what the file says of one that was saved.)
+        kept.call(name="Doorbell", icon="bell")
+        about = library.read_json(os.path.join(on, "about.json"), {})
+        assert about["name"] == "Doorbell" and about["icon"] == "bell" and {"version", "settings", "hosts", "agreed", "asks"} <= set(about), about
+        kept.add_version(HEARS.replace("Hears", "Other"))
+        assert library.read_json(os.path.join(on, "about.json"), {})["name"] == "Doorbell"
+        # Somebody has written nonsense there: then it is as if there were nothing.
+        for own, picture in (([1], 3), ({"name": 7, "icon": ["x"]}, {"kind": "own"}), (None, {"kind": "own", "w": "x", "h": 1, "at": 1})):
+            kept.about.update(own=own, picture=picture)
+            assert library.given(kept.about) == {} and kept.picture() is None, (own, picture)
+    people = [somebody(1, admin=True), somebody(2, "Kim")]
+    hub_alone(run, people)
+
+
+def test_named_at_home():
+    """One on a desktop of somebody's own: what they called it, and what they asked for there, is for nobody else."""
+    with Session("named_at_home") as q:
+        h = Homes(q)
+        id = q.call(op="add", id="todo", by=h.alex.cursor)["id"]
+        h.at_home(id, h.alex)
+        h.kept(id)
+        q.run("name", id, "What I owe to whom")
+        wait_for(lambda: h.titles(h.alex) == ["What I owe to whom"], lambda: h.titles(h.alex))
+        wait_for(lambda: q.files(id) == ["home.json"], lambda: q.files(id))
+        assert "owe" not in json.dumps(q.cmd("widgets", h.kim.cursor)), q.cmd("widgets", h.kim.cursor)
+        kim = q.call(op="add", id="todo", by=h.kim.cursor)["id"]
+        h.at_home(kim, h.kim)
+        h.kept(kim)
+        q.run("name", kim, "What I owe to whom")
+        q.call(op="do", id=kim, what="duplicate")
+        # (What somebody else calls theirs is not told by a number behind the name either.)
+        wait_for(lambda: sorted(h.titles(h.kim)) == ["What I owe to whom", "What I owe to whom 2"], lambda: h.titles(h.kim))
+        q.call(op="do", id=id, what="duplicate")
+        wait_for(lambda: sorted(h.titles(h.alex)) == ["What I owe to whom", "What I owe to whom 2"], lambda: h.titles(h.alex))
+        os.environ["QOO_WIDGETS_DATA"] = f"{q.dir}/data"
+        sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+        from hub import library
+        kept = library.Kept(id)
+        kept.about["asks"] = [{"version": 2, "text": "add what I owe to Kim", "by": "Alex", "at": 1}]
+        kept.about["version"] = 2
+        put(os.path.join(kept.dir, "versions", "2.jsx"), kept.source(1))
+        new, _ = library.save_mine(kept)
+        assert "last" not in new.about and "Kim" not in json.dumps(new.about), new.about
 
 
 def main():
