@@ -5521,6 +5521,119 @@ def test_game_ring():
         assert most > 0 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
 
 
+def test_game_trails():
+    """Light trails: whoever touches a line is out and the line goes with them; a gap lets one through, a hop gets one over;
+    a pointer that rests makes nobody go round in circles, and the walls do no harm. Then people who come, go and win."""
+    source = library_source("trails")
+    r = alone(source, """
+      const { on } = sit(g, 3), [p, o, x] = g.players, r = {};
+      const put = (q, a, b, dir) => { stand(g, q, 0); Object.assign(q, { x: a, y: b, dir }); q.at.x = a + Math.cos(dir) * 900; q.at.y = b + Math.sin(dir) * 900; };
+      const fresh = () => { lay(g); g.lines = []; for (const q of g.players) q.points = 0; put(x, 30, 20, 0); put(o, 400, 100, Math.PI / 2); put(p, 100, 20, 0); };
+      const run = (seconds, each) => { for (let t = 0; t < seconds; t += 1 / 60) { on(); each?.(t); } };
+      const state = () => [!!p.fell, !!o.fell, !!x.fell, g.players.map((q) => q.points).join()];
+      fresh(); // right through the line of another one
+      put(p, 100, 300, 0);
+      run(2.6);
+      r.through = [...state(), !!p.line.gone, Math.round(p.x)];
+      fresh(); // (that one goes down: a line from 270 to 520, then a gap to 578)
+      put(p, 30, 60, 0);
+      run(3.7);
+      r.line = [!!touches(g, x, 400, 400, 7), !!touches(g, x, 400, 549, 7)];
+      put(p, 200, 549, 0);
+      run(1.8);
+      r.gap = [!!p.fell, p.x > 415];
+      for (const [name, off] of [["beside", 10], ["on", 4]]) {
+        fresh();
+        run(3.7);
+        put(p, 400 - off, 285, Math.PI / 2);
+        run(1.2);
+        r[name] = !!p.fell;
+      }
+      fresh(); // over it, which leaves a gap in one's own, and has to load again
+      run(3.7);
+      put(p, 120, 400, 0);
+      p.load = 0;
+      let pressed = 0;
+      run(2.6, () => { if (p.x > 368 && !pressed++) press(g, p); if (pressed && !(p.air > 0)) { press(g, p); r.twice ||= p.air > 0; } });
+      const mine = g.dots.flat().filter((d) => d.line === p.line).map((d) => d.x);
+      r.hop = [!!p.fell, p.x > 415, mine.some((a) => a > 320 && a < 366), mine.some((a) => a > 376 && a < 424)];
+      fresh(); // one's own is a line like any other
+      put(p, 200, 300, 0);
+      p.far = 170;
+      const way = [[330, 300], [330, 420], [240, 420], [240, 200]];
+      run(4.5, () => { if (Math.hypot(way[0][0] - p.x, way[0][1] - p.y) < 24 && way.length > 1) way.shift(); [p.at.x, p.at.y] = way[0]; });
+      r.own = [...state(), Math.abs(p.y - 300) < 30];
+      fresh(); // both at once
+      put(p, 40, 300, 0);
+      put(o, g.w - 40, 300, Math.PI);
+      run(2.2);
+      r.both = state();
+      fresh(); // a pointer that rests: there, and then straight on
+      put(p, 120, 200, 0);
+      Object.assign(p.at, { x: 240, y: 260 });
+      let near = 1e9, turned = 0, was = null, tight = 0, last = p.dir;
+      run(2.4, () => { near = Math.min(near, Math.hypot(p.x - 240, p.y - 260)); tight = Math.max(tight, Math.abs(turn(p.dir - last)) * 60); last = p.dir; if (p.met) { was ??= p.dir; turned = Math.max(turned, Math.abs(turn(p.dir - was))); } });
+      r.rests = [near < 21, was !== null, turned < 0.01, tight < SPEED / BEND + 0.01];
+      fresh();
+      put(p, 200, 300, 0);
+      let round = 0;
+      last = 0;
+      run(1.6, () => { Object.assign(p.at, { x: p.x - Math.sin(p.dir) * 32, y: p.y + Math.cos(p.dir) * 32 }); round += Math.abs(turn(p.dir - last)); last = p.dir; }); // (and one that is too near to get at)
+      r.round = round < 1;
+      fresh(); // straight at the wall: along it
+      put(p, 300, 90, -Math.PI / 2);
+      run(1.6);
+      r.wall = [!!p.fell, Math.round(p.y), Math.abs(p.x - 300) > 60];
+      return r;""", '{"others": 2, "rounds": 1}')
+    assert r["through"][:5] == [True, False, False, "0,2,1", True] and r["through"][5] < 410, r
+    assert r["line"] == [True, False] and r["gap"] == [False, True], r
+    assert r["wall"] == [False, 13, True], r
+    assert not r["beside"] and r["on"], r
+    assert r["hop"] == [False, True, True, False] and not r.get("twice"), r
+    assert r["own"] == [True, False, False, "0,1,1", True], r
+    assert r["both"] == [True, True, False, "1,1,2"], r
+    assert r["rests"] == [True] * 4 and r["round"], r
+    for people, others in ((1, 2), (2, 2), (4, 2), (6, 2)):
+        many = max(people, others)
+        rounds = alone(source, """const all = [];
+          for (let i = 0; i < ROUNDS; i++) {
+            let longest = 0, out = 0;
+            all.push({ ...yield* round(g, { people: PEOPLE, seed: 50 + i, watch: (g) => { longest = Math.max(longest, g.t); for (const p of g.players) if (!p.fell && !(p.x > 9 && p.y > 9 && p.x < g.w - 9 && p.y < g.h - 9)) out++; } }), longest, out, game: g.game });
+          }
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(10 + 4 * many)), json.dumps({"others": others}))
+        assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
+        assert all(x["seconds"] < 240 and x["longest"] < 60 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
+
+    with Session("game-trails") as q:
+        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", source), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])),
+            at: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, Math.cos(p.dir), Math.sin(p.dir)]]))}})""", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 303)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        # A finger comes down: that is a hop, and they turn to where it is.
+        q.cmd("move", kim.cursor, *g.spot(kim, 20, 60))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: g.board["load"]["Kim"] > 2, "a hop")
+        g.until(lambda: "Kim" not in g.board["on"] or g.board["at"]["Kim"][0] < 0.35 or g.board["at"]["Kim"][2] < -0.3, "Kim to turn to the finger")
+        q.cmd("button", kim.cursor, "left", "up")
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, 240, 303)
+        g.until(lambda: "Robin" in g.names() and len(g.players) == 4, "Robin to be in")
+        assert g.board["game"] > 1 or "Robin" not in g.board["on"], g.board
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 240, 303)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.board["game"] == 2 and g.phase == "play" and set(g.names()) == set(g.board["on"]), "the second round, with all of them", timeout=60)
+        g.until(lambda: g.phase == "lobby", "the end", timeout=80)
+        most = max(p["points"] for p in g.players)
+        assert most > 0 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
