@@ -6,13 +6,14 @@ export const widget = {
   size: [460, 560],
   accent: "#ffe08a",
   settings: { least: { label: "At least this many play", type: "choice", options: [2, 3, 4], value: 2 } },
-  sample: { players: [{ name: "Ana", color: "#ff9429" }, { name: "Kim", color: "#4299ff" }, { name: "Robin", color: "#f561ad" }, { name: "Alex", color: "#4dd173" }], run: 150 },
+  sample: { players: [{ name: "Ana", color: "#ff9429" }, { name: "Kim", color: "#4299ff" }, { name: "Robin", color: "#f561ad" }, { name: "Alex", color: "#4dd173" }], run: 90 },
 };
 
 /* A light begins at 0, in the grass. 1 to 24 are the leaves around the pond, 25 is home. */
 const AROUND = 24, SIDE = AROUND / 4, HOME = AROUND + 1, LIGHTS = 4;
 const WIDE = 480, TALL = 550, MX = WIDE / 2, MY = TALL / 2;
-const THROW = 620, STEP = 70; // ms: for the die, and from leaf to leaf
+const DIE = MY + 8, SIGN = MY - 51; // the die, and what is said above it: below the upper lanterns, and where pointers (and the names under them) seldom are
+const THROW = 620, STEP = 70, NEWS = 1300; // ms: for the die, from leaf to leaf, and for what is said
 
 /* ---- where everything is ---- */
 
@@ -45,7 +46,9 @@ function spot(g, p, i, n) {
 
 /* ---- the rules ---- */
 
-/* What can be done with the number on the die: one for each place where somebody of theirs is. */
+/* What can be done with the number on the die: one for each place where somebody of theirs is that is not home yet. All of
+   them can go, whatever the number: several lights of one’s own can be on a leaf (and are caught together), and who has come
+   all the way around is home with any number that is enough. So there is always one, and each of them goes ahead. */
 function choices(g, p) {
   if (!g.die || g.step !== "go") return [];
   return [...new Set(p.lights)].filter((n) => n < HOME).map((n) => {
@@ -61,7 +64,7 @@ const after = (g, ms, fn) => (drawn ? fn() : g.later(ms, fn));
 function roll(g, p) {
   g.die = { n: 1 + Math.floor(Math.random() * 6), seat: p.seat, since: g.now, turn: Math.random() * 6 };
   g.step = "go";
-  g.flown = null;
+  g.flown = g.news = null;
   g.animate(THROW + 60);
   after(g, THROW, () => {
     const all = choices(g, p);
@@ -76,15 +79,18 @@ function go(g, p, c) {
   g.step = "fly";
   p.lights[c.i] = c.to;
   g.flown = { seat: p.seat, i: c.i, from: c.n, to: c.to, since: g.now, ms, hits: c.hits };
-  g.animate(ms + 700);
+  g.animate(ms + (c.hits.length ? 520 : 60)); // (who is caught flies back)
   after(g, ms, () => {
-    const [x, y] = spot(g, p, c.i, c.to);
+    const [x, y] = spot(g, p, c.i, c.to), leaf = c.to < HOME ? leafOf(g, p, c.to) : -1, others = (o) => o !== p && o.lights.some((n) => n > 0 && n < HOME && leafOf(g, o, n) === leaf);
+    const say = (text) => { g.news = { text, color: p.color, since: g.now }; if (!drawn) setTimeout(() => g.animate(40), NEWS + 20); };
+    if (again) say("Six: once more");
+    if (leaf >= 0 && safe(g, leaf) && g.players.some(others)) say("Flowers are safe");
     for (const h of c.hits) g.players.find((o) => o.seat === h.seat).lights[h.i] = 0;
-    if (c.hits.length) { g.burst(x, y, "#ffffff", 16); g.float(Math.max(95, Math.min(WIDE - 95, x)), y - 26, `${p.name} caught ${g.players.find((o) => o.seat === c.hits[0].seat).name}`, p.color); }
-    if (c.to === HOME) { p.points++; g.burst(x, y, p.color, 22); g.float(x, y - 34, p.points === LIGHTS ? "All home" : "Home", p.color); }
+    if (c.hits.length) { g.burst(x, y, "#ffffff", 16); say(`${p.name} caught ${g.players.find((o) => o.seat === c.hits[0].seat).name}`); }
+    if (c.to === HOME) { p.points++; g.burst(x, y, p.color, 22); say(p.points === LIGHTS ? "All home" : `${p.points} of ${LIGHTS} home`); }
     if (p.points === LIGHTS) { g.step = "over"; return after(g, 900, () => g.end(p)); }
-    if (again) g.float(MX, MY - 44, "Six: once more", p.color);
     g.step = "roll";
+    g.again = again;
     if (!again) g.next();
     if (!drawn && g.turn.bot) { const next = g.turn; g.later(again ? 420 : c.hits.length ? 420 : 170, () => { if (next.bot && g.turn === next) bot(g, next); }); }
   });
@@ -201,10 +207,18 @@ function ground(c, g) {
   }
 }
 
+/* A flower with somebody on it: it is open around them, in a ring of gold. There they are safe. */
+function flower(c, x, y) {
+  const turn = Math.atan2(y - MY, x - MX);
+  for (let k = 0; k < 7; k++) { const a = turn + (k * Math.PI * 2) / 7; c.fillStyle = k % 2 ? "#efe4ff" : "#ffffff"; c.beginPath(); c.ellipse(x + Math.cos(a) * 17, y + Math.sin(a) * 17, 11, 9, a, 0, 7); c.fill(); }
+  c.strokeStyle = "#ffd76b"; c.lineWidth = 3;
+  c.beginPath(); c.arc(x, y, 29, 0, 7); c.stroke();
+}
+
 /* One of them: a light with a head and two wings, and the letter of whose it is. */
-function fly(c, p, x, y, size, { up = 0, dark = 0, letter = true } = {}) {
+function fly(c, p, x, y, size, { up = 0, dark = 0, letter = true, glows = !dark } = {}) {
   const r = 14 * size;
-  if (!dark) { const glow = c.createRadialGradient(x, y, r * 0.5, x, y, r * 2.1); glow.addColorStop(0, p.color + "/60"); glow.addColorStop(1, p.color + "/0"); c.fillStyle = glow; c.beginPath(); c.arc(x, y, r * 2.1, 0, 7); c.fill(); }
+  if (glows) { const glow = c.createRadialGradient(x, y, r * 0.5, x, y, r * 2.1); glow.addColorStop(0, p.color + "/60"); glow.addColorStop(1, p.color + "/0"); c.fillStyle = glow; c.beginPath(); c.arc(x, y, r * 2.1, 0, 7); c.fill(); }
   const spread = 0.5 + up;
   c.fillStyle = "#eaf6ff/70";
   for (const s of [-1, 1]) { c.beginPath(); c.ellipse(x + s * r * 0.72, y - r * 0.86, r * 0.72, r * 0.36, s * -spread, 0, 7); c.fill(); }
@@ -225,6 +239,8 @@ const turned = (m, [x, y, z]) => m.map((r) => r[0] * x + r[1] * y + r[2] * z);
 const FACES = [[1, [0, 0, 1], [1, 0, 0], [0, 1, 0]], [6, [0, 0, -1], [1, 0, 0], [0, 1, 0]], [2, [0, 1, 0], [1, 0, 0], [0, 0, 1]], [5, [0, -1, 0], [1, 0, 0], [0, 0, 1]], [3, [1, 0, 0], [0, 1, 0], [0, 0, 1]], [4, [-1, 0, 0], [0, 1, 0], [0, 0, 1]]];
 const SHOWS = { 1: turnX(0), 6: turnX(Math.PI), 2: turnX(Math.PI / 2), 5: turnX(-Math.PI / 2), 3: turnY(-Math.PI / 2), 4: turnY(Math.PI / 2) };
 const DOTS = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] };
+/* A colour with more light on it, or less. */
+const lit = (color, light) => "#" + [1, 3, 5].map((i) => { const v = parseInt(color.slice(i, i + 2), 16); return Math.round(light > 0 ? v + (255 - v) * light * 0.6 : v * (1 + light * 0.55)).toString(16).padStart(2, "0"); }).join("");
 function die(c, x, y, half, n, spin, color, ink, alpha) {
   const m = times(times(turnX(0.42), turnY(-0.36)), times(spin, SHOWS[n]));
   c.globalAlpha = alpha;
@@ -234,11 +250,8 @@ function die(c, x, y, half, n, spin, color, ink, alpha) {
     c.save();
     c.transform(ux * half, uy * half, vx * half, vy * half, x + nx * half, y + ny * half);
     c.lineJoin = "round";
-    c.fillStyle = c.strokeStyle = color; c.lineWidth = 0.34;
+    c.fillStyle = c.strokeStyle = lit(color, nz * 0.75 - ny * 0.55 - nx * 0.25 - 0.6); c.lineWidth = 0.34;
     c.beginPath(); c.rect(-0.84, -0.84, 1.68, 1.68); c.fill(); c.stroke();
-    const light = nz * 0.75 - ny * 0.55 - nx * 0.25;
-    c.fillStyle = c.strokeStyle = light > 0.6 ? `#ffffff/${Math.round((light - 0.6) * 60)}` : `#000000/${Math.round((0.6 - light) * 55)}`;
-    c.fill(); c.stroke();
     c.fillStyle = ink;
     for (const [a, b] of DOTS[value]) { c.beginPath(); c.arc(a * 0.5, b * 0.5, 0.19, 0, 7); c.fill(); }
     c.restore();
@@ -251,6 +264,25 @@ const smooth = (k) => k * k * (3 - 2 * k);
 function along(points, k) {
   const at = Math.min(k, 0.9999) * (points.length - 1), i = Math.floor(at), [x1, y1] = points[i], [x2, y2] = points[i + 1];
   return [x1 + (x2 - x1) * (at - i), y1 + (y2 - y1) * (at - i)];
+}
+
+/* What is said above the die: what one can do now, or for a moment what has just come about. */
+function sign(g) {
+  const turn = g.phase === "play" && !g.turn.bot && !g.turn.away ? g.turn : null, { news } = g, thrown = g.die && g.now - g.die.since >= THROW;
+  if (turn && g.step === "go" && thrown && choices(g, turn).length > 1) return { text: "Tap a light", color: turn.color };
+  if (turn && g.step === "roll" && turn.down) return { text: "Let go", color: turn.color };
+  if (news && g.now >= news.since && g.now < news.since + NEWS) return news;
+  if (turn && g.step === "roll") return { text: g.again ? "Six: once more" : "Press to throw", color: turn.color };
+  return null;
+}
+const widths = new Map();
+function told(c, { text, color }) {
+  c.font = "700 16px sans"; c.textAlign = "center"; c.textBaseline = "middle";
+  if (!widths.has(text)) { if (widths.size > 60) widths.clear(); widths.set(text, c.measureText(text).width); }
+  const half = widths.get(text) / 2 + 13;
+  c.fillStyle = "#0b1420/90"; c.beginPath(); c.roundRect(MX - half, SIGN - 14, 2 * half, 28, 14); c.fill();
+  c.strokeStyle = color; c.lineWidth = 1.8; c.stroke();
+  c.fillStyle = "#ffffff"; c.fillText(text, MX, SIGN + 0.5);
 }
 
 function draw(c, g) {
@@ -286,11 +318,12 @@ function draw(c, g) {
     if (!places.has(key)) places.set(key, []);
     places.get(key).push({ p, i, n, x, y });
   });
+  for (const [{ p, n, x, y }] of places.values()) if (n > 0 && n < HOME && safe(g, leafOf(g, p, n))) flower(c, x, y);
   for (const list of places.values()) list.forEach(({ p, i, n, x, y }, at) => {
     const many = list.length, [dx, dy] = many < 2 ? [0, 0] : many === 2 ? [at ? 10 : -10, at ? 5 : -5] : four(at % 4, 11), size = n === HOME ? 0.62 : n === 0 ? 0.8 : many > 1 ? 0.82 : 1;
     const can = turn === p && all.some((o) => o.n === n);
-    if (can) { c.fillStyle = "#ffffff"; c.beginPath(); c.arc(x + dx, y + dy, 14 * size + (meant?.n === n ? 5.5 : 3), 0, 7); c.fill(); }
-    fly(c, p, x + dx, y + dy, size, { letter: n !== HOME });
+    if (can) for (const [color, more] of [["#0b1420", 2.5], ["#ffffff", 0]]) { c.fillStyle = color; c.beginPath(); c.arc(x + dx, y + dy, 14 * size + (meant?.n === n ? 5.5 : 3) + more, 0, 7); c.fill(); } // (the dark one: petals are white, too)
+    fly(c, p, x + dx, y + dy, size, { letter: n !== HOME, glows: !(n > 0 && n < HOME && safe(g, leafOf(g, p, n))) });
   });
   if (f && k < 1) { // on its way
     const p = by(f.seat), points = [];
@@ -304,21 +337,21 @@ function draw(c, g) {
     fly(c, p, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t - Math.sin(Math.PI * t) * 46, 1, { dark: 1, up: Math.sin(g.now / 22) * 0.45 });
   }
   for (const p of g.players) { const [x, y] = grass(corner(g, p)); g.name(c, p, x, y + (y > MY ? 49 : -49)); }
+  const words = sign(g);
+  if (words) told(c, words);
   // The die, in the colour of who has it.
   const has = g.step === "roll" ? g.turn : by(g.die?.seat) ?? g.turn;
   if (!has) return;
   const held = turn && g.step === "roll" && turn.down, [fx, fy] = lantern(corner(g, has));
-  let x = MX, y = MY - 6, n = g.die?.n ?? 6, spin = turnZ(0), high = 0;
+  let x = MX, y = DIE, n = g.die?.n ?? 6, spin = turnZ(0), high = 0;
   if (held) { const t = g.now - g.shaken; x += Math.sin(t / 31) * 5; y += Math.cos(t / 23) * 5; high = 12; spin = times(turnZ(Math.sin(t / 60) * 0.5), turnX(Math.sin(t / 47) * 0.6)); } else if (rolling < 1 && g.step !== "roll") {
     const t = rolling, left = (1 - t) ** 2;
-    x = fx + (MX - fx) * (1 - left); y = fy + (MY - 6 - fy) * (1 - left);
+    x = fx + (MX - fx) * (1 - left); y = fy + (DIE - fy) * (1 - left);
     high = Math.abs(Math.cos(t * Math.PI * 2.5)) * 46 * (1 - t);
     spin = times(turnZ(left * (3 + g.die.turn)), times(turnX(left * 11), turnY(left * (5 + g.die.turn))));
   }
   c.fillStyle = `#000000/${Math.round(34 - high * 0.4)}`; c.beginPath(); c.ellipse(x + 2, y + 27, 27 + high * 0.15, 10, 0, 0, 7); c.fill();
   die(c, x, y - high, 20, n, spin, has.color, has.ink, 1);
-  const say = !turn ? "" : g.step === "roll" ? (held ? "Let go" : "Press to throw") : g.step === "go" && rolling >= 1 && all.length > 1 ? "Who flies?" : "";
-  if (say) { c.fillStyle = "#ffffff/85"; c.font = "600 14px sans"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(say, MX, MY + 46); }
 }
 
 export default function Fireflies({ settings }) {
@@ -328,13 +361,13 @@ export default function Fireflies({ settings }) {
     turns: true,
     field: [WIDE, TALL],
     start(g) {
-      for (const p of g.players) p.lights = Array(LIGHTS).fill(0);
-      Object.assign(g, { step: "roll", die: null, flown: null, shaken: 0 });
+      for (const p of g.players) p.lights = [1, ...Array(LIGHTS - 1).fill(0)]; // (one is out already, so that there is something to choose from the first throw on)
+      Object.assign(g, { step: "roll", die: null, flown: null, news: null, again: false, shaken: 0 });
     },
     press,
     release,
     way,
     bot,
   });
-  return <Game of={game} how="Throw the die, then choose who flies. Land on somebody, and they begin again. First with all four home wins." back={ground} draw={draw} />;
+  return <Game of={game} how="Throw the die, then tap a light to fly. Land on somebody, and they begin again. Flowers are safe. First with all four home wins." back={ground} draw={draw} />;
 }
