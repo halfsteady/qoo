@@ -4655,6 +4655,11 @@ export default function A() { const [d, set] = useStore("d", null); useEffect(()
         wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 400000, "that to be kept")
         r = q.call(op="try", id=id, source=much + "// again")
         assert r["ok"], r
+        # The name of an icon that is no text at all: it is said where that is.
+        r = q.call(op="try", id=id, source=head % "Icon" + """
+export default function A() { return <Game of={useGame({open: true})} back={(c, g) => g.icon(c, Symbol("x"), 50, 50, 20, "white")} />; }
+""")
+        assert not r["ok"] and "symbol" in r["error"] and "widget.jsx:3" in r["error"], r
         # A picture that would take minutes; a script that never ends where nobody looks for it.
         slow = head % "Slow" + """
 export default function A() {

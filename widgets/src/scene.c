@@ -240,12 +240,14 @@ static JSValue n_zone(JSContext *ctx, JSValueConst this, int argc, JSValueConst 
 
 /* The paths of an icon, as a canvas takes them. */
 static JSValue n_icon(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
-	const char *name = JS_ToCString(ctx, argv[0]), *path = name ? icon_path(name) : NULL;
-	if (name && !path) {
+	const char *name = JS_ToCString(ctx, argv[0]);
+	if (!name) return JS_EXCEPTION;
+	const char *path = icon_path(name);
+	if (!path) {
 		const char *near = icon_near(name);
 		scene_warn(of(ctx), "there is no icon \"%s\"%s%s%s", name, near ? ": there is \"" : "", near ? near : "", near ? "\"" : "");
 	}
-	if (name) JS_FreeCString(ctx, name);
+	JS_FreeCString(ctx, name);
 	return JS_NewString(ctx, path ? path : "");
 }
 
@@ -262,7 +264,7 @@ static JSValue n_pointers(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 		JS_SetPropertyStr(ctx, o, "by", person_js(scene, who));
 		JS_SetPropertyStr(ctx, o, "x", JS_NewFloat64(ctx, who->x));
 		JS_SetPropertyStr(ctx, o, "y", JS_NewFloat64(ctx, who->y));
-		JS_SetPropertyStr(ctx, o, "down", JS_NewBool(ctx, who->press));
+		JS_SetPropertyStr(ctx, o, "down", JS_NewBool(ctx, who->press != 0));
 		JS_SetPropertyUint32(ctx, all, n++, o);
 	}
 	return all;

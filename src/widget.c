@@ -557,8 +557,12 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	hand->down[hand->ndown].keycode = event->keycode;
 	hand->down[hand->ndown].sym = hand->sym;
 	hand->down[hand->ndown++].focus_gen = cursor->focus_gen;
-	wl_event_source_timer_update(hand->still, DOWN_MS);
-	if (xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
+	if (hand->still) {
+		wl_event_source_timer_update(hand->still, DOWN_MS);
+	} else { // (nobody would see to it that it comes up)
+		hand_up(hand, hand->ndown - 1);
+	}
+	if (hand->repeat && xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
 		hand->keycode = event->keycode;
 		hand->focus_gen = cursor->focus_gen;
 		int delay = 450, every = 33;
