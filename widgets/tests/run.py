@@ -7,6 +7,7 @@ They use the session of qoo's own tests (tests/run.py). What is made on request 
 fake-maker, which gives the answers a test has put ready.
 """
 import json
+import math
 import os
 import re
 import socket
@@ -2335,10 +2336,10 @@ def test_gallery_phone():
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
         library_shown(q, w)
-        press(337, 285)  # Numbers
-        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((309, 285))[2] > 75)
+        press(49, 314)  # Numbers, in a second row
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((20, 314))[2] > 75)
         q.shot("gallery-phone-numbers")
-        press(230, 405)
+        press(230, 434)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
         assert added["name"] == "This computer", added
 
@@ -4894,10 +4895,6 @@ function useTold(g, more) {
     def until(self, what, why, timeout=12):
         return wait_for(what, lambda: f"{why}: {self.q.data(self.id)}", timeout=timeout)
 
-    def in_it(self, name):
-        """(Whoever has come in and waits is not in what the game itself says.)"""
-        time.sleep(0.15)
-
 
 def api_game():
     """The one that API.md shows."""
@@ -5122,6 +5119,90 @@ export default function Turns() {
         g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
         g.press(kim)
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
+
+
+def test_game_snakes():
+    """Snakes, in a small widget, with four people: each one's goes where they point, with a finger and with keys; one runs into
+    another and is there again; somebody in the middle of it and somebody who goes away and comes back; who has won is kept."""
+    with Session("game-snakes") as q:
+        source = library_source("snakes").replace("size: [480, 560]", "size: [360, 480]").replace("value: 2 }", "value: 0.8 }").replace("value: 5 }", "value: 3 }")
+        source = source.replace("  const game = useGame({", "  const [, again] = useState(0);\n  useInterval(() => again((n) => n + 1), 100);\n  const game = useGame({")
+        g = Played(q, source, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, p.back > 0, p.body?.length ?? 0, p.points]]))})")
+        assert (g.w["content"]["width"], g.w["content"]["height"]) == (360, 480), g.w
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        place = lambda x, y: (360 * x, 46 + 434 * y) # (a part of the field; the line with the names is 46 high)
+        def near(name, x, y):
+            at = (g.board or {}).get(name)
+            return at and not at[2] and math.hypot((at[0] - x) * 360, (at[1] - y) * 434) < 60
+        for one in (ana, kim):
+            g.press(one, *place(0.5, 0.5))
+            time.sleep(0.2)
+        g.press(ana, *place(0.1, 0.1))
+        g.until(lambda: g.phase == "play" and len(g.players) == 3, "it to begin with one of the computer's")
+        bot = g.names(bot=True)[0]
+        g.until(lambda: g.one(bot)["points"] > 0, "the computer's to eat")
+        # A third one in the middle of it: the computer's goes (and is in nobody's way from here on).
+        g.press(1, *place(0.5, 0.2))
+        g.until(lambda: len(g.players) == 3 and not g.names(bot=True), "a third one in place of the computer")
+        # To where they point: Ana with a mouse, Kim with a finger that stays down.
+        g.move(kim, *place(0.9, 0.9))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: near("Ana", 0.1, 0.1), "Ana's in one corner")
+        g.until(lambda: near("Kim", 0.9, 0.9), "Kim's in another")
+        g.move(ana, *place(0.1, 0.9))
+        g.move(kim, *place(0.9, 0.1))
+        g.until(lambda: near("Ana", 0.1, 0.9), "Ana's in the next one")
+        g.until(lambda: near("Kim", 0.9, 0.1), "Kim's in the next one")
+        q.cmd("button", kim.cursor, "left", "up")
+        # And a fourth one.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, *place(0.5, 0.5))
+        g.until(lambda: sorted(g.names()) == ["1", "Ana", "Kim", "Robin"], "a fourth one")
+        assert len({p["color"] for p in g.players}) == 4, g.players
+        # With the keys, for as long as they are held (half way up, where nobody else is).
+        g.until(lambda: near("Robin", 0.5, 0.5), "Robin's to be there")
+        q.cmd("key", robin, "Left", "down")
+        g.until(lambda: g.board["Robin"][0] < 0.06, "Robin's at the left")
+        q.cmd("key", robin, "Left", "up")
+        g.move(robin, *place(0.9, 0.5)) # (and straight up, wherever the pointer is)
+        q.cmd("key", robin, "Up", "down")
+        g.until(lambda: g.board["Robin"][1] < 0.1, "Robin's at the top")
+        assert g.board["Robin"][0] < 0.35, g.board
+        q.cmd("key", robin, "Up", "up")
+        # All to one place: one of them runs into another, who gets ten for it.
+        for who in (ana.cursor, kim.cursor, 1, robin):
+            g.move(ana if who == ana.cursor else kim if who == kim.cursor else who, *place(0.5, 0.5))
+        was = {}
+        def crash():
+            now = g.board
+            fell = [n for n in now if now[n][2] and n in was and not was[n][2]]
+            got = [n for n in now if n in was and now[n][4] >= was[n][4] + 10]
+            was.update(now)
+            return fell and got and (fell[0], got[0])
+        fell, got = g.until(crash, "one to run into another")
+        assert fell != got, (fell, got)
+        g.until(lambda: not g.board[fell][2] and g.board[fell][3] > 0, f"{fell} to be there again", timeout=4)
+        # One goes away: theirs creeps on, and is theirs again.
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        had = g.one("Ana")["points"]
+        time.sleep(1.5)
+        at = g.board["Ana"]
+        time.sleep(0.5)
+        assert g.board["Ana"][:2] != at[:2] or at[2], "it lies there"
+        ana = Own(q.s, "Ana", "1000x800")
+        g.move(ana, *place(0.1, 0.5))
+        g.until(lambda: not g.one("Ana")["away"] and g.one("Ana")["points"] >= had, "Ana to be back")
+        g.until(lambda: near("Ana", 0.1, 0.5), "Ana's to go where Ana points again")
+        # The time is over; and who has won is still known when qoo has started anew.
+        g.until(lambda: g.phase == "lobby", "the end", timeout=50)
+        most = max(p["points"] for p in g.players)
+        best = {p["name"]: int(p["points"] == most) for p in g.players}
+        won = lambda: {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()}
+        assert won() == best and len(best) == 4, (won(), g.players)
+        time.sleep(1)
+        q.again()
+        assert won() == best, won()
 
 
 def main():
