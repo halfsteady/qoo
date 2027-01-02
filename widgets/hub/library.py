@@ -374,7 +374,7 @@ def all_kept():
 
 # What most people want first, first.
 ORDER = ("clock", "todo", "draw", "snakes", "fourinarow", "textpad", "note", "html", "shapes", "weather", "calendar", "news", "board", "focus", "system", "poll", "people",
-         "dots", "chess", "fireflies",
+         "dots", "chess", "fireflies", "airhockey", "paint",
          "hackernews", "links", "countdown", "habits", "world", "picture", "score", "moon", "onthisday", "rates", "coins", "repo")
 
 

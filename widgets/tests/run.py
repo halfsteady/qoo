@@ -5834,9 +5834,11 @@ function useTold(g, more) {
 }
 """
 
-    def __init__(self, q, source, more="null"):
+    def __init__(self, q, source, more="null", often=False):
+        """(`often`: also while nothing is to be seen but what moves by itself.)"""
         assert source.count("return <Game") == 1
-        self.q, self.id = q, q.source(source.replace("return <Game", f"useTold(game, {more}); return <Game") + self.TOLD)
+        again = "const [, again] = useState(0); useInterval(() => again((n) => n + 1), 150); " if often else ""
+        self.q, self.id = q, q.source(source.replace("return <Game", f"{again}useTold(game, {more}); return <Game") + self.TOLD)
         q.kept(self.id)
         size = [int(x) for x in re.search(r"size: \[(\d+), (\d+)\]", source).groups()]
         self.w = wait_for(lambda: (w := q.window(self.id)) and [w["content"]["width"], w["content"]["height"]] == size and w, lambda: q.window(self.id)) # (it opens)
@@ -6785,6 +6787,312 @@ def alone(source, rounds=20, people=None, more="() => ({})", seed=0):
     told = told_by(source, ALONE.replace("ROUNDS", str(rounds)).replace("PEOPLE", str(people or "null")).replace("FROM", str(seed)).replace("MORE", more))
     assert len(told) == rounds, told[-3:]
     return told
+
+
+def test_game_quits():
+    """Somebody does not want to go on where others can come in at any time: nobody is left without anyone to play with."""
+    source = """
+export const widget = {name: "Quits", size: [480, 420]};
+export default function Quits() {
+  const game = useGame({players: [2, 4], BOT join(g, p) { p.joined = true; }, step(g, dt) {}});
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w / 2, 60 + p.seat * 40))} />;
+}
+"""
+    for bot in ("bots: true, bot(g, p) {}, ", ""):
+        with Session("game-quits") as q:
+            g = Played(q, source.replace("BOT ", bot), "(g) => ({board: g.players.filter((p) => p.joined).length})")
+            ana, kim = q.s.new_cursor("Ana"), q.s.new_cursor("Kim")
+            for one in (ana, kim, ana):
+                g.press(one)
+                time.sleep(0.2)
+            g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"], "both to play")
+            for _ in range(2): # (twice: that is meant)
+                g.press(kim, 110, 22)
+                time.sleep(0.2)
+            if bot:
+                g.until(lambda: g.names(bot=False) == ["Ana"] and len(g.names(bot=True)) == 1 and g.board == 2, "the computer in Kim's place")
+                assert g.phase == "play"
+            else:
+                g.until(lambda: g.phase == "lobby", "the end")
+                assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
+
+
+KIT_ALONE = """
+const ALONE = (() => {
+  let t = 1000, ids = 0, timers = [], one = null;
+  const around = new Map(), parts = {};
+  return { around,
+    inside: { around, ears: new Set(), holding: new Map(), hook: (make) => (one ??= make()), meta: () => widget, sample: () => null, still: () => false,
+      native: { now: () => t, dirty() {}, redraw() {}, pointers: () => [], icon: () => "" },
+      part: (key, first) => (parts[key] ??= { value: first, set(v) { this.value = v; } }),
+      later(fn, ms = 0) { timers.push({ id: ++ids, fn, at: t + ms }); return ids; },
+      never(id) { timers = timers.filter((x) => x.id !== id); } },
+    on(ms) { t += ms; for (const x of timers.filter((x) => x.at <= t)) { timers = timers.filter((y) => y !== x); x.fn(); } } };
+})();
+(KIT)(ALONE.inside);
+/* So many people sit down and it begins. on(hands) is one picture further: where hands(g, p, dt) puts p.at, they point.
+   (on(hands, 0.05): where pictures come slowly.) */
+function sit(g, people = 1, seed = 1) {
+  Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const e = g.$, every = 1 / (e.rules.fps ?? 30), { around } = ALONE, press = (by) => e.drag({ phase: "start", by, x: 200, y: 200, dx: 0, dy: 0, button: 0 });
+  around.clear();
+  for (let i = 0; i < people; i++) around.set(i + 1, { id: i + 1, who: "w" + i, name: ["Ana", "Kim", "Robin", "Alex", "Sam", "Jo", "Mika", "Noa"][i], color: "#4299ff" });
+  ALONE.on(2000);
+  for (const by of around.values()) press(by);
+  if (g.phase === "lobby") press(around.get(1));
+  const on = (hands, dt = every) => {
+    ALONE.on(dt * 1000);
+    if (e.paused) press(around.get(1)); // (their real pointers never move)
+    if (g.phase === "play" && hands) for (const p of g.players) if (!p.bot && !p.out) hands(g, p, dt);
+    e.frame(dt);
+  };
+  while (g.phase !== "play") on();
+  return { e, dt: every, on };
+}
+/* A whole round, in which the computer plays for them if `hands` do not. */
+function* round(g, { people, seed, hands = g.$.rules.bot, watch, longest = 400 }) {
+  const { e, dt, on } = sit(g, people, seed);
+  for (let n = 1; n * dt < longest; n++) {
+    on(hands);
+    watch?.(g, n * dt);
+    if (g.phase === "lobby") return { won: e.outcome.won.map((p) => p.seat), seconds: Math.round(n * dt), points: g.players.map((p) => p.points) };
+    if (n % 100 === 0) yield;
+  }
+  throw new Error("it does not end: " + JSON.stringify(g.players.map((p) => [p.name, p.points, p.x, p.y])));
+}
+function Alone({ g }) {
+  const all = useRef(null), [n, go] = useState(0);
+  all.current ??= (function* () { SCRIPT })();
+  useEffect(() => { // (a little at a time: what takes long is taken for stuck)
+    for (const until = Date.now() + 700; Date.now() < until;) { const r = all.current.next(); if (r.done) return console.log("ALONE " + JSON.stringify(r.value)); }
+    go(n + 1);
+  }, [n]);
+  return <Text>{n}</Text>;
+}
+"""
+
+
+def kit_alone(source, script, settings="{}"):
+    """A game without a window, in the kit that all of them have but with a clock of its own, so that an
+    evening takes a second. `script` is what happens (`g`: what its rules know), and what it returns comes back."""
+    with open(f"{HERE}/../js/game.jsx") as f:
+        kit = f.read().strip()
+    assert source.count("return <Game") == 1
+    whole = source.replace("return <Game", "return <Alone g={game} />; <Game") + KIT_ALONE.replace("(KIT)", f"({kit})").replace("SCRIPT", script)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+        f.write(whole)
+        f.flush()
+        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{FROM}/qoo-widget"), "--check", "--settings", settings, f.name], capture_output=True, text=True,
+                           env={**os.environ, "QOO_WIDGET_LOG": "1", "QOO_WIDGETS_JS": f"{HERE}/../js"}, timeout=120)
+    said = re.search("ALONE (.*)", r.stderr)
+    assert r.returncode == 0 and said, (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
+    return json.loads(said[1])
+
+
+def test_game_airhockey():
+    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner; each side can
+    win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
+    source = library_source("airhockey")
+    r = kit_alone(source, """
+      const { on } = sit(g, 2), p = g.players[0], t = g.table, x0 = t.cx, y0 = t.cy + t.hh * 0.5, r = { through: 0, missed: 0, held: 0, hard: [], over: 0 };
+      const put = (x, y, hx, hy, vx = 0, vy = 0) => {
+        for (const o of g.players) o.points = 0;
+        g.pucks = [];
+        g.calm = 0;
+        serve(g);
+        Object.assign(p, { x: hx, y: hy, vx: 0, vy: 0 });
+        return Object.assign(g.pucks[0], { x, y, vx, vy, wait: 0 });
+      };
+      const go = (x, y, dt) => on((g, q) => { q.at = q === p ? { x, y } : { x: t.cx, y: 0 }; }, dt);
+      for (let i = 0; i < 300; i++) { // as fast as can be, from everywhere, while it lies there or flies
+        const a = Math.random() * 7, c = Math.cos(a), s = Math.sin(a), far = 60 + Math.random() * 90, off = (Math.random() - 0.5) * 60, v = i % 2 ? 1400 : 0;
+        const b = put(x0, y0, x0 - c * far - s * off, y0 - s * far + c * off, (Math.random() - 0.5) * v, (Math.random() - 0.5) * v);
+        let least = 1e9;
+        for (let k = 0; k < 16 && g.pucks.includes(b); k++) { go(x0 + c * 300, y0 + s * 300, i % 3 ? 0.05 : undefined); least = Math.min(least, Math.hypot(b.x - p.x, b.y - p.y)); }
+        if (least < BOTH - 3) r.through++;
+        if (!v && !b.by) r.missed++;
+      }
+      yield;
+      for (const [dx, dy] of [[1, 1], [-1, 1], [0.6, 1], [1, 0.5], [-1, 0.3]]) { // held against the edge
+        const x = x0 + dx * (t.hw - 30), y = t.cy + dy * (t.hh - 30), b = put(x, y, x - dx * 80, y - dy * 80);
+        let n = 0;
+        while (n < 600 && g.pucks.includes(b) && Math.hypot(b.x - x, b.y - y) < 90) { n++; go(x + dx * 60, y + dy * 60); }
+        r.held = Math.max(r.held, n / 60);
+      }
+      for (const fast of [100, 400, 1400]) {
+        const b = put(x0, y0, x0, y0 + 90);
+        let most = 0;
+        for (let k = 0, y = y0 + 90; k < 90 && b.y > t.cy; k++) { y = Math.max(y - fast / 60, y0 - 60); go(x0, y); most = Math.max(most, Math.hypot(b.vx, b.vy)); }
+        r.hard.push(Math.round(most));
+      }
+      for (let k = 0; k < 60; k++) go(x0, 0);
+      r.over = t.cy - p.y;
+      const far = put(x0, t.cy, x0, t.cy + 200); // (where nobody moves it)
+      for (let k = 0; k < 200; k++) go(x0, t.cy + 200);
+      r.moved = Math.hypot(far.x - x0, far.y - t.cy);
+      return r;""")
+    assert r["through"] == 0 and r["missed"] == 0 and r["held"] < 1, r
+    assert 100 < r["hard"][0] < 260 and 350 < r["hard"][1] < 650 and r["hard"][1] + 60 < r["hard"][2] <= 760, r
+    assert r["over"] < -30 and r["moved"] > 20, r
+    for people in (2, 3, 4):
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < 20; i++) {
+            let calm = 0, longest = 0, out = 0, was = 0;
+            all.push({...yield* round(g, { people: PEOPLE, seed: 50 + i, watch(g) {
+              const { cx, cy, hw, hh } = g.table, sum = g.players.reduce((a, p) => a + p.points, 0);
+              if (g.pucks.some((b) => Math.abs(b.x - cx) > hw + 30 || Math.abs(b.y - cy) > hh + 30)) out++;
+              calm = g.pucks.some((b) => b.wait > 0 || Math.hypot(b.vx, b.vy) > 60) ? 0 : calm + 1 / 60;
+              longest = Math.max(longest, calm);
+            } }), longest, out, table: g.table.two });
+          }
+          return all;""".replace("PEOPLE", str(people)))
+        assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
+        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
+
+    straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
+    with Session("game-airhockey") as q:
+        g = Played(q, straight, "(g) => ({board: {two: g.table.two, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two")
+        g.move(kim, 240, 110) # (both stand in their goals)
+        g.move(ana, 240, 500)
+        near = lambda who, x, y: who in g.board["at"] and abs(g.board["at"][who][0] - x) <= 1 and abs(g.board["at"][who][1] - y) <= 1
+        g.until(lambda: near("Ana", 10, 17) and near("Kim", 10, 3), "the hands to go where they point")
+        g.move(ana, 100, 90)
+        g.until(lambda: g.board["at"]["Ana"][1] == 11, "a hand to stay in its part")
+        g.move(ana, 240, 500)
+        # A finger: it comes down, slides and goes.
+        for what, x in (("down", 100), (None, 300), ("up", 300)):
+            q.cmd("move", kim.cursor, *g.spot(kim, x, 130))
+            if what:
+                q.cmd("button", kim.cursor, "left", what)
+        g.until(lambda: near("Kim", 12, 4), "a hand to be where the finger was")
+        # Somebody else comes in: now each has a side.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, 60, 300)
+        g.until(lambda: not g.board["two"] and g.names() == ["Ana", "Kim", "Robin"], "a table with a place for Robin")
+        # One goes: the computer's hand, and their points, until they are back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        had = g.one("Kim")["points"]
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["at"]["Kim"])) or len(seen) > 2, "the computer to go on for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 90)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] >= had, "Kim to be back")
+        # Robin has had enough, and Ana and Kim let everything in: every puck is a point, and nine of them are enough.
+        for _ in range(2):
+            g.press(robin, 205, 22)
+            time.sleep(0.2)
+        g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
+        g.move(ana, 30, 320)
+        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        most = max(p["points"] for p in g.players)
+        assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
+
+
+def test_game_paint():
+    """Painting the floor: what one walks around is filled, unless there is a gap or somebody is in it; another colour is
+    harder to get over; what lies about is good for a while. Then people who come, go, come back and win."""
+    source = library_source("paint")
+    r = kit_alone(source, """
+      const { on } = sit(g, 2), [p, o] = g.players, r = {}, tile = (g.w / g.cols) * (g.h / g.rows);
+      const has = (q) => Math.round(g.floor.reduce((a, v) => a + (v === q.seat), 0) * tile);
+      const clean = (x, y, all = FREE) => {
+        g.floor.fill(all);
+        g.stale.fill(1);
+        g.finds = [];
+        g.next = 1e9;
+        g.time = 60;
+        for (const [q, a, b] of [[p, 300, 300], [o, x, y]]) { q.x = q.at.x = a; q.y = q.at.y = b; q.dir = q.vx = q.vy = q.wide = q.fast = 0; }
+      };
+      const walk = (...way) => { // straight from corner to corner: says how long that took
+        let n = 0;
+        for (const [x, y] of way) while (Math.hypot(p.x - x, p.y - y) > 9 && n++ < 900) on((g, q) => { if (q === p) q.at = { x, y }; });
+        for (let k = 0; k < 15; k++) on();
+        return n / 60;
+      };
+      const ring = [[420, 300], [420, 420], [300, 420], [300, 290]];
+      clean(40, 40);
+      walk(...ring.slice(0, 3), [300, 360]);
+      r.open = has(p);
+      walk(ring[3]);
+      r.closed = has(p);
+      clean(360, 360); // (the other one stands in the middle of it)
+      walk(...ring);
+      r.guarded = has(p);
+      clean(40, 40, o.seat);
+      r.slow = walk([500, 300]);
+      r.over = has(p);
+      walk([500, 420], [300, 420], [300, 300]);
+      r.taken = has(p);
+      clean(40, 40, p.seat);
+      r.quick = walk([500, 300]);
+      clean(40, 40);
+      r.bare = walk([500, 300]);
+      r.line = has(p);
+      for (const what of Object.keys(FINDS)) {
+        clean(40, 40);
+        g.finds = [{ x: 330, y: 300, what, since: 0 }];
+        r[what] = [walk([500, 300]), has(p)];
+        r[what].push(g.finds.length);
+      }
+      count(g);
+      r.points = [p.points, Math.round(has(p) / (g.w * g.h) * 100)];
+      return r;""", '{"others": 1}')
+    assert r["closed"] > r["open"] + 5000 and r["guarded"] < r["closed"] - 5000, r
+    assert r["over"] < r["line"] * 0.8 and r["taken"] > 24000, r
+    assert r["quick"] < r["bare"] * 0.95 < r["slow"] * 0.85, r
+    assert r["wide"][1] > r["line"] * 1.5 and r["fast"][0] < r["bare"] * 0.8 and r["splash"][1] > r["line"] + 8000 and not any(r[k][2] for k in ("wide", "fast", "splash")), r
+    assert r["points"][0] == r["points"][1], r
+    for people, others in ((1, 4), (2, 1), (5, 1), (8, 1)):
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < 20; i++) {
+            let least = 1e9;
+            const r = yield* round(g, { people: PEOPLE, seed: 31 + i, watch: (g) => { for (const p of g.players) least = Math.min(least, p.x, p.y, g.w - p.x, g.h - p.y); } });
+            all.push({ ...r, least, sum: r.points.reduce((a, v) => a + v, 0) });
+          }
+          return all;""".replace("PEOPLE", str(people)), json.dumps({"others": others}))
+        assert {w for x in rounds for w in x["won"]} == set(range(max(people, others))), (people, [x["won"] for x in rounds])
+        assert all(74 <= x["seconds"] <= 77 and min(x["points"]) > 0 and 60 < x["sum"] <= 104 and x["least"] >= 12 for x in rounds), rounds
+
+    short = re.sub(r"(seconds: .*?value: )75", r"\g<1>32", source)
+    with Session("game-paint") as q:
+        g = Played(q, short, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))})", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 300)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        near = lambda who, x, y: abs(g.board[who][0] - x) <= 1 and abs(g.board[who][1] - y) <= 1
+        # With a finger only: where it is when it has come down, and where it slides to.
+        q.cmd("move", kim.cursor, *g.spot(kim, 60, 90))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: near("Kim", 2, 2), "Kim to walk to the finger")
+        q.cmd("move", kim.cursor, *g.spot(kim, 420, 90))
+        g.until(lambda: near("Kim", 17, 2), "Kim to follow it")
+        q.cmd("button", kim.cursor, "left", "up")
+        # Somebody comes in where the computer was, with what that one had.
+        robin, had = q.s.new_cursor("Robin"), {p["seat"]: p["points"] for p in g.players if p["bot"]}
+        g.press(robin, 240, 300)
+        g.until(lambda: "Robin" in g.names(bot=False) and len(g.players) == 4, "Robin to come in")
+        assert g.one("Robin")["points"] >= had[g.one("Robin")["seat"]] - 4 > 0, (had, g.players)
+        # Kim goes: the computer walks for them, and what is theirs stays theirs.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["Kim"])) or len(seen) > 4, "the computer to walk for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 500)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] > 0 and near("Kim", 17, 18), "Kim to be back")
+        g.until(lambda: g.phase == "lobby", "the end", timeout=40)
+        most = max(p["points"] for p in g.players)
+        assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
 
 
 def main():
