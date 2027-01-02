@@ -5119,6 +5119,23 @@ export default function Turns() {
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
 
 
+def test_game_picture():
+    """The picture of a game in the library is that of one in the middle of it, also where something happens only after a while."""
+    source = """
+export const widget = {name: "Later", size: [300, 300], sample: {players: [{name: "Ana"}, {name: "Kim"}], run: 5}};
+export default function Later() {
+  const game = useGame({players: [2, 2], bots: true, turns: true, start(g) { g.log = []; }, bot(g, p) { g.later(900, () => { g.log.push(p.name); g.next(); }); }});
+  return <Game of={game} how="Wait." draw={(c, g) => console.log(g.log.join("+"))} />;
+}
+"""
+    with tempfile.TemporaryDirectory() as dir:
+        with open(f"{dir}/later.jsx", "w") as f:
+            f.write(source)
+        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--sample", f"{dir}/later.jsx"],
+                           env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, capture_output=True, text=True, timeout=30)
+    assert "widget: Ana+Kim+Ana+Kim+Ana" in r.stderr and not json.loads(r.stdout)["error"], (r.stdout, r.stderr)
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
