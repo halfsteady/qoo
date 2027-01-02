@@ -221,6 +221,43 @@ def test_fit_keyboard_back(s):
         assert page.top() == before, (first, before, page.top())
 
 
+def test_fit_address_bar(s):
+    """The address bar comes and goes while they read further down the page."""
+    page = FittedPage(s, height=806)
+    first = page.top()
+    page.size(750)
+    page.phone.cmd("click", 180, 690)
+    wait_for(lambda: page.top() < first - 100, "a later part of the page")
+    later = page.top()
+    page.size(806)
+    assert page.top() == later, (first, later, page.top())
+
+
+def test_fit_keyboard_to_bar(s):
+    """The keyboard goes away but the browser now has its address bar."""
+    page = FittedPage(s, height=806)
+    before = page.top()
+    line = page.press(690)
+    assert page.top() < before and page.visible(line)
+    page.size(750)
+    assert page.top() == before, (page.top(), before)
+
+
+def test_fit_keyboard_many_lines(s):
+    """The old view would leave the last line they typed below the screen."""
+    page = FittedPage(s)
+    first = page.top()
+    line = page.press(400)
+    for _ in range(20):
+        s.type(page.phone.cursor, "\n")
+        line += 24
+        page.app.do("spot", "page", 30, line - 10, 20, 20, "0000ff")
+        wait_for(lambda: page.visible(line, "0000ff"), "the next line")
+    assert first + line > page.height
+    page.size(page.height)
+    assert page.height - 40 <= page.top() + line and page.visible(line, "0000ff"), page.top() + line
+
+
 def test_fit_keyboard_enter(s):
     """After Enter the next line, too, is wholly above the keyboard."""
     page = FittedPage(s)

@@ -247,6 +247,11 @@ static double line_in_sight(double top, double at, double part) {
 	return top;
 }
 
+/* Allow for the address bar coming and going on its own. */
+static bool room_for_keys(int before, int height) {
+	return before - height > before / 8;
+}
+
 /* Where that is looked at from. */
 static void near_place(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	struct near *near = &audience->near;
@@ -266,7 +271,12 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	}
 	zoom = within(zoom, ZOOM_LEAST, ZOOM_MOST);
 	zoom = zoom > 1 && zoom < 1.01 ? 1 : zoom;
-	if (near->height) zoom = fmin(zoom, near->old_zoom); // no nearer for having less room
+	bool typing = room_for_keys(near->height, audience->height);
+	if (typing) {
+		zoom = fmin(zoom, near->old_zoom); // no nearer for having less room
+	} else if (near->height) {
+		near->top = near->old_top; // go back as far as the last line allows
+	}
 	near->zoom = zoom;
 	near->x = frame.x + frame.width / 2.0;
 	near->y = frame.y + frame.height / 2.0;
@@ -287,6 +297,7 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	} else {
 		near->top = 0;
 	}
+	if (!typing) near->height = 0;
 	near->pressed = false;
 	if (zoom == 1) { // (a point of theirs is a point of the desktop)
 		near->x = floor(near->x) + audience->mx - floor(audience->mx);
@@ -1635,9 +1646,8 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	bool width_changed = width != audience->width;
 	struct near *fit = &audience->near;
 	if (fit->id && fit->zoom > 0 && !width_changed && !fit->height &&
-			height < audience->height && audience->height > width &&
+			room_for_keys(audience->height, height) && audience->height > width &&
 			audience->coarse && coarse && !audience->visiting) {
-		/* An upright phone makes room for Type in one or more steps. */
 		fit->height = audience->height;
 		fit->old_top = fit->top;
 		fit->old_zoom = fit->zoom;
@@ -1693,12 +1703,6 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		 * even when the keyboard arrived during the double tap delay. */
 		if (width_changed) {
 			fit->top = fit->at = 0;
-			fit->height = 0;
-		} else if (fit->height && height >= fit->height) {
-			/* Go back to what they were reading. Remember the new line if
-			 * it is still there when they ask to type again. */
-			fit->top = fit->old_top;
-			fit->at = within(fit->at, fit->top, fit->top + (height - bar - 1) / fit->old_zoom);
 			fit->height = 0;
 		}
 		fit->pressed = false;
