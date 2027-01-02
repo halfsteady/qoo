@@ -5121,6 +5121,119 @@ export default function Turns() {
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
 
 
+def test_game_turns():
+    """Four in a row: turns, the computer, somebody who takes its place, a game that goes on when qoo starts anew."""
+    with Session("game-turns") as q:
+        g = Played(q, library_source("fourinarow"), "(g) => ({board: g.board})")
+        k = (460 - 24) / 460
+        col = lambda c: 12 + (13 + (c + 0.5) * 62) * k
+        count = lambda: sum(v >= 0 for v in g.board or [])
+        def drop(who, c):
+            n = count()
+            g.press(who, col(c), 300)
+            g.until(lambda: count() > n, f"a piece in {c}")
+            time.sleep(0.9)
+        def after(board, c, who):
+            r = next((r for r in range(5, -1, -1) if board[r * 7 + c] < 0), None)
+            return None if r is None else board[:r * 7 + c] + [who] + board[r * 7 + c + 1:]
+        def four(b, who):
+            return any(all(0 <= r + i * dr < 6 and 0 <= c + i * dc < 7 and b[(r + i * dr) * 7 + c + i * dc] == who for i in range(4))
+                       for r in range(6) for c in range(7) for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)))
+        # One alone, against the computer: that one does not let three become four.
+        g.press(1)
+        time.sleep(1)
+        assert g.phase == "lobby", "it does not wait for a second one"
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.turn == "1", "to begin with the one who came first")
+        bot = g.names(bot=True)[0]
+        for n in range(1, 4):
+            drop(1, 0 if g.board[14] < 0 else 1)
+            g.until(lambda: count() == 2 * n and g.turn == "1", "its answer")
+            time.sleep(0.6)
+            assert not any(b and four(b, 0) for b in (after(g.board, c, 0) for c in range(7))), g.board
+        # Kim sits down where the computer was. What is not their turn does nothing.
+        kim = q.s.new_cursor("Kim")
+        g.press(kim, col(3), 300)
+        g.until(lambda: g.names() == ["1", "Kim"] and not g.names(bot=True), f"Kim in place of {bot}")
+        g.press(kim, col(3), 300)
+        time.sleep(0.8)
+        assert count() == 6 and g.turn == "1", (count(), g.turn)
+        # (A finger comes down on one column and slides to another: that is the one.)
+        q.cmd("move", 1, *q.at(g.w, col(1), 300))
+        q.cmd("button", 1, "left", "down")
+        q.cmd("move", 1, *q.at(g.w, col(5), 300))
+        time.sleep(0.3)
+        assert count() == 6, g.board
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: count() == 7 and g.board[35 + 5] == 0 or g.board[28 + 5] == 0, "a piece where it was let go")
+        time.sleep(0.9)
+        assert g.turn == "Kim"
+        # qoo starts anew: it goes on, and each has their own place again.
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.board == before and g.turn == "Kim", "the same game")
+        g.press(1, col(5), 300) # (not theirs)
+        g.until(lambda: not g.one("1")["away"] and g.one("Kim")["away"], "the one at the machine to be back")
+        assert q.s.new_cursor("Kim") == kim
+        drop(kim, 5)
+        assert g.turn == "1" and len(g.players) == 2, g.players
+        # By the keys as well.
+        drop(1, 5)
+        g.move(kim, col(6), 300)
+        q.cmd("button", kim, "right")
+        n = count()
+        for key in ("Left", "Left", "Down"):
+            q.cmd("key", kim, key)
+        g.until(lambda: count() == n + 1 and g.turn == "1", "a piece by the keys")
+        # On to four of them, by the shortest way there is from here.
+        def way(b, who, left):
+            for c in range(7) if left else ():
+                b2 = after(b, c, who)
+                if b2 and four(b2, who):
+                    if who == 0:
+                        return [c]
+                elif b2 and (rest := way(b2, 1 - who, left - 1)) is not None:
+                    return [c, *rest]
+        moves = next(m for m in (way(g.board, 0, n) for n in (1, 3, 5, 7)) if m)
+        for i, c in enumerate(moves[:-1]):
+            drop((1, kim)[i % 2], c)
+        g.press(1, col(moves[-1]), 300)
+        g.until(lambda: g.phase == "lobby", "the end")
+        data = q.data(g.id)
+        assert data.get("game") is None and {x["name"]: x["won"] for x in data["standings"]["by"].values()} == {"1": 1, "Kim": 0}, data
+
+
+def test_game_agent():
+    """An agent sits down like everybody else, is shown as one, and plays in its turn."""
+    with Session("game-agent") as q:
+        g = Played(q, library_source("fourinarow"), "(g) => ({board: g.board})")
+        k = (460 - 24) / 460
+        col = lambda c: 12 + (13 + (c + 0.5) * 62) * k
+        count = lambda: sum(v >= 0 for v in g.board or [])
+        share, _, _, raw = an_agent(q, "windows=all", "Finch")
+        def click(c):
+            x, y = q.at(g.w, col(c), 300)
+            return raw(f"click {share['cursor']} {round(x)} {round(y)}")
+        g.press(1)
+        time.sleep(0.2)
+        r = click(4)
+        assert r["ok"], r
+        g.until(lambda: g.phase == "play" and g.turn == "1", "it to begin with the two of them")
+        finch = g.players[1]
+        assert finch["name"] == "Finch" and finch["agent"] and not finch["bot"] and not g.one("1")["agent"], g.players
+        click(4) # (not its turn)
+        time.sleep(0.8)
+        assert count() == 0, g.board
+        g.press(1, col(3), 300)
+        g.until(lambda: count() == 1 and g.turn == "Finch", "a piece")
+        time.sleep(0.9)
+        click(4)
+        g.until(lambda: count() == 2 and g.board[35 + 4] == 1 and g.turn == "1", "the agent's")
+        time.sleep(0.9)
+        q.shot("game-agent")
+
+
 def test_game_snakes():
     """Snakes, in a small widget, with four people: each one's goes where they point, with a finger and with keys; one runs into
     another and is there again; somebody in the middle of it and somebody who goes away and comes back; who has won is kept."""
