@@ -5427,6 +5427,99 @@ def test_game_paint():
         assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
 
 
+def test_game_ring():
+    """Out of the ring: a press thrusts towards the pointer and has to load again; whoever is hit flies, and is out past the
+    edge; those who are still in get a point, and who did it one more; the floor falls. Then people who come, go and win."""
+    source = library_source("ring")
+    r = alone(source, """
+      const { on } = sit(g, 3), [p, o, x] = g.players, r = {};
+      const put = (...at) => {
+        g.size = g.full;
+        g.falls = 1e9;
+        g.over = 0;
+        g.players.forEach((q, i) => { const [a, b] = at[i] ?? [0, 0]; stand(g, q, 0); q.fell = at[i] ? 0 : 1e9; q.x = q.at.x = g.cx + a; q.y = q.at.y = g.cy + b; q.points = 0; });
+      };
+      const fast = (q) => Math.round(Math.hypot(q.vx, q.vy));
+      put([-150, 0], [100, 200]);
+      p.at.x += 260;
+      for (let k = 0; k < 40; k++) on();
+      r.rolls = fast(p);
+      press(g, p);
+      r.thrust = fast(p);
+      for (let k = 0; k < 12; k++) on();
+      const was = p.load;
+      press(g, p);
+      r.again = p.load === was;
+      for (let k = 0; k < 90; k++) on();
+      r.loaded = p.load;
+      put([-90, 0], [0, 0]); // from behind, at somebody who stands still
+      p.at.x = g.cx + 30;
+      press(g, p);
+      for (let k = 0; k < 20; k++) on();
+      r.passed = [fast(o), fast(p), Math.round(o.x - g.cx)];
+      put([g.full - 90, 0], [g.full - 30, 0], [0, -100]); // and one at the edge
+      p.at.x = g.cx + g.full + 60;
+      o.at.x = g.cx;
+      press(g, p);
+      r.edge = [];
+      for (let k = 0; k < 120 && !o.fell; k++) { on(); p.at.x = p.x - 40; if (!o.fell && Math.hypot(o.x - g.cx, o.y - g.cy) > g.size) r.edge.push(Math.hypot(o.x - g.cx, o.y - g.cy) - g.size); }
+      r.fell = !!o.fell;
+      r.points = g.players.map((q) => q.points);
+      put([0, 0], [0, 100]);
+      const size = g.size;
+      g.falls = 0.5;
+      for (let k = 0; k < 40; k++) on();
+      r.less = size - g.size;
+      return r;""", '{"others": 2, "rounds": 1}')
+    assert 120 < r["rolls"] < 170 and r["thrust"] > 300 and r["again"] and r["loaded"] == 0, r
+    assert r["passed"][0] > 2 * r["passed"][1] and r["passed"][2] > 30, r
+    assert r["fell"] and r["points"] == [2, 0, 1] and r["less"] == 32, r
+    for people, others in ((1, 2), (2, 2), (5, 2), (8, 2)):
+        rounds = alone(source, """const all = [];
+          for (let i = 0; i < ROUNDS; i++) {
+            let longest = 0;
+            all.push({ ...yield* round(g, { people: PEOPLE, seed: 90 + i, watch: (g) => { longest = Math.max(longest, g.t); } }), longest, game: g.game });
+          }
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(10 + 5 * max(people, others))), json.dumps({"others": others}))
+        many = max(people, others)
+        assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
+        # (In each of five rounds all but one fall. For the first there is a point for everybody else, and so on.)
+        most = 5 * (many * (many - 1) // 2 + many - 1)
+        assert all(x["seconds"] < 220 and x["longest"] < 50 and x["game"] == 5 and most * 0.7 < sum(x["points"]) <= most for x in rounds), rounds
+
+    with Session("game-ring") as q:
+        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", source), """(g) => ({board: {game: g.game, size: Math.round(g.size), on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load > 0])),
+            at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})""", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 303)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        # A finger comes down: that is a thrust, and where it slides they go.
+        q.cmd("move", kim.cursor, *g.spot(kim, 240, 303))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: g.board["load"]["Kim"], "a thrust")
+        q.cmd("button", kim.cursor, "left", "up")
+        # Robin comes in, in place of one of the computer's: that is for the next round.
+        robin = q.s.new_cursor("Robin")
+        time.sleep(2)
+        g.press(robin, 240, 303)
+        g.until(lambda: "Robin" in g.names() and len(g.players) == 4, "Robin to be in")
+        assert g.board["game"] > 1 or "Robin" not in g.board["on"], g.board
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 240, 303)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.board["game"] == 2 and g.phase == "play" and set(g.names()) == set(g.board["on"]), "the second round, with all of them", timeout=60)
+        # Ana walks off by herself: nobody else has to do anything for that.
+        g.move(ana, 20, 540)
+        g.until(lambda: "Ana" not in g.board["on"], "Ana to be out")
+        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        most = max(p["points"] for p in g.players)
+        assert most > 0 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
+
 
 def main():
     """Each in a process of its own, a few at the same time."""
