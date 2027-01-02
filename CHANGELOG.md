@@ -83,6 +83,10 @@
 - **Remove a pointer** by right-clicking a name in the bar. *Remove* is for someone at this machine, even with a mouse in hand. Their keyboard, mouse and windows become yours, so moving the mouse won’t bring the pointer back. Use *End the loan* for an agent or *Show out* for a remote visitor. The same action is at the top of their page in *Qooers*, alongside their devices. The former *More…* choices are on the page.
 - **When a second mouse moves, qoo asks whether it’s yours.** qoo remembers your answer. A laptop’s touchpad and stick share a pointer, as do a virtual machine’s mouse and tablet. Capturing a mouse in UTM used to add a second pointer. If a shortcut sends a keyboard or mouse to a new pointer, a card offers *Put it back*.
 - *Super* and a digit now send your keyboard only to an existing pointer. Otherwise the app receives the key. To create a pointer deliberately, use *Ctrl+Alt+Super* and a digit. The same card offers to undo it.
+- **Widgets have a name and a picture of their own.** *Name and picture…* in the menu of a widget opens its page. Give it a name, a description and one of more than 2,000 icons. Its picture in the lists is how it looks, as before, or one of your own, or one that you ask for in your own words. All of it stays when the widget is changed, copied, saved or taken away and put back, and *Give a copy…* hands on the name, the description and the icon.
+- **Copies are told apart.** *Duplicate* gives the next free name, such as *Star duel 2*, and you can type a better one right there. If you save a widget under a name that is already in *Yours*, you choose: put it in the place of that one, or save it beside it. The lists say what each was last asked to do, by whom and when.
+- **Nothing in Widgets goes with one press.** The bin is gone from the cards in *Yours*. *…* opens the page of a widget, and *Take it off the list…* there asks first. Afterwards *Undo* is right there, and for a week *Put it back* is under the list and in *History*. If you remove a widget on its desktop, *Undo* stays in its place for ten seconds.
+- **Saved widgets belong to whoever saved them.** Everybody can add one, from *From others* too. Only that person or an admin can rename it or take it off the list. Those saved before this are for admins.
 - **Widgets check before you describe a new one or a change.** If Claude Code is missing or signed out, the page explains setup or directs you to an admin. Creating widgets becomes available as soon as setup finishes. Everything else works without Claude Code.
 - **New widgets keep their buttons in view.** qoo checks each one for anything cut off at the sides, at its own size and smaller, and has it corrected once. *Draw*, *Score* and *Repository* fit again when small.
 - If creating or changing a widget fails, you get the full reason in plain words and *Try again* only when it can help. *Leave it* after a failed change now keeps a widget you’re trying out.
@@ -126,6 +130,8 @@
 - If personal desktops can’t be read, or can’t be saved for a minute, qoo says so. It keeps trying to save them by itself.
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.
+- A photo from a phone stands upright in a widget. It lay on its side if the phone had been turned.
+- The small question beside a widget, about what that may read, is no longer listed as a widget itself.
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
 - When an address sends a widget on to another one, only widgets that may use both get what is there. Before, one could receive what another had just read.
 - Several large pictures or texts can be pasted at the same time without one being cut short.

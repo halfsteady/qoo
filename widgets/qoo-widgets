@@ -9,6 +9,9 @@
     qoo-widgets add NAME                         one from the library
     qoo-widgets list | library                   those on the desktops | those there are
     qoo-widgets remove ID | back ID              take one away | bring it back
+    qoo-widgets name ID [NAME]                   what it is called (without NAME: as its file says)
+    qoo-widgets picture ID [FILE]                a PNG, JPEG or WebP for the lists, - for the
+                                                 standard input (without FILE: as it looks)
     qoo-widgets source ID                        its file
     qoo-widgets try FILE [ID]                    show a file as a widget (or as a change to
                                                  that one): for those who write them
@@ -29,6 +32,7 @@ An agent that was lent a cursor says so with QOO_SHARE=SECRET before these: libr
 list, check, add, try (a new one, or a change to its own), read, put, source and remove. They do
 what that share may do where its cursor is, and no more.
 """
+import base64
 import json
 import os
 import socket
@@ -38,6 +42,8 @@ import time
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
+
+MOST = 5 << 20 # (what goes to the hub is one line, and that has an end)
 
 # Again, but not if it ended in order (0) or there is one already (3). After three times in a row it
 # stays away: what it did not get over by then is not over the next time either. Ten minutes that
@@ -134,6 +140,14 @@ def main(argv):
         r = call({"op": "ask", "text": " ".join(rest), "by": by})
     elif what == "change" and len(rest) > 1:
         r = call({"op": "do", "id": rest[0], "what": "ask", "args": {"text": " ".join(rest[1:])}})
+    elif what == "name" and rest:
+        r = call({"op": what, "id": rest[0], "name": " ".join(rest[1:])})
+    elif what == "picture" and rest:
+        data = (sys.stdin.buffer if rest[1] == "-" else open(rest[1], "rb")).read(MOST + 1) if len(rest) > 1 else b""
+        if len(data) > MOST or len(rest) > 1 and not data:
+            print("there is nothing in it" if not data else "it is larger than 5 MB", file=sys.stderr)
+            return 1
+        r = call({"op": what, "id": rest[0], "data": base64.b64encode(data).decode()})
     elif what in ("keep", "dismiss", "remove", "save", "duplicate") and rest:
         r = call({"op": "do", "id": rest[0], "what": what})
     elif what == "do" and len(rest) > 1: # ID WHAT [JSON]: any of the chrome's

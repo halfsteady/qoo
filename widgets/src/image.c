@@ -65,6 +65,40 @@ static void jpeg_out(j_common_ptr info) {
 
 static void jpeg_quiet(j_common_ptr info, int level) {}
 
+/* How the telephone was held that took it, in quarters: it says so, and leaves the turning to us. */
+static int quarters(const struct jpeg_decompress_struct *info) {
+	for (jpeg_saved_marker_ptr m = info->marker_list; m; m = m->next) {
+		const unsigned char *p = m->data;
+		size_t n = m->data_length;
+		if (m->marker != JPEG_APP0 + 1 || n < 20 || memcmp(p, "Exif\0", 6)) continue;
+		p += 6, n -= 6;
+		bool little = p[0] == 'I';
+#define TWO(at) (little ? p[at] | p[(at) + 1] << 8 : p[at] << 8 | p[(at) + 1])
+		size_t at = little ? p[4] | p[5] << 8 | (size_t)p[6] << 16 | (size_t)p[7] << 24 : (size_t)p[4] << 24 | (size_t)p[5] << 16 | p[6] << 8 | p[7];
+		if (at > n || n - at < 2) return 0;
+		for (int left = TWO(at); left > 0 && n - at >= 14; left--, at += 12) {
+			if (TWO(at + 2) == 0x112) return TWO(at + 10) == 3 ? 2 : TWO(at + 10) == 6 ? 1 : TWO(at + 10) == 8 ? 3 : 0;
+		}
+#undef TWO
+		return 0;
+	}
+	return 0;
+}
+
+static cairo_surface_t *turn(cairo_surface_t *from, int quarters) {
+	int w = cairo_image_surface_get_width(from), h = cairo_image_surface_get_height(from);
+	cairo_surface_t *to = cairo_image_surface_create(CAIRO_FORMAT_RGB24, quarters % 2 ? h : w, quarters % 2 ? w : h);
+	cairo_t *cr = cairo_create(to);
+	cairo_translate(cr, quarters == 3 ? 0 : quarters % 2 ? h : w, quarters == 1 ? 0 : quarters == 3 ? w : h);
+	cairo_rotate(cr, quarters * M_PI / 2);
+	cairo_set_source_surface(cr, from, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(from);
+	return to;
+}
+
 static cairo_surface_t *read_jpeg(const unsigned char *data, size_t n) {
 	struct jpeg_decompress_struct info;
 	struct jpeg_trouble trouble;
@@ -79,6 +113,7 @@ static cairo_surface_t *read_jpeg(const unsigned char *data, size_t n) {
 	}
 	jpeg_create_decompress(&info);
 	jpeg_mem_src(&info, data, n);
+	jpeg_save_markers(&info, JPEG_APP0 + 1, 0xffff);
 	jpeg_read_header(&info, TRUE);
 	/* (No more of it than there is use for.) */
 	info.scale_num = 1;
@@ -96,10 +131,11 @@ static cairo_surface_t *read_jpeg(const unsigned char *data, size_t n) {
 		JSAMPROW row = to + (size_t)info.output_scanline * stride;
 		jpeg_read_scanlines(&info, &row, 1);
 	}
+	int turns = quarters(&info); // (that is gone with the end of it)
 	jpeg_finish_decompress(&info);
 	jpeg_destroy_decompress(&info);
 	cairo_surface_mark_dirty(surface);
-	return surface;
+	return turns ? turn(surface, turns) : surface;
 }
 
 static cairo_surface_t *read_webp(const unsigned char *data, size_t n) {
