@@ -5418,7 +5418,7 @@ def test_game_snakes():
     with Session("game-snakes") as q:
         source = library_source("snakes").replace("size: [480, 560]", "size: [360, 480]").replace("value: 2 }", "value: 0.8 }").replace("value: 5 }", "value: 3 }")
         source = source.replace("  const game = useGame({", "  const [, again] = useState(0);\n  useInterval(() => again((n) => n + 1), 100);\n  const game = useGame({")
-        g = Played(q, source, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, p.back > 0, p.body?.length ?? 0, p.points]]))})")
+        g = Played(q, source, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, p.out, p.body?.length ?? 0, p.points]]))})")
         ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
         place = lambda x, y: (360 * x, 46 + 434 * y) # (a part of the field; the line with the names is 46 high)
         def near(name, x, y):

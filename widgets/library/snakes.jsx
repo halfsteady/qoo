@@ -9,12 +9,12 @@ export const widget = {
     minutes: { label: "Minutes a round", type: "number", value: 2 },
     others: { label: "Snakes at least, with the computer’s", type: "number", value: 5 },
   },
-  sample: { players: [{ name: "Ana", color: "#ff9429", points: 41 }, { name: "Kim", color: "#4299ff", points: 36 }, { name: "Robin", color: "#f561ad", points: 27 }, { name: "Alex", color: "#4dd173", points: 18 }], run: 40 },
+  sample: { players: [{ name: "Ana", color: "#ff9429", points: 41 }, { name: "Kim", color: "#4299ff", points: 36 }, { name: "Robin", color: "#f561ad", points: 27 }, { name: "Alex", color: "#4dd173", points: 18 }], run: 34 },
 };
 
 const R = 9.5, GAP = 9;          // how thick a snake is, and how far apart its points are
 const SPEED = 148, TURN = 5.2;   // a second: how far, and how much it can turn (radians)
-const SLOW = 0.86;               // the computer's are to be caught
+const SLOW = 0.82;               // the computer's are to be caught
 const FOOD = ["#ffd166", "#ff8fa3", "#9be7ff", "#c8b6ff", "#b8f2a0", "#ffb37a"];
 
 const thick = (p) => R + Math.min(p.size / 130, 4.5); // (it shows who has grown)
@@ -23,19 +23,11 @@ const somewhere = (g) => ({ x: 20 + Math.random() * (g.w - 40), y: 20 + Math.ran
 
 /* A new one starts where there is most room, and looks to the middle. */
 function hatch(g, p) {
-  let best = null;
-  for (let i = 0; i < 12; i++) {
-    const x = 60 + Math.random() * (g.w - 120), y = 60 + Math.random() * (g.h - 120);
-    let room = 1e9;
-    for (const o of g.players) if (o !== p && o.body) for (const q of o.body) room = Math.min(room, Math.hypot(q[0] - x, q[1] - y));
-    if (!best || room > best.room) best = { x, y, room };
-  }
-  p.x = best.x;
-  p.y = best.y;
+  [p.x, p.y] = g.free(60, g.players.flatMap((o) => (o === p ? [] : o.body ?? [])));
   p.dir = Math.atan2(g.h / 2 - p.y, g.w / 2 - p.x) + (Math.random() - 0.5);
   p.body = [[p.x, p.y]];
   p.size = 60;
-  p.back = p.wait = p.age = 0;
+  p.wait = p.age = 0;
   if (!p.at.x && !p.at.y) { p.at.x = g.w / 2; p.at.y = g.h / 2; }
 }
 
@@ -44,12 +36,12 @@ function burst(g, p, by) {
   g.burst(p.x, p.y, "#ffffff", 8);
   if (by) { by.points += 10; g.float(p.x, p.y - 16, `${by.name} +10`, by.color); }
   p.body = [];
-  p.back = 1.6;
+  g.out(p, 2);
 }
 
 function step(g, dt) {
   for (const p of g.players) {
-    if (p.back > 0) { if ((p.back -= dt) <= 0) { hatch(g, p); g.burst(p.x, p.y, p.color, 12); } continue; }
+    if (p.out) continue;
     p.age += dt;
     // Where they want to go: to the pointer, or as the arrows say.
     const keys = p.way.x || p.way.y, far = Math.hypot(p.at.x - p.x, p.at.y - p.y);
@@ -79,9 +71,9 @@ function step(g, dt) {
   }
   // A head that runs into another one's body: that was it for now.
   for (const p of g.players) {
-    if (p.back > 0) continue;
+    if (p.out) continue;
     for (const o of g.players) {
-      if (o === p || o.back > 0) continue;
+      if (o === p || o.out) continue;
       const near = thick(o) + thick(p) * 0.6;
       const hit = o.body.some((q, i) => i > 0 && Math.abs(q[0] - p.x) < near && Math.abs(q[1] - p.y) < near && Math.hypot(q[0] - p.x, q[1] - p.y) < near);
       if (hit) { burst(g, p, o); break; }
@@ -91,10 +83,12 @@ function step(g, dt) {
   if ((g.gold -= dt) < 0) { g.gold = 11; g.food.push({ ...somewhere(g), worth: 5 }); }
 }
 
-/* The computer's: to what is good and near, and out of the way of what is not. */
+/* The computer's: to what is good and near, and out of the way of what is not. (It looks up now and
+ * then, as people do: seeing everything at once it would always win.) */
 function think(g, p, dt) {
-  if (p.back > 0 || !p.body.length) return;
   p.wait -= dt;
+  if ((p.blink = (p.blink ?? 0) - dt) > 0) return;
+  p.blink = 0.15 + Math.random() * 0.4;
   const ahead = [p.x + Math.cos(p.dir) * 46, p.y + Math.sin(p.dir) * 46];
   for (const o of g.players) if (o !== p && o.body) for (let i = 0; i < o.body.length; i += 2) {
     const [x, y] = o.body[i];
@@ -106,7 +100,7 @@ function think(g, p, dt) {
     return;
   }
   if (p.wait > 0) return;
-  p.wait = 0.5;
+  p.wait = 0.7;
   let best = null, least = 1e9;
   for (const f of g.food) {
     const d = Math.hypot(f.x - p.x, f.y - p.y) + Math.abs(between(p.dir, Math.atan2(f.y - p.y, f.x - p.x))) * 60 - f.worth * 30;
@@ -201,7 +195,7 @@ function draw(c, g) {
     c.fill();
   }
   const most = Math.max(...g.players.map((p) => p.points), 1);
-  for (const p of g.players) if (p.back <= 0 && p.body.length) snake(c, g, p, p.points === most);
+  for (const p of g.players) if (!p.out && p.body.length) snake(c, g, p, p.points === most);
 }
 
 export default function Snakes({ settings }) {
