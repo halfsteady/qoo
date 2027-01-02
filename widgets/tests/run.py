@@ -4851,6 +4851,18 @@ def test_close_on_a_phone():
             x, y = alex.spot(title, 0, 0)
             zoom = alex.see()["zoom"]
             assert near() == w["id"] and zoom >= 0.7 and x >= -1 and y >= 44 and y + w["height"] * zoom <= 781, (near(), w, x, y, zoom)
+        # The list of them is as large as the phone, whichever way that is held.
+        q.call(op="open", by=alex.cursor)
+        gallery = lambda: q.window_of("qoo.widgets")
+        for width, height in ((390, 780), (780, 390), (390, 780)):
+            q.cmd("audience", alex.id, "size", f"{width}x{height}+touch")
+            wait_for(lambda: (w := gallery()) and (w["width"], w["height"]) == (width, height - 44), gallery)
+            time.sleep(0.3)
+            assert near() == gallery()["id"] and alex.see()["zoom"] == 1, (near(), gallery(), alex.see()["zoom"])
+            assert alex.spot("Widgets", 0, 0) == (0, 44), alex.spot("Widgets", 0, 0)
+        q.cmd("close", gallery()["id"])
+        wait_for(lambda: near() == 0, near)
+
         id = add(HEARS)
         close(lambda: q.window(id), "Hears")
         # Undo fit: the whole desktop, and that is how it stays while nothing is asked for.
@@ -4858,6 +4870,14 @@ def test_close_on_a_phone():
         q.kept(id)
         time.sleep(0.6)
         assert near() == 0
+        # They press it, as small as it is: and the bar has the way to it.
+        fits = lambda: [i for i in q.cmd("panel", alex.cursor)["items"] if i["kind"] == "near"]
+        q.cmd("focus", alex.cursor, "none")
+        wait_for(lambda: not fits(), fits)
+        alex.cmd("click", *alex.spot("Hears", 100, 100))
+        wait_for(lambda: [(i["id"], i["says"]) for i in fits()] == [(q.window(id)["id"], "Fit")], fits)
+        alex.cmd("click", *alex.item("near", q.window(id)["id"]))
+        close(lambda: q.window(id), "Hears")
 
         # A copy is there instead of the one it was made from.
         q.cmd("view", alex.cursor, "near", q.window(id)["id"])

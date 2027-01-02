@@ -640,6 +640,38 @@ void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	}
 }
 
+/* How large one of our own windows has to be to fill their phone: it is laid out for
+ * any size, and large letters are worth more there than a large window. False: they
+ * are at no phone. (The keyboard may be there just now, and goes again.) */
+bool qoo_own_fill(struct qoo_cursor *cursor, int *width, int *height) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (!at_phone(audience)) {
+		return false;
+	}
+	*width = audience->width;
+	*height = audience->height - bar_height(audience);
+	int least = *width < 600 ? *width * 3 / 2 : 320;
+	*height = *height < least ? least : *height;
+	return true;
+}
+
+/* The list of widgets is up close, and their phone is turned, or folded out. */
+static void refill(struct qoo_audience *audience, struct qoo_toplevel *ours) {
+	struct wlr_box box;
+	qoo_toplevel_frame_box(ours, &box);
+	int w = ours->own_w + box.width - ours->content_w, h = ours->own_h + box.height - ours->content_h;
+	if (!qoo_own_fill(audience->cursor, &w, &h)) { // as it is on a monitor, if there is room
+		w = (int)fmin(w, audience->width);
+		h = (int)fmin(h, audience->height - bar_height(audience));
+	}
+	box.x += (box.width - w) / 2;
+	box.y += (box.height - h) / 2;
+	box.width = w;
+	box.height = h;
+	qoo_toplevel_set_frame_box(ours, &box);
+	qoo_toplevel_refit(ours);
+}
+
 /* So does a widget that they have added or gone to, a copy, or what is asked about one:
  * also when another widget or the list of them is up close. What else they have up close
  * stays. (When they have done with a question, what they had before comes back.) */
@@ -1715,6 +1747,11 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		if (sharper) {
 			qoo_launcher_redraw(cursor);
 		}
+	}
+	struct qoo_toplevel *ours = near && width_changed && cursor && audience->output ?
+		qoo_toplevel_by_id(audience->server, near) : NULL;
+	if (ours && ours->hands && !ours->widget) {
+		refill(audience, ours);
 	}
 	qoo_own_aim(audience);
 	if (cursor && audience->output && infinite(audience)) {
