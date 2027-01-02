@@ -5867,6 +5867,11 @@ function useTold(g, more) {
     def until(self, what, why, timeout=12):
         return wait_for(what, lambda: f"{why}: {self.q.data(self.id)}", timeout=timeout)
 
+    def picture(self):
+        """It alone, without the pointers, in its own points."""
+        size = self.w["content"]
+        return qoo_tests.shot_image(self.q.cmd("shot", "window", self.w["id"])).resize((size["width"], size["height"]))
+
 
 class Heard(Played):
     """The same, heard at once: what is kept is written down a second later, which is too late to say that nothing has happened."""
@@ -6354,7 +6359,9 @@ def test_game_dots():
     down = len(ends) // 2
     sides = [(r * n + c, (r + 1) * n + c, down + r * (n + 1) + c, down + r * (n + 1) + c + 1) for r in range(n) for c in range(n)]
     with Session("game-dots") as q:
-        g = Heard(q, library_source("dots").replace("value: 5", f"value: {n}"), "(g) => ({board: {lines: g.lines, boxes: g.boxes}})")
+        source = library_source("dots").replace("value: 5", f"value: {n}").replace("function draw(c, g) {", "function draw(c, g) { console.log('offer ' + JSON.stringify(shown(g)));")
+        assert "'offer '" in source
+        g = Heard(q, source, "(g) => ({board: {lines: g.lines, boxes: g.boxes, color: g.turn?.color}})")
         k = min((460 - 24) / field, (530 - 46 - 24) / field)
         def at(e, dx=0, dy=0): # (the middle of a line, in the widget)
             a, b, c, d = ends[e]
@@ -6378,14 +6385,32 @@ def test_game_dots():
             turn = turn if closed else 1 - turn
             if -1 in boxes:
                 g.until(lambda: same() and g.turn == ("Ana", "Kim")[turn], f"line {e}: {lines} {boxes} {points} {turn}")
-        # A finger comes down somewhere, slides on, and what it is at when it is lifted is taken; not before.
+        def offered(held=None):
+            with open(q.log) as f:
+                now = json.loads([x for x in f.read().split("\n")[:-1] if x.startswith("widget: offer ")][-1][14:])
+            return now if held is None else now == {"e": held[0], "held": held[1]}
+        def drawn(e): # (how much of a line across is in the colour of whose turn it is, and not only dashed)
+            image, y, color = g.picture(), round(at(e)[1]), [int(g.board["color"][i:i + 2], 16) for i in (1, 3, 5)]
+            dots = [image.getpixel((round(at(e, dx)[0]), y)) for dx in range(-26, 27)]
+            return sum(sum(abs(a - b) for a, b in zip(dot, color)) < 120 for dot in dots) / len(dots)
+        # Before somebody has pointed at it nothing is shown to them, not even where they pressed to begin.
+        time.sleep(0.3)
+        assert offered() is None, offered()
+        # Then the nearest free line is there, dashed: it is an offer. Under a finger it is as it would be.
         g.move(ana, *at(0, 0, 14))
+        wait_for(lambda: offered((0, False)), offered)
+        assert 0.15 < drawn(0) < 0.8, drawn(0)
         q.cmd("button", ana.cursor, "left", "down")
+        wait_for(lambda: offered((0, True)), offered)
+        wait_for(lambda: drawn(0) > 0.95, lambda: drawn(0))
+        # It slides on, and what it is at when it is lifted is taken; not before.
         g.move(ana, *at(4, -9, 12))
         g.stays("it is taken before the finger is lifted")
         q.cmd("button", ana.cursor, "left", "up")
         lines[4], turn = 0, 1
         g.until(lambda: same() and g.turn == "Kim", "the line where it was lifted")
+        time.sleep(0.3)
+        assert offered() is None, ("Kim has not pointed at it", offered())
         # Not hers any more, and what is taken is not taken again: the nearest free one is.
         g.press(ana, *at(8))
         g.stays("it is not her turn")
