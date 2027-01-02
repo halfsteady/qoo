@@ -699,8 +699,8 @@ resolution to stop following it.
 ### Widgets
 
 Open *Apps → Widgets* or right-click a desktop button in the bar and
-choose *Add a widget…*. Pick a clock, a to-do list, a drawing or another
-ready-made widget. People allowed to use it can work together with
+choose *Add a widget…*. Pick a clock, a to-do list, a drawing, a game or
+another ready-made widget. People allowed to use it can work together with
 separate pointers.
 
 Right-click a widget and choose *Name and picture…* to call it what you

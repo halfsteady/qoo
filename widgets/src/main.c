@@ -18,6 +18,7 @@
 
 #include "rt.h"
 
+char *game_js;
 static const char *assets = "/opt/qoo-widgets/share"; // (where they are in the container)
 
 /* In a bundle they are beside it. */
@@ -196,7 +197,10 @@ int main(int argc, char **argv) {
 	snprintf(path, sizeof(path), "%s/prelude.js", js ? js : assets);
 	char *prelude = read_file(path, NULL);
 	snprintf(path, sizeof(path), "%s/chrome.jsx", js ? js : assets);
-	char *chrome = read_file(path, NULL), *source = file ? read_file(file, NULL) : NULL;
+	char *chrome = read_file(path, NULL);
+	snprintf(path, sizeof(path), "%s/game.jsx", js ? js : assets);
+	game_js = read_file(path, NULL);
+	char *source = file ? read_file(file, NULL) : NULL;
 	if (app) {
 		snprintf(path, sizeof(path), "%s/%s.jsx", js ? js : assets, app);
 		source = read_file(path, NULL);
@@ -254,7 +258,7 @@ int main(int argc, char **argv) {
 			rounded(cr, 0, 0, w, h, corners);
 			cairo_clip(cr);
 		}
-		scene_paint(scene, cr, &all);
+		scene_paint(scene, cr, &all, PART_ALL);
 		cairo_destroy(cr);
 		cairo_surface_write_to_png_stream(surface, png_out, out);
 		cairo_surface_destroy(surface);

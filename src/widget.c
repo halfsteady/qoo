@@ -48,6 +48,8 @@
 #define SHOWN_MS 4000      // what somebody looked for is in front, at least
 #define ROOM 16            // between one widget and the next
 #define PULL 9             // so near they are drawn to where they line up
+#define MOST_DOWN 16       // keys that somebody holds down in it
+#define DOWN_MS 100        // how often it is looked whether they still do
 
 /* Somebody who is in a widget, or was. */
 struct hand {
@@ -55,7 +57,8 @@ struct hand {
 	struct qoo_hands *of;
 	uint32_t person; // the number of their cursor
 	bool in, typing;
-	char name[64];
+	char name[64], as[17];
+	struct { uint32_t id, seat; uint64_t enrollment; } who; // whom `as` was made of
 	uint32_t color;
 	uint32_t acted_at, pasted_at; // (the second: when they asked for what they have copied)
 	uint32_t pressed_at; // what the program that runs it has not asked about yet
@@ -65,6 +68,10 @@ struct hand {
 	struct wl_event_source *repeat;
 	uint32_t keycode, sym, mods, focus_gen;
 	char text[16];
+	/* And all that they hold down, as it was told of them. */
+	struct { uint32_t keycode, sym, focus_gen; } down[MOST_DOWN];
+	int ndown;
+	struct wl_event_source *still;
 	struct qoo_clip_read *read; // what they have copied, on its way
 };
 
@@ -255,19 +262,51 @@ static uint32_t color_of(struct qoo_cursor *cursor) {
 	return rgb;
 }
 
+static bool new_name(char name[33]);
+
+/* Who somebody is, for when they come back with another number. What qoo knows them by is not
+ * for a program somebody wrote: it gets a name made of that. */
+static void known_as(struct qoo_person *who, char as[17]) {
+	static char now[33]; // (whoever is only here this once is somebody else the next time qoo runs)
+	char key[80];
+	if (who->seat) {
+		snprintf(key, sizeof(key), "c:%u", who->seat);
+	} else if (who->enrollment) {
+		snprintf(key, sizeof(key), "e:%016" PRIx64, who->enrollment);
+	} else {
+		if (!now[0]) {
+			new_name(now);
+		}
+		snprintf(key, sizeof(key), "p:%u:%s", who->id, now);
+	}
+	g_autofree char *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA256, key, -1);
+	snprintf(as, 17, "%.16s", sum);
+}
+
 static void hand_said(struct hand *hand, struct qoo_cursor *cursor) {
 	const char *name = qoo_cursor_called(cursor);
 	uint32_t color = color_of(cursor);
-	if (!strcmp(hand->name, name) && hand->color == color) {
-		return;
+	if (strcmp(hand->name, name) || hand->color != color) {
+		snprintf(hand->name, sizeof(hand->name), "%s", name);
+		hand->color = color;
+		qoo_widget_v1_send_person(hand->of->resource, hand->person, hand->name, color,
+			cursor->who->agent ? QOO_WIDGET_V1_FLAG_AGENT : 0);
 	}
-	snprintf(hand->name, sizeof(hand->name), "%s", name);
-	hand->color = color;
-	qoo_widget_v1_send_person(hand->of->resource, hand->person, hand->name, color,
-		cursor->who->agent ? QOO_WIDGET_V1_FLAG_AGENT : 0);
+	struct qoo_person *who = cursor->who;
+	if (hand->who.id != who->id || hand->who.seat != who->seat ||
+			hand->who.enrollment != who->enrollment) {
+		hand->who.id = who->id;
+		hand->who.seat = who->seat;
+		hand->who.enrollment = who->enrollment;
+		known_as(who, hand->as);
+		if (wl_resource_get_version(hand->of->resource) >= QOO_WIDGET_V1_KNOWN_SINCE_VERSION) {
+			qoo_widget_v1_send_known(hand->of->resource, hand->person, hand->as);
+		}
+	}
 }
 
 static int hand_repeats(void *data);
+static int hand_holds(void *data);
 
 /* They are in it now: it is told who that is, if it does not know. */
 static struct hand *hand_get(struct qoo_hands *hands, struct qoo_cursor *cursor) {
@@ -278,16 +317,32 @@ static struct hand *hand_get(struct qoo_hands *hands, struct qoo_cursor *cursor)
 		hand->person = cursor->id;
 		hand->color = 1u << 24; // (no colour is that)
 		hand->repeat = wl_event_loop_add_timer(cursor->server->loop, hand_repeats, hand);
+		hand->still = wl_event_loop_add_timer(cursor->server->loop, hand_holds, hand);
 		wl_list_insert(&hands->hands, &hand->link);
 	}
 	hand_said(hand, cursor);
 	return hand;
 }
 
-static void hand_rests(struct hand *hand) { // no key is held any more
+static void hand_rests(struct hand *hand) { // no key is to come again
 	hand->keycode = 0;
 	if (hand->repeat) {
 		wl_event_source_timer_update(hand->repeat, 0);
+	}
+}
+
+static void hand_up(struct hand *hand, int i) { // this key is not down in it any more
+	uint32_t sym = hand->down[i].sym;
+	hand->down[i] = hand->down[--hand->ndown];
+	if (wl_resource_get_version(hand->of->resource) >= QOO_WIDGET_V1_KEY_UP_SINCE_VERSION) {
+		qoo_widget_v1_send_key_up(hand->of->resource, hand->person, sym);
+	}
+}
+
+static void hand_lets_go(struct hand *hand) {
+	hand_rests(hand);
+	while (hand->ndown) {
+		hand_up(hand, hand->ndown - 1);
 	}
 }
 
@@ -297,6 +352,9 @@ static void hand_free(struct hand *hand) {
 	}
 	if (hand->repeat) {
 		wl_event_source_remove(hand->repeat);
+	}
+	if (hand->still) {
+		wl_event_source_remove(hand->still);
 	}
 	wl_list_remove(&hand->link);
 	free(hand);
@@ -400,7 +458,7 @@ void qoo_widget_focused(struct qoo_toplevel *toplevel) {
 		if (hand->typing && (!cursor || cursor->focus != toplevel ||
 				!may(hands, cursor, QOO_USE))) {
 			hand->typing = false;
-			hand_rests(hand);
+			hand_lets_go(hand);
 			qoo_widget_v1_send_focus(hands->resource, hand->person, 0);
 		}
 	}
@@ -464,13 +522,23 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	}
 	struct qoo_hands *hands = cursor->focus->hands;
 	struct hand *hand = hand_get(hands, cursor);
+	int at = 0;
+	while (at < hand->ndown && hand->down[at].keycode != event->keycode) {
+		at++;
+	}
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		if (event->keycode == hand->keycode) {
 			hand_rests(hand);
 		}
+		if (at < hand->ndown) {
+			hand_up(hand, at);
+		}
 		return true;
 	}
 	hand_rests(hand);
+	if (at < hand->ndown || hand->ndown == MOST_DOWN) { // (on two keyboards; or more than there are fingers)
+		hand_up(hand, at < hand->ndown ? at : 0);
+	}
 	if (!may(hands, cursor, QOO_USE) ||
 			(key->mods & WLR_MODIFIER_LOGO)) { // (that is qoo's own)
 		return true;
@@ -486,7 +554,15 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	hand->mods = mods_of(key->mods);
 	hand_types(hand);
 	qoo_widget_v1_send_key(hands->resource, hand->person, hand->sym, hand->text, hand->mods);
-	if (xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
+	hand->down[hand->ndown].keycode = event->keycode;
+	hand->down[hand->ndown].sym = hand->sym;
+	hand->down[hand->ndown++].focus_gen = cursor->focus_gen;
+	if (hand->still) {
+		wl_event_source_timer_update(hand->still, DOWN_MS);
+	} else { // (nobody would see to it that it comes up)
+		hand_up(hand, hand->ndown - 1);
+	}
+	if (hand->repeat && xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
 		hand->keycode = event->keycode;
 		hand->focus_gen = cursor->focus_gen;
 		int delay = 450, every = 33;
@@ -494,6 +570,40 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		wl_event_source_timer_update(hand->repeat, every ? delay : 0);
 	}
 	return true;
+}
+
+/* Is that key down on a keyboard of theirs? */
+static bool key_down(struct qoo_cursor *cursor, uint32_t keycode) {
+	struct qoo_device *device;
+	wl_list_for_each(device, &cursor->server->devices, link) {
+		struct wlr_keyboard *kb = device->keyboard;
+		for (size_t i = 0; kb && device->cursor && i < kb->num_keycodes; i++) {
+			if (kb->keycodes[i] == keycode && qoo_visit_typing(device->cursor) == cursor) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* A key can come up where the widget does not hear of it: in a menu, or with the keyboard
+ * that it was on pulled out. None is to be held there for ever. */
+static int hand_holds(void *data) {
+	struct hand *hand = data;
+	struct qoo_toplevel *toplevel = hand->of->toplevel;
+	struct qoo_cursor *cursor = toplevel ? qoo_cursor_by_id(toplevel->server, hand->person) : NULL;
+	bool here = cursor && cursor->focus == toplevel && qoo_widget_typing(cursor) &&
+		may(hand->of, cursor, QOO_USE);
+	for (int i = hand->ndown - 1; i >= 0; i--) {
+		if (!here || hand->down[i].focus_gen != cursor->focus_gen ||
+				!key_down(cursor, hand->down[i].keycode)) {
+			hand_up(hand, i);
+		}
+	}
+	if (hand->ndown) {
+		wl_event_source_timer_update(hand->still, DOWN_MS);
+	}
+	return 0;
 }
 
 static int hand_repeats(void *data) {
@@ -538,6 +648,7 @@ void qoo_widget_person(struct qoo_cursor *cursor, bool gone) {
 			if (cursor->in == toplevel) {
 				qoo_widget_leave(cursor);
 			}
+			hand_lets_go(hand);
 			qoo_widget_v1_send_gone(hands->resource, hand->person);
 			hand_free(hand);
 		} else {
@@ -1980,7 +2091,7 @@ void qoo_widgets_init(struct qoo_server *server, struct wlr_compositor *composit
 	wl_list_init(&door.lids);
 	door.new_surface.notify = new_surface;
 	wl_signal_add(&compositor->events.new_surface, &door.new_surface);
-	door.global = wl_global_create(server->display, &qoo_widget_manager_v1_interface, 1,
+	door.global = wl_global_create(server->display, &qoo_widget_manager_v1_interface, 2,
 		server, manager_bind);
 	door.look = wl_event_loop_add_timer(server->loop, look, server);
 	wl_list_init(&visits);
