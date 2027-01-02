@@ -10,7 +10,7 @@ import time
 from support import (
     ROOT, wait_for, Vnc, Session, expect_file, panel_item, sheet_row, desktops_of, near, shot_pixel,
     shot_image, put, Guest, settled, look, RED, red_terminal, at_once, lend, screen_name, Told, titled,
-    refused, level, Browser, Own, in_picture, watched, until_the_clock_rests,
+    refused, level, Browser, Own, Wire, in_picture, watched, until_the_clock_rests,
 )
 
 
@@ -423,6 +423,130 @@ def test_a_desktop_paints_between_pictures(s):
     other.new("short")
     play(other, "short")
     assert desktops_of(s, "current") == 1
+
+
+class OwnPage(Own):
+    """The connection and visibility messages of one page, without a VNC server."""
+
+    def __init__(self, s, name):
+        super().__init__(s, name, home=True, bound=True)
+        self.name = "qoo-viewer-" + os.urandom(12).hex()
+        self.viewer = Wire(self.told["socket"], self.name)
+
+    def visibility(self, state):
+        self.s.cmd("audience", self.id, "viewer", self.name, state)
+        assert self.now()["sleeping"] == (state == "away")
+
+
+class Film(Told):
+    """Always one pending request. Only a callback can advance the film."""
+
+    def __init__(self, s, page):
+        super().__init__(s, page.cursor)
+        self.window = self.new("film")
+        self.do("frames", "film", "993366", 2000, "paced")
+
+    def full_speed(self, why):
+        self.listen()
+        wait_for(lambda: len(self.heard("painted")) >= 4, f"frames {why}", .35, interval=.01)
+        wait_for(lambda: len(self.heard("painted")) >= 36, f"full speed {why}", .9)
+        # 35 intervals at 60 Hz. Leave room for load, but catch 30 Hz and busy loops.
+        times = self.times()
+        assert 400 <= (times[35] - times[0]) % (1 << 32) <= 850, (why, times)
+
+    def times(self):
+        return [int(line.split()[2]) for line in self.heard("painted")]
+
+    def waiting(self):
+        time.sleep(.1)  # Let the last callback arrive.
+        self.listen()
+        time.sleep(.3)
+        assert len(self.heard("painted")) <= 1, self.times()
+
+    def quiet(self):
+        time.sleep(.1)
+        self.listen()
+        time.sleep(2.5)
+        times = self.times()
+        assert 2 <= len(times) <= 3, times
+        assert all(800 <= (b - a) % (1 << 32) <= 1250 for a, b in zip(times, times[1:])), times
+
+
+def test_frames_on_a_hidden_screen(s):
+    """A single page goes away and comes back. A new viewer also resumes a waiting app."""
+    alex = OwnPage(s, "Alex")
+    film = Film(s, alex)
+    time.sleep(1.1)
+    film.full_speed("before hiding")
+    alex.visibility("away")
+    film.quiet()
+    alex.visibility("front")
+    film.full_speed("on return")
+    alex.visibility("away")
+    film.waiting()
+    viewer = Wire(alex.told["socket"])
+    film.full_speed("with a new viewer")
+    viewer.line.close()
+    wait_for(lambda: alex.now()["sleeping"], "the new viewer to leave")
+    film.waiting()
+
+
+def test_frames_on_two_hidden_screens(s):
+    """A visitor keeps the desktop running. Two sleeping pages share one tick.
+    A loan keeps it running even while both pages are away."""
+    alex = OwnPage(s, "Alex")
+    film = Film(s, alex)
+    kim = OwnPage(s, "Kim")
+    level(s, kim.cursor, "desktop", f"home:{alex.who}", 1, "see")
+    kim.cmd("desktop", "home", alex.who)
+    assert kim.spot("film")
+    alex.visibility("away")
+    time.sleep(1.1)
+    film.full_speed("while Kim watches")
+    kim.visibility("away")
+    film.quiet()
+    share, agent = lend(s, f"screen=home:{alex.who}", "windows=all", "Helper")
+    assert agent.cmd("me")["cursor"]["live"]
+    time.sleep(1.1)
+    film.full_speed("during a loan")
+    s.cmd("unshare", share["id"])
+    film.waiting()
+
+
+def test_resize_on_a_hidden_screen(s):
+    """An app that needs a frame to answer a configure can resize between ticks."""
+    alex = OwnPage(s, "Alex")
+    film = Film(s, alex)
+    alex.visibility("away")
+    film.waiting()
+    film.listen()
+    wait_for(lambda: film.heard("painted"), "the slow tick just before resizing", 1.5, interval=.01)
+    s.cmd("tile", film.window, "right")
+    half = alex.told["width"] // 2
+    wait_for(lambda: s.windows()[film.window]["width"] == half, "the new size", .4, interval=.01)
+    assert film.heard("size")
+    film.full_speed("after resizing")
+
+
+def test_activity_on_a_hidden_screen(s):
+    """A shot, input or a new window gives a sleeping desktop time to update."""
+    alex = OwnPage(s, "Alex")
+    film = Film(s, alex)
+    alex.visibility("away")
+    for what, act in (
+        ("a shot", lambda: s.cmd("shot", "window", film.window)),
+        ("a shot of the page", lambda: s.cmd("shot", "audience", alex.id)),
+        ("a click", lambda: alex.cmd("click", *alex.spot("film"))),
+        ("a key", lambda: alex.cmd("key", "a")),
+        ("a new window", lambda: film.new("other", "size=120x90")),
+    ):
+        film.waiting()
+        act()
+        film.full_speed("after " + what)
+        time.sleep(.65)  # Let the second at full speed expire before the next action.
+        if what == "a shot":
+            times = film.times()
+            assert sum(700 <= (t - times[0]) % (1 << 32) < 1000 for t in times) >= 5, times
 
 
 def test_a_picture_of_a_desktop_by_itself(s):

@@ -588,6 +588,105 @@ static bool sleeping(struct qoo_audience *audience) {
 	return true;
 }
 
+/* Only slow a shadow when every cursor keeping it alive belongs to a sleeping
+ * screen. A loan, a visit or another audience on the desktop wins. */
+static bool quiet(struct qoo_shadow *shadow) {
+	struct qoo_server *server = shadow->server;
+	struct qoo_audience *a;
+	wl_list_for_each(a, &server->audiences, link) {
+		if (a->output == shadow->output && a->desktop == shadow->desktop &&
+				(a->prompted || !sleeping(a))) {
+			return false;
+		}
+	}
+	bool found = false;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->away_output != shadow->output || cursor->away_desktop != shadow->desktop ||
+				qoo_cursor_view(cursor) != shadow) continue;
+		a = qoo_audience_by_id(server, cursor->guest);
+		if (!a || a->cursor != cursor || a->output != shadow->output ||
+				a->desktop != shadow->desktop) {
+			return false;
+		}
+		found = true;
+	}
+	return found;
+}
+
+/* When who is there changes, not on every frame. A client may already be
+ * waiting for a callback, with no more damage to schedule a frame for it. */
+void qoo_audience_clocks(struct qoo_server *server) {
+	if (server->views_syncing) return; // once at the end of qoo_views_sync
+	struct qoo_shadow *shadow;
+	wl_list_for_each(shadow, &server->shadows, link) {
+		bool before = shadow->quiet;
+		shadow->quiet = quiet(shadow);
+		if (before && !shadow->quiet && shadow->wlr_output) {
+			wlr_output_schedule_frame(shadow->wlr_output);
+		}
+	}
+}
+
+/* Give apps a second at the usual rate to answer an input or configure,
+ * or draw what the next shot should see. The picture itself stays asleep. */
+void qoo_audience_prompt(struct qoo_output *output, int desktop) {
+	if (!output) return;
+	bool any = false;
+	struct qoo_audience *a;
+	wl_list_for_each(a, &output->server->audiences, link) {
+		if (a->output != output || a->desktop != desktop || !sleeping(a)) continue;
+		a->prompted = qoo_now_msec();
+		if (!a->prompted) a->prompted = 1;
+		wlr_output_schedule_frame(a->wlr_output);
+		any = true;
+	}
+	struct qoo_shadow *shadow = any ? qoo_view_of(output, desktop) : NULL;
+	if (shadow && shadow->wlr_output) {
+		shadow->quiet = false;
+		wlr_output_schedule_frame(shadow->wlr_output);
+	}
+}
+
+void qoo_audience_input(struct qoo_cursor *cursor) {
+	if (wl_list_empty(&cursor->server->audiences)) return;
+	struct qoo_output *output;
+	int desktop = qoo_cursor_desktop(cursor, &output);
+	qoo_audience_prompt(output, desktop);
+}
+
+static void pace_mirrors(struct qoo_audience *audience, struct timespec *now) {
+	for (int i = 0; i < audience->nitem; i++) {
+		struct qoo_toplevel *toplevel = audience->item[i].mirror ?
+			qoo_toplevel_by_id(audience->server, audience->item[i].id) : NULL;
+		if (toplevel) {
+			/* (Switched off, it still names the screen it was last on.) */
+			int x, y;
+			frame_done(&toplevel->tree->node,
+				wlr_scene_node_coords(&toplevel->tree->node, &x, &y), now);
+		}
+	}
+}
+
+/* The first look in each second serves all the sleeping screens together.
+ * Even mirrors of the same surface get one turn before the app can draw again. */
+static void quiet_tick(struct qoo_server *server) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (server->quiet_second == now.tv_sec) return;
+	server->quiet_second = now.tv_sec;
+	struct qoo_shadow *shadow;
+	wl_list_for_each(shadow, &server->shadows, link) {
+		if (shadow->quiet && shadow->scene_output) {
+			wlr_scene_output_send_frame_done(shadow->scene_output, &now);
+		}
+	}
+	struct qoo_audience *a;
+	wl_list_for_each(a, &server->audiences, link) {
+		if (!a->prompted && sleeping(a)) pace_mirrors(a, &now);
+	}
+}
+
 static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) {
 	if (!can_sleep(audience) || audience->keeper != audience->server->ipc_current) {
 		return "only the keeper of this screen can put it to sleep";
@@ -599,9 +698,11 @@ static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) 
 		if (!strcmp(what, "away")) {
 			watcher->away = true;
 			watcher->waiting = false;
+			qoo_audience_clocks(audience->server);
 		} else if (!strcmp(what, "front")) {
 			watcher->away = false;
 			watcher->waiting = true;
+			qoo_audience_clocks(audience->server);
 			/* Even on a still desktop, get a whole new frame to this viewer. */
 			struct wlr_output *output = audience->wlr_output;
 			pixman_region32_t all;
@@ -629,7 +730,8 @@ static void audience_frame(struct wl_listener *listener, void *data) {
 	} else if (audience->moved) {
 		qoo_own_people(audience); // (that is all that is another)
 	}
-	if (sleeping(audience) || (audience->visit && qoo_visit_asleep(audience->visit))) {
+	bool asleep = sleeping(audience);
+	if (asleep || (audience->visit && qoo_visit_asleep(audience->visit))) {
 		/* As for a shadow, pace the apps without drawing a buffer.
 		 * Damage stays until somebody asks or the monitor wakes. */
 		if (audience->wlr_output->needs_frame) {
@@ -641,17 +743,10 @@ static void audience_frame(struct wl_listener *listener, void *data) {
 	} else {
 		audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
 	}
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	for (int i = 0; i < audience->nitem; i++) {
-		struct qoo_toplevel *toplevel = audience->item[i].mirror ?
-			qoo_toplevel_by_id(audience->server, audience->item[i].id) : NULL;
-		if (toplevel) {
-			/* (Switched off, it still names the screen it was last on.) */
-			int x, y;
-			frame_done(&toplevel->tree->node,
-				wlr_scene_node_coords(&toplevel->tree->node, &x, &y), &now);
-		}
+	if (!asleep || audience->prompted) {
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		pace_mirrors(audience, &now);
 	}
 }
 
@@ -701,6 +796,11 @@ static int audience_look(void *data) {
 	struct qoo_audience *audience = data;
 	refresh(audience); // (if it is another picture now, a frame follows)
 	tell_owner(audience->server);
+	if (audience->prompted && qoo_now_msec() - audience->prompted >= 1000) {
+		audience->prompted = 0;
+		qoo_audience_clocks(audience->server);
+	}
+	quiet_tick(audience->server);
 	if (!audience->door && !audience->visiting) {
 		if (qoo_audience_present(audience)) { // (shown out, and nothing to be let in to till now)
 			door_make(audience);
@@ -797,6 +897,7 @@ static void watcher_destroy(struct wl_listener *listener, void *data) {
 	qoo_lock_forget_view(watcher->audience);
 	wl_list_remove(&watcher->destroy.link);
 	wl_list_remove(&watcher->link);
+	qoo_audience_clocks(watcher->audience->server);
 	free(watcher);
 }
 
@@ -894,6 +995,8 @@ static int door_open(int fd, uint32_t mask, void *data) {
 	watcher->destroy.notify = watcher_destroy;
 	wl_client_add_destroy_listener(watcher->client, &watcher->destroy);
 	wl_list_insert(&audience->watchers, &watcher->link);
+	qoo_audience_clocks(server);
+	wlr_output_schedule_frame(audience->wlr_output);
 	if (audience->input) {
 		qoo_cseat_handle(server, watcher->client);
 	}
@@ -1004,6 +1107,7 @@ static void audience_end(struct qoo_audience *audience) {
 	}
 	qoo_mirror_destroy(audience->carried);
 	wl_list_remove(&audience->link);
+	qoo_audience_clocks(audience->server);
 	items_clear(audience);
 	if (audience->timer) {
 		wl_event_source_remove(audience->timer);
@@ -1099,6 +1203,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 		return NULL;
 	}
 	wl_event_source_timer_update(audience->timer, LOOK_MS);
+	qoo_audience_clocks(server);
 	if (!visit) { // (that one is seen where it is, and nobody comes in for it)
 		wlr_output_create_global(audience->wlr_output, server->display);
 	}
@@ -1234,6 +1339,7 @@ struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 	if (!qoo_audience_present(audience)) {
 		return NULL;
 	}
+	qoo_audience_prompt(audience->output, audience->desktop);
 	struct wlr_box all = {0, 0, audience->width, audience->height}, taken;
 	return qoo_shot_of(audience->server, audience->wlr_output, NULL, audience->shown, &all,
 		NULL, NULL, most, path, false, &taken, width, height, done, data);
@@ -1586,6 +1692,7 @@ const char *qoo_audience_resize(struct qoo_audience *audience, int width, int he
 	if (!size_set(audience, width, height, dense)) {
 		return "their screen could not be made that big";
 	}
+	qoo_audience_prompt(audience->output, audience->desktop);
 	qoo_own_resize(audience, width, height, dense, coarse);
 	wlr_scene_rect_set_size(audience->ground, width, height);
 	qoo_audience_wallpaper(audience);
@@ -1702,6 +1809,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		}
 		qoo_homes_say(server, audience->cursor);
 		audience->keeper = bound ? server->ipc_current : NULL;
+		qoo_audience_clocks(server);
 	}
 	fprintf(out, "{\"ok\":true,\"joined\":%s,", there ? "true" : "false");
 	if (bound && qoo_own_home_hint(audience)) fputs("\"home_hint\":true,", out);

@@ -455,6 +455,7 @@ struct qoo_shadow {
 	uint32_t bar;     // ... and in its bar
 	int dx, dy; // from where things would be on the screen to where they are drawn
 	bool wanted, covered;
+	bool quiet; // only sleeping own screens keep this desktop going
 	struct wlr_output *wlr_output; // shown to nobody
 	struct wlr_scene_output *scene_output;
 	struct wlr_scene_tree *windows; // its windows' parent, at (dx, dy)
@@ -519,6 +520,7 @@ struct qoo_server {
 	unsigned nowners;      // (how many there were: the oldest one goes first)
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
 	struct wl_event_source *density_timer;
+	time_t quiet_second; // one tick for all the sleeping screens
 	struct wl_list captures;  // capture.link: how those get to them
 	struct wl_global *capture_global; // partial copies for viewers
 	uint32_t next_audience_id;
@@ -2306,6 +2308,9 @@ void qoo_audience_left(struct qoo_server *server, void *keeper);
 bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client,
 	const struct wl_global *global);
 void qoo_audience_touch(struct qoo_server *server);
+void qoo_audience_clocks(struct qoo_server *server);
+void qoo_audience_prompt(struct qoo_output *output, int desktop);
+void qoo_audience_input(struct qoo_cursor *cursor);
 void qoo_audiences_forget(struct qoo_server *server, uint32_t window);
 bool qoo_audience_next(struct qoo_output *output, int desktop, uint32_t *id,
 	const char **name);

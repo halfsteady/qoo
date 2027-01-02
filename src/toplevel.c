@@ -279,6 +279,7 @@ void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 	int b = border_width(toplevel);
 	int width = box->width - 2 * b;
 	int height = box->height - titlebar_height(toplevel) - 2 * b;
+	qoo_audience_prompt(toplevel->output, toplevel->desktop);
 	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
 		width > 1 ? width : 1, height > 1 ? height : 1);
 }
@@ -301,6 +302,7 @@ void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *bo
 	toplevel->anchored = edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP);
 	toplevel->anchor_right = box->x + box->width;
 	toplevel->anchor_bottom = box->y + box->height;
+	qoo_audience_prompt(toplevel->output, toplevel->desktop);
 	toplevel->anchor_serial = wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
 		width > 1 ? width : 1, height > 1 ? height : 1);
 	qoo_arrange_changed_of(toplevel);
@@ -2187,6 +2189,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (!toplevel->fullscreen && !toplevel->minimized) {
 		qoo_effect_open(toplevel);
 	}
+	qoo_audience_prompt(toplevel->output, toplevel->desktop);
 	if (came_of) {
 		qoo_launched_window(toplevel, came_of);
 	}

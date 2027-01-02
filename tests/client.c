@@ -36,7 +36,9 @@
  *     drop NAME                    end it for good: nothing of it is left
  *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
- *     frames NAME RRGGBB N [idle]  draw N times, waiting for the next frame each time (or only wait)
+ *     frames NAME RRGGBB N [idle|paced]
+ *                                  draw N times, waiting for the next frame each time (idle only waits).
+ *                                  With paced, report callback times and wait even to answer a resize
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME                   draw it twice as sharp
  *     opaque NAME [oversized|partial]  draw in ARGB and say which of it is opaque
@@ -125,7 +127,8 @@ struct surface {
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
 	int nspot, frames, round;
-	bool idle;
+	bool idle, paced;
+	uint32_t pending_configure;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
 	struct wp_viewport *viewport;
@@ -395,7 +398,16 @@ static void next_frame(struct surface *surface);
 static void painted(void *data, struct wl_callback *callback, uint32_t time) {
 	struct surface *surface = data;
 	wl_callback_destroy(callback);
-	say("painted %s", surface->name);
+	if (surface->paced) {
+		say("painted %s %u", surface->name, time);
+	} else {
+		say("painted %s", surface->name);
+	}
+	if (surface->pending_configure && surface->wl) {
+		xdg_surface_ack_configure(surface->xdg, surface->pending_configure);
+		surface->pending_configure = 0;
+		if (surface->frames == 1) draw(surface);
+	}
 	if (--surface->frames > 0 && surface->wl) {
 		next_frame(surface);
 	}
@@ -442,6 +454,10 @@ static void part_drop(struct surface *part) {
 static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
 	struct surface *surface = data;
 	if (surface->hiding) {
+		return;
+	}
+	if (surface->paced && surface->frames > 0) {
+		surface->pending_configure = serial;
 		return;
 	}
 	xdg_surface_ack_configure(xdg, serial);
@@ -1464,6 +1480,7 @@ static void obey(struct wl_display *display, char *line) {
 		it->color = color_of(word[2]);
 		it->frames = atoi(word[3]);
 		it->idle = !strcmp(word[4], "idle");
+		it->paced = !strcmp(word[4], "paced");
 		next_frame(it);
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);

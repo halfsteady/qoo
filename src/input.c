@@ -1169,6 +1169,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		if (!kept && device->cursor && qoo_guest_heard(device->cursor)) {
 			device->cursor->key_seq = ++server->seq;
 			device->cursor->last_keyboard = device;
+			qoo_audience_input(device->cursor);
 			key_to_app(device, device->cursor, event);
 		}
 		return;
@@ -1194,6 +1195,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	qoo_layout_typed(device);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
+		qoo_audience_input(cursor);
 	}
 	if (qoo_trying_key(device, keys_of(device), event->keycode,
 			event->state == WL_KEYBOARD_KEY_STATE_PRESSED)) {

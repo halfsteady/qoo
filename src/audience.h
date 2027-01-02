@@ -117,6 +117,7 @@ struct qoo_audience {
 	struct item *item; // from the back to the front
 	int nitem;
 	struct wlr_buffer *shown;
+	uint32_t prompted; // an app may need a frame to answer, even while asleep
 	bool dirty, behind; // (behind: the last picture could not be made)
 	struct wl_event_source *timer;
 	struct wl_listener frame, commit;

@@ -106,6 +106,7 @@ static void shadow_frame(struct wl_listener *listener, void *data) {
 		wlr_output_commit_state(shadow->wlr_output, &state);
 		wlr_output_state_finish(&state);
 	}
+	if (shadow->quiet) return; // paced by audience_look
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(shadow->scene_output, &now);
@@ -477,6 +478,7 @@ void qoo_views_sync(struct qoo_server *server) {
 		views_sync_once(server);
 	} while (server->views_again);
 	server->views_syncing = false;
+	qoo_audience_clocks(server);
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		qoo_sleep_schedule(output); // (a loan may have moved to a sleeping screen)

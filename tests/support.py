@@ -1396,11 +1396,11 @@ def shared_start(s, reply):
 class Own:
     """Somebody with a screen of their own, and what is where on it."""
 
-    def __init__(self, s, name, size="1200x760", by=None, *, home=False, touch=False):
+    def __init__(self, s, name, size="1200x760", by=None, *, home=False, touch=False, bound=False):
         self.s = s
         if touch:
             size += "+touch"
-        reply = (by or s).cmd("audience", "new", f"screen={size}", name)
+        reply = (by or s).cmd("audience", "new-bound" if bound else "new", f"screen={size}", name)
         self.told = reply["audience"] if home else shared_start(s, reply)
         self.dense = self.told["dense"]
         self.id, self.cursor, self.who = self.told["id"], self.told["cursor"], self.told["person"]

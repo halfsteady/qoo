@@ -1748,6 +1748,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	if (!qoo_cursor_live(cursor) && !turned_away(cursor)) {
 		return; // not on the desktop that is showing: nothing there is its to press
 	}
+	qoo_audience_input(cursor);
 	if (cursor->buttons_down++ == 0) {
 		qoo_cursor_glass(cursor, &cursor->press_x, &cursor->press_y);
 		qoo_own_pressed(cursor, true);

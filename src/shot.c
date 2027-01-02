@@ -560,6 +560,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
 	if (!scene_output || wlr_box_empty(&output->box)) {
 		return true; // (there is none, which is said elsewhere)
 	}
+	qoo_audience_prompt(output, view ? view->desktop : output->desktop);
 	if (!view) {
 		qoo_plane_tick(output);
 		qoo_picks_draw(server, output, NULL);

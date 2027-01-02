@@ -489,6 +489,7 @@ static void turn(struct qoo_audience *audience, struct qoo_output *output,
 	audience->output = output;
 	if (repaint) qoo_audience_wallpaper(audience);
 	audience->desktop = desktop;
+	qoo_audience_clocks(audience->server);
 	if (audience->home_near && output->home && qoo_home_owner(output) == audience->who) {
 		/* Their focus may still be parked until this move finishes. */
 		struct qoo_toplevel *window = qoo_toplevel_by_id(audience->server, audience->home_near);
@@ -528,6 +529,7 @@ void qoo_own_place(struct qoo_cursor *cursor) {
 	if (!output || wlr_box_empty(&output->box)) {
 		if (audience->output) {
 			audience->output = NULL; // (until there is a screen again)
+			qoo_audience_clocks(audience->server);
 			changed(audience);
 		}
 		return;
