@@ -1207,11 +1207,12 @@ def test_a_line_that_is_asked_about(s):
         return told
     keys = {}
 
-    assert here(main) == here(main, "7a") == {"to": "here", "ok": True, "screen": "main"}
+    assert here(main) == here(main, "7a") == {
+        "to": "here", "ok": True, "screen": "main", "picture": True}
     alex, robin = come(), come("Robin")
     first = here(alex)
     assert first["ok"] and first["to"] == "here" and first["screen"] == "own" and first["visit"]
-    assert first["homeHint"] is True and first["touchSizes"] is True
+    assert first["homeHint"] is True and first["touchSizes"] is True and first["picture"] is True
     assert here(alex) == here(alex, "x" * 32) == first
     assert here(robin)["visit"] != first["visit"]
     # The hint describes each new connection, even when the screen is already in use.

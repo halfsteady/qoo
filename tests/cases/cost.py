@@ -7,7 +7,7 @@ import time
 
 from pulse import Pulse
 from support import (
-    Own, Session, Told, card, lend, looks, overview, refused, right_click, settled, shot_pixel, titled,
+    until_the_clock_rests, Own, Session, Told, card, lend, looks, overview, refused, right_click, settled, shot_pixel, titled,
     wait_for,
 )
 
@@ -50,6 +50,7 @@ def test_the_map_is_drawn_once_for_a_picture(s):
     s.cmd("view", 1, "zoom", .8)
     settled(s)
     time.sleep(.5)
+    until_the_clock_rests(3)
     made, pictures = s.cmd("stats")["drawn"]["made"], of_screen(s)["pictures"]
     for i in range(200):
         s.cmd("view", 1, "pan", 3 if i < 100 else -3, 1)
