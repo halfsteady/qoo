@@ -43,7 +43,7 @@ const several = (n, one, many) => `${format.number(n)} ${n === 1 ? one : many}`;
 
 function engine() {
 	let rules = null, ins = [], queue = [], dealt = false, outcome = null, startsAt = 0, count = 0, ticking = 0;
-	let waits = [], outs = [], effects = [], until = 0, idle = native.now(), paused = false, began = 0, seen = "", hint = null, arm = null, thinks = null, keptAt = 0, placed = false, cameAt = 0, spot = [0.5, 0.5], writes = null;
+	let waits = [], outs = [], effects = [], until = 0, idle = native.now(), paused = false, began = 0, seen = "", hint = null, arm = null, thinks = null, asks = null, keptAt = 0, placed = false, cameAt = 0, spot = [0.5, 0.5], writes = null;
 	let area = { w: 480, h: 480 }, view = {}, repaint = 0, mark = "";
 	const icons = new Map(), hand = new Map(); // (the second: what is known of a player's pointer from the last time)
 
@@ -54,7 +54,7 @@ function engine() {
 	const of = (by) => (by ? g.players.find((p) => p.id === by.id && !p.bot) ?? null : null);
 	const handOf = (p) => { let k = hand.get(p); if (!k) hand.set(p, (k = {})); return k; };
 
-	const player = (by, bot) => ({ who: by.who, id: bot ? 0 : by.id, name: by.name, color: by.color, ink: "#000000", seat: 0, points: 0, bot: !!bot, agent: !!by.agent, away: false, out: false, rest: 0,
+	const player = (by, bot) => ({ who: by.who, id: bot ? 0 : by.id, name: by.name, color: by.color, ink: "#000000", seat: 0, points: 0, bot: !!bot, agent: !!by.agent, away: false, auto: false, out: false, rest: 0,
 		at: { x: g.w / 2, y: g.h / 2 }, down: false, way: { x: 0, y: 0 } });
 
 	function paint(p, others) {
@@ -168,7 +168,7 @@ function engine() {
 		const [, max] = limits();
 		if (rules.turns && free) {
 			say(`${by.name} goes on for ${free.name}`, by.color);
-			Object.assign(free, { who: by.who, id: by.id, name: by.name, agent: !!by.agent, bot: false, away: false, color: by.color });
+			Object.assign(free, { who: by.who, id: by.id, name: by.name, agent: !!by.agent, bot: false, away: false, auto: false, color: by.color });
 			paint(free, g.players.filter((p) => p !== free));
 			hand.set(free, { new: true });
 			repaint++;
@@ -189,9 +189,9 @@ function engine() {
 		return null;
 	}
 
-	function say(text, color) {
+	function say(text, color, ms = 2400) {
 		const mine = (hint = { text, color });
-		later(() => { if (hint === mine) { hint = null; native.dirty(); } }, 2400);
+		later(() => { if (hint === mine) { hint = null; native.dirty(); } }, ms);
 		native.dirty();
 	}
 
@@ -210,13 +210,30 @@ function engine() {
 		if (kept() && (rules.step ? native.now() > keptAt + 3000 : !waits.length)) keep();
 		tell();
 	}
-	/* The computer's turn, after a moment; and that of somebody who has been away for a while, if another one waits for it. */
+	/* The computer's turn, after a moment. And that of somebody who is away: if two or more wait for it, the computer goes
+	 * on for them after a while, and says so before; if it is only one, when that one wants it. (`auto`: so it stays until
+	 * they are back.) */
 	function think() {
-		const p = g.turn, due = p && (p.bot || (p.away && g.players.some((o) => !o.bot && !o.away)));
-		if (thinks && (!due || thinks.p !== p || thinks.bot !== p.bot)) { never(thinks.id); thinks = null; }
+		const p = g.turn, here = g.players.filter((o) => !o.bot && !o.away).length, now = !!p && (p.bot || (p.auto && here > 0)), gone = !!p && p.away && !p.auto, due = now || (gone && here > 1);
+		if (!gone || here !== 1) asks = null;
+		else if (asks?.p !== p) asks = { p, at: native.now() };
+		if (thinks && (!due || thinks.p !== p || thinks.now !== now)) { never(thinks.id); thinks = null; }
 		if (!due || thinks || waits.length) return;
-		const wait = p.bot ? until - native.now() + 250 : 25000 - (native.now() - handOf(p).gone);
-		thinks = { p, bot: p.bot, id: after(Math.max(wait, 650), () => { thinks = null; rules.bot(g, p, 0); }) };
+		if (now) thinks = { p, now, id: after(Math.max(until - native.now() + 250, 650), () => { thinks = null; rules.bot(g, p, 0); }) };
+		else { thinks = { p, now, at: Math.max(handOf(p).gone + 25000, native.now() + 5000) }; wait(); }
+	}
+	function wait() { // (its seconds are to be seen)
+		const { p, at } = thinks, left = at - native.now();
+		native.dirty();
+		if (left > 10) { thinks.id = later(wait, left % 1000 || 1000); return; }
+		thinks = null;
+		goOn(p);
+	}
+	const plays = (p, gap = " ") => `The computer plays for ${p.name}${gap}until ${p.name} is back`;
+	function goOn(p) {
+		p.auto = true;
+		say(plays(p, "\n"), p.color, 6000);
+		settle();
 	}
 	const after = (ms, fn) => later(() => { g.now = native.now(); fn(); settle(); native.dirty(); native.redraw(); }, ms);
 	function dropWaits() {
@@ -263,7 +280,7 @@ function engine() {
 	function back(by) {
 		const p = g.players.find((p) => p.away && !p.bot && p.who === by.who);
 		if (!p || of(by)) return;
-		Object.assign(p, { away: false, id: by.id, name: by.name });
+		Object.assign(p, { away: false, auto: false, id: by.id, name: by.name });
 		hand.delete(p);
 		look(0);
 		if (g.phase === "play") say(`${p.name} is back`, p.color);
@@ -382,7 +399,7 @@ function engine() {
 	/* Only if the line with everybody in it says something else now. */
 	function tell() {
 		let now = `${g.phase} ${g.points} ${Math.ceil(g.time)} ${g.turn ? g.turn.seat : ""} `;
-		for (const p of g.players) now += `${p.seat}${p.name}${p.color}${p.points}${p.out}${Math.ceil(p.rest)}${p.away} `;
+		for (const p of g.players) now += `${p.seat}${p.name}${p.color}${p.points}${p.out}${Math.ceil(p.rest)}${p.away}${p.auto} `;
 		if (now !== seen) { seen = now; native.dirty(); }
 	}
 
@@ -423,7 +440,7 @@ function engine() {
 	function act(p, fn, tells) { // (with turns: only if it is theirs)
 		if (p.out) return;
 		if (rules.turns && g.turn !== p) {
-			if (tells && g.turn) say(g.turn.away ? `${g.turn.name} is away. Somebody else can press to go on for them` : `It is ${g.turn.name}’s turn`, g.turn.color);
+			if (tells && g.turn && (!g.turn.away || g.turn.auto)) say(`It is ${g.turn.name}’s turn`, g.turn.color); // (that they are away is there already)
 			return;
 		}
 		if (rules.turns && waits.length) return;
@@ -693,7 +710,12 @@ function engine() {
 		get rules() { return rules; }, get view() { return view; }, get ins() { return ins; }, get outcome() { return outcome; }, get count() { return count; }, get paused() { return paused; },
 		get hint() { return hint; }, get repaint() { return repaint; }, get startsIn() { return startsAt ? Math.max(1, Math.ceil((startsAt - native.now()) / 1000 - 0.05)) : 0; },
 		get shown() { return !outcome || native.now() >= outcome.at + (rules.turns ? 1500 : 900); },
-		limits, machines, enough, lone,
+		limits, machines, enough, lone, say, plays,
+		get gap() { // whose turn it is and who is away: in how many seconds the computer goes on for them, or that it can
+			const p = rules.turns && g.phase === "play" ? g.turn : null;
+			return p?.away && !p.auto ? { p, left: thinks?.at ? Math.max(1, Math.ceil((thinks.at - native.now()) / 1000 - 0.05)) : 0, ask: asks?.p === p } : null;
+		},
+		goOn() { if (asks && e.gap?.p === asks.p && native.now() > asks.at + 900) goOn(asks.p); }, // (and not by a press that was for the field)
 		alone(by) { // the button for that
 			if (!ins.some((q) => q.id === by.id)) return enter(by);
 			if (native.now() > cameAt + 900) begin(); // (and not by a double press)
@@ -737,20 +759,20 @@ function Mark({ p, size = 22, text }) {
 }
 
 function Chip({ e, p, full, tiny, short, points, lead }) { // (`tiny`: how large)
-	const turn = e.g.turn === p && e.g.phase === "play", mine = `leave ${p.seat}`, armed = e.armed(mine);
-	const leave = p.bot || p.away ? undefined : (x) => { if (x.by.id === p.id) e.sure(mine, x.by, () => e.quit(p)); };
+	const turn = e.g.turn === p && e.g.phase === "play", mine = `leave ${p.seat}`, armed = e.armed(mine), seen = p.auto ? { ...p, bot: true } : p;
+	const leave = p.auto ? () => e.say(e.plays(p, "\n"), p.color) : p.bot || p.away ? undefined : (x) => { if (x.by.id === p.id) e.sure(mine, x.by, () => e.quit(p)); };
 	const rest = p.out && p.rest ? Math.ceil(p.rest) : 0; // (out for so many seconds)
-	const tip = rest ? `${p.name} is out for a moment` : p.out ? `${p.name} is out` : p.bot ? `${p.name}, the computer` : p.away ? `${p.name} is away` : `${p.name}${p.agent ? ", an agent" : ""}. Press twice to leave`;
+	const tip = rest ? `${p.name} is out for a moment` : p.out ? `${p.name} is out` : p.bot ? `${p.name}, the computer` : p.auto ? e.plays(p) : p.away ? `${p.name} is away` : `${p.name}${p.agent ? ", an agent" : ""}. Press twice to leave`;
 	if (tiny) { // (many of them on a phone: the colour and the number. Their names are on the field)
-		return <Row h={tiny} minW={tiny} px={short ? 6 : tiny < 26 ? 1 : 5} gap={3} radius={tiny / 2} shrink={0} bg={rest ? p.color + "/18" : p.color} opacity={!rest && (p.out || p.away) ? 0.35 : 1} border={turn ? "white" : rest ? p.color + "/60" : undefined} borderW={2} align="center" justify="center" tip={tip} onClick={leave}>
+		return <Row h={tiny} minW={tiny} px={short ? 6 : tiny < 26 ? 1 : 5} gap={3} radius={tiny / 2} shrink={0} bg={rest ? p.color + "/18" : p.color} opacity={rest ? 1 : p.auto ? 0.7 : p.out || p.away ? 0.35 : 1} border={turn ? "white" : rest ? p.color + "/60" : undefined} borderW={2} align="center" justify="center" tip={tip} onClick={leave}>
 			{lead && <Row left={0} right={0} top={-10} justify="center"><Icon name="crown" size={12} color="#ffd23f" fill /></Row>}
 			{short && <Text size={12} weight="medium" color={rest ? "dim" : p.ink}>{initial(p.name)}</Text>}
-			<Text size={tiny * 0.48} weight="bold" color={rest ? "text" : p.ink} tabular>{rest || (points ? p.points : initial(p.name))}</Text>
+			{p.auto && !points ? <Icon name="cpu" size={tiny * 0.6} color={p.ink} /> : <Text size={tiny * 0.48} weight="bold" color={rest ? "text" : p.ink} tabular>{rest || (points ? p.points : initial(p.name))}</Text>}
 		</Row>;
 	}
-	return <Row h={30} pl={4} pr={full || points ? 10 : 4} gap={6} radius={15} align="center" shrink={0} bg={armed ? "bad" : turn ? p.color : p.color + "/20"} opacity={rest ? 1 : p.out ? 0.35 : p.away ? 0.55 : 1} tip={tip} onClick={leave}>
+	return <Row h={30} pl={4} pr={full || points ? 10 : 4} gap={6} radius={15} align="center" shrink={0} bg={armed ? "bad" : turn ? p.color : p.color + "/20"} opacity={rest ? 1 : p.out ? 0.35 : p.auto ? 0.8 : p.away ? 0.55 : 1} tip={tip} onClick={leave}>
 		{lead && <Row left={4} w={22} top={-7} justify="center"><Icon name="crown" size={12} color="#ffd23f" fill /></Row>}
-		{rest ? <Box w={22} h={22} radius={11} shrink={0} border={p.color + "/60"} borderW={2} align="center" justify="center"><Text size={11.5} weight="bold" tabular>{rest}</Text></Box> : <Mark p={turn ? { ...p, color: p.ink, ink: p.color } : p} />}
+		{rest ? <Box w={22} h={22} radius={11} shrink={0} border={p.color + "/60"} borderW={2} align="center" justify="center"><Text size={11.5} weight="bold" tabular>{rest}</Text></Box> : <Mark p={turn ? { ...seen, color: p.ink, ink: p.color } : seen} />}
 		{full && <Text size={13} weight="semibold" lines={1} shrink={1} color={armed ? "white" : rest ? "dim" : turn ? p.ink : "text"}>{armed ? "Leave?" : p.name}</Text>}
 		{points && !armed && <Text size={13.5} weight="bold" tabular color={rest ? "dim" : turn ? p.ink : "text"}>{p.points}</Text>}
 	</Row>;
@@ -851,7 +873,7 @@ function Game({ of: g, how, back, draw, children }) {
 	const live = useCallback((c) => { if (!still()) g.now = native.now(); e.write("draw", c, (c, g) => pictures.current.draw?.(c, g)); if (g.phase !== "lobby" || !e.shown) e.inField(c, e.drawEffects, false); }, []);
 	const over = useCallback((c) => e.inField(c, e.drawEffects, false), []);
 	useEffect(e.names); // (after each round, too)
-	const { hint } = e, lobby = g.phase === "lobby" && e.shown;
+	const { hint, gap } = e, lobby = g.phase === "lobby" && e.shown;
 	return <Col>
 		<Head e={e} width={width} />
 		<Box flex={1} onDrag={e.drag} onMove={rules.step ? undefined : (x) => x && e.move(x)} cursor="default" quiet>
@@ -863,13 +885,21 @@ function Game({ of: g, how, back, draw, children }) {
 			{lobby && <Lobby e={e} how={how} width={width} height={height} />}
 			{lobby && e.moving() && <Canvas live draw={over} />}
 			{e.paused && g.phase === "play" && <Col bg="#0b0e15/72" align="center" justify="center" gap={8}><Icon name="pause" size={36} color="accent" /><Text size="xl" weight="bold" color="white">Paused</Text><Text color="white/80">Press to go on</Text></Col>}
-			{rules.open && g.phase === "play" && !g.players.length && how && !hint && <Said text={how} color="#ffffff" />}
-			{hint && <Said {...hint} />}
+			<Col left={14} right={14} bottom={14} gap={8} align="center">
+				{rules.open && g.phase === "play" && !g.players.length && how && !hint && <Said text={how} color="#ffffff" />}
+				{hint && <Said {...hint} stack={width < 420} />}
+				{gap && <Said text={`${gap.p.name} is away` + (gap.left ? `.\nThe computer plays for ${gap.p.name} in ${gap.left}` : rules.bot ? "" : `.\nSomebody else can press to go on for ${gap.p.name}`)} color={gap.p.color} stack={width < 420}>
+					{gap.ask && <Row h={42} px={18} gap={9} radius={21} align="center" shrink={0} bg="white/14" border="white/25" onClick={e.goOn}><Icon name="cpu" size={17} color="white" /><Text size={13.5} weight="semibold" color="white">Let the computer play on</Text></Row>}
+				</Said>}
+			</Col>
 		</Box>
 	</Col>;
 }
-function Said({ text, color }) {
-	return <Row left={14} right={14} bottom={14} justify="center"><Row px={14} py={8} gap={8} radius={17} bg="#1d212c/94" align="center" maxW="94%"><Box w={9} h={9} radius={5} shrink={0} bg={color} /><Text size={13} weight="medium" color="white" shrink={1}>{text}</Text></Row></Row>;
+function Said({ text, color, stack, children }) { // (`stack`: it is narrow. A line ends where the text says, and what there is to press is below)
+	const line = <Row gap={8} align="center" shrink={1}><Box w={9} h={9} radius={5} shrink={0} bg={color} /><Text size={13} weight="medium" color="white" shrink={1} tabular>{stack ? text : text.replace("\n", " ")}</Text></Row>;
+	if (!children) return <Row px={14} py={8} radius={17} bg="#1d212c/94" maxW="94%">{line}</Row>;
+	const Side = stack ? Col : Row;
+	return <Side px={stack ? 12 : 14} py={10} gap={stack ? 8 : 14} radius={22} bg="#1d212c/94" align="center" maxW="100%">{line}{children}</Side>;
 }
 
 Object.assign(globalThis, { useGame, Game });

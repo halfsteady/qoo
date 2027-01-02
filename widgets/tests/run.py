@@ -5295,6 +5295,86 @@ export default function Turns() {
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
 
 
+def test_game_waits_for_somebody():
+    """Whose turn it is can have gone. Two who wait for that see how long it takes until the computer goes on for them; one
+    alone is asked. So it stays until they are back, also when qoo starts anew."""
+    source = lambda name, n: """
+export const widget = {name: "NAME", size: [440, 420]};
+export default function Turns() {
+  const go = (g, p) => { g.log.push(p.name); g.next(); };
+  const game = useGame({players: [N, N], bots: true, turns: true, start(g) { g.log = []; }, press: go, bot: go});
+  return <Game of={game} how="Press." draw={(c, g) => { console.log("NAME draws"); g.name(c, g.turn, g.w / 2, 60); }} />;
+}
+""".replace("NAME", name).replace("N, N", f"{n}, {n}")
+    # (What is told draws it anew, too: so the seconds in fives.)
+    told = "(g) => ({board: {log: g.log, auto: g.players.filter((p) => p.auto).map((p) => p.name), gap: g.$.gap && [g.$.gap.p.name, Math.ceil(g.$.gap.left / 5) * 5, g.$.gap.ask]}})"
+    with Session("game-waits") as q:
+        three, two = (Played(q, source(name, n), told) for name, n in (("Three", 3), ("Two", 2)))
+        q.cmd("place", two.w["id"], 30, 60)
+        q.cmd("place", three.w["id"], 1000, 60) # (nobody is in the middle of the screen, where a pointer begins)
+        bea, ana, kim = (q.s.new_cursor(n) for n in ("Bea", "Ana", "Kim"))
+        for g, people in ((three, (bea, ana, kim)), (two, (bea, ana))):
+            for who in people:
+                g.press(who, 200, 300)
+                time.sleep(0.2)
+            g.until(lambda: g.phase == "play" and g.turn == "Bea", "to begin with who came first")
+        draws = lambda: [open(q.log).read().count(f"{name} draws") for name in ("Three", "Two")]
+        button = lambda: two.press(ana, 280, 375)
+        q.cmd("cursor-remove", bea)
+        gone = time.time()
+        time.sleep(0.3)
+        button() # (that was for the field)
+        two.until(lambda: two.board["gap"] == ["Bea", 0, True], "to be asked")
+        three.until(lambda: three.board["gap"] == ["Bea", 25, False], "its seconds")
+        # Only these are drawn, and nothing where nobody sees it.
+        time.sleep(1.5)
+        was, since = draws(), time.time()
+        time.sleep(4)
+        now = draws()
+        assert now[1] == was[1] and 2 <= now[0] - was[0] <= time.time() - since + 2, (was, now)
+        for who in (1, ana, kim):
+            q.cmd("desktop", who, 2)
+        time.sleep(1.2)
+        was = draws()
+        time.sleep(3)
+        assert sum(draws()) - sum(was) == 0, (was, draws())
+        for who in (1, ana, kim):
+            q.cmd("desktop", who, 1)
+        three.until(lambda: three.board["auto"] == ["Bea"], "the computer to go on for Bea", timeout=30)
+        assert time.time() - gone > 23, time.time() - gone
+        three.until(lambda: three.board["log"] == ["Bea"] and three.turn == "Ana", "what it does")
+        time.sleep(3)
+        assert two.board == {"log": [], "auto": [], "gap": ["Bea", 0, True]} and two.turn == "Bea", two.board
+        # Somebody wants it to, and it stays so.
+        button()
+        two.until(lambda: two.board["log"] == ["Bea"] and two.board["auto"] == ["Bea"] and two.turn == "Ana", "the computer to go on")
+        two.press(ana, 200, 200)
+        two.until(lambda: two.board["log"] == ["Bea", "Ana", "Bea"] and two.turn == "Ana", "it to go on with that", timeout=4)
+        # With three of them the next one goes: now only one is left, who is asked as well.
+        three.press(ana, 200, 200)
+        three.until(lambda: three.turn == "Kim", "Ana's turn to be over")
+        q.cmd("cursor-remove", kim)
+        three.until(lambda: three.board["gap"] == ["Kim", 0, True] and three.board["auto"] == ["Bea"], "to be asked about Kim")
+        # qoo starts anew: both are as they were.
+        q.again()
+        for g in (three, two):
+            g.w = q.window(g.id)
+        bea, ana = q.s.new_cursor("Bea"), q.s.new_cursor("Ana") # (Bea points at neither for now)
+        two.press(ana, 200, 200) # (that is hers)
+        two.until(lambda: two.board["auto"] == ["Bea"] and two.board["log"] == ["Bea", "Ana", "Bea", "Ana", "Bea"], "the computer still to play for Bea")
+        three.move(ana, 200, 200)
+        three.until(lambda: three.board["gap"] == ["Kim", 0, True] and three.board["auto"] == ["Bea"], "to be asked about Kim again")
+        # Who is back goes on from there.
+        two.move(bea, 200, 200)
+        two.until(lambda: two.board["auto"] == [] and not two.one("Bea")["away"], "Bea to be back")
+        two.press(ana, 200, 200)
+        two.until(lambda: two.turn == "Bea", "Ana's turn to be over")
+        time.sleep(2)
+        assert two.board["log"][5:] == ["Ana"] and two.board["gap"] is None, "the computer goes on for who is there"
+        two.press(bea, 200, 200)
+        two.until(lambda: two.board["log"][5:] == ["Ana", "Bea"], "Bea's own")
+
+
 def test_game_turns():
     """Four in a row: turns, the computer, somebody who takes its place, a game that goes on when qoo starts anew."""
     with Session("game-turns") as q:

@@ -179,12 +179,12 @@ export default function Stars() {
   button; the space bar does it, too). A finger covers what it is on and has no hovering: where the place matters, show it while `p.down` and take it at
   `release`, unless `e.cancelled`. `way(g, p, x, y)`: they pressed an arrow or WASD, or, in a game without `release`, slid a finger: x, y are −1, 0 or 1.
 - `turns: true`: one after the other. `g.turn` is whose turn it is, `press` comes only from them, `g.next()` goes on to the
-  next one (`g.next(p)`: to p). `bot` is called once when it is the computer's turn. No `step` is needed.
+  next one (`g.next(p)`: to p). `bot` is called once when it is the computer's turn, or that of somebody who is away and for whom it goes on (`p.bot || p.auto`; only `p.away`: they can still come back, so do nothing for them). The game says so, and asks if only one is left. No `step` is needed.
 - `together: true`: all of them against the game. Count in `g.points`. The best result is remembered.
 - `open: true`: no rounds and no waiting, whoever presses takes part (a puzzle, a shared board).
 - With `turns` or `open` the round is kept, also when qoo starts anew: then everything you put on `g` and `p` must be plain data.
 
-**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `out`, `rest` (seconds until they are in it again);
+**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `auto` (the computer plays for them until they are back), `out`, `rest` (seconds until they are in it again);
 `p.at.x`, `p.at.y` where they point (the arrow keys move that, too), `p.down` (they press), `p.way.x`, `p.way.y` (arrows held). Put your own on it.
 
 **g** also has: `g.end(p)` they have won (`[p, q]`: both, nothing: a draw, a text: what to say instead); `g.out(p)` is out, and the last one left has won;
