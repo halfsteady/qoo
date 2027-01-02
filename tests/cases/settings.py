@@ -1831,6 +1831,30 @@ def test_lending_without_the_adapter(s):
     s.alive()
 
 
+def test_a_page_keeps_its_place(s):
+    """When something above goes by itself, what the pointer is on does not jump away from it: a
+    press would be for something else, and on a small phone it would be out of sight."""
+    alex = Own(s, "Alex", "360x540")
+    c = alex.cursor
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("set", "agent.command", text="controlplaine-try")
+    s.cmd("sheet", c, "settings", "agents")
+    assert sheet_row(s, "needed", c) and not sheet_row(s, "lend-2", c)["visible"]
+    before = row_in_view(s, "lend-2", c)
+    s.cmd("move", c, before["x"] + 40, before["y"] + 20)
+    place = os.path.join(s.env["HOME"], ".local", "bin")
+    os.makedirs(place, exist_ok=True)
+    os.symlink("/bin/true", os.path.join(place, "controlplaine-try"))
+    wait_for(lambda: "needed" not in [r["id"] for r in sheet(s, c)["rows"]], "the page to go on")
+    now = sheet_row(s, "lend-2", c)
+    assert now["visible"] and now["enabled"] and now["y"] == before["y"], (before, now)
+
+
+test_a_page_keeps_its_place.settings = """installs = 2
+install.1 = Studio|https://studio.example||
+install.2 = Office|https://office.example||
+"""
+
 def test_lending_keeps_to_this_machine(s):
     """What is asked without encryption is asked of this machine only, also with a proxy for
     everything. And a name from elsewhere is not cut in the middle of a letter."""

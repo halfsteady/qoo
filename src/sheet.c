@@ -1014,18 +1014,82 @@ static int sheet_handle_timer(void *data) {
 	return 0;
 }
 
+/* Where the rows were before they were made again. */
+struct rows_were {
+	int n, at;   // how many, and the one to go by
+	bool picked; // that is the one they were at, and not only the first in sight
+	struct {
+		char id[sizeof(((struct sheet_row *)0)->id)];
+		int y;
+	} row[SHEET_MAX_ROWS];
+};
+
+static void rows_note(const struct qoo_sheet *sheet, struct rows_were *were) {
+	struct qoo_launcher *launcher = sheet->launcher;
+	/* The row they are at: where the pointer is, also if it can do nothing yet, or where
+	 * the keys have gone since. */
+	int at = sheet_row_at(launcher, sheet->px - launcher->x, sheet->py - launcher->y);
+	if (at < 0 || (sheet->picked_by && sheet->selected >= 0)) {
+		at = sheet->selected;
+	}
+	were->n = sheet->nrows;
+	were->at = -1;
+	for (int i = 0; i < sheet->nrows; i++) {
+		const struct sheet_row *row = &sheet->rows[i];
+		snprintf(were->row[i].id, sizeof(were->row[i].id), "%s", row->id);
+		were->row[i].y = row->y;
+		bool seen = !row->foot && row->y + row->h > sheet->scroll &&
+			row->y < sheet->scroll + sheet->ch;
+		if (seen && (were->at < 0 || i == at)) {
+			were->at = i;
+		}
+	}
+	were->picked = at >= 0 && were->at == at;
+}
+
+static int row_called(const struct qoo_sheet *sheet, const char *id) {
+	int i = id[0] ? sheet->nrows - 1 : -1;
+	while (i >= 0 && strcmp(sheet->rows[i].id, id)) {
+		i--;
+	}
+	return i;
+}
+
+/* If something above what they look at has gone, that stays where it is: nobody has moved it.
+ * (What is new is to be seen, so it may push the rest down.) Another row may be in the place
+ * of the one they were at. Then the ones before it tell where that is. */
+static void rows_hold(struct qoo_sheet *sheet, const struct rows_were *were) {
+	int now = -1, i = were->at;
+	for (; were->picked && i >= 0 && (now = row_called(sheet, were->row[i].id)) < 0; i--);
+	if (now < 0) {
+		for (i = were->at; i >= 0 && i < were->n &&
+			(now = row_called(sheet, were->row[i].id)) < 0; i++);
+	}
+	if (now >= 0 && sheet->rows[now].y < were->row[i].y) {
+		sheet->scroll = MAX(0, sheet->scroll - (were->row[i].y - sheet->rows[now].y));
+	}
+}
+
 void sheet_catch_up(struct qoo_sheet *sheet) {
 	struct qoo_launcher *launcher = sheet->launcher;
 	bool typing = sheet->selected >= 0 && sheet->selected < sheet->nrows &&
 		sheet->rows[sheet->selected].dirty;
 	if (!typing) {
+		static struct rows_were were;
 		int hover = sheet->hover, selected = sheet->selected, page_h = sheet->content_h;
+		int scroll = sheet->scroll;
 		uint64_t drawn = sheet->drawn;
+		rows_note(sheet, &were);
 		sheet_rebuild(launcher);
 		sheet->hover = hover < sheet->nrows ? hover : -1;
 		int width, height;
 		sheet_layout(launcher, &width, &height);
-		if (sheet->drawn != drawn || sheet->selected != selected ||
+		if (sheet->drawn != drawn) {
+			sheet->scroll = scroll; // (the layout may have taken it to the end of the page)
+			rows_hold(sheet, &were);
+			sheet_layout(launcher, &width, &height);
+		}
+		if (sheet->drawn != drawn || sheet->selected != selected || sheet->scroll != scroll ||
 				sheet->content_h != page_h || width != launcher->width ||
 				height != launcher->height) {
 			qoo_sheet_render(launcher);
