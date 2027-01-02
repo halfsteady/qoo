@@ -1104,6 +1104,9 @@ static void panel_render(struct qoo_panel *panel) {
 	for (int i = 0; i < n && panel->own; i++) {
 		in = panel->own->focus == windows[i] ? windows[i] : in;
 	}
+	/* (A widget they have pressed is in no list, but small like anything else.) */
+	struct qoo_toplevel *small = in || !panel->own || !panel->own->focus ||
+		!panel->own->focus->widget ? in : panel->own->focus;
 
 	/* Apps button. (In words as well if there is room for that; and it says so if
 	 * they may open none here.) */
@@ -1139,7 +1142,7 @@ static void panel_render(struct qoo_panel *panel) {
 	/* (Where the clock would be. On a small screen: a phone has one. And the way back
 	 * is there however wide it is, for who has turned their phone.) */
 	uint32_t near = panel->own ? qoo_own_near(panel->own) : 0;
-	const char *fit = near || (narrow && in && panel->own && qoo_own_near_can(panel->own, in)) ?
+	const char *fit = near || (narrow && small && qoo_own_near_can(panel->own, small)) ?
 		near_says(near) : NULL;
 	struct panel_item *zoom = NULL;
 	bool plane = !panel->view && qoo_plane_on(panel->output, panel_desktop(panel));
@@ -1319,7 +1322,7 @@ zoom:
 	if (fit) {
 		right -= clock_w;
 		qoo_rounded_rect(cr, right, by, clock_w, bh, 7);
-		bool hot = panel_hot(panel, PANEL_NEAR, near ? near : in->id);
+		bool hot = panel_hot(panel, PANEL_NEAR, near ? near : small->id);
 		if (near) {
 			const float *color = panel->own->color;
 			cairo_set_source_rgba(cr, color[0], color[1], color[2], hot ? 0.44 : 0.34);
@@ -1329,7 +1332,7 @@ zoom:
 		cairo_fill(cr);
 		qoo_text_size(PANEL_FONT, fit, 0, &tw, NULL);
 		qoo_text_draw(cr, PANEL_FONT, fit, right + (clock_w - tw) / 2.0, ty, 0, color_text);
-		panel_add_item(panel, PANEL_NEAR, near ? near : in->id, right, 0, clock_w, h);
+		panel_add_item(panel, PANEL_NEAR, near ? near : small->id, right, 0, clock_w, h);
 		right -= PANEL_GAP;
 	} else if (timed) {
 		right -= clock_w;

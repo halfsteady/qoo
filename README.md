@@ -275,14 +275,16 @@ up to 64 people, including named accounts, and reserves room for the owner.
   which applies to the next key. With the phone on its side the picture
   keeps its full width, and the line you type in slides into sight
   above the keyboard. Move it with two fingers. *Done* goes back.
+  Upright, with *Fit*, the window moves just as far as that line needs.
 - Tap the desktop name for desktops. *3 windows*, or the name of a single
   window, lists the windows, newest first: the app, and under it the
   window’s title. *Actions* beside a window or **…** for the current one
   opens its menu. The nine dots open *Apps*. Rotating the phone keeps
   menus open and preserves what you’ve typed.
 - In your own view, opening an app from the whole desktop brings its
-  window close. *Fit* does this for the current window. Press near the
-  top or bottom of a tall window to see more. *Undo fit*, in the same
+  window close. So does adding a widget or going to one. *Fit* does this for the current window. Press near the
+  top or bottom of a tall window to see more. Of a widget it shows all,
+  also with the phone on its side. *Undo fit*, in the same
   place, restores your view. On a wider screen use *Fit to my screen* and
   *Restore previous view* in the window menu.
 - Personal views have no overview or map. In the desktop list, choose
@@ -290,7 +292,9 @@ up to 64 people, including named accounts, and reserves room for the owner.
   host has audio controls.
 - Open *Clipboard → Transfer by hand* to move text. On HTTPS you can
   also choose *Paste from this device* or *Copy to this device* if the
-  browser allows it.
+  browser allows it. *Send a picture…* puts a photo on your clipboard in
+  qoo. Then paste it in an app. A picture you copied in qoo, a screenshot
+  for example, can be copied or saved to your device there.
 - A phone with three pixels per point starts at two. *High-res picture*
   on the join page requests all three. The default limit for extra
   detail is six million pixels (`qoo-door --points 6`). Available memory
@@ -698,6 +702,11 @@ Open *Apps → Widgets* or right-click a desktop button in the bar and
 choose *Add a widget…*. Pick a clock, a to-do list, a drawing, a game or
 another ready-made widget. People allowed to use it can work together with
 separate pointers.
+
+Right-click a widget and choose *Name and picture…* to call it what you
+like, or give it another icon or picture in the lists, such as one you copied.
+*Duplicate* makes a copy with a name of its own, and *Save to my widgets*
+keeps it for later. What you take away can be put back for a week.
 
 Describing a new widget or asking for changes requires Claude Code
 (`claude`) and uses the account configured for Widgets. Ready-made widgets
@@ -1124,6 +1133,9 @@ runs in the terminal, and `Ctrl+D` ends a shell. qoo knows terminals by their ap
 id (foot, Ghostty, kitty, Alacritty, WezTerm, GNOME Terminal, Console, Ptyxis,
 Konsole, Xfce's and more); `terminals =` in the config file adds others, with
 spaces between them.
+
+**In the windows of [a Mac's own apps](mac/README.md)** all keys are what they are on a
+Mac, `Cmd` too, so none of the above is needed there.
 
 **qoo's own** are where macOS has them, and else on `Ctrl+Cmd`:
 

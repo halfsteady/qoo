@@ -56,6 +56,7 @@ static struct win {
 	struct buffer buffers[BUFFERS];
 	struct { cairo_surface_t *surface; cairo_region_t *stale; int w, h; } under; // a picture of all that is under what moves
 	bool configured, quit, shown, asked_frame, frame_ready;
+	int why; // it ends, see ENDS_LOST
 	float scale;           // pixels to a point
 	float fine;            // the same, as it was asked for
 	float cw, ch;          // the widget's own part of it
@@ -484,8 +485,12 @@ static void chrome_tell(const char *json) { // "null": there is none
 
 /* ---- a new version of it, or another widget ---- */
 
+static char called[200]; // what somebody calls it, whatever it says itself (see 'N')
+
 static void title(void) { // it is called what it says it is
-	if (!win.toplevel || !win.scene->meta || win.options->app) return;
+	if (!win.toplevel || win.options->app) return;
+	if (called[0]) xdg_toplevel_set_title(win.toplevel, called);
+	if (called[0] || !win.scene->meta) return;
 	JSContext *ctx = win.scene->ctx;
 	JSValue m = JS_ParseJSON(ctx, win.scene->meta, strlen(win.scene->meta), "meta"), name = JS_GetPropertyStr(ctx, m, "name");
 	const char *s = JS_IsString(name) ? JS_ToCString(ctx, name) : NULL;
@@ -586,12 +591,28 @@ static void picture(const char *size) {
 	free(line.s);
 }
 
+/* How it ends if nobody has told it to: the hub writes that number down. */
+enum { ENDS_LOST = 5, ENDS_ALONE = 6 };
+
+/* qoo is not there any more, or did not like something and says what. */
+static int lost(void) {
+	const struct wl_interface *what = NULL;
+	uint32_t id = 0;
+	wl_display_dispatch_pending(win.display); // (that may be the last that came)
+	if (wl_display_get_error(win.display) == EPROTO) {
+		uint32_t code = wl_display_get_protocol_error(win.display, &what, &id);
+		fprintf(stderr, "widget: qoo has shown it out: %s#%u, error %u\n", what ? what->name : "something", id, code);
+	}
+	return ENDS_LOST;
+}
+
 static void from_hub(void) {
 	char part[65536];
 	ssize_t n = read(win.hub, part, sizeof(part));
 	if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
 	if (n <= 0) { // it has gone, and so does this: the next one starts it again
 		win.quit = true;
+		win.why = ENDS_ALONE;
 		return;
 	}
 	str_add(&win.in, part, n);
@@ -633,6 +654,10 @@ static void from_hub(void) {
 			free(items);
 			break;
 		}
+		case 'N': // N NAME, or nothing: as it says itself
+			snprintf(called, sizeof(called), "%s", line[1] ? line + 2 : "");
+			title();
+			break;
 		case 'S': // what it starts with
 			free(win.start);
 			win.start = strdup(line + 1);
@@ -1197,5 +1222,5 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		}
 	}
 	scene_save(win.scene);
-	return 0;
+	return win.quit ? win.why : lost();
 }

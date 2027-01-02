@@ -316,10 +316,15 @@ function engine() {
 	};
 	function quit(p) { // they do not want to go on
 		if (rules.turns || (rules.bot && !rules.join)) Object.assign(p, rules.bot ? { ...bot(), seat: p.seat, color: p.color, ink: p.ink, points: p.points, at: p.at } : { id: 0, away: true });
-		else if (rules.join || rules.open) { rules.leave?.(g, p); g.players = g.players.filter((o) => o !== p); }
+		else if (rules.open || (rules.join && (rules.bot || g.players.length > limits()[0]))) { rules.leave?.(g, p); g.players = g.players.filter((o) => o !== p); }
 		else { Object.assign(p, { id: 0, away: true }); g.out(p); }
 		handOf(p).gone = 0;
 		if (!g.players.some((o) => !o.bot && !o.away) && !rules.open) { stop(); return; }
+		if (rules.join && rules.bot && !rules.open) while (g.players.length < Math.max(limits()[0], machines())) { // (as when a round begins)
+			const b = bot();
+			seat(b);
+			rules.join(g, b);
+		}
 		settle();
 		native.dirty();
 	}
@@ -444,6 +449,7 @@ function engine() {
 			return;
 		}
 		if (rules.turns && waits.length) return;
+		g.now = native.now(); // (somebody can have pressed long before they let go)
 		fn();
 		settle();
 		native.dirty();
@@ -693,7 +699,8 @@ function engine() {
 		deal(s.players.map((p, i) => ({ id: i + 1, who: "s" + i, color: COLORS[i], ...p })));
 		rules = all;
 		g.phase = "play";
-		const now = waits;
+		const now = waits, { later } = g;
+		g.later = (ms, fn) => { if (g.phase === "play") fn(); }; // (nobody waits for it)
 		for (let i = 0; i < (s.run ?? 0) * (rules.turns ? 1 : 30) && g.phase === "play"; i++) {
 			if (rules.turns) rules.bot?.(g, g.turn, 0);
 			else { rested(1 / 30); for (const p of g.players) if (!p.out) rules.bot?.(g, p, 1 / 30); rules.step?.(g, 1 / 30); g.time = Math.max(0, g.time - 1 / 30); }
@@ -701,6 +708,7 @@ function engine() {
 		dropWaits();
 		waits = now;
 		until = 0;
+		g.later = later;
 		s.players.forEach((p, i) => { if (p.points !== undefined && g.players[i]) g.players[i].points = p.points; });
 		g.now = native.now() + 1e6; // (whatever was on its way has come there)
 	}

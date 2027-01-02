@@ -25,6 +25,7 @@ struct input {
 	struct instance *instance;
 	struct qoo_hands_v1 *hands;
 	struct actor points, types; // whose pointer and whose keyboard this is now
+	bool mac; // that keyboard is a Mac's: Command is where it is there
 	struct wl_pointer *pointer;
 	struct wl_keyboard *keyboard;
 	struct wp_cursor_shape_device_v1 *shape;
@@ -88,9 +89,12 @@ static void put_sequence(struct input *input, struct wire_out *out) {
 	wire_put_u32(out, ++input->instance->viewer->sequence);
 }
 
+static enum command_key command(const struct input *input) {
+	return input->mac ? COMMAND_SUPER : input->instance->viewer->command;
+}
+
 static uint8_t held(struct input *input) {
-	return input->state ?
-		mac_held(input->state, input->instance->viewer->command) : 0;
+	return input->state ? mac_held(input->state, command(input)) : 0;
 }
 
 static void put_place(struct input *input, struct wire_out *out) {
@@ -382,8 +386,7 @@ static int repeat_due(void *data) {
 	/* (Shift may have come since; but what was composed stays as it is.) */
 	struct mac_key means = input->down[at].sent;
 	if (means.code != WIRE_NO_KEY || means.letter) {
-		means = mac_key_for(input->state, input->repeating,
-			input->instance->viewer->command);
+		means = mac_key_for(input->state, input->repeating, command(input));
 	}
 	send_key(input, means, true, true);
 	wl_event_source_timer_update(input->repeat, input->repeat_every);
@@ -495,8 +498,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 		if (repeats) {
 			repeat_stop(input);
 		}
-		means = composed(input, code, mac_key_for(input->state, code,
-			input->instance->viewer->command));
+		means = composed(input, code, mac_key_for(input->state, code, command(input)));
 		means.held = held_besides(input, means.code);
 		input->down[input->ndown].key = code;
 		input->down[input->ndown++].sent = means;
@@ -576,9 +578,20 @@ static void hands_keyboard(void *data, struct qoo_hands_v1 *hands, uint32_t curs
 	}
 }
 
+/* Keys that are down by now were meant as the one before meant them, so they come up first. */
+static void hands_command(void *data, struct qoo_hands_v1 *hands, uint32_t mac) {
+	struct input *input = data;
+	if (input->focus && input->ndown) {
+		let_go_keys(input);
+		input_found(input, input->focus);
+	}
+	input->mac = mac;
+}
+
 static const struct qoo_hands_v1_listener hands_listener = {
 	.pointer = hands_pointer,
 	.keyboard = hands_keyboard,
+	.command = hands_command,
 };
 
 /* ---- the seat ------------------------------------------------------------- */

@@ -57,6 +57,8 @@
  *     env NAME                     say what is in the environment
  *     keys -                       from now on say which keys, by their numbers, and
  *                                  with what held: "struck NAME 46 down 4"
+ *     hands - VERSION              have it said whose hands those are ("hands 1 person"), and from
+ *                                  version 2 on which keyboard is a Mac's ("command 1")
  *     name NAME                    name that window to other programs: says the handle
  *     of NAME HANDLE               it is a dialog of the window with that handle
  *     timed NAME RRGGBB            draw it, and say when that was on the screen
@@ -143,6 +145,8 @@ static struct org_kde_kwin_server_decoration_manager *kde;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
 static struct xdg_toplevel_tag_manager_v1 *tags;
+static uint32_t hands; // the number of that global
+static bool viewer; // it asks for that from the beginning
 static struct zwlr_layer_shell_v1 *layers;
 static struct zwp_idle_inhibit_manager_v1 *idle;
 static struct wl_data_device_manager *clipboards;
@@ -1146,25 +1150,30 @@ static const struct ext_idle_notification_v1_listener quiet_listener = {
 	quiet_since, quiet_over,
 };
 
-/* A stand-in for the Mac viewer. Ordinary clients never bind this global. */
-static bool viewer;
-
-static void whose(void *data, struct qoo_hands_v1 *hands, uint32_t cursor, uint32_t kind) {
-	say("hands %u %u", cursor, kind);
+static void hands_pointer(void *data, struct qoo_hands_v1 *of, uint32_t cursor, uint32_t kind) {
+}
+static void hands_keyboard(void *data, struct qoo_hands_v1 *of, uint32_t cursor, uint32_t kind) {
+	say("hands %u %s", cursor, kind == QOO_HANDS_V1_KIND_PERSON ? "person" :
+		kind == QOO_HANDS_V1_KIND_AGENT ? "agent" : "unknown");
+}
+static void hands_command(void *data, struct qoo_hands_v1 *of, uint32_t mac) {
+	say("command %u", mac);
 }
 static const struct qoo_hands_v1_listener hands_listener = {
-	.pointer = whose, .keyboard = whose,
+	hands_pointer, hands_keyboard, hands_command,
 };
+
+/* As what shows the windows of a Mac does. Ordinary programs never ask for it. */
+static void hands_ask(struct wl_registry *registry, uint32_t version) {
+	struct qoo_hands_manager_v1 *all = wl_registry_bind(registry, hands,
+		&qoo_hands_manager_v1_interface, version);
+	qoo_hands_v1_add_listener(qoo_hands_manager_v1_get_hands(all), &hands_listener, NULL);
+}
 
 static void registry_global(void *data, struct wl_registry *registry,
 		uint32_t number, const char *what, uint32_t version) {
 	if (!strcmp(what, wl_compositor_interface.name)) {
 		compositor = wl_registry_bind(registry, number, &wl_compositor_interface, 6);
-	} else if (viewer && !strcmp(what, qoo_hands_manager_v1_interface.name)) {
-		struct qoo_hands_manager_v1 *manager = wl_registry_bind(registry, number,
-			&qoo_hands_manager_v1_interface, 1);
-		qoo_hands_v1_add_listener(qoo_hands_manager_v1_get_hands(manager), &hands_listener, NULL);
-		qoo_hands_manager_v1_destroy(manager);
 	} else if (!strcmp(what, wl_shm_interface.name)) {
 		shm = wl_registry_bind(registry, number, &wl_shm_interface, 1);
 	} else if (!strcmp(what, wl_subcompositor_interface.name)) {
@@ -1192,6 +1201,11 @@ static void registry_global(void *data, struct wl_registry *registry,
 		org_kde_kwin_server_decoration_manager_add_listener(kde, &kde_manager_listener, NULL);
 	} else if (!strcmp(what, xdg_toplevel_tag_manager_v1_interface.name)) {
 		tags = wl_registry_bind(registry, number, &xdg_toplevel_tag_manager_v1_interface, 1);
+	} else if (!strcmp(what, qoo_hands_manager_v1_interface.name)) {
+		hands = number;
+		if (viewer) {
+			hands_ask(registry, 1);
+		}
 	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
@@ -1324,6 +1338,8 @@ static void obey(struct wl_display *display, char *line) {
 		}
 	} else if (!strcmp(word[0], "keys")) {
 		say_keys = true;
+	} else if (!strcmp(word[0], "hands") && hands) {
+		hands_ask(wl_display_get_registry(display), (uint32_t)atoi(word[2]));
 	} else if (!strcmp(word[0], "panel") && layers) {
 		panel_new(word[1], word[2]);
 	} else if (!strcmp(word[0], "part") && parts && by_name(word[2])) {

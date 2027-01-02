@@ -341,7 +341,8 @@ static const char USAGE[] =
 	"      --label NAME     show this beside a paired Mac (--menu --socket PATH)\n"
 	"      --paired         a socket set up by qoo-door. Quit when it is unpaired\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
-	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
+	"  -s, --scale N        pixels for each point, 0.5 to 4 (else as many as the\n"
+	"                       screen has where the window is)\n"
 	"  -p, --program PATH   where the host is on the Mac, if ssh does not find\n"
 	"                       qoo-mac-host there: from /, or from your home folder\n"
 	"                       (a name without a / is looked for as a command)\n"
@@ -385,7 +386,7 @@ static struct door *door_or_status(struct viewer *viewer, const char *mac,
 }
 
 int main(int argc, char *argv[]) {
-	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1,
+	struct viewer viewer = { .command = COMMAND_ALT,
 		.linger = LINGER_SECONDS, .enough = AWAY_SECONDS, .program = "qoo-mac-host",
 		.said = { .capture = true, .input = WIRE_INPUT_ALLOWED } }; // (as it should be)
 	struct request request = { .kind = REQUEST_OPEN };
@@ -523,7 +524,7 @@ int main(int argc, char *argv[]) {
 		viewer.paired || label ? "--paired" : NULL,
 		viewer.command == COMMAND_SUPER ? "--command=super" :
 			viewer.command == COMMAND_CTRL ? "--command=ctrl" : NULL,
-		viewer.scale != 1.0 ? scale : NULL,
+		viewer.scale > 0 ? scale : NULL,
 		strcmp(viewer.program, "qoo-mac-host") ? "--program" : NULL,
 		strcmp(viewer.program, "qoo-mac-host") ? viewer.program : NULL,
 		viewer.socket ? "--socket" : NULL, whose,

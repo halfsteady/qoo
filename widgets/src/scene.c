@@ -966,7 +966,7 @@ static uint64_t words_sum(struct node *n) {
 static void inherit(struct table *old, struct node *n) {
 	struct node *was = table_get(old, n->id);
 	if (was && was->kind == n->kind) {
-		if (n->scroll) n->scrolled = was->scrolled;
+		if (n->scroll || was->scroll) n->scrolled = was->scrolled; // (that all of it scrolls turns out with its layout only)
 		if (n->kind == N_TEXT && was->layout && words_sum(was) == words_sum(n)) {
 			n->layout = was->layout;
 			n->layout_w = was->layout_w;
@@ -1684,6 +1684,7 @@ bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char
 	if (n) return false;
 	char name[64] = "", held[16];
 	if (key_name(sym)) snprintf(name, sizeof(name), "%s", key_name(sym));
+	else if ((mods & MOD_CTRL) && sym > ' ' && sym < 127) snprintf(name, sizeof(name), "%c", (char)sym); // (its text is none that can be read)
 	key_held(sym, held);
 	if (!name[0] && text) snprintf(name, sizeof(name), "%s", text);
 	if (!name[0]) return false;

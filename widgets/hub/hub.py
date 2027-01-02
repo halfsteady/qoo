@@ -23,7 +23,7 @@ import textwrap
 import time
 import urllib.parse
 
-from . import feed, history, library, maker, net, page, qoo, system
+from . import feed, history, library, maker, net, page, pictures, qoo, system
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE = 40 # (chars of a request that are shown)
@@ -31,7 +31,7 @@ SAMPLE = 40 # (chars of a request that are shown)
 # What the process of a widget may ask for as somebody who pressed something around it. What it
 # wants to be allowed is not among them: that is asked by a process of its own (see Question).
 AROUND = {"keep", "undo", "done", "dismiss", "stop", "change", "back", "ask", "again", "fix", "settings", "set", "save", "share", "share-copy", "share-file",
-          "versions", "version", "check", "set-up", "again-size", "duplicate", "remove", "closed"}
+          "versions", "version", "check", "set-up", "again-size", "duplicate", "remove", "closed", "call", "name", "name-saved"}
 FREE = {"done", "set", "closed", "remove"} # (and these without anybody: they are about itself)
 MOST = int(os.environ.get("QOO_WIDGETS_MOST") or 60) # widgets, in all
 MOST_OF_AN_AGENT = min(8, MOST) # of one agent
@@ -51,6 +51,7 @@ SOME = {"cpu": 0.34, "cores": [0.2, 0.6, 0.35, 0.8], "memory": {"used": 13.2e9, 
         "load": 2.1, "battery": {"level": 0.82, "charging": True}, "temperature": 54, "uptime": 273600, "host": "This computer"}
 
 
+STAYS = float(os.environ.get("QOO_WIDGETS_STAYS") or 10) # seconds, that a widget can be put back where it was with one press
 AWAY = float(os.environ.get("QOO_WIDGETS_AWAY") or 60) # seconds, until the list of widgets of somebody who has left is closed
 TOO_MUCH = "The system stopped it, three times: most likely it takes more memory than a widget may have"
 
@@ -120,6 +121,14 @@ def where(kept):
     return {**said, **{k: int(said[k]) for k in ("desktop", "x", "y") if re.fullmatch(r"-?\d+", said.get(k, ""))}}
 
 
+def key_of(who):
+    """What somebody is called where things are kept, as qoo has it (qoo_person_key in src/access.c). None:
+    they are known for no longer than they are here."""
+    if who.get("known"):
+        return "n:" + who["name"]
+    return f"c:{who['cursor']}" if who.get("cursor") and not any(who.get(k) for k in ("agent", "audience", "share")) else None
+
+
 def words(said):
     return "".join(f"{k}={v}\n" for k, v in said.items() if v is not None and "\n" not in str(v))
 
@@ -148,6 +157,8 @@ class Runner:
         self.raised = self.lifting = self.going = self.gone = False
         self.notice = self.noticed = None
         self.odd = 0 # how often it asked for what is not for it to ask
+        self.writing = {} # who is giving it a name, and since when that is certain
+        self.show_to = None # the cursor of who wants to see it now: at a phone it comes up close, once
 
     async def start(self):
         self.to, self.going, self.odd = None, False, 0
@@ -161,7 +172,8 @@ class Runner:
         env = dict(self.env)
         if "--check" not in self.args:
             self.raised = self.is_above() # (as it is told; that can change while it starts)
-            door, ticket = await self.hub.door((env.get("QOO_WIDGET_KEPT") or "near=1\n") + ("above=1\n" if self.raised else ""))
+            show, self.show_to = self.show_to, None
+            door, ticket = await self.hub.door((env.get("QOO_WIDGET_KEPT") or "near=1\n") + ("above=1\n" if self.raised else "") + (f"show={show}\n" if show else ""))
             if not door and "home" in where(env.get("QOO_WIDGET_KEPT")): # (see `fits`: without that it would be an ordinary window, for everybody)
                 raise Away
             if door: # (whose it is and who may use it is between qoo and us)
@@ -241,8 +253,12 @@ class Runner:
             if self.going:
                 return
             self.going = True
+        elif op == "call" and by and time.monotonic() - self.writing.get(by, -99) < 10:
+            pass # (a name comes letter by letter, and faster than we can ask about each)
         elif not await self.really(by, all_=True):
             return self.wonder(f"nobody pressed {op}")
+        elif op == "call":
+            self.writing[by] = time.monotonic()
         # (What comes of it can take a while, and something else is pressed meanwhile. But one press
         # is good for one of these, so there are never more of them than somebody pressed.)
         self.hub.soon(self.do(by, m))
@@ -479,6 +495,18 @@ class Check(Runner):
         return all_
 
 
+class Shown(Check):
+    """Somebody's picture, drawn in a box of its own: what comes out is one of ours."""
+
+    def __init__(self, hub, data, size, most, cut=None):
+        source, self.size = pictures.drawn(size, most, cut)
+        self.data = data
+        super().__init__(hub, source, {}, {}, allowed=lambda host, at_home: False)
+
+    async def image(self, url, fresh=False):
+        self.send(f"I {len(self.data)} {url}", self.data)
+
+
 class Widget(Runner):
     """One on a desktop."""
 
@@ -495,6 +523,7 @@ class Widget(Runner):
         self.saving = None
         self.asks_for = {} # what it wants to be allowed: name → what there is to say of that
         self.question = None
+        self.asker = None # who had it added or changed last
         self.failing = False
         self.resting = None # why it is not run any more, until it is another
         self.gone = self.looking = self.shown = False
@@ -526,6 +555,7 @@ class Widget(Runner):
                 await asyncio.sleep(0.2)
                 continue
             self.send("S" + json.dumps({"store": self.kept.data, "settings": self.about["settings"]}))
+            self.titled()
             source = self.kept.source()
             if self.resting:
                 self.broken(self.resting)
@@ -577,6 +607,10 @@ class Widget(Runner):
         self.send(f"L {len(source)}", source)
         self.offer()
 
+    def titled(self):
+        """What its window is called, whatever its file says."""
+        self.send("N " + library.given(self.about).get("name", ""))
+
     def broken(self, why):
         self.trouble, self.failing, self.for_admin = why, True, None
         self.show(None)
@@ -594,8 +628,8 @@ class Widget(Runner):
             if (self.chrome or {}).get("state") != "broken":
                 self.hub.soon(self.hub.maker.look()) # (can that be done? see look_again)
         # One strip is seen by everyone. Size it for the person who asked for the trial.
-        if self.touch and chrome and not chrome.get("needs") and chrome["state"] in ("trial", "ask", "changing", "kept"):
-            rows = 2 if chrome["state"] == "ask" else 1
+        if self.touch and chrome and not chrome.get("needs") and chrome["state"] in ("trial", "ask", "changing", "kept", "copy", "same", "saved"):
+            rows = {"ask": 2, "same": 3}.get(chrome["state"], 1)
             chrome = {**chrome, "tap": 44, "below": 8 + 2 * 6 + rows * 44 + (rows - 1) * 8}
         self.chrome = chrome
         if not self.to: # (it is shown when it has started)
@@ -608,7 +642,7 @@ class Widget(Runner):
 
     def offer(self):
         """What there is for it in the menu that qoo shows."""
-        items = ["change=Change it…"]
+        items = ["change=Change it…", "name=Name and picture…"]
         if self.fields():
             items.append("settings=Settings…")
         if len(self.about["asks"]) > 1 or self.about["version"] > 1:
@@ -882,6 +916,7 @@ class Widget(Runner):
     touch = False
 
     def requested_by(self, who):
+        self.asker = who.get("id") or self.asker
         self.for_admin = who.get("admin", False)
         self.touch = who.get("touch", False)
 
@@ -981,7 +1016,7 @@ class Widget(Runner):
             elif self.kept.source() and not trial:
                 self.show(None)
             else:
-                await self.hub.remove(self)
+                await self.hub.take(self, by, "dismissed")
         elif op == "stop":
             if self.busy:
                 self.busy.cancel()
@@ -1022,19 +1057,27 @@ class Widget(Runner):
             self.about["settings"][str(m["key"])] = m["value"]
             self.kept.save()
             self.tell(op="settings", value={m["key"]: m["value"]})
+        elif op == "call":
+            self.hub.call(self, name=m.get("name"))
+        elif op == "name":
+            await self.hub.gallery(by, None, "one", self.id)
+        elif op == "name-saved" and self.saved:
+            self.show(None)
+            await self.hub.gallery(by, None, "one", self.saved)
         elif op == "save":
-            library.save_mine(self.kept.source(), self.about)
-            self.note("saved", by)
+            if said := await self.hub.save(self, by, m):
+                return self.show({"state": "same", **said, "below": 122, "wide": 320})
             self.show({"state": "saved", "below": 52, "wide": 300})
         elif op == "share":
             self.show({"state": "share", "name": self.about["name"], "below": 76, "wide": 320})
         elif op == "share-copy":
-            await self.hub.qoo.copy(by, self.kept.source())
+            await self.hub.qoo.copy(by, await self.hub.to_give(self))
             self.note("shared", by, text="copied")
             self.show({"state": "said", "text": "Copied. Paste it wherever you like.", "below": 52, "wide": 300})
         elif op == "share-file":
-            to = library.unused(os.path.join(os.path.expanduser("~/Downloads"), library.slug(self.about["name"])), ".widget.jsx", self.kept.source())
-            library.write(to, self.kept.source())
+            source = await self.hub.to_give(self)
+            to = library.unused(os.path.join(os.path.expanduser("~/Downloads"), library.slug(self.about["name"])), ".widget.jsx", source)
+            library.write(to, source)
             self.note("shared", by, text="as a file")
             self.show({"state": "said", "text": f"In Downloads: {os.path.basename(to)}", "below": 52, "wide": 300})
         elif op == "versions":
@@ -1057,13 +1100,17 @@ class Widget(Runner):
             self.kept.save()
             await self.restart()
         elif op == "duplicate":
-            await self.hub.duplicate(self)
+            copy = await self.hub.duplicate(self, by)
+            copy.requested_by(await self.hub.requester(by))
+            copy.show({"state": "copy", "name": copy.kept.name, "below": 52, "wide": 320})
         elif op == "remove":
-            await self.hub.take(self, by)
+            await self.hub.take(self, by, "removed")
         elif op in ("allow", "refuse"): # (from outside: its own process cannot, see AROUND)
             await self.answered(str(m.get("name") or next(iter(self.asks_for), "")), op == "allow", by)
         elif op == "closed":
             await self.hub.remove(self)
+
+    saved = None # what it was saved as last
 
     def fields(self):
         """What can be set, from what it said of itself when it ran."""
@@ -1221,6 +1268,7 @@ class Question(Runner):
             if w:
                 self.beside = self.env["QOO_WIDGET_KEPT"] = self.place(w)
             self.asked, self.height = None, 0
+            self.show_to = await self.hub.cursor_of(self.widget.asker)
             self.put() # (to nobody yet: how high it has to be)
             await self.start()
             self.put()
@@ -1272,6 +1320,45 @@ class Question(Runner):
             await self.widget.answered(name, m.get("yes") is True, by)
 
 
+class Undone(Runner):
+    """What is left for a moment where a widget was that somebody took away: it may not have been
+    meant. (A small window like a Question, for the same people.)"""
+    around = {"undo", "closed"}
+
+    def __init__(self, hub, w, window, name):
+        at, scale = where(window["kept"]), window.get("scale") or 1
+        x = at.get("x", 0) + round(window["width"] / scale - 340) // 2
+        self.id, self.name = w.id, name
+        super().__init__(hub, ["--app", "undone", "--size", "340x62"], {"QOO_WIDGET_ID": "question", "QOO_WIDGET_TITLE": "Taken away",
+                                                                         "QOO_WIDGET_KEPT": words({**at, "x": x, "y": at.get("y", 0) + round(window["height"] / scale - 62) // 2, "top": None, "near": 1})})
+
+    def __str__(self):
+        return f"undo of {self.id}"
+
+    def is_above(self):
+        return True
+
+    async def run(self):
+        try:
+            await self.start()
+            self.send("B" + json.dumps({"name": self.name, "tap": self.touch}))
+            await asyncio.wait_for(self.process.wait(), STAYS)
+        except (Away, asyncio.TimeoutError):
+            pass
+        finally:
+            await self.stop()
+            self.hub.undone.discard(self)
+
+    touch = False
+
+    async def said(self, by, m): pass
+
+    async def pressed(self, by, m):
+        self.send("Q")
+        if m["op"] == "undo":
+            self.hub.bring_back(self.id, by)
+
+
 class Page:
     """One that is a page in a browser. It has nothing to say to us, and we nothing to it:
     we start it, lay it where it goes, and write down where it is."""
@@ -1281,6 +1368,7 @@ class Page:
     def __init__(self, hub, kept):
         self.hub, self.kept, self.id, self.about = hub, kept, kept.id, kept.about
         self.window, self.gone, self.listens = None, False, frozenset()
+        self.show_to = None
 
     def __str__(self):
         return f"{self.id} (page {self.about['page'].get('url') or 'pasted'})"
@@ -1288,9 +1376,11 @@ class Page:
     def load(self, source): pass
     def trial(self): pass
 
+    def titled(self): pass # (that is for the page to say)
+
     async def pressed(self, by, m):
         if m.get("op") == "remove":
-            await self.hub.take(self, by)
+            await self.hub.take(self, by, "removed")
         elif m.get("op") == "closed":
             await self.hub.remove(self)
 
@@ -1324,7 +1414,7 @@ class Page:
         async with self.hub.browsing: # (which window is whose can only be told one at a time)
             before, kept = await self.windows(), (self.about.get("kept") or f"width={size[0]}\nheight={size[1]}").strip() + f"\npage={self.id}\n"
             # (qoo knows of it before it comes, and lays it there, for whom it is, before anybody sees it.)
-            r = await self.hub.qoo.cmd("widget-page", text=kept)
+            r = await self.hub.qoo.cmd("widget-page", text=kept + (f"show={self.show_to}\n" if self.show_to else ""))
             if "home" in where(kept) and not r.get("home"): # (that has gone since it was asked for)
                 return False
             mark = r.get("mark", "")
@@ -1405,6 +1495,10 @@ class Gallery(Runner):
         self.view, self.more, self.told, self.ready = view, {}, None, []
         self.frame = asyncio.Event()
         self.removed = library.Removed()
+        self.saved = [] # those that were saved here, by whoever it was
+        self.one = self.undone = None # the one whose page is open; what can be undone with one press
+        self.called = {} # (who, which one) → what they have just called it
+        self.files = {} # what the pictures on this computer that it shows are called here → where they are
         self.on, self.sent = {}, set() # what the list of those on the desktops says; which pictures it has
         self.left = None # since when they are not here
         # (What it lists is what they may see, and not what others on their desktop may: so nobody
@@ -1414,7 +1508,8 @@ class Gallery(Runner):
     def __str__(self):
         return "gallery"
 
-    around = {"ask", "add", "add-link", "add-page", "forget", "closed", "view", "go", "bring", "take", "put-back", "put-here", "check"}
+    around = {"ask", "add", "add-link", "add-page", "forget", "closed", "view", "go", "bring", "take", "put-back", "put-here", "check",
+              "one", "call", "picture", "own-picture", "pictures", "ask-picture", "stop-picture", "save", "duplicate", "list-again", "undo"}
     for_admins = {"making", "key", "who-may-ask", "try-out", "forget-history"}
     around |= for_admins
 
@@ -1423,8 +1518,8 @@ class Gallery(Runner):
         try:
             self.hub.soon(self.hub.maker.look()) # (it is known by the time there is something to be seen)
             await self.start()
-            self.told = None # (what it was told before that, it has not heard)
-            await self.show(self.view)
+            self.told, self.has_icons = None, False # (what it was told before that, it has not heard)
+            await self.show(self.view, self.one)
             following = self.hub.soon(self.follow())
             watching = self.hub.soon(self.watch_owner())
             await self.process.wait()
@@ -1437,6 +1532,8 @@ class Gallery(Runner):
             if self.hub.galleries.get(self.person) is self:
                 self.hub.galleries.pop(self.person)
 
+    has_icons = False
+
     async def get_ready(self):
         """Somebody is about to ask for one: can they?"""
         if not await self.hub.maker.look():
@@ -1446,7 +1543,8 @@ class Gallery(Runner):
     async def fill(self, **more):
         """What is said once is said until something else happens."""
         self.more = more
-        self.ready = [{k: v for k, v in w.items() if k != "file"} for w in library.library(self.hub.built_in)]
+        self.ready = [{k: v for k, v in w.items() if k != "file"} for w in library.library(self.hub.built_in) if not w["mine"]]
+        self.saved = library.saved()
         await self.put()
 
     async def here(self):
@@ -1468,13 +1566,27 @@ class Gallery(Runner):
         # (What it takes before one can be made; nothing is said of that until it is known.)
         needs = self.hub.maker.told("Making new widgets", admin, bool(self.more.get("again"))) if may else {"text": "Only admins can have new widgets made here."}
         now = {"state": "gallery", "view": view, "admin": admin, "needs": needs, "maker": not needs and (self.hub.maker.looked is not None or None), "count": count,
-               "widgets": self.ready, **self.more}
+               "widgets": [*self.ready, *(self.card(w, who) for w in self.saved)], **self.more}
+        if who.get("touch"):
+            now["tap"] = True
+        if self.undone and time.monotonic() - self.undone["since"] < 30:
+            now["undo"] = {k: self.undone[k] for k in ("n", "text")}
+        if view == "add":
+            now["off"] = [{"id": w.slug, **{k: w.called()[k] for k in ("name", "icon")}, "why": w.about["off"].get("why"), "at": int(os.stat(w.dir).st_mtime)} for w in self.hub.off_the_list(who)]
+        if view == "one":
+            now["one"] = await self.about_one(who)
+            if not now["one"] and (await self.hub.qoo.cmd("locked")).get("locked"): # (then none is found, and nobody sees this)
+                return
+            if not now["one"]: # (somebody took it away meanwhile)
+                self.view, self.one = "add" if str(self.one).startswith("mine/") else "on", None
+                return await self.fill(trouble="It is not there any more")
+            now["copied"] = await self.hub.has_copied(self.by)
         if view == "on":
             now["on"] = list(self.on.values())
             private = {"name": "A widget of somebody’s own", "icon": "lock"} # (others may be looking at this, too)
 
             def mine(id):
-                return self.hub.took.get(id) == self.person
+                return self.hub.is_theirs(id, who)
 
             now["gone"] = self.removed.recent(admin, mine)
             for row in now["gone"]:
@@ -1482,12 +1594,64 @@ class Gallery(Runner):
                     row.update(private)
             now["held"] = [{"id": id, **private} for id in self.hub.held] if admin else []
         elif view == "history" and admin:
-            now.update(history=self.hub.history.told(who.get("name")), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
+            now.update(history=self.still(self.hub.history.told(who.get("name"))), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
         elif view == "settings" and admin:
             now.update(making=self.hub.maker.describe(), only_admins=await self.hub.only_admins())
         if view == self.view and now != self.told: # (and nobody has gone on to something else meanwhile)
             self.told = now
             self.send("B" + json.dumps(now))
+
+    def card(self, w, who):
+        """One that was saved, in the list of those that can be added."""
+        yours, called = self.hub.yours(w, who), w.called()
+        return {"id": w.id, "mine": True, **{k: called.get(k) for k in ("name", "about", "icon", "size")}, "yours": yours, "may": yours or bool(who.get("admin")), "by": None if yours else w.by.get("name"),
+                "at": w.about.get("saved"), "last": w.about.get("last"), "described": "about" in library.given(w.about), "picture": self.face(w.id, w)}
+
+    @staticmethod
+    def face(id, w):
+        """The picture that it was given, if it was. (What it was drawn or chosen for fills its place; how it looked at some time does not.)"""
+        p = w.picture()
+        return p and {"url": f"pic:{id}:{p['at']}", "fill": p["kind"] != "now", **{k: p.get(k) for k in ("kind", "w", "h", "text")}, "at": p["at"] // 1000}
+
+    async def about_one(self, who):
+        """What there is to say of the one whose page is open, if it is there and theirs to change."""
+        id, drawing = self.one, self.hub.drawing.get(self.one)
+        if str(id).startswith("mine/"):
+            w = next((w for w in library.saved() if w.id == id), None)
+            if not w or not self.hub.may(w, who):
+                return None
+            others = [o.name for o in self.saved if o.id != id]
+            used = sum(bool(f["id"]) and self.hub.widgets[f["id"]].about.get("from") == id for f in self.on.values() if f["id"] in self.hub.widgets)
+            one = {**self.card(w, who), "saved": True, "used": used}
+        else:
+            w, f = self.hub.widgets.get(id), next((f for f in self.on.values() if f["id"] == id), None)
+            if not w or not f or not f["all"]:
+                return None
+            others = [o["name"] for o in self.on.values() if o["id"] != id]
+            one = {**f, "saved": False, "page": isinstance(w, Page), "takes": f["shown"], "same": None if isinstance(w, Page) else self.hub.same(w, who)}
+            w = w.kept
+        says = w.says()
+        return {**one, "own": library.given(w.about), "says": {k: says.get(k) for k in ("name", "about", "icon")}, "size": w.about.get("size") or says.get("size"), "twin": one["name"] in others, "drawing": drawing and {"step": drawing["step"]}}
+
+    def still(self, history):
+        """What was taken away or off the list, and can still be put back, says so: the last time that it was."""
+        gone, off, told = set(self.hub.in_folder("gone")), set(self.hub.in_folder("off")), []
+        for a in history:
+            where, id = ("gone", a.get("id")) if a["what"] == "removed" else ("off", a.get("off"))
+            among = gone if where == "gone" else off
+            told.append({**a, "undo": "put-back" if where == "gone" else "list-again"} if id in among else a)
+            among.discard(id)
+        return told
+
+    async def theirs(self, by, id):
+        """(how it is kept, and the widget itself if it is on a desktop), if it is for whoever pressed to change."""
+        if str(id).startswith("mine/"):
+            w = next((w for w in library.saved() if w.id == id), None)
+            return (w, None) if w and self.hub.may(w, await self.hub.requester(by)) else (None, None)
+        w, f = self.hub.widgets.get(str(id)), next((f for f in (await self.look()).values() if f["id"] == id), None)
+        if w and f and any(g["window"] == f["window"] and g["all"] for g in (await self.hub.qoo.cmd("widgets", by)).get("widgets", [])):
+            return w.kept, w
+        return None, None
 
     async def look(self):
         """Those on the desktops that whoever opened this can find, by qoo's rules (as in Apps). It
@@ -1495,15 +1659,25 @@ class Gallery(Runner):
         ours = {w.process.pid: w for w in self.hub.widgets.values() if w.process}
         pages = {w.window: w for w in self.hub.widgets.values() if isinstance(w, Page) and w.window}
         found = []
+        people = await self.hub.people()
         for f in (await self.hub.qoo.cmd("widgets", self.by)).get("widgets", []):
             w = pages.get(f["window"]) or ours.get(f["pid"])
             state = (getattr(w, "chrome", None) or {}).get("state")
-            found.append({"window": f["window"], "id": w and w.id, "name": library.plain(w.about.get("name") or f["title"]) if w else library.plain(f["title"]), "icon": w.about.get("icon", "square") if isinstance(w, Widget) else "globe",
-                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "agent": w and w.agent, "picture": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
+            found.append({"window": f["window"], "id": w and w.id, "name": library.plain(w.about.get("name") or f["title"]) if w else library.plain(f["title"]), "icon": w.about.get("icon", "square") if isinstance(w, Widget) else w and library.given(w.about).get("icon") or "globe",
+                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "agent": w and w.agent, "shown": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
+                          **(self.what_of(w, people) if w else {}),
                           "state": "making" if state in ("making", "changing") else "trial" if w and w.about.get("trial") else "broken" if state in ("broken", "failed") else None})
         found.sort(key=lambda f: (not f["here"], f["desktop"], f["name"].lower()))
         self.on = {f["window"]: f for f in found}
         return self.on
+
+    def what_of(self, w, people):
+        """What tells one on a desktop from another of the same name."""
+        owner, asked = where(w.about.get("kept")).get("owner") or "", w.about.get("asks") or []
+        me, who = (next((p for p in people if test(p)), None) for test in (lambda p: p["id"] == self.person, lambda p: key_of(p) == owner))
+        name = asked[-1].get("by") if asked else who["name"] if who else owner[2:] if owner.startswith("n:") else None
+        return {"about": library.given(w.about).get("about"), "last": library.last_asked(w.about), "picture": self.face(w.id, w.kept), "changed": len(asked) > 0,
+                "by": name if not me or name != me["name"] else None, "at": asked[-1]["at"] if asked else w.about.get("made")}
 
     async def reported(self, m):
         if m.get("op") == "frame":
@@ -1523,15 +1697,15 @@ class Gallery(Runner):
         turn = 0
         while True:
             await asyncio.sleep(1.5)
-            if self.view not in ("on", "history"):
+            if self.view not in ("on", "history", "one"):
                 continue
             self.frame.clear()
             self.send("F")
             await self.frame.wait()
             turn += 1
-            if self.view in ("on", "history"):
+            if self.view in ("on", "history", "one"):
                 await self.put()
-            if self.view == "on" and turn % 3 == 0 and not self.left:
+            if self.view in ("on", "one") and turn % 3 == 0 and not self.left:
                 await self.again()
 
     async def again(self):
@@ -1549,16 +1723,32 @@ class Gallery(Runner):
         if url.startswith("preview:"): # (a picture of one, made when it is first wanted)
             data = await self.hub.preview(url[8:])
             return self.send(f"I {len(data)} {url}", data)
+        if url.startswith("pic:"): # (one that it was given)
+            id = url[4:].rpartition(":")[0]
+            w = next((w for w in self.saved if w.id == id), None) if id.startswith("mine/") else self.hub.widgets[id].kept if any(f["id"] == id for f in self.on.values()) and id in self.hub.widgets else None
+            data = w and library.read(os.path.join(w.dir, "picture.png"), pictures.MOST) or b""
+            return self.send(f"I {len(data)} {url}", data)
+        if url.startswith("file:"): # (one of whoever runs qoo: see `pictures`)
+            data = await self.hub.small(self.files[url]) if url in self.files else b""
+            if not data and self.files.pop(url, None) and "pictures" in self.more: # (it only looked like one)
+                self.more["pictures"] = [p for p in self.more["pictures"] if p["url"] != url]
+                return await self.put()
+            return self.send(f"I {len(data)} {url}", data)
         if url.startswith("now:"): # (one that is on a desktop, as it looks at this moment)
-            f = next((f for f in self.on.values() if f["id"] == url[4:] and f["picture"]), None)
+            f = next((f for f in self.on.values() if f["id"] == url[4:] and f["shown"]), None)
             w = self.hub.widgets.get(url[4:]) if f else None
-            data = await w.picture(480, 280) if w else b""
+            data = await w.picture(*((720, 560) if self.view == "one" else (480, 280))) if w else b""
             self.sent.add(url)
             return self.send(f"I {len(data)} {url}", data)
         await super().image(url, fresh)
 
-    async def show(self, view):
-        self.view = view
+    async def show(self, view, one=None):
+        self.view, self.one = view, one or self.one
+        if view == "one":
+            await self.look()
+            if not self.has_icons: # (there are some two thousand: once is enough)
+                self.has_icons = bool(self.to)
+                self.tell(op="settings", value={"icons": self.hub.icons()})
         await self.fill()
         if view == "add":
             self.hub.soon(self.get_ready())
@@ -1618,6 +1808,16 @@ class Gallery(Runner):
             if not await self.hub.is_admin(by):
                 return await self.hub.qoo.cmd("notify", by, text="That is for admins\nHow widgets are made is not yours to decide.")
             await self.set_how(by, m)
+        elif op == "one":
+            kept, _ = await self.theirs(by, m.get("id"))
+            if not kept:
+                return await self.fill(trouble="That one is not yours to change")
+            await self.show("one", str(m["id"]))
+        elif op in self.of_one:
+            await self.change(op, by, m)
+        elif op == "undo" and self.undone:
+            undone, self.undone = self.undone, None
+            await self.pressed(by, {"op": undone["op"], "id": undone["id"]})
         elif op == "view" and m.get("view") in ("add", "on", "history", "settings"):
             if m["view"] in ("history", "settings") and not await self.hub.is_admin(by):
                 self.told = None # (it has turned to that page already)
@@ -1630,17 +1830,21 @@ class Gallery(Runner):
                 return self.send("Q")
             await self.fill(trouble="It is not there any more, or not yours to have here")
         elif op == "take":
-            f, w = (await self.look()).get(int(m["window"])), self.hub.widgets.get(str(m.get("id")))
-            theirs = next((g for g in (await self.hub.qoo.cmd("widgets", by)).get("widgets", []) if f and g["window"] == f["window"]), None)
-            if f and w and f["id"] == w.id and theirs and theirs["all"]:
-                await self.hub.take(w, by)
-            else:
+            _, w = await self.theirs(by, str(m.get("id")))
+            if not w:
                 return await self.fill(trouble="That one is not yours to take away")
-            await self.fill()
+            await self.hub.take(w, by)
+            self.can_undo("put-back", w.id, f"“{library.plain(w.about.get('name'))}” was taken away")
+            await self.show("on")
         elif op == "put-back":
-            who = await self.hub.person(by)
-            if await self.hub.is_admin(by) or who and self.hub.took.get(str(m["id"])) == who:
+            if self.hub.is_theirs(str(m["id"]), await self.hub.requester(by)) or await self.hub.is_admin(by):
                 self.hub.bring_back(str(m["id"]), by)
+            await self.fill()
+        elif op == "list-again":
+            if w := next((w for w in self.hub.off_the_list(await self.hub.requester(by), None) if w.slug == m.get("id")), None):
+                was, back = w.name, w.back()
+                self.hub.note("listed", by, name=back.name)
+                return await self.fill(said=f"There is another “{was}” now, so this one is called “{back.name}”" if back.name != was else None)
             await self.fill()
         elif op == "put-here" and await self.hub.is_admin(by):
             await self.hub.put_here(str(m["id"]), self.place, by)
@@ -1667,14 +1871,90 @@ class Gallery(Runner):
             await self.hub.add_page(self.page, self.place, by)
         elif op == "check":
             await self.who_is_it(again=True)
-        elif op == "forget" and str(m["id"]).startswith("mine/"):
-            for w in library.library(self.hub.built_in):
-                if w["mine"] and w["id"] == m["id"]:
-                    self.hub.note("forgotten", by, name=w["name"])
-                    shutil.rmtree(os.path.dirname(w["file"]), ignore_errors=True)
-            await self.fill()
+        elif op == "forget":
+            w, _ = await self.theirs(by, str(m.get("id"))) if str(m.get("id")).startswith("mine/") else (None, None)
+            if not w:
+                return await self.fill(trouble="That one is not yours to take off the list")
+            name = w.name
+            off = w.off(key_of(await self.hub.requester(by)))
+            self.hub.note("forgotten", by, name=name, off=off)
+            self.can_undo("list-again", off, f"“{name}” is off the list")
+            await self.show("add")
         elif op == "closed":
             self.send("Q")
+
+    def can_undo(self, op, id, text):
+        self.undone = {"n": (self.undone or {"n": 0})["n"] + 1, "op": op, "id": id, "text": text, "since": time.monotonic()}
+
+    of_one = {"call", "picture", "own-picture", "pictures", "ask-picture", "stop-picture", "save", "duplicate"}
+
+    async def change(self, op, by, m):
+        """Something about the one whose page is open."""
+        id = str(m.get("id"))
+        if op == "call":
+            self.called.setdefault((by, id), {}).update({k: str(m[k] or "") for k in ("name", "about", "icon") if k in m})
+        kept, w = await self.theirs(by, id)
+        if not kept:
+            return await self.fill(trouble="That one is not yours to change")
+        if op == "call":
+            if not (said := self.called.pop((by, id), None)): # (with a letter that came later)
+                return
+            self.hub.call(w or kept, **said)
+            self.saved = [kept if s.id == id else s for s in self.saved]
+            await self.put()
+            self.hub.tell_others(self)
+        elif op == "picture":
+            if m.get("how") == "now":
+                data = await w.picture(pictures.SIZE, pictures.SIZE) if w else b""
+                if not (size := pictures.size(data)):
+                    return await self.fill(trouble="It cannot be seen just now. Try again in a moment.")
+                kept.give(data, kind="now", w=size[0], h=size[1])
+            else:
+                kept.give(None)
+            await self.fill()
+            self.hub.tell_others(self)
+        elif op == "pictures": # (what is in the folders of whoever runs qoo is for admins, themselves)
+            if not await self.hub.is_admin(by) or await self.hub.is_lent(by):
+                return await self.fill()
+            found = await self.hub.in_a_thread(pictures.newest, [os.path.expanduser("~/Pictures"), os.path.expanduser("~/Downloads")])
+            self.files = {f"file:{hashlib.sha256(f'{path} {at}'.encode('utf-8', 'replace')).hexdigest()[:16]}": path for path, at in found}
+            await self.fill(pictures=[{"url": url, "name": library.plain(os.path.basename(path), 60)} for url, path in self.files.items()])
+        elif op == "own-picture":
+            if "taking" in self.more: # (they pressed twice, or hold the keys down)
+                return
+            said = {k: v for k, v in self.more.items() if k == "pictures"}
+            await self.fill(**said, taking=True)
+            try:
+                await self.hub.own_picture(kept, await self.hub.picture_from(str(m.get("from", "")), by, self.files))
+            except (ValueError, net.Refused, net.NotAllowed) as e:
+                return await self.fill(**said, trouble=str(e), of="own")
+            finally:
+                self.more.pop("taking", None)
+            await self.fill(took=time.time_ns())
+            self.hub.tell_others(self)
+        elif op == "ask-picture":
+            if not await self.hub.may_have_made(by):
+                return await self.fill(trouble="Only an admin can have pictures drawn here", of="asked")
+            if await self.hub.maker.look() or id in self.hub.drawing:
+                return await self.fill()
+            self.hub.draw(id, kept, str(m.get("text", "")).strip()[:500], await self.hub.name_of(by))
+            await self.fill()
+        elif op == "stop-picture":
+            if id in self.hub.drawing:
+                self.hub.drawing[id]["task"].cancel()
+        elif op == "save" and isinstance(w, Widget):
+            if await self.hub.save(w, by, m):
+                return await self.fill() # (what is in the way of it is on the page)
+            await self.fill(said=f"“{library.plain(w.about['name'])}” is among those that can be added")
+        elif op == "duplicate" and isinstance(w, Widget):
+            copy = await self.hub.duplicate(w)
+            for _ in range(60): # (it has a page once it is there to be seen)
+                if copy.gone or copy.shown and any(f["id"] == copy.id for f in (await self.look()).values()):
+                    break
+                await asyncio.sleep(0.05)
+            await self.show("one", copy.id)
+            self.more["said"] = "This is the copy. What is it called?"
+            await self.put()
 
     brought = page = None
 
@@ -1706,6 +1986,19 @@ class Gallery(Runner):
         await self.fill(brought={**library.meta(text), "hosts": report["hosts"], "qoo": report["qoo"], "picture": url, "link": link})
 
 
+# What is asked for when a widget is to have a picture.
+PICTURE = """They want a picture that stands for a widget in a list of many, and not a widget: one still drawing,
+in a complete new file with `size: [320, 200]` and `look: "clear"`. Fill all of it, to its edges, with a background of its
+own (no card, no frame, no rounded corners). One thing that says what the widget is for, large and simple, in a few colours
+that go well together: shapes in a Canvas, or Boxes and Icons. No text, or one short word at most. It is shown small, about
+260 points wide: nothing fine. Nothing that moves, nothing to press, no useStore, no useFetch, no settings, no Image."""
+
+
+def read_picture(path):
+    """(One that nobody else decides what it is: an ordinary file, and not too large.)"""
+    return library.read(path, pictures.MOST) if os.path.isfile(path) else None
+
+
 def raw_link(url):
     """The file itself, where the address is that of a page around it."""
     m = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/blob/(.+)", url)
@@ -1728,6 +2021,11 @@ class Hub:
         self.maker.changed = self.maker_changed
         self.history = history.History(log)
         self.took = {} # id → the person who took it away, since this has been running
+        self.took_by = library.who_took() # id → their key, if they are known for longer
+        self.keys = {} # person → their key
+        self.whose = {} # id of one that was saved → the person, if they are not
+        self.undone = set()
+        self.drawing = {} # id of one that a picture is being drawn for → {step, task}
         self.held = {} # id → one that is kept back (see fits)
         self.scratch = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets")
         os.makedirs(self.scratch, mode=0o700, exist_ok=True)
@@ -1738,6 +2036,7 @@ class Hub:
         self.loops = {}
         self.latest = {}
         self.previews = {}
+        self.thumbs = asyncio.Semaphore(5)
         self.lid = []
 
     def soon(self, work):
@@ -1882,11 +2181,272 @@ class Hub:
         return {"people": people, "desktops": desktops, "windows": windows}
 
     async def people(self):
-        return (await self.qoo.cmd("people")).get("people", [])
+        people = (await self.qoo.cmd("people")).get("people", [])
+        if people:
+            self.follow_names(people)
+        return people
+
+    # whose something is, for longer than they are here
+
+    def follow_names(self, people):
+        """Somebody can be called something else from now on, or be forgotten: what was theirs goes along."""
+        now = {p["id"]: key_of(p) for p in people}
+        for id, was in list(self.keys.items()):
+            key = now.get(id)
+            if was and was != key and (key or was[0] == "n"): # (one at the main screen is the one with that cursor, whenever there is one)
+                self.keys.pop(id)
+                library.known_as(was, key, next((p["name"] for p in people if p["id"] == id), None))
+                self.took_by = {i: key if k == was else k for i, k in self.took_by.items() if key or k != was}
+        self.keys.update({id: key for id, key in now.items() if key})
+
+    def is_theirs(self, id, who):
+        """Did they take it away?"""
+        key = key_of(who)
+        return bool(who) and (self.took.get(id) == who.get("id") or key is not None and self.took_by.get(id) == key)
+
+    def yours(self, w, who):
+        """Did they save it? (If nobody knows who did, that is for admins.)"""
+        if key := w.by.get("key"):
+            return key == key_of(who)
+        return self.whose[w.id] == who.get("id") if w.id in self.whose else bool(who.get("admin"))
+
+    def may(self, w, who):
+        return bool(who.get("admin")) or self.yours(w, who)
+
+    def off_the_list(self, who, most=12):
+        """Those that were taken off the list and can be put on it again by whoever that is."""
+        key, all_ = key_of(who), [w for w in library.saved("off") if isinstance(w.about.get("off"), dict)]
+        mine = [w for w in all_ if who.get("admin") or key and key in (w.about["off"].get("key"), w.by.get("key"))]
+        return sorted(mine, key=lambda w: -os.stat(w.dir).st_mtime)[:most]
+
+    @staticmethod
+    def in_folder(name):
+        try:
+            return os.listdir(os.path.join(library.home(), name))
+        except OSError:
+            return []
+
+    # what they are called, and how they look in the lists
+
+    def call(self, w, **said):
+        """(`w`: one on a desktop, or as it is kept.)"""
+        (w if isinstance(w, library.Named) else w.kept).call(**said)
+        if not isinstance(w, library.Named):
+            w.titled()
+
+    def tell_others(self, but=None):
+        """Another list may have it on it, too."""
+        for g in self.galleries.values():
+            if g is not but and g.view in ("add", "on", "one"):
+                self.soon(g.fill(**g.more))
+
+    def near(self, w):
+        """What others are called, as far as whoever sees this one can know."""
+        home = where(w.about.get("kept")).get("home")
+        return [o.about.get("name") or "" for o in self.widgets.values() if where(o.about.get("kept")).get("home") in (None, home)]
+
+    def same(self, w, who, name=None):
+        """Is there one of that name among those that were saved? Then what there is to say of it, for whoever saves another."""
+        name, all_ = name or w.kept.name, library.saved()
+        there = next((s for s in all_ if s.name.casefold() == name.casefold()), None)
+        if not there or there.source() == w.kept.source() and self.may(there, who):
+            return None
+        return {"id": there.id, "name": there.name, "may": self.may(there, who), "by": None if self.yours(there, who) else there.by.get("name"), "free": library.free(name, [s.name for s in all_])}
+
+    async def save(self, w, by, m):
+        """Among those that can be added again. What is in the way of that, if something is (see `same`)."""
+        who, name = await self.requester(by), None
+        if str(m.get("as") or "").strip():
+            name = library.plain(m["as"])
+        same = self.same(w, who, name)
+        if same and not (m.get("replace") and same["may"]):
+            if by:
+                return same
+            name = same["free"] # (there is nobody to be asked)
+        called = (name or w.kept.name).casefold()
+        over = next((s for s in library.saved() if s.name.casefold() == called), None)
+        key, off = key_of(who), None
+        whose = over.by if over and over.by else {**({"key": key} if key else {}), **({"name": who["name"]} if who.get("name") else {})}
+        new, off = library.save_mine(w.kept, name, whose, over, key)
+        if not key and who.get("id") and not over:
+            self.whose[new.id] = who["id"]
+        if name and by:
+            self.call(w, name=name) # (it is that one now)
+        w.saved = new.id
+        w.note("saved", by, **({"off": off, "text": "in the place of the one before"} if off else {}))
+        self.tell_others()
+        return None
+
+    async def to_give(self, w):
+        """Its file, for somebody else: with the name, the description and the icon that it was given here, if it still runs like that."""
+        source = w.kept.source()
+        new = library.dressed(source, w.about)
+        if new != source:
+            report = await Check(self, new, w.about, {}).run()
+            says = report.get("widget") or {}
+            if report["error"] or any(says.get(k) != v for k, v in library.given(w.about).items()):
+                return source
+        return new
+
+    _icons = None
+
+    def icons(self):
+        """What the icons are called that there are: one that has several names, with all of them in one line."""
+        if self._icons is None:
+            bin = os.path.realpath(shutil.which(runtime()) or runtime())
+            places = [os.environ.get("QOO_WIDGETS_SHARE"), os.path.join(os.path.dirname(bin), "..", "share", "qoo-widgets"), "/opt/qoo-widgets/share"]
+            text = next((t for t in (library.read(os.path.join(p, "icons.txt")) for p in places if p) if t), "")
+            drawn = {}
+            for name, _, lines in (line.partition("\t") for line in text.splitlines()):
+                if lines:
+                    drawn.setdefault(lines, []).append(name)
+            self._icons = [" ".join(names) for names in drawn.values()]
+        return self._icons
+
+    async def picture_from(self, said, by, files):
+        """The bytes of a picture that somebody chose: one of `files`, what they copied, or from an address. (By the path it has here: that is for admins.)"""
+        if said == "copied":
+            return await self.copied(by)
+        path = files.get(said)
+        if not path and (said.startswith(("/", "~/", "file://"))):
+            if not await self.is_admin(by) or await self.is_lent(by):
+                raise ValueError("Only an admin can take a picture from this computer")
+            path = os.path.expanduser(urllib.parse.unquote(said.removeprefix("file://")))
+        if path:
+            data = await self.in_a_thread(read_picture, path)
+            if data is None:
+                raise ValueError("It cannot be read, or it is larger than 24 MB")
+            return data
+        if not re.fullmatch(r"https?://\S+", said):
+            raise ValueError("That is no address. It begins with https://")
+        try:
+            return (await self.in_a_thread(net.fetch, said, lambda host, at_home: not at_home, net.MOST, 15, "image/png, image/jpeg, image/webp, image/*;q=0.5"))[0]
+        except net.NotAllowed:
+            raise ValueError("That is an address in the network at home, which widgets do not reach by themselves") from None
+        except net.Unreachable:
+            raise ValueError("There was no answer from there. Check the address and the connection.") from None
+
+    async def has_copied(self, by):
+        """Is there a picture on that one's clipboard? (None: it is an agent's, or qoo does not say.) Nothing of it is read for this."""
+        return None if await self.is_lent(by) else (await self.qoo.cmd("clip", by, "formats")).get("png")
+
+    not_copied = {"that picture is too large": "That picture is too large: 8 MB, at most", "incomplete or invalid PNG picture": "That is no picture that can be shown",
+                  "the app it was copied in does not answer": "The app it was copied in does not answer", "too many pictures being read": "Other pictures are on their way. Try again in a moment."}
+
+    async def copied(self, by):
+        """The picture on the clipboard of whoever pressed. It comes in pieces, on a line of its own: whatever else is asked on one gives up the rest."""
+        if not by or await self.is_lent(by):
+            raise ValueError("Only a person can use what they copied")
+        line, data, what = qoo.Qoo(), bytearray(), "png-read"
+        try:
+            if (await line.cmd("clip", by, "formats")).get("png") is False:
+                raise ValueError("There is no picture on your clipboard")
+            while what:
+                r = await line.cmd("clip", by, what, patience=20) # (qoo waits for the app, for 15 seconds at most)
+                if not r.get("ok"):
+                    raise ValueError(self.not_copied.get(r.get("error"), "It could not be read to its end. Try it again."))
+                data += base64.b64decode(r["data"])
+                what = r["more"] and "png-next"
+            return bytes(data)
+        finally:
+            line.drop()
+
+    async def drawn(self, data, most, cut=None):
+        """That picture, drawn by a process of its own and as large as it is wanted: (data, size), or None if it cannot be."""
+        size = pictures.size(data)
+        if not size or min(size) < 1:
+            return None
+        shown = Shown(self, data, size, most, cut)
+        report = await shown.run()
+        if report["error"] or not report.get("picture"):
+            return None
+        if (empty := self.empty.get(shown.size)) is None: # (so it looks if there is nothing in it that can be drawn)
+            empty = self.empty[shown.size] = (await Shown(self, b"", size, most, cut).run()).get("picture")
+            while len(self.empty) > 50:
+                self.empty.pop(next(iter(self.empty)))
+        return None if report["picture"] == empty else (report["picture"], pictures.size(report["picture"]))
+
+    empty = {}
+
+    async def own_picture(self, kept, data, **said):
+        """`data`: whatever somebody says is a picture. It is never looked into here."""
+        size = pictures.size(data)
+        if size and max(size) > pictures.LARGEST and data[:2] != b"\xff\xd8":
+            raise ValueError(f"That picture is too large: {pictures.LARGEST} points to a side, at most")
+        async with self.few:
+            came = await self.drawn(data, pictures.SIZE)
+        if not came:
+            raise ValueError("That is no picture that can be shown. " + pictures.ALL_KINDS + ".")
+        kept.give(came[0], **{"kind": "own", **said}, w=came[1][0], h=came[1][1])
+
+    async def small(self, path):
+        """One of the pictures on this computer, as small as it is in a list."""
+        data = await self.in_a_thread(read_picture, path)
+        async with self.thumbs:
+            came = data and await self.drawn(data, 400, (200, 128))
+        return came[0] if came else b""
+
+    def draw(self, id, kept, text, name):
+        """Has a picture drawn for that one. (It goes on if nobody waits for it; what came of it is in the history.)"""
+        n = self.history.add("pictured", who=name, id=None if id.startswith("mine/") else id, name=kept.name, text=text or "From its name and what it is for",
+                             model=self.maker.called(), effort=self.maker.effort, account=self.maker.account, end="making")
+        now = self.drawing[id] = {"step": "Thinking"}
+
+        async def work():
+            began, took, trouble = time.monotonic(), {}, None
+            try:
+                source = await self.drawing_of(kept, text, now, lambda more, times: (took.update({k: round(took.get(k, 0) + v, 5) for k, v in more.items() if k != "first"}), self.history.more(n, **took, times=times)))
+                there = next((w for w in library.saved() if w.id == id), None) if id.startswith("mine/") else self.widgets[id].kept if id in self.widgets else None
+                if there:
+                    there.give(source, kind="asked", w=640, h=400, text=text)
+                self.history.more(n, end="kept" if there else "dismissed", waited=round(time.monotonic() - began, 1))
+            except (maker.Failed, OSError) as e:
+                log(f"picture for {id}: {e} {getattr(e, 'detail', '')}")
+                trouble = str(e) if isinstance(e, maker.Failed) else f"It could not be saved: {e.strerror or e}."
+                self.history.more(n, end="failed", why=trouble, waited=round(time.monotonic() - began, 1))
+            except asyncio.CancelledError:
+                self.history.more(n, end="stopped")
+            finally:
+                self.drawing.pop(id, None)
+            for g in self.galleries.values():
+                if g.view == "one" and g.one == id:
+                    self.soon(g.fill(**({"trouble": trouble, "of": "asked"} if trouble else {"drawn": n})))
+        now["task"] = self.soon(work())
+
+    async def drawing_of(self, kept, text, now, spent):
+        says = {**kept.says(), **library.given(kept.about)}
+        words = PICTURE + f"\n\nThe widget is called: {says['name']}\nWhat it is: {says.get('about') or library.last_asked(kept.about) or 'nobody has said'}" + (f"\nWhat they want to see: {text}" if text else "")
+
+        def step(what):
+            now["step"] = what
+            for g in self.galleries.values():
+                if g.view == "one":
+                    self.soon(g.put())
+        begun = []
+        answer, more = await self.maker.ask(words, lambda said: begun or (begun.append(1), step("Drawing")))
+        spent(more, 1)
+        source = maker.clean(answer)
+        for attempt in range(3):
+            step("Looking at it" if not attempt else "Putting it right")
+            async with self.few:
+                report = await Check(self, source, {}, {}, allowed=lambda host, at_home: False).run()
+            problem = report["error"] or (None if library.meta(source)["size"] == [320, 200] else "its size has to be [320, 200]")
+            if not problem:
+                return report["picture"]
+            if attempt == 2:
+                break
+            answer, more = await self.maker.ask(f"The file:\n\n{source}\n\nIt was to be this: {words}\n\nWhen it ran, this went wrong:\n{problem}")
+            spent(more, attempt + 2)
+            source = maker.apply(source, answer)
+        raise maker.Failed("It did not work, and two repairs did not help. Try again, or say it another way.", problem)
 
     async def person(self, by):
         """Whose cursor that is. (The number of a cursor is the next one's when somebody has left.)"""
         return next((p["id"] for p in await self.people() if by and p.get("cursor") == by), None)
+
+    async def cursor_of(self, person):
+        """The one they have by now, if they are here."""
+        return next((p.get("cursor") for p in await self.people() if p["id"] == person), None) if person else None
 
     async def requester(self, by):
         """(By nobody: that is from the control socket.)"""
@@ -1955,8 +2515,9 @@ class Hub:
 
     # widgets coming and going
 
-    def run(self, kept):
+    def run(self, kept, show_to=None):
         w = self.widgets[kept.id] = (Page if kept.about.get("page") else Widget)(self, kept)
+        w.show_to = show_to
         self.soon(w.run())
         return w
 
@@ -1978,7 +2539,7 @@ class Hub:
         """A page by itself, for which there never was a widget."""
         self.room()
         name = net.host_of(url).removeprefix("www.")
-        w = self.run(library.Kept.new({"name": name, "kept": await self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
+        w = self.run(library.Kept.new({"name": name, "kept": await self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}), by)
         self.note("added", by, id=w.id, name=name, text="a page")
 
     async def ask(self, text, by, place=None):
@@ -1986,7 +2547,7 @@ class Hub:
         kept = library.Kept.new({"name": "New widget", "kept": await self.at(place, by), "trial": {"base": None}})
         who = await self.requester(by)
         name = await self.name_of(by) if by else None
-        w = self.run(kept)
+        w = self.run(kept, by)
         w.requested_by(who)
         self.soon(w.make(text, name))
         return w
@@ -2027,16 +2588,18 @@ class Hub:
         if self.held.pop(id, None):
             kept.save()
             self.note("back", by, id=id, name=kept.about.get("name"))
-            self.run(kept)
+            self.run(kept, by)
 
     async def add(self, id, place=None, settings=None, by=None, **more):
         for w in library.library(self.built_in):
             if w["id"] == id:
                 return await self.add_source(library.read(w["file"]), place, by=by, about={
-                    "from": id, "settings": {**w.get("settings", {}), **(settings or {})}, **{k: w[k] for k in ("hosts", "home", "agreed", "qoo", "shared", "told") if w.get(k)}, **more})
+                    "from": id, "settings": {**w.get("settings", {}), **(settings or {})}, **{k: w[k] for k in ("hosts", "home", "agreed", "qoo", "shared", "told", "own", "last") if w.get(k)}, **more},
+                    like=library.Saved(id[5:]) if w["mine"] else None)
         raise KeyError(id)
 
-    async def add_source(self, source, place=None, about=None, trial=False, by=None):
+    async def add_source(self, source, place=None, about=None, trial=False, by=None, like=None):
+        """(`like`: one that was saved, which it is a copy of.)"""
         self.room()
         about = dict(about or {})
         store = about.pop("store", None)
@@ -2045,59 +2608,82 @@ class Hub:
             kept.data = store
             kept.save_data()
         kept.add_version(source)
+        if like:
+            kept.taken_over(like)
         # No await between scheduling the window and setting trial chrome. The
         # first frame needs the requester's button sizes and the above flag.
-        who = await self.requester(by) if trial else None
-        w = self.run(kept)
+        who = await self.requester(by)
+        w = self.run(kept, None if kept.about.get("agent") else by) # (what an agent adds is not put before anybody)
+        w.asker = who.get("id")
         self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "by an agent" if kept.about.get("agent") else "to try" if trial else None)
         if trial:
             w.requested_by(who)
             w.trial()
         return w
 
-    async def duplicate(self, w):
+    async def duplicate(self, w, show_to=None):
         self.room()
         at = {**where(w.about.get("kept")), "near": 1}
-        about = {k: v for k, v in json.loads(json.dumps(w.about)).items() if k not in ("asks", "version", "trial")}
+        about = {k: v for k, v in json.loads(json.dumps(w.about)).items() if k not in ("asks", "version", "trial", "made", "picture")}
+        about["own"] = {**library.given(w.about), "name": library.free(w.kept.name, self.near(w))}
+        if last := library.last_asked(w.about):
+            about["last"] = last
         kept = library.Kept.new({**about, "kept": words(at), "trial": None, **({"changed": True} if w.about["asks"] else {})})
         kept.data = json.loads(json.dumps(w.kept.data))
         kept.save_data()
         kept.add_version(w.kept.source())
-        return self.run(kept)
+        if (w.kept.picture() or {}).get("kind") in ("own", "asked"): # (how the other one looked at some time is not how this one does)
+            kept.taken_over(w.kept)
+        return self.run(kept, show_to)
 
-    async def take(self, w, by):
-        """Somebody takes it away. (It can come back for a week.)"""
-        who = await self.person(by)
+    async def take(self, w, by, where_it_was=None):
+        """Somebody takes it away. (It can come back for a week. `where_it_was`: "removed" or "dismissed"
+        there, and not in a list; then it can be put back from that place for a moment.)"""
+        who = await self.requester(by)
+        window = None
+        if where_it_was and who.get("id") and w.kept.source() and not await self.is_lent(by):
+            window = await w.window() if isinstance(w, Widget) else None
         if self.widgets.get(w.id) is not w: # (somebody else did, or they pressed twice)
             return
-        self.took[w.id] = who
-        self.note("removed", by, id=w.id, name=w.about.get("name"))
-        await self.remove(w)
+        self.took[w.id], name = who.get("id"), w.about.get("name")
+        if key := key_of(who):
+            self.took_by[w.id] = key
+        if where_it_was != "dismissed":
+            self.note("removed", by, id=w.id, name=name)
+        await self.remove(w, key)
+        if window and window.get("kept"):
+            undone = Undone(self, w, window, library.plain(name))
+            undone.touch, undone.show_to = bool(who.get("touch")), by
+            self.undone.add(undone)
+            self.soon(undone.run())
 
     def bring_back(self, id, by):
         self.room()
         kept = library.Kept.back(id)
         if not kept:
             return None
-        self.took.pop(id, None)
+        self.took.pop(id, None), self.took_by.pop(id, None)
+        for undone in self.undone:
+            if undone.id == id:
+                undone.send("Q")
         self.note("back", by, id=id, name=kept.about.get("name"))
-        w = self.run(kept)
+        w = self.run(kept, by)
         if kept.about.get("trial"):
             w.trial()
         return w
 
-    async def remove(self, w):
+    async def remove(self, w, key=None):
         if self.widgets.get(w.id) is not w:
             return
         if isinstance(w, Widget):
             w.decided("dismissed") # (what was on trial)
         self.widgets.pop(w.id, None)
         await w.end()
-        w.kept.remove()
+        w.kept.remove(key)
         for id in library.expire_removed():
-            self.took.pop(id, None)
+            self.took.pop(id, None), self.took_by.pop(id, None)
 
-    async def gallery(self, by, place, view=None):
+    async def gallery(self, by, place, view=None, one=None):
         person = await self.person(by)
         if not person:
             return
@@ -2105,7 +2691,7 @@ class Hub:
         if current and (not current.process or current.process.returncode is None):
             current.by, current.place = by, place
             if view:
-                await current.show(view)
+                await current.show(view, one)
             elif current.view == "add": # (it may be long ago that they opened it)
                 self.soon(current.get_ready())
             if current.process:
@@ -2120,6 +2706,7 @@ class Hub:
                         return await self.qoo.cmd("focus", by, w["id"])
             return # the window is still opening
         g = self.galleries[person] = Gallery(self, by, person, place, view or "add")
+        g.one = one
         self.soon(g.run())
 
     # from outside: qoo-widgets, qoo's menu, agents
@@ -2127,7 +2714,7 @@ class Hub:
     async def command(self, m):
         op, id = m.get("op"), m.get("id")
         w = self.widgets.get(id) if id else None
-        if id and op not in ("add", "back") and not w:
+        if id and op not in ("add", "back") and not w and not (op in ("name", "picture") and str(id).startswith("mine/")):
             return {"ok": False, "error": f"there is no widget {id}"}
         if op == "list":
             return {"ok": True, "held": list(self.held), "widgets": [{"id": w.id, "name": w.about.get("name"), "from": w.about.get("from"), "place": {k: v if k != "home" else True for k, v in where(w.about.get("kept")).items()},
@@ -2182,6 +2769,20 @@ class Hub:
             if not isinstance(w, Widget):
                 return {"ok": False, "error": "that is a page, with nothing to put in"}
             w.put(self.values_of(m, "store"))
+        elif op in ("name", "picture"): # (also for what brings a picture from somewhere else: see the README)
+            kept = w.kept if w else next((s for s in library.saved() if s.id == id), None)
+            if not kept:
+                return {"ok": False, "error": f"there is no {id} among those that were saved"}
+            if op == "name":
+                self.call(w or kept, **{k: str(m[k]) for k in ("name", "about", "icon") if k in m})
+            elif m.get("data"):
+                try:
+                    await self.own_picture(kept, base64.b64decode(str(m["data"])))
+                except ValueError as e:
+                    return {"ok": False, "error": str(e)}
+            else:
+                kept.give(None)
+            self.tell_others()
         elif op == "back":
             if not self.bring_back(id, m.get("by")):
                 return {"ok": False, "error": f"there is no {id} that was taken away"}

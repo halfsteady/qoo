@@ -873,6 +873,71 @@ def test_a_macs_shortcuts_by_app(s):
 test_a_macs_shortcuts_by_app.env = {"QOO_TERMINALS": "something My.Own.Terminal"}
 
 
+# A Mac's app, somewhere else, has all of these itself.
+ON_A_MAC = {"super+c": (46, SUPER), "super+w": (17, SUPER), "super+t": (20, SUPER), "super+1": (2, SUPER),
+            "super+[": (26, SUPER), "super+shift+[": (26, SUPER | SHIFT), "super+left": (LEFT, SUPER),
+            "super+shift+up": (UP, SUPER | SHIFT), "super+backspace": (14, SUPER), "super+alt+i": (23, SUPER | ALT),
+            "alt+left": (LEFT, ALT), "alt+backspace": (14, ALT), "ctrl+a": (30, CTRL), "c": (46, 0)}
+
+
+def test_a_macs_keys_as_they_are(s):
+    """A program that shows the windows of a Mac's apps is told which keyboard is a Mac's, and gets
+    its keys as they are: Command too. What is qoo's own stays that. To one that asks for less it
+    is an app as any other."""
+    SUPER_L = 125
+    app = Told(s, 1, "com.google.Chrome")
+    window = app.new("one")
+    app.do("keys", "-")
+    app.do("hands", "-", 1)
+    me = typist(s, app, 60, 800)
+    mac(s)
+    hears(app, me, {"super+c": (46, CTRL), "super+1": (2, ALT)})
+    assert not app.heard("command"), app.heard("command")
+    app.do("hands", "-", 2)
+    wait_for(lambda: app.heard("hands", "command") == ["command 1", "hands 1 person"], "to be told of both")
+    for chord, expected in ON_A_MAC.items():
+        heard = struck(app, lambda: (me.tap(chord), me.tap("o")))
+        command = [(SUPER_L, 0)] if "super" in chord else []
+        assert heard == command + [expected], (chord, heard, expected)
+
+    # Command is a key, and is held, as long as it is down. Of Ctrl it hears nothing.
+    app.listen()
+    me.down("super")
+    wait_for(lambda: app.heard("struck", "held") == [f"struck one {SUPER_L} down 0", "held 64"], "Command to go down")
+    me.up("super")
+    wait_for(lambda: app.heard("struck", "held")[2:] == [f"struck one {SUPER_L} up 64", "held 0"], "and to come up")
+    # Command comes up first: so does the key.
+    app.listen()
+    me.down("super", "c")
+    me.up("super")
+    wait_for(lambda: [l for l in app.heard("struck") if l.startswith("struck one 46 up")], "it to come up")
+    me.up("c")
+    assert len([l for l in app.heard("struck") if l.startswith("struck one 46 up")]) == 1, app.heard("struck")
+
+    # It is down as they come back to that window. (And they went away with one of qoo's.)
+    s.cmd("desktop", 1, 2)
+    wait_for(lambda: s.cursors()[1]["focus"] is None, "no window to have the keys")
+    me.down("super")
+    app.listen()
+    s.cmd("focus", 1, window)
+    wait_for(lambda: app.heard("held")[-1:] == ["held 64"], "Command to be held there")
+    me.up("super")
+    wait_for(lambda: app.heard("held")[-1:] == ["held 0"], "it to come up there")
+
+    # What a program types as that cursor is from no Mac's keyboard; nor is theirs once they say so.
+    app.listen()
+    s.cmd("key", 1, "super+c")
+    wait_for(lambda: app.heard("command", "struck")[:1] == ["command 0"] and len(app.heard("struck")) > 3, "its key")
+    me.tap("c")
+    wait_for(lambda: app.heard("command") == ["command 0", "command 1"], "their own key")
+    mac(s, style="qoo")
+    me.tap("c")
+    wait_for(lambda: app.heard("command")[-1] == "command 0", "the other shortcuts")
+    mac(s)
+    me.tap("super+q")
+    wait_for(lambda: "close one" in app.said(), "it to be asked to close")
+
+
 def test_a_macs_copy_and_paste(s):
     """In a real terminal: what is copied elsewhere is pasted there, and what runs there goes on
     until Control+C ends it."""
