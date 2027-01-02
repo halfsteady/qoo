@@ -191,7 +191,7 @@ export default function Stars() {
 `g.ready()` 3, 2, 1 again, after a goal; `g.later(ms, fn)` in this round (with turns nobody can press until then);
 `g.animate(ms)` draws for so long, for a piece that moves in a game without `step`: take the time from `g.now` (ms);
 `g.by(e)` the player of an event, or null if it is not for them now (they do not play, or it is not their turn); `g.follow(p, most)`; `g.time` left, `g.clock` gone, in seconds; `g.round`.
-To look at: `g.name(c, p, x, y)` their name in their colour, `g.burst(x, y, color)`, `g.float(x, y, "+5", color)`,
+To look at: `g.name(c, p, x, y)` their name in their colour (draw it with each one's piece: then it is not written beside their pointer as well, which would cover the field), `g.burst(x, y, color)`, `g.float(x, y, "+5", color)`,
 `g.icon(c, "crown", x, y, size, color)` any Lucide icon (a last `true` fills it), `g.repaint()` draws `back` again.
 
 **`<Game of={game} how="…" back={(c, g) => } draw={(c, g) => } />`**: `how` is one short sentence: what to do to win. `back` is what stays

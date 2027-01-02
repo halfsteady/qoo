@@ -253,6 +253,22 @@ static JSValue n_icon(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 
 static JSValue person_js(struct scene *scene, struct person *who);
 
+void scene_named(struct scene *scene, struct person *who, bool on) {
+	if (who->named == on || !scene->hooks.named) return;
+	who->named = on;
+	scene->hooks.named(scene->hooks.data, who, on);
+}
+
+/* Whether the widget says itself who this one is, who points at it. */
+static JSValue n_named(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+	struct scene *scene = of(ctx);
+	uint32_t id;
+	if (JS_ToUint32(ctx, &id, argv[0])) return JS_EXCEPTION;
+	for (int i = 0; i < scene->npeople; i++)
+		if (scene->people[i].id == id && scene->people[i].in) scene_named(scene, &scene->people[i], JS_ToBool(ctx, argv[1]) > 0);
+	return JS_UNDEFINED;
+}
+
 /* Everybody who points at something in it, and where that is. */
 static JSValue n_pointers(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
 	struct scene *scene = of(ctx);
@@ -273,7 +289,7 @@ static JSValue n_pointers(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 static const JSCFunctionListEntry natives[] = {
 	JS_CFUNC_DEF("say", 1, n_say), JS_CFUNC_DEF("dirty", 0, n_dirty), JS_CFUNC_DEF("frame", 0, n_frame),
 	JS_CFUNC_DEF("now", 0, n_now), JS_CFUNC_DEF("zone", 2, n_zone), JS_CFUNC_DEF("warn", 1, n_warn), JS_CFUNC_DEF("log", 1, n_log), JS_CFUNC_DEF("copy", 1, n_copy), JS_CFUNC_DEF("ink", 1, n_ink),
-	JS_CFUNC_DEF("redraw", 0, n_redraw), JS_CFUNC_DEF("icon", 1, n_icon), JS_CFUNC_DEF("pointers", 0, n_pointers),
+	JS_CFUNC_DEF("redraw", 0, n_redraw), JS_CFUNC_DEF("icon", 1, n_icon), JS_CFUNC_DEF("pointers", 0, n_pointers), JS_CFUNC_DEF("named", 2, n_named),
 };
 
 /* ---- the 2D context of a canvas ---- */
@@ -1472,7 +1488,7 @@ void scene_enter(struct scene *scene, struct person *who, float x, float y) {
 }
 
 void scene_leave(struct scene *scene, struct person *who) {
-	who->in = false;
+	who->in = who->named = false; // (the second ends with that by itself)
 	uint64_t was = who->press;
 	who->press = 0;
 	if (!scene->root || scene->error) return;

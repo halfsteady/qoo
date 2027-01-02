@@ -43,7 +43,7 @@ const several = (n, one, many) => `${format.number(n)} ${n === 1 ? one : many}`;
 
 function engine() {
 	let rules = null, ins = [], queue = [], dealt = false, outcome = null, startsAt = 0, count = 0, ticking = 0;
-	let waits = [], outs = [], effects = [], until = 0, idle = native.now(), paused = false, began = 0, seen = "", hint = null, arm = null, thinks = null, keptAt = 0;
+	let waits = [], outs = [], effects = [], until = 0, idle = native.now(), paused = false, began = 0, seen = "", hint = null, arm = null, thinks = null, keptAt = 0, writes = null;
 	let area = { w: 480, h: 480 }, view = {}, repaint = 0, mark = "";
 	const icons = new Map(), hand = new Map(); // (the second: what is known of a player's pointer from the last time)
 
@@ -533,6 +533,7 @@ function engine() {
 		},
 		name(c, p, x, y) {
 			if (g.phase === "lobby") return; // (there is enough to read before it)
+			writes?.add(p);
 			const k = 1 / view.k, half = width(c, p.name, k) / 2 + 6 * k;
 			x = clamp(x, half, Math.max(g.w - half, half));
 			y = clamp(y, 9 * k, g.h - 9 * k);
@@ -574,6 +575,23 @@ function engine() {
 		fn(c, g);
 		c.restore();
 		c.restore();
+	}
+	/* Whose name stands in the field, in the colour of their pointer, does not need it beside that as well.
+	 * (qoo leaves it out for as long as they point at this, and never with an agent.) */
+	const written = {};
+	function write(what, c, fn) {
+		writes = written[what] = new Set();
+		if (fn) inField(c, fn);
+		writes = null;
+		names();
+	}
+	function names() {
+		if (!native.named) return;
+		const on = (g.phase === "play" || g.phase === "ready") && !paused;
+		for (const { by } of native.pointers()) {
+			const p = on ? of(by) : null;
+			native.named(by.id, !!p && p.color === by.color && (!!written.back?.has(p) || !!written.draw?.has(p)));
+		}
 	}
 	function drawEffects(c) {
 		const k = 1 / view.k;
@@ -632,7 +650,7 @@ function engine() {
 	}
 
 	const e = {
-		g, ear, use, frame, moving, drag, move, key, inField, drawEffects, quit, stop,
+		g, ear, use, frame, moving, drag, move, key, inField, write, names, drawEffects, quit, stop,
 		get rules() { return rules; }, get view() { return view; }, get ins() { return ins; }, get outcome() { return outcome; }, get count() { return count; }, get paused() { return paused; },
 		get hint() { return hint; }, get repaint() { return repaint; }, get startsIn() { return startsAt ? Math.max(1, Math.ceil((startsAt - native.now()) / 1000 - 0.05)) : 0; },
 		get shown() { return !outcome || native.now() >= outcome.at + (rules.turns ? 1500 : 900); },
@@ -773,9 +791,10 @@ function Game({ of: g, how, back, draw, children }) {
 	const pictures = useRef({});
 	pictures.current.back = back;
 	pictures.current.draw = draw;
-	const ground = useCallback((c) => e.inField(c, (c, g) => pictures.current.back?.(c, g)), [e.repaint, width, height, g.phase === "lobby" && !e.outcome]);
-	const live = useCallback((c) => { if (!still()) g.now = native.now(); e.inField(c, (c, g) => pictures.current.draw?.(c, g)); if (g.phase !== "lobby" || !e.shown) e.inField(c, e.drawEffects, false); }, []);
+	const ground = useCallback((c) => e.write("back", c, (c, g) => pictures.current.back?.(c, g)), [e.repaint, width, height, g.phase === "lobby" && !e.outcome]);
+	const live = useCallback((c) => { if (!still()) g.now = native.now(); e.write("draw", c, (c, g) => pictures.current.draw?.(c, g)); if (g.phase !== "lobby" || !e.shown) e.inField(c, e.drawEffects, false); }, []);
 	const over = useCallback((c) => e.inField(c, e.drawEffects, false), []);
+	useEffect(e.names); // (after each round, too)
 	const { hint } = e, lobby = g.phase === "lobby" && e.shown;
 	return <Col>
 		<Head e={e} width={width} />

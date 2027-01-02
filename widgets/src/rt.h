@@ -159,6 +159,7 @@ struct person {
 	char name[64], as[20]; // (the second: who they are, also with another number)
 	struct rgba color;
 	bool agent, in;
+	bool named;           // the widget says itself who that is: their name is not beside their pointer
 	float x, y;
 	uint64_t over, press; // what they point at, and what they hold down
 	float press_x, press_y;
@@ -201,6 +202,7 @@ struct scene {
 		void (*copy)(void *data, struct person *who, const char *text);
 		void (*paste)(void *data, struct person *who);
 		void (*tip)(void *data, struct person *who, struct node *node);
+		void (*named)(void *data, struct person *who, bool on);
 		void *data;
 	} hooks;
 };
@@ -226,6 +228,7 @@ void scene_enter(struct scene *scene, struct person *who, float x, float y);
 void scene_leave(struct scene *scene, struct person *who); // (what they held down is not let go of, but gone)
 void scene_gone(struct scene *scene, uint32_t id);
 void scene_known(struct scene *scene, struct person *who); // who that is has been said
+void scene_named(struct scene *scene, struct person *who, bool on);
 bool scene_scrolls(struct scene *scene);
 bool scene_button(struct scene *scene, struct person *who, uint32_t button, bool down, uint32_t time);
 bool scene_scroll(struct scene *scene, struct person *who, float dx, float dy);

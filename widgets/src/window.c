@@ -351,6 +351,10 @@ static bool under(int pw, int ph) {
 	return true;
 }
 
+static void none_named(struct scene *scene) { // (what said who they are is not there any more)
+	for (int i = 0; i < scene->npeople; i++) scene_named(scene, &scene->people[i], false);
+}
+
 static void draw(void) {
 	if (!win.configured || win.frame) return;
 	bool any = scene_update(win.scene);
@@ -359,6 +363,7 @@ static void draw(void) {
 	if (scrolls != win.scrolls) qoo_widget_v1_set_scrolls(win.widget, win.scrolls = scrolls);
 	if (!!win.scene->error != win.was_error) {
 		win.was_error = win.scene->error;
+		if (win.was_error) none_named(win.scene);
 		report(win.was_error ? "failed" : "well");
 	}
 	if (!any && win.shown) return;
@@ -429,6 +434,7 @@ static void chrome_copy(void *data, struct person *who, const char *text);
 static void chrome_paste(void *data, struct person *who);
 static void shape(void *data, struct person *who, const char *name);
 static void tip(void *data, struct person *who, struct node *node);
+static void named(void *data, struct person *who, bool on);
 static void tip_hide(void);
 
 static void chrome_tell(const char *json) { // "null": there is none
@@ -452,7 +458,7 @@ static void chrome_tell(const char *json) { // "null": there is none
 	if (!win.chrome) {
 		if (!win.chrome_js) return;
 		win.chrome = scene_new(win.prelude, true);
-		win.chrome->hooks = (struct hooks){say_chrome, shape, chrome_copy, chrome_paste, tip, win.chrome};
+		win.chrome->hooks = (struct hooks){say_chrome, shape, chrome_copy, chrome_paste, tip, NULL, win.chrome};
 		if (!scene_load(win.chrome, win.chrome_js, "chrome.jsx")) {
 			fprintf(stderr, "chrome: %s\n", win.chrome->error);
 			return;
@@ -496,7 +502,7 @@ static void title(void) { // it is called what it says it is
 
 static bool load(const char *source) {
 	struct scene *old = win.scene, *new = scene_new(win.prelude, win.options->app);
-	new->hooks = (struct hooks){win.options->app ? say_chrome : say_widget, shape, chrome_copy, chrome_paste, tip, new};
+	new->hooks = (struct hooks){win.options->app ? say_chrome : say_widget, shape, chrome_copy, chrome_paste, tip, named, new};
 	float w = 300, h = 200;
 	if (scene_load(new, source, "widget.jsx")) meta_read(new, &w, &h, &new->clear);
 	if (old) { // it goes on with what is in it by now, and not with what it once began with
@@ -521,6 +527,7 @@ static bool load(const char *source) {
 			to->y = from->y;
 			scene_known(new, to);
 		}
+		none_named(old);
 		scene_free(old);
 	}
 	win.scene = new;
@@ -714,6 +721,10 @@ static void tip(void *data, struct person *who, struct node *node) {
 
 static void shape(void *data, struct person *who, const char *name) {
 	if (win.widget) qoo_widget_v1_set_shape(win.widget, who->id, name);
+}
+
+static void named(void *data, struct person *who, bool on) {
+	if (win.widget && qoo_widget_v1_get_version(win.widget) >= QOO_WIDGET_V1_SET_NAMED_SINCE_VERSION) qoo_widget_v1_set_named(win.widget, who->id, on);
 }
 
 static int text_fd(const char *text, size_t n) {

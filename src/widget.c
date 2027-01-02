@@ -57,6 +57,7 @@ struct hand {
 	struct qoo_hands *of;
 	uint32_t person; // the number of their cursor
 	bool in, typing;
+	bool named; // it says itself who that is, for as long as they are in it
 	char name[64], as[17];
 	struct { uint32_t id, seat; uint64_t enrollment; } who; // whom `as` was made of
 	uint32_t color;
@@ -403,6 +404,22 @@ void qoo_widget_motion(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 		wl_fixed_from_double(y));
 }
 
+/* Does the widget that they are in say who they are? Then their name is not beside their pointer,
+ * unless a program has that. */
+bool qoo_widget_names(struct qoo_cursor *cursor) {
+	struct hand *hand = cursor->in && cursor->in->hands ? hand_of(cursor->in->hands, cursor->id) :
+		NULL;
+	return hand && hand->in && hand->named && !cursor->who->agent && !qoo_lent(cursor);
+}
+
+static void set_named(struct hand *hand, struct qoo_cursor *cursor, bool on) {
+	if (hand->named != on) {
+		hand->named = on;
+		qoo_cursor_tag(cursor);
+		qoo_own_moved(cursor); // (and in the pictures of those with their own)
+	}
+}
+
 /* They are somewhere else. What they were holding down there is not let go of, but taken
  * from them. */
 void qoo_widget_leave(struct qoo_cursor *cursor) {
@@ -415,6 +432,7 @@ void qoo_widget_leave(struct qoo_cursor *cursor) {
 	struct hand *hand = toplevel->hands ? hand_of(toplevel->hands, cursor->id) : NULL;
 	if (hand && hand->in) {
 		hand->in = false;
+		set_named(hand, cursor, false);
 		qoo_widget_v1_send_leave(toplevel->hands->resource, hand->person);
 	}
 }
@@ -1681,6 +1699,17 @@ static void handle_set_shape(struct wl_client *client, struct wl_resource *resou
 	}
 }
 
+static void handle_set_named(struct wl_client *client, struct wl_resource *resource,
+		uint32_t person, uint32_t on) {
+	struct qoo_hands *hands = wl_resource_get_user_data(resource);
+	struct hand *hand = hand_of(hands, person);
+	struct qoo_cursor *cursor = hand && hand->in && hands->toplevel ?
+		qoo_cursor_by_id(hands->toplevel->server, person) : NULL;
+	if (cursor && cursor->in == hands->toplevel) {
+		set_named(hand, cursor, on);
+	}
+}
+
 static void handle_set_scrolls(struct wl_client *client, struct wl_resource *resource,
 		uint32_t on) {
 	struct qoo_hands *hands = wl_resource_get_user_data(resource);
@@ -1767,6 +1796,7 @@ static const struct qoo_widget_v1_interface widget_impl = {
 	.menu = handle_menu,
 	.copy = handle_copy,
 	.paste = handle_paste,
+	.set_named = handle_set_named,
 };
 
 /* ---- from its menu -------------------------------------------------------- */
@@ -1899,8 +1929,10 @@ static void hands_empty(struct qoo_hands *hands) {
 	if (hands->toplevel) {
 		wl_list_for_each(cursor, &hands->toplevel->server->cursors, link) {
 			if (cursor->in == hands->toplevel) {
+				struct hand *hand = hand_of(hands, cursor->id);
 				cursor->in = NULL;
 				cursor->nforwarded = 0;
+				if (hand) set_named(hand, cursor, false);
 			}
 		}
 	}

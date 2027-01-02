@@ -2572,6 +2572,7 @@ struct qoo_toplevel *qoo_widget_of(struct wlr_surface *surface);
 void qoo_widget_motion(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, double x,
 	double y);
 void qoo_widget_leave(struct qoo_cursor *cursor);
+bool qoo_widget_names(struct qoo_cursor *cursor);
 void qoo_widget_button(struct qoo_cursor *cursor, uint32_t time, uint32_t button, bool down);
 void qoo_widget_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis axis, double delta);
 bool qoo_widget_still(struct qoo_toplevel *toplevel);

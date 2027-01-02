@@ -5090,6 +5090,95 @@ def test_game_seats():
         assert me
 
 
+NAMED = """
+export const widget = {name: "Named", size: [480, 420]};
+export default function Named() {
+  const game = useGame({players: [2, 4], start() {}, step() {}, press(g, p, x, y, e) {
+      if (e.button === 2) { if (x < g.w / 2) g.end(p); else setBroken(true); } } });
+  const [broken, setBroken] = useState(false);
+  if (broken) throw new Error("that was it");
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w * 0.8, 20 + p.seat * 30))} />;
+}
+"""
+
+
+def test_game_names():
+    """Whose name stands in the field does not have it beside their pointer as well: not for an agent, for who only watches or
+    has another colour there, nor anywhere else or after the round."""
+    from PIL import Image
+    with Session("game-names") as q:
+        g = Played(q, NAMED)
+        share, _, _, raw = an_agent(q, "windows=all", "Finch")
+        color = lambda c: q.s.cursors()[c]["color"]
+        ana = q.s.new_cursor("Ana")
+        kim = None
+        while kim is None: # (the colours begin again after some: one has Ana's)
+            c = q.s.new_cursor("Kim")
+            kim = c if color(c) == color(ana) else None
+            q.cmd("move", c, 5, 5)
+        sam, own = q.s.new_cursor("Sam"), Own(q.s, "Robin", "1000x800")
+        at = {}
+        def put(who, x, y):
+            at[who] = (x, y)
+            if who == share["cursor"]:
+                x, y = q.at(g.w, x, y)
+                assert raw(f"move {who} {round(x)} {round(y)}")["ok"]
+            else:
+                g.move(who, x, y)
+        def tag(who, where=None):
+            """Is their name there, in their colour, below and to the right of where they point?"""
+            if where:
+                picture, (x, y) = where.picture(), where.spot(g.title, *at[who])
+            else:
+                q.shot("game-names")
+                picture = Image.open(f"{OUT}/game-names.png").convert("RGB")
+                x, y = (q.s.cursors()[who][k] for k in "xy")
+            want = [int(color(who)[i:i + 2], 16) for i in (1, 3, 5)]
+            return max(abs(a - b) for a, b in zip(picture.getpixel((round(x) + 17, round(y) + 36)), want)) < 16
+        tags = lambda where=None: "".join("FAKS"[i] if tag(who, where) else "-" for i, who in enumerate((share["cursor"], ana, kim, sam)))
+        for who, x, y in ((share["cursor"], 40, 80), (ana, 40, 160), (kim, 40, 240), (sam, 40, 320)):
+            put(who, x, y)
+        g.until(lambda: tags() == "FAKS", "a name beside each pointer before it begins")
+        x, y = q.at(g.w, 40, 80)
+        assert raw(f"click {share['cursor']} {round(x)} {round(y)}")["ok"]
+        for who in (ana, kim):
+            g.press(who, *at[who])
+            time.sleep(0.2)
+        g.press(ana, *at[ana])
+        g.until(lambda: g.phase == "play" and g.names() == ["Finch", "Ana", "Kim"], "the three of them to play")
+        assert g.one("Ana")["color"] == color(ana) and g.one("Kim")["color"] != color(kim), g.players
+        g.until(lambda: tags() == "F-KS", "only Ana's to be gone")
+        assert wait_for(lambda: tags(own) == "F-KS", lambda: tags(own)), "on the screen of somebody else"
+        # Beside the widget it is there, and back in it it is gone again.
+        put(ana, -60, 160)
+        g.until(lambda: tag(ana), "Ana's name outside of it")
+        put(ana, 60, 160)
+        g.until(lambda: not tag(ana), "it to be gone again")
+        # After the round.
+        q.cmd("button", ana, "right")
+        g.until(lambda: g.phase == "lobby", "the end")
+        g.until(lambda: tag(ana) and tag(ana, own), "Ana's name after the round")
+        # If the widget goes wrong, or ends.
+        def again():
+            time.sleep(1.6)
+            for who in (ana, kim):
+                g.press(who, *at[who])
+                time.sleep(0.2)
+            g.press(ana, *at[ana])
+            g.until(lambda: g.phase == "play" and not tag(ana), "the next round")
+        again()
+        put(ana, 300, 160)
+        g.until(lambda: not tag(ana), "it to be gone there, too")
+        q.cmd("button", ana, "right")
+        g.until(lambda: tag(ana), "Ana's name over what went wrong")
+        g = Played(q, NAMED)
+        put(ana, 40, 160)
+        put(kim, 40, 240)
+        again()
+        q.run("remove", g.id)
+        g.until(lambda: tag(ana), "Ana's name where the widget was")
+
+
 def test_game_away():
     """Turns with somebody away: nobody goes on for them at once, and once they are back the computer does not wait either."""
     source = """
