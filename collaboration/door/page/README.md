@@ -100,6 +100,8 @@ Once movement has come in, the page remembers on this device that qoo should fol
 
 This is an experiment. We don’t know whether Samsung DeX reports movement without a button under Pointer Lock. If the browser refuses or sends no such movement in the first six seconds, the page explains what happened and leaves you with the browser arrow.
 
+With a finger, a drag begins after 12 CSS pixels. noVNC waits for 50, because until then the finger could be the first of two, and sends a shorter move as a tap. `shortDrags` waits 150 ms for a second finger instead, or until the finger is lifted. It changes two functions of noVNC's gesture handler. If a later noVNC has no such functions, its own rule applies again.
+
 ## Scrolling and zoom
 
 Scroll over an app to scroll its contents. On an infinite desktop, scroll over empty space to pan or hold **Mod** and scroll vertically to zoom at the pointer. A trackpad pinch that the browser reports as Ctrl and a wheel, like a touch pinch in the picture, sends **Ctrl** with the scroll. Start on the empty part of an infinite desktop to zoom there. Start over a window to let the app handle the gesture. A pinch that crosses a window edge stays with the place where it began.

@@ -102,6 +102,7 @@
 
 ### Screens, performance and commands
 
+- **A short stroke with a finger counts.** On a phone or tablet, a drag begins after 12 points instead of 50. So you can dot an *i* in *Draw*, or move a window or a piece of a jigsaw by just a little. Until now that arrived as a tap. Two fingers scroll and zoom as before.
 - **Type with your phone on its side.** The picture keeps its full width above the keyboard, and the line you write slides into sight as you go. Move it with two fingers. Beside the keys it says which app you’re typing in. *Done* brings the whole picture back.
 - **Widgets come up close on a phone.** One that you add, copy, put back or go to fills the phone, as an app does when you open it, and so does a question about it. All of it is in sight, with the phone on its side too, and pressing near its edge no longer moves it: you see the whole board of a game. *Undo fit* shows the desktop, and *Fit* in the bar leads back to the widget you tapped. *Widgets*, where you choose one, is as large as the phone, and on its side the widgets have most of the page.
 - **A widget that is smaller than what is in it stays where you scrolled it.** It went back to its top whenever something in it changed.

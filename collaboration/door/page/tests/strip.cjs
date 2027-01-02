@@ -312,17 +312,90 @@ async function widths(browser) {
   }
 }
 
+// One finger that goes a short way draws or moves something. It is no tap, and
+// two fingers that come down a little apart are still two.
+async function strokes(browser) {
+  const { page, mouse, errors } = await open(browser, { viewport: upright });
+  const box = await page.evaluate(() => {
+    const { left, top, width } = document.querySelector('#display canvas').getBoundingClientRect();
+    return { left, top, k: document.querySelector('#display canvas').width / width };
+  });
+  const client = await page.context().newCDPSession(page);
+  const send = (type, ...at) => client.send('Input.dispatchTouchEvent',
+    { type, touchPoints: at.map(([x, y], id) => ({ x: box.left + x, y: box.top + y, id })) });
+  // What came of it: where the button went down and where it was let go, in CSS pixels.
+  const came = async () => {
+    await page.waitForTimeout(120);
+    const all = mouse.splice(0), at = ([, x, y]) => [Math.round(x / box.k), Math.round(y / box.k)];
+    const down = all.findIndex(([buttons]) => buttons), up = all.findIndex(([buttons], i) => i > down && !buttons);
+    return down < 0 ? [] : [all[down][0], at(all[down]), at(all[up] ?? all.at(-1)), up - down];
+  };
+  const go = async (from, to, steps, ms) => {
+    await send('touchStart', from);
+    for (let i = 1; i <= steps; i++) {
+      await send('touchMove', from.map((v, j) => v + (to[j] - v) * i / steps));
+      await page.waitForTimeout(ms);
+    }
+  };
+  mouse.length = 0;
+  // Slowly, by a little: it follows from where the finger came down.
+  await go([100, 200], [120, 200], 10, 30);
+  await send('touchEnd');
+  let [button, from, to, n] = await came();
+  assert.deepEqual([button, from, to], [1, [100, 200], [120, 200]]);
+  assert(n > 2, 'It follows the finger: ' + n);
+  // In a moment, such as the dot of an i.
+  await go([100, 300], [100, 318], 2, 10);
+  await send('touchEnd');
+  assert.deepEqual((await came()).slice(0, 3), [1, [100, 300], [100, 318]]);
+  // It goes a little, and then rests: that is no long press, which would be the other button.
+  await go([200, 300], [214, 300], 2, 10);
+  await page.waitForTimeout(250);
+  assert.deepEqual((await came()).slice(0, 3), [1, [200, 300], [214, 300]]);
+  await page.waitForTimeout(900);
+  await send('touchEnd');
+  await page.waitForTimeout(120);
+  const rest = mouse.splice(0);
+  assert(rest.every(([buttons, x, y]) => buttons < 2 && Math.abs(x / box.k - 214) < 1 && Math.abs(y / box.k - 300) < 1) && !rest.at(-1)[0], JSON.stringify(rest));
+  // A finger that trembles taps.
+  await page.waitForTimeout(600);
+  await go([200, 400], [207, 404], 3, 60);
+  await send('touchEnd');
+  const tap = await came();
+  assert.deepEqual([tap[0], tap[1]], [1, tap[2]], 'A tap is in one place');
+  // And one that rests asks for the menu.
+  await page.waitForTimeout(600);
+  await send('touchStart', [200, 200]);
+  await page.waitForTimeout(1150);
+  await send('touchEnd');
+  assert.deepEqual((await came()).slice(0, 3), [4, [200, 200], [200, 200]]);
+  // The second finger comes a moment after the first, which has moved by then.
+  await send('touchStart', [150, 400]);
+  await send('touchMove', [150, 416]);
+  await page.waitForTimeout(50);
+  await send('touchStart', [150, 416], [230, 400]);
+  for (let i = 1; i <= 10; i++) {
+    await send('touchMove', [150, 416 + i * 12], [230, 400 + i * 12]);
+    await page.waitForTimeout(16);
+  }
+  await send('touchEnd');
+  const wheel = mouse.filter(([buttons]) => buttons);
+  assert(wheel.length && wheel.every(([buttons]) => buttons & 0x78), 'Two fingers scroll: ' + JSON.stringify(mouse));
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
     const wrong = [];
     // Two pages at a time.
-    await Promise.all([[strip], [turned, covered, shared, widths]].map(async tests => {
+    await Promise.all([[strip, strokes], [turned, covered, shared, widths]].map(async tests => {
       for (const test of tests) await test(browser).catch(error => wrong.push(error.stack));
     }));
     if (wrong.length) throw new Error(wrong.join('\n'));
   } finally { await browser.close(); }
   console.log('PASS typing on a phone that lies on its side: full width, the line in sight, two fingers, Done, turning, ' +
-    'a keyboard that covers the page, the main screen and every width');
+    'a keyboard that covers the page, the main screen and every width; and a finger that goes only a little way');
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
