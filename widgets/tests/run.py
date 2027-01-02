@@ -7235,9 +7235,30 @@ def test_game_airhockey():
         assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
         assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and x["near"] > 0.8 and x["jump"] < 1 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
 
+    # They play for a while, and then nobody does anything any more: what is on its way then does not roll about, but goes into a goal.
+    for people in (2, 4):
+        r = kit_alone(source, """let longest = 0, goals = 0;
+          for (let i = 0; i < 16; i++) {
+            const { on } = sit(g, PEOPLE, 100 + i * 37), since = new Map();
+            for (let k = 0; k < 200 + i * 40; k++) { for (const p of g.players) p.points = 0; on(think); }
+            for (let k = 0; k < 60 * 20; k++) {
+              for (const p of g.players) p.points = 0;
+              const were = g.pucks;
+              on((g, p) => { [p.at.x, p.at.y] = home(place(g, p), 200); p.at.x += place(g, p).tx * 200; p.at.y += place(g, p).ty * 200; }); // (out of the way)
+              goals += were.filter((b) => !g.pucks.includes(b)).length;
+              for (const b of g.pucks) {
+                const met = b.wait > 0 || g.players.some((p) => Math.hypot(p.x - b.x, p.y - b.y) < BOTH + 1);
+                since.set(b, met ? 0 : (since.get(b) ?? 0) + 1 / 60);
+                longest = Math.max(longest, since.get(b));
+              }
+              if (k % 300 === 0) yield;
+            }
+          }
+          return { longest, goals };""".replace("PEOPLE", str(people)))
+        assert r["longest"] < 5 and r["goals"] > 16 * 4, (people, r)
     straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
     with Session("game-airhockey") as q:
-        g = Played(q, straight, "(g) => ({board: {two: g.table.two, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
+        g = Played(q, straight, "(g) => ({board: {two: g.table.two, clock: Math.round(g.clock), at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
         ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
         for one in (ana, kim):
             g.press(one)
@@ -7276,7 +7297,9 @@ def test_game_airhockey():
             time.sleep(0.2)
         g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
         g.move(ana, 30, 320)
-        g.until(lambda: g.phase == "lobby", "the end", timeout=120) # (one that flies about by itself keeps the next one waiting)
+        began = g.board["clock"] # (theirs: where pictures come slowly it is slower than ours)
+        g.until(lambda: g.phase == "lobby" or g.board["clock"] - began > 45, "the end", timeout=300)
+        assert g.phase == "lobby", (began, g.board, g.points, g.players)
         most = max(p["points"] for p in g.players)
         assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
 

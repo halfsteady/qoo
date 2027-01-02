@@ -16,6 +16,7 @@ const PUCK = 17, HAND = 33, BOTH = PUCK + HAND, RAIL = 17;
 const FASTEST = 760, EASY = 380;   // a second: what the puck never exceeds, and up to where it takes all of a hit
 const REACH = 1500;                // the same for a hand: no pointer makes it jump
 const SLIP = 130;                  // how far off the computer can be about where the puck will come
+const LOOSE = 2.5;                // seconds that nobody has touched it, and it goes into a goal by itself
 const CALM = 11;                   // seconds without a goal, and there is one more puck
 
 const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
@@ -106,7 +107,7 @@ function room(g) {
 }
 function serve(g, to) {
   const s = to ?? g.table.sides[g.players[Math.floor(Math.random() * g.players.length)].seat], a = Math.atan2(-s.ny, -s.nx) + (Math.random() - 0.5) * 0.9;
-  g.pucks.push({ ...room(g), vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, wait: 0.8, by: null, before: null, still: 0, part: null, stay: 0, held: 0, free: 0, trail: [] });
+  g.pucks.push({ ...room(g), vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, wait: 0.8, by: null, before: null, idle: 0, to: null, part: null, stay: 0, held: 0, free: 0, trail: [] });
 }
 function start(g) {
   g.pucks = [];
@@ -127,7 +128,8 @@ function tame(b) {
 }
 function touched(b, p) {
   if (b.by !== p) { b.before = b.by; b.by = p; }
-  b.still = 0;
+  b.idle = 0;
+  b.to = null;
 }
 /* A hand and a puck: it goes off as from something heavy that moves. */
 function hit(g, p, b) {
@@ -262,21 +264,29 @@ function step(g, dt) {
     b.vx *= slow;
     b.vy *= slow;
     // Where nobody can get at it, it is not to stay, and nobody is to keep it for long: the air takes it to the middle.
-    const s = partOf(g, b.x, b.y), free = !owner(g, s), v = Math.hypot(b.vx, b.vy), out = Math.hypot(cx - b.x, cy - b.y) || 1;
+    const s = partOf(g, b.x, b.y), free = !owner(g, s), out = Math.hypot(cx - b.x, cy - b.y) || 1;
     if (free) { b.vx += ((cx - b.x) / out) * 160 * dt; b.vy += ((cy - b.y) / out) * 160 * dt; }
     b.stay = s === b.part ? b.stay + dt : 0;
     b.part = s;
-    b.still = v < 70 ? b.still + dt : 0;
     b.held = b.jam ? b.held + dt : 0;
     b.jam = false;
-    if (b.still > 2.5 || b.stay > 7 || b.held > 0.6) {
+    if (b.stay > 7 || b.held > 0.6) {
       const a = out > 30 ? Math.atan2(cy - b.y, cx - b.x) + (Math.random() - 0.5) * 0.5 : Math.random() * 7;
       b.vx = Math.cos(a) * 330;
       b.vy = Math.sin(a) * 330;
-      b.still = b.stay = b.held = 0;
+      b.stay = b.held = 0;
       b.free = 0.3; // (and hands give way to it)
       g.burst(b.x, b.y, "#cfeaff", 12);
     }
+    // Where nobody touches it, it goes into the goal on whose side it is. (It could roll past them for a minute, and no new one comes until then.)
+    if ((b.idle += dt) < LOOSE) continue;
+    if (!b.to || !owner(g, b.to) || !g.table.sides.includes(b.to)) {
+      if (!b.to) g.burst(b.x, b.y, "#cfeaff", 12);
+      b.to = g.table.sides.filter((s) => owner(g, s)).reduce((a, s) => (Math.hypot(b.x - s.x, b.y - s.y) < Math.hypot(b.x - a.x, b.y - a.y) ? s : a));
+    }
+    const dx = b.to.x - b.to.nx * 20 - b.x, dy = b.to.y - b.to.ny * 20 - b.y, d = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-dt * 3.5);
+    b.vx += ((dx / d) * 280 - b.vx) * k;
+    b.vy += ((dy / d) * 280 - b.vy) * k;
   }
   g.calm += dt;
   if (g.calm > CALM && g.pucks.length < 3) { g.calm = 0; serve(g); g.float(cx, cy - 44, "One more puck", "#ffffff"); }
@@ -425,8 +435,8 @@ function puck(c, g, b) {
     for (const n of [b.trail.length, Math.ceil(b.trail.length * 0.55)]) tail(c, b.trail.slice(0, n));
   }
   c.globalAlpha = k;
-  if (b.wait > 0) { // where it will go off to
-    const x = b.vx / v, y = b.vy / v, at = (far, side) => [b.x + x * far - y * side, b.y + y * far + x * side];
+  if (b.wait > 0 || b.to) { // where it goes off to, or by itself
+    const x = b.vx / (v || 1), y = b.vy / (v || 1), at = (far, side) => [b.x + x * far - y * side, b.y + y * far + x * side];
     c.fillStyle = "#ffffff";
     c.beginPath(); c.moveTo(...at(PUCK + 19, 0)); c.lineTo(...at(PUCK + 8, 8)); c.lineTo(...at(PUCK + 8, -8)); c.closePath(); c.fill();
   }
