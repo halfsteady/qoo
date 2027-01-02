@@ -1,13 +1,10 @@
 /* The Lend page, Controlplaine installs and the adapters they use. */
 #include <arpa/inet.h>
-#include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -86,53 +83,71 @@ static const char *agent_local(struct qoo_server *server) {
 	return local && local[0] ? local : "http://127.0.0.1:7710";
 }
 
-/* Is there anything at that address of this machine? Only a loopback address is tried,
- * where the answer is there at once: nobody listens, or somebody does. Of any other it is
- * taken to be so. (The page is built again and again: every few seconds is enough.) */
-static bool here_listens(const char *url) {
+/* The part of this table of listening sockets that is at that port and can answer for 127.0.0.1
+ * (`v4`) or ::1 (`six`): is it ours, or the system's? Somebody else's counts for more. */
+enum answers { ANSWERS_NOBODY, ANSWERS_OURS, ANSWERS_OTHER };
+
+static enum answers who_listens(const char *table, in_addr_t v4, bool six, int port) {
+	char line[512], text[40];
+	enum answers who = ANSWERS_NOBODY;
+	FILE *file = fopen(table, "re");
+	while (file && fgets(line, sizeof(line), file)) {
+		unsigned at, state, uid, a[4] = {0};
+		if (sscanf(line, " %*d: %32[0-9A-Fa-f]:%x %*[0-9A-Fa-f]:%*x %x %*x:%*x %*x:%*x %*x %u",
+				text, &at, &state, &uid) != 4 || state != 0x0a || (int)at != port) {
+			continue;
+		}
+		/* (The words of an address, each as it is in memory.) */
+		int words = strlen(text) == 32 ? 4 : 1;
+		sscanf(text, "%8x%8x%8x%8x", &a[0], &a[1], &a[2], &a[3]);
+		bool any = !a[0] && !a[1] && !a[2] && !a[3];
+		bool mapped = words == 4 && !a[0] && !a[1] && a[2] == htonl(0xffff);
+		bool here = any || (words == 1 && v4 && a[0] == v4) ||
+			(mapped && v4 && (a[3] == v4 || !a[3])) ||
+			(words == 4 && six && !a[0] && !a[1] && !a[2] && a[3] == htonl(1));
+		if (here && uid != getuid() && uid != 0) {
+			who = ANSWERS_OTHER;
+			break;
+		}
+		who = here ? ANSWERS_OURS : who;
+	}
+	if (file) {
+		fclose(file);
+	}
+	return who;
+}
+
+/* Who answers at that address of this machine? Over http nothing else says so: a port that
+ * nobody has just now can be taken by any other user. The system knows whose it is, and
+ * nobody has to be asked. Of an address elsewhere it is taken to be who it says, by its
+ * certificate. (The page is built again and again: every few seconds is enough for that.) */
+static enum answers who_answers(const char *url, bool fresh) {
 	static char asked[256];
-	static int64_t at;
-	static bool listens;
-	if (!strcmp(asked, url) && qoo_now_msec() - at < 3000) {
-		return listens;
+	static int64_t when;
+	static enum answers who;
+	if (!fresh && !strcmp(asked, url) && qoo_now_msec() - when < 3000) {
+		return who;
 	}
 	snprintf(asked, sizeof(asked), "%.255s", url);
-	at = qoo_now_msec();
-	listens = true;
-	bool plain = !strncmp(url, "http://", 7);
+	when = qoo_now_msec();
 	const char *host = strstr(url, "://");
 	host = host ? host + 3 : url;
-	struct sockaddr_in v4 = {.sin_family = AF_INET};
-	struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_addr = in6addr_loopback};
 	bool six = !strncmp(host, "[::1]", 5);
 	size_t len = six ? 5 : strcspn(host, ":/");
-	int port = host[len] == ':' ? atoi(host + len + 1) : plain ? 80 : 443;
+	int port = host[len] == ':' ? atoi(host + len + 1) : strncmp(url, "http://", 7) ? 443 : 80;
 	char name[64];
+	struct in_addr v4 = {0};
 	snprintf(name, sizeof(name), "%.*s", (int)len, host);
 	if (!strcmp(name, "localhost")) {
-		v4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	} else if (!six && (len >= sizeof(name) || inet_pton(AF_INET, name, &v4.sin_addr) != 1 ||
-			ntohl(v4.sin_addr.s_addr) >> 24 != 127)) {
-		return listens;
+		v4.s_addr = htonl(INADDR_LOOPBACK); // (curl tries both)
+		six = true;
+	} else if (!six && (len >= sizeof(name) || inet_pton(AF_INET, name, &v4) != 1 ||
+			ntohl(v4.s_addr) >> 24 != 127)) {
+		return who = ANSWERS_OURS;
 	}
-	v4.sin_port = v6.sin6_port = htons((uint16_t)port);
-	int fd = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-	if (fd < 0) {
-		return listens;
-	}
-	int error = 0;
-	socklen_t size = sizeof(error);
-	if (connect(fd, six ? (struct sockaddr *)&v6 : (struct sockaddr *)&v4,
-			six ? sizeof(v6) : sizeof(v4)) != 0) {
-		struct pollfd wait = {.fd = fd, .events = POLLOUT};
-		error = errno;
-		if (error == EINPROGRESS && poll(&wait, 1, 20) == 1) {
-			getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size);
-		}
-	}
-	close(fd);
-	listens = error != ECONNREFUSED;
-	return listens;
+	who = who_listens("/proc/net/tcp", v4.s_addr, six, port);
+	enum answers also = who_listens("/proc/net/tcp6", v4.s_addr, six, port);
+	return who = also > who ? also : who;
 }
 
 /* The installs kept last time. Before there are any, it is the Controlplaine on this
@@ -142,7 +157,7 @@ static void installs_load(struct qoo_server *server) {
 	if (server->installs_loaded) {
 		return;
 	}
-	if (!qoo_setting_get(server, "installs") && !here_listens(agent_local(server))) {
+	if (!qoo_setting_get(server, "installs") && who_answers(agent_local(server), false) != ANSWERS_OURS) {
 		return;
 	}
 	server->installs_loaded = true;
@@ -175,7 +190,7 @@ static void installs_load(struct qoo_server *server) {
 			*cpi++ = '\0';
 		}
 		struct qoo_install *install = &server->installs[server->ninstalls++];
-		snprintf(install->name, sizeof(install->name), "%.47s", copy);
+		qoo_text_line(install->name, sizeof(install->name), copy);
 		snprintf(install->url, sizeof(install->url), "%.255s", url);
 		snprintf(install->task, sizeof(install->task), "%.95s", task ? task : "");
 		snprintf(install->cpi, sizeof(install->cpi), "%.71s", cpi ? cpi : "");
@@ -230,47 +245,58 @@ static bool clean_url(char *to, size_t size, const char *from) {
  * page they were at behind it. Only the server counts. `why` is what to say if it is none.
  */
 static bool typed_url(char *to, size_t size, const char *from, const char **why) {
-	static const char *const none = "that is not an address. One looks like "
-		"cp.example.com, or https://cp.example.com";
-	char text[512], full[600];
-	*why = none;
-	g_strlcpy(text, from, sizeof(text));
+	char text[1024], full[300];
+	*why = "that is not an address. One looks like cp.example.com, or https://cp.example.com";
+	if (g_strlcpy(text, from, sizeof(text)) >= sizeof(text)) {
+		return false;
+	}
 	g_strstrip(text);
-	char *host = strstr(text, "://");
-	char *name = host ? host + 3 : text;
-	name[strcspn(name, "/?#")] = '\0';
-	if (host) {
-		*host = '\0';
-		bool plain = !g_ascii_strcasecmp(text, "http"); // (a phone begins it with a capital)
+	char *name = strstr(text, "://");
+	bool plain = false, bare = !name;
+	if (name) {
+		*name = '\0';
+		name += 3;
+		plain = !g_ascii_strcasecmp(text, "http"); // (a phone begins it with a capital)
 		if (!plain && g_ascii_strcasecmp(text, "https")) {
 			return false;
 		}
-		snprintf(full, sizeof(full), "%s://%s", plain ? "http" : "https", name);
-		if (plain && name[0] && !strchr(name, '@')) {
-			*why = "http:// is not encrypted, so it is only for this machine. "
-				"Use the address with https://";
-		}
-		return clean_url(to, size, full);
+	} else {
+		name = text;
 	}
-	/* Without it, a word or two are no address yet: a dot or a port makes it one. */
-	size_t len = name[0] == '[' ? strcspn(name, "]") + 1 : strcspn(name, ":");
-	if (len > strlen(name) || (!memchr(name, '.', len) && name[len] != ':' &&
-			name[0] != '[' && strcmp(name, "localhost"))) {
+	name[strcspn(name, "/?#")] = '\0';
+	/* A name or a number, and then a port or nothing. Whatever else is in it is not left
+	 * out: it would be another address than the one that was given. */
+	bool six = name[0] == '[';
+	size_t len = six ? strcspn(name, "]") + 1 : strcspn(name, ":");
+	if (!len || len > strlen(name)) {
 		return false;
 	}
-	for (const char *p = name; *p; p++) {
-		if (!(*p & 0x80) && !g_ascii_isalnum(*p) && !strchr(".-_:[]", *p)) {
+	for (size_t i = six; i < len - six; i++) {
+		if (six ? !g_ascii_isxdigit(name[i]) && !strchr(":.", name[i]) :
+				!(name[i] & 0x80) && !g_ascii_isalnum(name[i]) && !strchr(".-_", name[i])) {
 			return false;
 		}
 	}
-	if (name[len] && (name[len] != ':' || !name[len + 1] ||
-			name[len + 1 + strspn(name + len + 1, "0123456789")])) {
+	const char *port = name + len;
+	if (port[0] && (port[0] != ':' || !port[1] || port[1 + strspn(port + 1, "0123456789")] ||
+			strlen(port) > 6 || atoi(port + 1) < 1 || atoi(port + 1) > 65535)) {
+		return false;
+	}
+	/* Without https://, a word is no address yet: a dot or a port makes it one. */
+	if (bare && !six && !port[0] && !memchr(name, '.', len) && strcmp(name, "localhost")) {
+		return false;
+	}
+	if (snprintf(full, sizeof(full), "http://%s", name) + 1 >= (int)size) {
 		return false;
 	}
 	/* This machine itself is asked without encryption, as it is everywhere else here. */
-	snprintf(full, sizeof(full), "http://%s", name);
-	if (clean_url(to, size, full)) {
+	if ((plain || bare) && clean_url(to, size, full)) {
 		return true;
+	}
+	if (plain) {
+		*why = "http:// is not encrypted, so it is only for this machine. "
+			"Use the address with https://";
+		return false;
 	}
 	snprintf(full, sizeof(full), "https://%s", name);
 	return clean_url(to, size, full);
@@ -314,9 +340,13 @@ static pid_t fetch_start(const char *url, const char *file) {
 		 * -g: the address is one address, not a pattern.) */
 		struct rlimit most = {FETCH_MOST, FETCH_MOST};
 		setrlimit(RLIMIT_FSIZE, &most);
-		execlp("curl", "curl", "-q", "-g", "-fsS", "--max-time", "6",
+		/* (Without encryption it stays on this machine: it is not for a proxy. For https
+		 * it is as the person has it, also where they want none.) */
+		const char *argv[] = {"curl", "-q", "-g", "-fsS", "--max-time", "6",
 			"--max-filesize", "1048576", "--max-redirs", "0",
-			"--proto", "=http,https", "-o", file, "--", url, (char *)NULL);
+			"--proto", "=http,https", "-o", file, "--url", url,
+			strncmp(url, "http://", 7) ? NULL : "--noproxy", "*", NULL};
+		execvp("curl", (char *const *)argv);
 		_exit(127);
 	}
 	return pid;
@@ -420,7 +450,7 @@ static bool json_string(const char *from, const char *end, const char *key,
 	}
 	out[n] = '\0';
 	char whole[256];
-	qoo_text_copy(whole, sizeof(whole), out);
+	qoo_text_line(whole, sizeof(whole), out);
 	snprintf(out, size, "%s", whole);
 	return out[0] != '\0';
 }
@@ -446,7 +476,7 @@ static void install_add_begin(struct qoo_server *server, const char *name,
 	for (int i = 0; i < server->ninstalls; i++) {
 		if (!strcmp(server->installs[i].url, clean)) {
 			snprintf(server->install_note, sizeof(server->install_note),
-				"%.60s is already in the list.", server->installs[i].name);
+				"%s is already in the list.", server->installs[i].name);
 			return;
 		}
 	}
@@ -486,37 +516,42 @@ static void installs_poll(struct qoo_server *server) {
 		if (about && *about == '{') {
 			json_string(about, json_skip(about, end), "name", name, sizeof(name));
 		}
-		const char *label = server->install_pending.name[0] ?
-			server->install_pending.name : name[0] ? name : strstr(url, "://") + 3;
+		char label[sizeof(server->installs[0].name)];
+		const char *names[] = {server->install_pending.name, name, strstr(url, "://") + 3};
+		label[0] = '\0';
+		for (int i = 0; i < 3 && !label[0]; i++) { // (one of blanks only is none)
+			qoo_text_line(label, sizeof(label), names[i]);
+			g_strstrip(label);
+		}
 		if (expect[0] && (!answered || strcmp(cpi, expect))) {
 			snprintf(server->install_note, sizeof(server->install_note), answered ?
 				"Not added: what answers at %.120s is not the install this "
-				"machine knows as %.40s." :
+				"machine knows as %s." :
 				"Not added: %.120s did not answer, so it could not be checked.",
 				url, label);
 		} else if (server->ninstalls < QOO_MAX_INSTALLS) {
 			struct qoo_install *added = &server->installs[server->ninstalls++];
 			memset(added, 0, sizeof(*added));
 			added->id = ++server->install_ids;
-			snprintf(added->name, sizeof(added->name), "%.47s", label);
+			snprintf(added->name, sizeof(added->name), "%s", label);
 			snprintf(added->url, sizeof(added->url), "%.255s", url);
 			snprintf(added->cpi, sizeof(added->cpi), "%s", answered ? cpi : "");
 			installs_save(server);
 			if (!answered && !qoo_program_exists("curl")) {
 				snprintf(server->install_note, sizeof(server->install_note),
-					"Added %.40s. Nobody has asked it who it is: that takes curl, which "
+					"Added %s. Nobody has asked it who it is: that takes curl, which "
 					"is not on this machine.", label);
 			} else if (!answered) {
 				snprintf(server->install_note, sizeof(server->install_note),
-					"Added %.40s, but %.90s did not answer just now.%s", label, url,
+					"Added %s, but %.90s did not answer just now.%s", label, url,
 					unreached(url));
 			} else if (!strstr(buffer, "\"qoo_v1\"")) {
 				snprintf(server->install_note, sizeof(server->install_note),
-					"Added %.40s. It does not say it can be lent a qoo desktop; "
+					"Added %s. It does not say it can be lent a qoo desktop; "
 					"it may need updating.", label);
 			} else {
 				snprintf(server->install_note, sizeof(server->install_note),
-					"Added %.40s.", label);
+					"Added %s.", label);
 			}
 		}
 	}
@@ -553,8 +588,8 @@ static void installs_poll(struct qoo_server *server) {
 					sizeof(server->install_found[at].url), "%s", clean);
 				if (!json_string(p, object_end, "alias", server->install_found[at].name,
 						sizeof(server->install_found[at].name))) {
-					snprintf(server->install_found[at].name,
-						sizeof(server->install_found[at].name), "%.47s",
+					qoo_text_line(server->install_found[at].name,
+						sizeof(server->install_found[at].name),
 						strstr(clean, "://") + 3);
 				}
 				server->ninstall_found++;
@@ -1254,7 +1289,7 @@ void sheet_build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet_add_text(sheet, "An agent gets a pointer of its own. It works beside you and never "
 		"takes yours, and you can pause it or end the loan at any time, from the bar. "
 		"Where does it run?");
-	bool here = here_listens(agent_local(server));
+	enum answers here = who_answers(agent_local(server), false);
 	const char *adapter = strrchr(agent_command(server), '/');
 	adapter = adapter ? adapter + 1 : agent_command(server);
 	if (!found) {
@@ -1278,7 +1313,11 @@ void sheet_build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	sheet_add_header(sheet, "Controlplaine installs");
 	if (!server->ninstalls) {
-		sheet_add_row(sheet, ROW_TEXT, "none", here ? "There are none in the list." :
+		snprintf(line, sizeof(line), "What answers at %.120s belongs to another user of this "
+			"machine. Add it by its address if it is the one where your agents work.",
+			agent_local(server));
+		sheet_add_row(sheet, ROW_TEXT, "none", here == ANSWERS_OURS ? "There are none in the list." :
+			here == ANSWERS_OTHER ? line :
 			"There is no Controlplaine on this machine. Add the one where your agents work: "
 			"copy its address from your browser and paste it below.");
 	}
@@ -1322,7 +1361,7 @@ void sheet_build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->button = true;
 		row->disabled = !server->install_draft_url[0] || server->install_pending.active;
 		/* The ones the Controlplaine here is connected to, if asked for. */
-		if (!here && server->install_find != 2) {
+		if (here != ANSWERS_OURS && server->install_find != 2) {
 			; // (there is none to ask)
 		} else if (server->install_find == 0) {
 			row = sheet_add_item(sheet, "find", "Find the installs this machine's "
@@ -1548,8 +1587,8 @@ bool sheet_run_lend(struct qoo_sheet *sheet, int action,
 			snprintf(server->install_draft_url, sizeof(server->install_draft_url),
 				"%.255s", row->value);
 		} else {
-			snprintf(server->install_draft_name, sizeof(server->install_draft_name),
-				"%.47s", row->value);
+			qoo_text_copy(server->install_draft_name, sizeof(server->install_draft_name),
+				row->value);
 		}
 		break;
 	case ACT_INSTALL_ADD:

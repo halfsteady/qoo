@@ -1797,7 +1797,9 @@ def test_lending_without_the_adapter(s):
 
     # What is no address is not taken for one.
     for wrong in ("studio", "studio upstairs.example", "cp.example:", "cp.example:80a", "ftp://cp.example",
-                  "me@cp.example", "https://me@cp.example", "https://", "http://cp.example"):
+                  "me@cp.example", "https://me@cp.example", "https://", "https://cp.example other.example",
+                  "https://cp.example|other.example", "https://cp.example\\other", "https://cp.example:70000", ":80",
+                  "http://[::1]other.example", "https://[::1", "http://127.0.0.1.example", "http://cp.example"):
         said = add(wrong)
         assert said.startswith("Not added: ") and "install-1" not in ids(), (wrong, said)
     assert "not encrypted" in said, said
@@ -1827,6 +1829,43 @@ def test_lending_without_the_adapter(s):
     click_row(s, "lend-1")
     assert sheet_row(s, "task-1")["label"] == "demo/main"
     s.alive()
+
+
+def test_lending_keeps_to_this_machine(s):
+    """What is asked without encryption is asked of this machine only, also with a proxy for
+    everything. And a name from elsewhere is not cut in the middle of a letter."""
+    asked = []
+    name = "a" + "Ж" * 40
+
+    def answer(where, line):
+        while True:
+            try:
+                peer, _ = line.accept()
+            except OSError:
+                return
+            with peer:
+                asked.append((where, peer.recv(4096).split(b"\r\n")[0].decode()))
+                body = json.dumps({"installation_id": "cpi_" + where, "installation": {"name": name},
+                                   "owner_features": ["qoo_v1"]}).encode()
+                peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+    with socket.create_server(("127.0.0.2", 8473)) as proxy, socket.create_server(("127.0.0.1", 0)) as here:
+        for where in (("proxy", proxy), ("here", here)):
+            threading.Thread(target=answer, args=where, daemon=True).start()
+        s.cmd("set", "agent.local", text="http://127.0.0.1:1")
+        s.cmd("sheet", 1, "settings", "agents")
+        for n, (port, says) in enumerate(((here.getsockname()[1], "Added a"), (1, "Added 127.0.0.1:1, but")), 1):
+            click_row(s, "new-server")
+            s.type(1, f"127.0.0.1:{port}\n")
+            click_row(s, "add-install")
+            wait_for(lambda: any(r["id"] == f"install-{n}" for r in sheet(s)["rows"]), "it to be added")
+            assert sheet_row(s, "note")["label"].startswith(says), sheet_row(s, "note")
+        assert asked == [("here", "GET /api/health HTTP/1.1")], asked
+        assert sheet_row(s, "install-1")["label"] == "a" + "Ж" * 23
+    s.alive()
+
+
+test_lending_keeps_to_this_machine.env = dict.fromkeys(("http_proxy", "ALL_PROXY", "all_proxy"), "http://127.0.0.2:8473")
 
 
 def test_this_machine_is_offered_when_it_answers(s):

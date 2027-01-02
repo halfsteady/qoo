@@ -380,7 +380,8 @@ from cases.settings import (
     test_a_yes_on_the_page_after_a_no,
     test_settings_unread, test_mac_choice, test_joining_from_a_browser, test_ending_sharing, test_who_turns_joining_off_at_a_shared_cursor,
     test_broken_mac_choice, test_two_active_installs,
-    test_two_lend_at_once, test_lending_without_the_adapter, test_this_machine_is_offered_when_it_answers,
+    test_two_lend_at_once, test_lending_without_the_adapter, test_lending_keeps_to_this_machine,
+    test_this_machine_is_offered_when_it_answers,
     test_defaults_give_way_to_settings,
 )
 from cases.gentlemac import (
@@ -1139,7 +1140,8 @@ TESTS = [
     test_onto_a_desktop_of_another_screen,
     test_what_somebody_is_called,
     test_two_active_installs,
-    test_two_lend_at_once, test_lending_without_the_adapter, test_this_machine_is_offered_when_it_answers,
+    test_two_lend_at_once, test_lending_without_the_adapter, test_lending_keeps_to_this_machine,
+    test_this_machine_is_offered_when_it_answers,
     test_a_window_on_every_infinite_desktop,
     test_each_gets_their_own_answer,
     test_waiting_for_a_desktop,

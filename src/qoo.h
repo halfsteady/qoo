@@ -556,7 +556,7 @@ struct qoo_server {
 	int ninstall_found;
 	int install_find;             // 0 not asked, 1 asking, 2 answered
 	pid_t install_find_pid;
-	char install_note[240];       // what came of the last of those
+	char install_note[320];       // what came of the last of those
 	struct wl_event_source *agent_reaper;
 	struct wl_event_source *log_timer;
 	struct wlr_session *session; // NULL when headless
