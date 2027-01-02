@@ -8667,7 +8667,7 @@ def test_history_searched():
         q.cmd("move", 1, w["x"] + 300, w["y"] + 420)
         time.sleep(0.3)
         q.cmd("scroll", 1, 9000)
-        older = lambda image: image.crop((56, 400, 62, 660)).getextrema()[1][1] > 90 # (only what it says at the end begins at the side)
+        older = lambda image: image.crop((205, 440, 222, 660)).getextrema()[1][1] > 90 # (what it says at the end is longer than a day and than any other line)
         assert older(look("end")), "nothing says that there are older ones"
         q.call(op="add", id="clock", by=1, place={"output": "HEADLESS-1", "desktop": 3, "x": 60, "y": 80})
         time.sleep(2.2)
