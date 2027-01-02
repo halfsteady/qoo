@@ -4867,7 +4867,9 @@ function useTold(g, more) {
     def __init__(self, q, source, more="null"):
         assert source.count("return <Game") == 1
         self.q, self.id = q, q.source(source.replace("return <Game", f"useTold(game, {more}); return <Game") + self.TOLD)
-        self.w = q.kept(self.id)
+        q.kept(self.id)
+        size = [int(x) for x in re.search(r"size: \[(\d+), (\d+)\]", source).groups()]
+        self.w = wait_for(lambda: (w := q.window(self.id)) and [w["content"]["width"], w["content"]["height"]] == size and w, lambda: q.window(self.id)) # (it opens)
         self.title = self.w["title"]
 
     def __getattr__(self, key):
@@ -5241,7 +5243,6 @@ def test_game_snakes():
         source = library_source("snakes").replace("size: [480, 560]", "size: [360, 480]").replace("value: 2 }", "value: 0.8 }").replace("value: 5 }", "value: 3 }")
         source = source.replace("  const game = useGame({", "  const [, again] = useState(0);\n  useInterval(() => again((n) => n + 1), 100);\n  const game = useGame({")
         g = Played(q, source, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, p.back > 0, p.body?.length ?? 0, p.points]]))})")
-        assert (g.w["content"]["width"], g.w["content"]["height"]) == (360, 480), g.w
         ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
         place = lambda x, y: (360 * x, 46 + 434 * y) # (a part of the field; the line with the names is 46 high)
         def near(name, x, y):
@@ -5291,9 +5292,8 @@ def test_game_snakes():
             fell = [n for n in now if now[n][2] and n in was and not was[n][2]]
             got = [n for n in now if n in was and now[n][4] >= was[n][4] + 10]
             was.update(now)
-            return fell and got and (fell[0], got[0])
-        fell, got = g.until(crash, "one to run into another")
-        assert fell != got, (fell, got)
+            return next((one for one in fell if set(got) - {one}), None)
+        fell = g.until(crash, "one to run into another, who gets ten for it")
         g.until(lambda: not g.board[fell][2] and g.board[fell][3] > 0, f"{fell} to be there again", timeout=4)
         # One goes away: theirs creeps on, and is theirs again.
         q.cmd("audience", ana.id, "end")
