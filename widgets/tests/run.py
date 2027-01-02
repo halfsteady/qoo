@@ -6891,9 +6891,25 @@ def kit_alone(source, script, settings="{}"):
 
 
 def test_game_airhockey():
-    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner; each side can
-    win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
+    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner, no puck gets
+    into a hand or jumps, also between two that hold it; each side can win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
     source = library_source("airhockey")
+    # How near the pucks have come to a hand (1: they touch), and how much further than they can fly and were pushed they got in a picture.
+    watch = """const last = new Map(), seen = { near: 9, jump: -9 }, check = (g, dt = 1 / 60) => {
+        for (const b of g.pucks) {
+          const was = g.table === last.table && last.get(b);
+          let push = 0;
+          for (const p of g.players) {
+            const d = Math.hypot(b.x - p.x, b.y - p.y) / BOTH;
+            seen.near = Math.min(seen.near, d);
+            if (d < 1.9) push = Math.max(push, Math.hypot(p.mx ?? 0, p.my ?? 0));
+          }
+          if (was) seen.jump = Math.max(seen.jump, Math.hypot(b.x - was[0], b.y - was[1]) - FASTEST * dt - push);
+          last.set(b, [b.x, b.y]);
+        }
+        last.table = g.table;
+      };
+      """
     r = kit_alone(source, """
       const { on } = sit(g, 2), p = g.players[0], t = g.table, x0 = t.cx, y0 = t.cy + t.hh * 0.5, r = { through: 0, missed: 0, held: 0, hard: [], over: 0 };
       const put = (x, y, hx, hy, vx = 0, vy = 0) => {
@@ -6935,20 +6951,52 @@ def test_game_airhockey():
     assert r["through"] == 0 and r["missed"] == 0 and r["held"] < 1, r
     assert 100 < r["hard"][0] < 260 and 350 < r["hard"][1] < 650 and r["hard"][1] + 60 < r["hard"][2] <= 760, r
     assert r["over"] < -30 and r["moved"] > 20, r
+    for people, where in ((2, "[i % 2 ? 1 : -1, 0]"), (4, "[i % 2 ? 1 : -1, i % 4 > 1 ? 1 : -1]")): # two of them hold it: with two at a long side, with four in a corner
+        r = kit_alone(source, watch + """const { on } = sit(g, PEOPLE), t = g.table, two = t.two, held = [];
+          for (let i = 0; i < 60; i++) {
+            const [a, b] = WHERE, x = t.cx + a * (two ? t.hw - PUCK : t.hw * 0.75), y = t.cy + b * t.hh * 0.75, dt = i % 3 ? 1 / 60 : 0.05;
+            g.pucks = [];
+            g.calm = 0;
+            serve(g);
+            const one = Object.assign(g.pucks[0], { x: x - a * 20, y: y - b * 20, vx: 0, vy: 0, wait: 0 });
+            for (const p of g.players) { p.points = 0; [p.x, p.y] = home(place(g, p), 60); }
+            const away = (p) => Math.hypot(place(g, p).x - x, place(g, p).y - y), both = [...g.players].sort((p, q) => away(p) - away(q)).slice(0, 2);
+            const to = both.map(() => [(Math.random() - 0.5) * 50, (Math.random() - 0.5) * 50]);
+            let n = 0;
+            for (let k = 0; k * dt < 3; k++) {
+              on((g, p) => { const j = both.indexOf(p), [hx, hy] = home(place(g, p)); p.at = j < 0 ? { x: hx, y: hy } : i % 4 > 2 ? { x: one.x + to[j][0], y: one.y + to[j][1] } : { x: x + to[j][0], y: y + to[j][1] }; }, dt);
+              check(g, dt);
+              if (g.pucks.includes(one) && Math.hypot(one.x - x, one.y - y) < 90) n++;
+            }
+            held.push(n * dt);
+            if (i % 10 === 0) yield;
+          }
+          return { ...seen, mean: held.reduce((a, v) => a + v, 0) / held.length };""".replace("PEOPLE", str(people)).replace("WHERE", where))
+        assert r["near"] > 0.8 and r["jump"] < 1 and r["mean"] < 2, (people, r)
+    r = kit_alone(source, """const { on } = sit(g, 2), { cx, cy } = g.table; // a new one while both hands, and their pointers, are in the middle
+      for (let k = 0; k < 90; k++) on((g, p) => { p.at = { x: cx, y: cy }; g.pucks = []; });
+      serve(g);
+      const [b] = g.pucks, was = [b.x, b.y], free = Math.min(...g.players.map((p) => Math.hypot(p.x - b.x, p.y - b.y))) - BOTH;
+      for (let k = 0; k < 40; k++) on((g, p) => { p.at = { x: b.x, y: b.y }; }); // (and nobody gets into it while it waits)
+      return { free, off: Math.hypot(b.x - cx, b.y - cy), still: b.x === was[0] && b.y === was[1], near: Math.min(...g.players.map((p) => Math.hypot(p.x - b.x, p.y - b.y))) / BOTH };""")
+    assert r["free"] > 5 and r["off"] < 170 and r["still"] and r["near"] > 0.99, r
     for people in (2, 3, 4):
-        rounds = kit_alone(source, """const all = [];
+        rounds = kit_alone(source, watch + """const all = [];
           for (let i = 0; i < 20; i++) {
-            let calm = 0, longest = 0, out = 0, was = 0;
+            let calm = 0, longest = 0, out = 0;
+            Object.assign(seen, { near: 9, jump: -9 });
+            last.clear();
             all.push({...yield* round(g, { people: PEOPLE, seed: 50 + i, watch(g) {
-              const { cx, cy, hw, hh } = g.table, sum = g.players.reduce((a, p) => a + p.points, 0);
+              const { cx, cy, hw, hh } = g.table;
+              check(g);
               if (g.pucks.some((b) => Math.abs(b.x - cx) > hw + 30 || Math.abs(b.y - cy) > hh + 30)) out++;
               calm = g.pucks.some((b) => b.wait > 0 || Math.hypot(b.vx, b.vy) > 60) ? 0 : calm + 1 / 60;
               longest = Math.max(longest, calm);
-            } }), longest, out, table: g.table.two });
+            } }), ...seen, longest, out, table: g.table.two });
           }
           return all;""".replace("PEOPLE", str(people)))
         assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
-        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
+        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and x["near"] > 0.8 and x["jump"] < 1 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
 
     straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
     with Session("game-airhockey") as q:
@@ -6991,7 +7039,7 @@ def test_game_airhockey():
             time.sleep(0.2)
         g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
         g.move(ana, 30, 320)
-        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        g.until(lambda: g.phase == "lobby", "the end", timeout=120) # (one that flies about by itself keeps the next one waiting)
         most = max(p["points"] for p in g.players)
         assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
 
