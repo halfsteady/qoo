@@ -232,7 +232,11 @@ static bool can_be_near(struct qoo_audience *audience, struct qoo_toplevel *topl
 /* Start with the first line. The pointer may still be over the app
  * launcher or a window list, which says nothing about where to type. */
 static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
-	audience->near = (struct near){.id = toplevel->id, .timer = audience->near.timer};
+	struct near *near = &audience->near;
+	struct qoo_toplevel *was = qoo_toplevel_by_id(audience->server, near->id);
+	/* (A question about a widget is a window by itself: back to the widget then.) */
+	*near = (struct near){.id = toplevel->id, .timer = near->timer, .about =
+		qoo_widget_asks(toplevel) && was && was->widget ? was->id : 0};
 }
 
 /* Leave room for both halves of a line. A letter may draw a little higher
@@ -257,7 +261,7 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	struct near *near = &audience->near;
 	struct qoo_toplevel *parent = qoo_toplevel_parent(toplevel);
 	struct wlr_box frame;
-	near->parent = parent ? parent->id : 0;
+	near->parent = parent ? parent->id : near->about;
 	near->then = 0;
 	qoo_audience_frame(audience, toplevel, &frame);
 	double wide = 2 * half_w(audience), high = 2 * half_h(audience);
@@ -321,7 +325,7 @@ static void check_previous(struct qoo_audience *a) {
  * Only remember windows they had up close, never a question of one. */
 static void remember_fit(struct qoo_audience *a, struct qoo_toplevel *next) {
 	struct near *near = &a->near;
-	if (near->parent || qoo_toplevel_parent(next) || !qoo_compact_bar(a->cursor, a->width) ||
+	if (near->parent || qoo_toplevel_parent(next) || qoo_widget_asks(next) || !qoo_compact_bar(a->cursor, a->width) ||
 			!can_be_near(a, qoo_toplevel_by_id(a->server, near->id))) {
 		return;
 	}
@@ -608,26 +612,48 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	qoo_panel_update(cursor->server);
 }
 
+static bool at_phone(struct qoo_audience *audience) {
+	return audience && !audience->visiting && qoo_compact_bar(audience->cursor, audience->width);
+}
+
+/* Is the whole desktop in their picture, as it is by itself? */
+static bool sees_all(struct qoo_audience *audience) {
+	if (!infinite(audience)) {
+		return true;
+	}
+	/* They may have moved or zoomed, or a window moved out of sight
+	 * since they fitted everything. Leave that view alone. */
+	struct own_view *view = view_of(audience, false);
+	double all[4], w = half_w(audience) / audience->zoom, h = half_h(audience) / audience->zoom;
+	return view && view->fitted && everything(audience, all) &&
+		all[0] >= audience->x - w && all[2] <= audience->x + w &&
+		all[1] >= audience->y - h && all[3] <= audience->y + h;
+}
+
 /* At a phone, bring up what they started. Undo fit lasts until another launch,
  * so neither focusing a window nor a dialog appearing is enough. */
 void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	struct qoo_audience *audience = own_of(cursor);
-	if (!audience || audience->visiting || !qoo_compact_bar(cursor, audience->width) ||
-			audience->near.id || cursor->focus != toplevel || qoo_toplevel_parent(toplevel)) {
+	if (at_phone(audience) && !audience->near.id && cursor->focus == toplevel &&
+			!qoo_toplevel_parent(toplevel) && sees_all(audience)) {
+		qoo_own_near_set(cursor, toplevel);
+	}
+}
+
+/* So does a widget that they have added or gone to, a copy, or what is asked about one:
+ * also when another widget or the list of them is up close. What else they have up close
+ * stays. (When they have done with a question, what they had before comes back.) */
+void qoo_own_shown(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	struct qoo_audience *audience = own_of(cursor);
+	struct qoo_toplevel *near = audience && audience->near.id ?
+		qoo_toplevel_by_id(audience->server, audience->near.id) : NULL;
+	if (!at_phone(audience) || !can_be_near(audience, toplevel)) {
 		return;
+	} else if (near && near->hands) {
+		qoo_cursor_set_focus(cursor, toplevel); // (the picture goes with that)
+	} else if (!near && (audience->near.id || sees_all(audience))) {
+		qoo_own_near_set(cursor, toplevel);
 	}
-	if (infinite(audience)) {
-		/* They may have moved or zoomed, or a window moved out of sight
-		 * since they fitted everything. Leave that view alone. */
-		struct own_view *view = view_of(audience, false);
-		double all[4], w = half_w(audience) / audience->zoom, h = half_h(audience) / audience->zoom;
-		if (!view || !view->fitted || !everything(audience, all) ||
-				all[0] < audience->x - w || all[2] > audience->x + w ||
-				all[1] < audience->y - h || all[3] > audience->y + h) {
-			return;
-		}
-	}
-	qoo_own_near_set(cursor, toplevel);
 }
 
 static int near_settled(void *data) {

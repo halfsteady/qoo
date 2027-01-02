@@ -4801,6 +4801,77 @@ def test_named_on_its_page():
     hub_alone(run, [])
 
 
+def test_close_on_a_phone():
+    """A whole desktop is small on a phone. What somebody there adds, copies or goes to comes up close, and so
+    does what they are asked; then they have before them what they had. Nobody else's picture moves."""
+    with Session("phone", env={"QOO_HEADLESS_SIZE": "1600x900"}) as q:
+        alex = Own(q.s, "Alex", "390x780", touch=True)
+        q.cmd("person", alex.who, "level", "all")
+        robin = Own(q.s, "Robin", "1200x800")
+        others = robin.see()["zoom"]
+        near = lambda: q.cmd("view", alex.cursor)["near"]
+        place = {"output": "HEADLESS-1", "desktop": 1, "x": 200, "y": 120}
+        add = lambda source, **more: q.call(op="try", source=source, by=alex.cursor, place=place, **more)["id"]
+
+        def close(window, title):
+            """It is before them, all of it, and no smaller than it is."""
+            w = wait_for(lambda: near() == window()["id"] and window(), lambda: (near(), window()))
+            time.sleep(0.5)
+            x, y = alex.spot(title, 0, 0)
+            zoom = alex.see()["zoom"]
+            assert near() == w["id"] and zoom >= 0.7 and x >= -1 and y >= 44 and y + w["height"] * zoom <= 781, (near(), w, x, y, zoom)
+        id = add(HEARS)
+        close(lambda: q.window(id), "Hears")
+        # Undo fit: the whole desktop, and that is how it stays while nothing is asked for.
+        q.cmd("view", alex.cursor, "back")
+        q.kept(id)
+        time.sleep(0.6)
+        assert near() == 0
+
+        # A copy is there instead of the one it was made from.
+        q.cmd("view", alex.cursor, "near", q.window(id)["id"])
+        q.call(op="do", id=id, what="duplicate", by=alex.cursor)
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        close(lambda: q.window(copy), "Hears 2")
+
+        # One is taken away: the way back is up close, and then the one that came back is.
+        q.call(op="do", id=copy, what="remove", by=alex.cursor)
+        close(lambda: question(q) or {"id": -1}, "Taken away")
+        alex.cmd("click", *alex.spot("Taken away", 245, 31))
+        close(lambda: q.window(copy), "Hears 2")
+        # Or, if they leave it at that, the whole desktop.
+        q.call(op="do", id=copy, what="remove", by=alex.cursor)
+        close(lambda: question(q) or {"id": -1}, "Taken away")
+        alex.cmd("click", *alex.spot("Taken away", 320, 31))
+        wait_for(lambda: near() == 0 and not question(q), lambda: (near(), question(q)))
+
+        # A question that it asks, and when that is answered the widget again.
+        reads = add(READS % 9)
+        close(lambda: question(q) or {"id": -1}, "A question")
+        time.sleep(0.8)
+        w = question(q)
+        alex.cmd("click", *alex.spot("A question", w["width"] - 105, w["height"] - 26))
+        wait_for(lambda: not asks(q, reads), "the answer")
+        close(lambda: q.window(reads), "Reads")
+
+        # What they read or write up close stays, whatever is added; one that is gone to is what they want.
+        foot = q.s.spawn_window(alex.cursor, "foot -T letter -w 500x400 sleep 1000")["id"]
+        q.cmd("view", alex.cursor, "near", foot)
+        last = add(HEARS.replace('name: "Hears"', 'name: "Last"'))
+        q.kept(last)
+        time.sleep(0.6)
+        assert near() == foot, (near(), foot)
+        q.cmd("view", alex.cursor, "back")
+        assert q.cmd("widgets", alex.cursor, "visit", q.window(last)["id"])["ok"]
+        close(lambda: q.window(last), "Last")
+        # And nothing that somebody else adds, or nobody, comes before them.
+        q.cmd("view", alex.cursor, "back")
+        for by in (robin.cursor, 1, None):
+            q.kept(q.call(op="add", id="clock", by=by, place=place)["id"])
+        time.sleep(0.6)
+        assert near() == 0 and q.cmd("view", robin.cursor)["near"] == 0 and robin.see()["zoom"] == others
+
+
 def test_named_by_touch():
     """On a phone "…" has room for a finger: beside it the whole card adds the widget. So has what brings one back."""
     with Session("by_touch", env={"QOO_HEADLESS_SIZE": "390x780"}) as q:

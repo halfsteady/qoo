@@ -569,7 +569,7 @@ def test_mac_keys_of_a_macs_keyboard(s):
     shortcuts(s, me.cursor, "mac")
     s.click_window(me.cursor, w.here)
     me.tap("o")
-    wait_for(lambda: w.text == "o", "the first letter")
+    wait_for(lambda: w.text == "o" and mac.said("key", 31, letter=ord("o"), down=0), "the first letter, and that it is up again")
 
     def told(chord):
         mac.heard.clear()
