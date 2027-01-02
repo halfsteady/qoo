@@ -1329,52 +1329,77 @@ async function phoneBack(page, base) {
   await hidden('#cover');
   assert.deepEqual(other, ['away', size], 'Rejoin even at the same size');
   assert.equal(sockets.length, 1, 'Quiet screen stays connected');
-  // A current door can hold the viewer covered all the way to the new pixels.
+  // Learn that this sender can take a new picture before we go away.
   const beforeSleep = other.length;
+  const tell = reply => sockets.at(-1).send(JSON.stringify({ id: probes.at(-1), ok: true, ...reply }));
+  const hereAgain = () => tell({ to: 'here', screen: 'own', visit: 'first', key: 'line-one', fresh: true });
+  await seen(false);
+  await hereAgain();
+  await hidden('#cover');
   await page.evaluate(() => {
     const v = window.view;
     v._fbWidth = 390;
     v._fbHeight = 750;
     v._display = { flush: () => new Promise(done => { window.painted = done; }) };
     v._handleRect = () => true;
-    v._framebufferUpdate = () => v._handleRect();
+    v._framebufferUpdate = () => v._handleRect() && !v._FBU.rects;
     v.socket.send(new Uint8Array([150, 1, 0, 0, 0, 0, 1, 134, 2, 238]));
   });
-  await seen(true);
-  await seen(false);
-  const tell = reply => sockets.at(-1).send(JSON.stringify({ id: probes.at(-1), ok: true, ...reply }));
+  const frame = (width, rects = 0) => page.evaluate(({ width, rects }) => {
+    view._FBU = { encoding: width ? 7 : -239, width, height: 750, rects };
+    view._framebufferUpdate();
+  }, { width, rects });
   const resume = async () => {
-    await tell({ to: 'here', screen: 'own', visit: 'first', key: 'line-one', fresh: true });
-    await page.waitForTimeout(100);
-    assert.equal(other.at(-1), 'front ' + probes.at(-1));
+    await seen(true);
+    assert.equal(other.at(-1), 'away');
+    await seen(false);
     await visible('#cover');
+    // All of this before a single answer, in the order the door will read it.
+    assert.equal(other.at(-3), 'front ' + probes.at(-1));
+    assert.deepEqual([...other.at(-2)], [3, 0, 0, 0, 0, 0, 1, 134, 2, 238]);
+    assert.deepEqual([...other.at(-1)], [150, 1, 0, 0, 0, 0, 1, 134, 2, 238]);
   };
   await resume();
   const stale = probes.at(-1);
-  await seen(true);
-  assert.equal(other.at(-1), 'away', 'Hide again while waiting for capture');
-  await seen(false);
-  await resume();
-  assert.equal(other.at(-2), 'away', 'No subscription until this capture is ready');
+  await hereAgain();
+  await resume(); // away after here
+  await hereAgain();
   await tell({ to: 'front', id: stale });
-  await visible('#cover');
+  await frame(390);
+  assert(!await page.evaluate(() => !!window.painted));
   await tell({ to: 'front' });
-  await page.waitForTimeout(50);
-  assert.deepEqual([...other.at(-2)].slice(0, 2), [3, 0], 'Ask for everything before resuming updates');
-  assert.equal(other.at(-1)[0], 150);
-  const frame = width => page.evaluate(width => {
-    view._FBU = { encoding: 7, width, height: 750 };
-    view._framebufferUpdate();
-  }, width);
+  await resume(); // away after front
+  await hereAgain();
+  await tell({ to: 'front' });
+  await frame(0, 1); // only the cursor has arrived
+  await resume(); // away partway through a picture
+  await hereAgain();
+  await tell({ to: 'front' });
+  await frame(390); // rest of the previous picture, even though it fills the screen
   await frame(30);
   assert(!await page.evaluate(() => !!window.painted));
   await frame(390);
+  await page.evaluate(() => { window.late = window.painted; window.painted = null; });
   await visible('#cover');
+  block = new Promise(resolve => { unblock = resolve; });
+  await resume(); // away while the full picture is still being decoded
+  await page.evaluate(() => window.late());
+  await tell({ to: 'front' });
+  await frame(390);
   await page.evaluate(() => window.painted());
+  await visible('#cover');
+  await hereAgain();
+  await visible('#cover');
+  assert(!other.slice(beforeSleep).includes(size));
+  unblock();
+  block = null;
   await hidden('#cover');
   assert.equal(other.at(-1), size);
   await page.evaluate(() => view.socket.send(new Uint8Array([150, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
   await page.waitForTimeout(50);
+  await seen(false);
+  await answer(probes.at(-1)); // Back to the older door for the remaining checks.
+  await hidden('#cover');
   other.splice(beforeSleep);
 
   assert(await page.evaluate(() => !view.viewOnly && !document.getElementById('display').inert));

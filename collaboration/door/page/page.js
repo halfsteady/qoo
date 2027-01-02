@@ -2081,11 +2081,22 @@ function hereReply(session, reply) {
   }
   if (session.check) {
     session.check.answer = reply;
+    // We may have gone away before the very first here reply.
+    if (session.sleep === 'away' && session.fresh) askPicture(session, reply.id);
     verify(session);
   } else if (session.own) {
     if (previous.visit && previous.visit !== reply.visit) feedback('Select a window to type.');
     previous.visit = reply.visit;
   }
+}
+
+// The door holds everything behind front until this viewer has a fresh
+// capture. Queue the full request and subscription on that same trip.
+function askPicture(session, id) {
+  session.sleep = 'front';
+  session.check.front = id;
+  session.socket.send('front ' + id);
+  session.pictures(true, true);
 }
 
 // WayVNC sends non-overlapping rectangles. Wait for one full update, then
@@ -2096,7 +2107,7 @@ function firstPicture(session, reply) {
   check.front = null;
   const rfb = session.rfb;
   const rect = rfb._handleRect, update = rfb._framebufferUpdate;
-  let pixels = 0;
+  let pixels = 0, underway = !!rfb._FBU?.rects;
   function restore() {
     rfb._handleRect = rect;
     rfb._framebufferUpdate = update;
@@ -2110,7 +2121,7 @@ function firstPicture(session, reply) {
   };
   rfb._framebufferUpdate = function() {
     if (!update.call(this)) return false;
-    if (pixels && pixels === this._fbWidth * this._fbHeight) {
+    if (!underway && pixels && pixels === this._fbWidth * this._fbHeight) {
       restore();
       this._display.flush().then(() => {
         if (session !== active || session.check !== check) return;
@@ -2118,10 +2129,10 @@ function firstPicture(session, reply) {
         verify(session);
       });
     }
+    underway = false;
     pixels = 0;
     return true;
   };
-  session.pictures(true, true);
 }
 
 function verify(session) {
@@ -2135,13 +2146,8 @@ function verify(session) {
   }
   const changed = session.own && previous.visit && previous.visit !== check.answer.visit;
   if (changed && !check.replacement) return interrupted(session, check.data);
+  if (session.sleep === 'front') return;
   if (session.own) previous.visit = check.answer.visit;
-  if (session.sleep && session.fresh) {
-    session.sleep = 'front';
-    check.front = check.answer.id;
-    session.socket.send('front ' + check.front);
-    return;
-  }
   session.sleep = null;
   session.pictures(true);
   cancelCheck(session);
@@ -2174,9 +2180,8 @@ function wake(session, checkedAccess) {
   };
   check.timer = setTimeout(() => interrupted(session, check.data), 4500);
   askHere(session);
-  // A sender we put away may still have the old picture. Ask it
-  // for a new one only when both answers arrive.
-  if (!session.sleep || session.fresh === false) session.pictures(true);
+  if (session.sleep && session.fresh) askPicture(session, session.id);
+  else if (!session.sleep || session.fresh === false) session.pictures(true);
   if (checkedAccess) return;
   access(check.controller.signal).then(data => {
     if (session.check !== check) return;
