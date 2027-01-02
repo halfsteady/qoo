@@ -7100,12 +7100,12 @@ def test_game_paint():
     assert r["points"][0] == r["points"][1], r
     for people, others in ((1, 4), (2, 1), (5, 1), (8, 1)):
         rounds = kit_alone(source, """const all = [];
-          for (let i = 0; i < 20; i++) {
+          for (let i = 0; i < ROUNDS; i++) {
             let least = 1e9;
             const r = yield* round(g, { people: PEOPLE, seed: 31 + i, watch: (g) => { for (const p of g.players) least = Math.min(least, p.x, p.y, g.w - p.x, g.h - p.y); } });
             all.push({ ...r, least, sum: r.points.reduce((a, v) => a + v, 0) });
           }
-          return all;""".replace("PEOPLE", str(people)), json.dumps({"others": others}))
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(12 + 4 * max(people, others))), json.dumps({"others": others}))
         assert {w for x in rounds for w in x["won"]} == set(range(max(people, others))), (people, [x["won"] for x in rounds])
         assert all(74 <= x["seconds"] <= 77 and min(x["points"]) > 0 and 60 < x["sum"] <= 104 and x["least"] >= 12 for x in rounds), rounds
 
