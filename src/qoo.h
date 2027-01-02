@@ -2382,6 +2382,7 @@ uint32_t qoo_own_near(struct qoo_cursor *cursor);
 bool qoo_own_near_can(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_shown(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_own_fill(struct qoo_cursor *cursor, int *width, int *height);
 void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_pressed(struct qoo_cursor *cursor, bool down);
 void qoo_own_focused(struct qoo_cursor *cursor);
