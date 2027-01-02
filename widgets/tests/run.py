@@ -7274,6 +7274,14 @@ def test_game_trails():
       run(2.6, () => { if (p.x > 368 && !pressed++) press(g, p); if (pressed && !(p.air > 0)) { press(g, p); r.twice ||= p.air > 0; } });
       const mine = g.dots.flat().filter((d) => d.line === p.line).map((d) => d.x);
       r.hop = [!!p.fell, p.x > 415, mine.some((a) => a > 320 && a < 366), mine.some((a) => a > 376 && a < 424)];
+      fresh(); // onto a line and along it: that is good for getting across, not for riding
+      run(3.7);
+      put(p, 400, 285, Math.PI / 2);
+      p.load = 0;
+      press(g, p);
+      let air = 0, high = 1;
+      run(1.2, (t) => { if (p.air > 0 && !p.fell) { air += 1 / 60; if (t > 0.15) high = Math.min(high, p.high); } });
+      r.along = [!!p.fell, air > 0.7 && air < 0.9, high > 0.8];
       fresh(); // one's own is a line like any other
       put(p, 200, 300, 0);
       p.far = 170;
@@ -7307,6 +7315,7 @@ def test_game_trails():
     assert r["wall"] == [False, 13, True], r
     assert not r["beside"] and r["on"], r
     assert r["hop"] == [False, True, True, False] and not r.get("twice"), r
+    assert r["along"] == [True] * 3, r
     assert r["own"] == [True, False, False, "0,1,1", True], r
     assert r["both"] == [True, True, False, "1,1,2"], r
     assert r["rests"] == [True] * 4 and r["round"], r
@@ -7314,12 +7323,12 @@ def test_game_trails():
         many = max(people, others)
         rounds = kit_alone(source, """const all = [];
           for (let i = 0; i < ROUNDS; i++) {
-            let longest = 0, out = 0;
-            all.push({ ...yield* round(g, { people: PEOPLE, seed: 50 + i, watch: (g) => { longest = Math.max(longest, g.t); for (const p of g.players) if (!p.fell && !(p.x > 9 && p.y > 9 && p.x < g.w - 9 && p.y < g.h - 9)) out++; } }), longest, out, game: g.game });
+            let longest = 0, out = 0, air = 0;
+            all.push({ ...yield* round(g, { people: PEOPLE, seed: 50 + i, watch: (g) => { longest = Math.max(longest, g.t); for (const p of g.players) { p.flown = p.air > 0 && !p.fell && !g.over ? (p.flown ?? 0) + 1 / 60 : 0; air = Math.max(air, p.flown); } for (const p of g.players) if (!p.fell && !(p.x > 9 && p.y > 9 && p.x < g.w - 9 && p.y < g.h - 9)) out++; } }), longest, out, air, game: g.game });
           }
           return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(10 + 4 * many)), json.dumps({"others": others}))
         assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
-        assert all(x["seconds"] < 240 and x["longest"] < 60 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
+        assert all(x["seconds"] < 240 and x["longest"] < 60 and 0.45 < x["air"] < 0.9 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
 
     with Session("game-trails") as q:
         g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", source), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])),

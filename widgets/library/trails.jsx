@@ -15,7 +15,7 @@ export const widget = {
 const SPEED = 128, BEND = 27;    // a second; and how tight one can turn
 const HEAD = 13, LINE = 8, HIT = 7; // how large they are drawn, and how near a line one's middle may come: nearer than it looks
 const FREE = 170, ON = 250, GAP = 58; // how far one gets before the line begins, how long it is then, until it leaves a gap
-const HOP = 0.5, LOAD = 4.5;     // seconds in the air, and until the next time
+const HOP = 0.5, MORE = 0.35, LOAD = 4.5; // seconds in the air, how much longer if there is a line below, and until the next time
 const CLOSE = 18, IN = 9;        // seconds until the walls come in, and how fast
 const CELL = 16;
 
@@ -63,7 +63,7 @@ function lay(g) { // everybody in a ring, in another order each time, and side b
 }
 function stand(g, p, a) {
   const line = { p, runs: [], on: false, gone: 0 };
-  Object.assign(p, { x: g.w / 2 + Math.cos(a) * g.w * 0.33, y: g.h / 2 + Math.sin(a) * g.h * 0.33, dir: a + 2.3, line, far: 0, air: 0, load: 0.4, fell: 0, met: null, wait: Math.random() * 0.2, late: false });
+  Object.assign(p, { x: g.w / 2 + Math.cos(a) * g.w * 0.33, y: g.h / 2 + Math.sin(a) * g.h * 0.33, dir: a + 2.3, line, far: 0, air: 0, more: 0, high: 0, load: 0.4, fell: 0, met: null, wait: Math.random() * 0.2, late: false });
   g.lines.push(line);
 }
 function join(g, p) { // (in the middle of a round: they are in for the next one)
@@ -76,6 +76,7 @@ function leave(g, p) { if (p.line) p.line.gone ||= g.now; }
 function press(g, p) {
   if (p.fell || p.load > 0 || g.over) return;
   p.air = HOP;
+  p.more = MORE;
   p.load = LOAD;
 }
 
@@ -139,7 +140,7 @@ function step(g, dt) {
       p.load = Math.max(0, p.load - h);
       if (p.air > 0) {
         p.air -= h;
-        if (p.air <= 0 && p.air > -0.2 && touches(g, p, p.x, p.y, HIT + 2)) p.air = Math.max(1e-4, p.air + h); // (nobody comes down on a line)
+        if (p.air <= 0 && p.more > 0 && touches(g, p, p.x, p.y, HIT + 2)) { p.more -= h; p.air = 1e-4; } // (nobody comes down on a line that they are about to have crossed; but they cannot ride along on it)
       }
       draws(g, p);
     }
@@ -152,6 +153,7 @@ function step(g, dt) {
     for (const [p, by] of out) fall(g, p, by);
     if (riding(g).length < 2) break;
   }
+  for (const p of g.players) p.high += ((p.air > 0.07 || (p.air > 0 && touches(g, p, p.x, p.y, HIT + 2)) ? 1 : 0) - p.high) * (1 - Math.exp(-dt * 22)); // (one sees for as long as it lasts that they are up)
   const left = riding(g);
   if (left.length < 2) {
     g.over = 1.7;
@@ -231,9 +233,9 @@ function trail(c, g, line) {
 function rider(c, g, p, first) {
   const k = p.fell ? clamp(1 - (g.now - p.fell) / 400, 0, 1) : 1;
   if (k <= 0) return;
-  const up = p.air > 0 ? Math.sin(clamp(p.air / HOP, 0, 1) * 3.1416) : 0, r = HEAD * (1 + up * 0.45), y = p.y - up * 9;
+  const up = p.high, r = HEAD * (1 + up * 0.45), y = p.y - up * 9;
   c.globalAlpha = k;
-  if (up) { c.fillStyle = "#000000/45"; c.beginPath(); c.arc(p.x + 3, p.y + 7 * up, HEAD, 0, 7); c.fill(); }
+  if (up > 0.02) { c.fillStyle = "#000000/45"; c.beginPath(); c.arc(p.x + 3, p.y + 7 * up, HEAD, 0, 7); c.fill(); }
   c.fillStyle = p.color;
   c.beginPath(); c.arc(p.x, y, r + 2.5, 0, 7); c.fill();
   c.fillStyle = "#0b1120";
