@@ -2493,6 +2493,13 @@ def test_pictures_soon():
                 assert (await h.preview(f"w{n}"))[:4] == b"\x89PNG", n
             took = time.time() - start
             assert took < 3, f"eight pictures took {took:.1f} s"
+            # As large as they are shown, at two points for each: all of them are in the memory of the gallery.
+            for name, size, most in (("tall", [480, 600], [288, 360]), ("wide", [800, 300], [600, 225]), ("little", [200, 100], [400, 200]), ("none", [0, 0], None)):
+                with open(os.path.join(folder, name + ".jsx"), "w") as f:
+                    f.write(f"export const widget = {{name: 'It', size: [{size[0]}, {size[1]}]}}; export default () => <Text>It</Text>")
+                picture = await h.preview(name)
+                is_ = [int.from_bytes(picture[at:at + 4], "big") for at in (16, 20)]
+                assert most is None or is_ == most, (name, is_)
             late = "export default () => { useEffect(() => { const id = setTimeout(() => { throw new Error('later'); }, 250); return () => clearTimeout(id); }, []); return null; }"
             said = await h.command({"op": "check", "source": late})
             assert "later" in json.dumps(said), said
