@@ -5119,6 +5119,34 @@ export default function Turns() {
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
 
 
+def test_game_quits():
+    """Somebody does not want to go on where others can come in at any time: nobody is left without anyone to play with."""
+    source = """
+export const widget = {name: "Quits", size: [480, 420]};
+export default function Quits() {
+  const game = useGame({players: [2, 4], BOT join(g, p) { p.joined = true; }, step(g, dt) {}});
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w / 2, 60 + p.seat * 40))} />;
+}
+"""
+    for bot in ("bots: true, bot(g, p) {}, ", ""):
+        with Session("game-quits") as q:
+            g = Played(q, source.replace("BOT ", bot), "(g) => ({board: g.players.filter((p) => p.joined).length})")
+            ana, kim = q.s.new_cursor("Ana"), q.s.new_cursor("Kim")
+            for one in (ana, kim, ana):
+                g.press(one)
+                time.sleep(0.2)
+            g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"], "both to play")
+            for _ in range(2): # (twice: that is meant)
+                g.press(kim, 110, 22)
+                time.sleep(0.2)
+            if bot:
+                g.until(lambda: g.names(bot=False) == ["Ana"] and len(g.names(bot=True)) == 1 and g.board == 2, "the computer in Kim's place")
+                assert g.phase == "play"
+            else:
+                g.until(lambda: g.phase == "lobby", "the end")
+                assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
