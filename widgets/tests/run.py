@@ -7475,6 +7475,71 @@ def test_game_minefield():
         time.sleep(2)
         g.press(1, *spot(30))
         g.until(lambda: g.phase == "play" and g.board["hits"] == 0 and not any(g.board["boom"]), "a new field")
+    # Slips, and two who are at the same one, where it is known what lies where: a mine in every third cell of every third row.
+    laid = """function lay(g, first) {
+  g.mine = g.open.map((_, i) => +(i % g.cols % 3 === 1 && Math.floor(i / g.cols) % 3 === 1));
+  g.near = g.mine.map((_, i) => touching(g)[i].reduce((a, k) => a + g.mine[k], 0));
+  return;"""
+    with Session("game-minefield-2") as q:
+        g = Played(q, source.replace("function lay(g, first) {", laid).replace("HOLD = 380", "HOLD = 900"), more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["left"] > 0, "a field")
+        at = lambda x, y: y * g.board["cols"] + x
+        def spot(x, y, dx=0):
+            b = g.board
+            return b["x"] + (x + 0.5) * b["cell"] + dx, b["y"] + (y + 0.5) * b["cell"]
+        def slip(x, y, dx, to, wait=0.0):
+            g.move(kim, *spot(x, y, dx))
+            kim.cmd("button", "left", "down")
+            time.sleep(0.06)
+            g.move(kim, *spot(x, y, to))
+            time.sleep(0.06 + wait)
+            kim.cmd("button", "left", "up")
+        half = g.board["cell"] / 2
+        g.press(1, *spot(0, 0))
+        g.press(kim, *spot(11, 0))
+        g.until(lambda: g.board["open"][at(0, 0)] and g.board["open"][at(11, 0)] and sum(g.board["open"]) == 2, "one each")
+        # A finger that stays, but slides over the border to a mine: a flag where it came down, and nothing opens.
+        slip(3, 1, half - 3, half + 7, 1.1)
+        g.until(lambda: g.board["flag"][at(3, 1)] == "K", "a flag where it came down")
+        # A short press that slides as far opens where it came down.
+        slip(3, 4, half - 3, half + 7)
+        g.until(lambda: g.board["open"][at(3, 4)], "what was pressed")
+        assert not g.board["hits"] and sum(g.board["open"]) == 3, g.board
+        # Further away it is taken back, short or long.
+        slip(6, 4, 0, 2 * half)
+        slip(6, 7, 0, 2 * half, 1.1)
+        g.press(kim, *spot(0, 3))
+        g.until(lambda: g.board["open"][at(0, 3)], "the next one")
+        assert not g.board["hits"] and sum(g.board["open"]) == 4 and sum(f is not None for f in g.board["flag"]) == 1, g.board
+        # One sets two flags, and right after that another one the first of them: it stays.
+        g.move(kim, *spot(1, 1))
+        g.move(1, *spot(1, 1))
+        q.cmd("button", 1, "right")
+        g.move(1, *spot(1, 4))
+        q.cmd("button", 1, "right")
+        time.sleep(0.1)
+        q.cmd("button", kim.cursor, "right")
+        g.move(kim, *spot(7, 7))
+        q.cmd("button", kim.cursor, "right")
+        g.until(lambda: g.board["flag"][at(7, 7)] == "K" and g.board["flag"][at(1, 4)] == "1", "the last flag")
+        assert g.board["flag"][at(1, 1)] == "1", "the second one took it away"
+        # Two who open the same number at once: the second does not open what is around it. Nor does a flag that was set meanwhile go.
+        g.move(1, *spot(2, 3))
+        g.move(kim, *spot(2, 3))
+        q.cmd("button", 1, "left", "down")
+        kim.cmd("button", "left", "down")
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        time.sleep(0.1)
+        kim.cmd("button", "left", "up")
+        g.press(kim, *spot(9, 9))
+        g.until(lambda: g.board["open"][at(9, 9)], "the next one")
+        assert g.board["open"][at(2, 3)] and sum(g.board["open"]) == 6, [i for i, o in enumerate(g.board["open"]) if o]
+        # A press that begins on the number does, and it may take its time.
+        slip(2, 3, 0, 1, 1.1)
+        g.until(lambda: all(g.board["open"][at(x, y)] for x, y in ((1, 2), (2, 2), (3, 2), (1, 3), (3, 3), (2, 4), (3, 4))), "all around it")
+        assert not g.board["hits"] and g.board["flag"][at(1, 4)] == "1", g.board
     # By itself: whoever only opens what can be known never hits one, if it says that it is fair; and most fields are.
     tell = "(g) => ({hits: g.hits, fair: g.fair, left: g.left, many: g.many})"
     for share, most in (("Few", 0.9), ("Some", 0.8), ("Many", 0.3)):
