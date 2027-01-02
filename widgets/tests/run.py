@@ -7523,19 +7523,38 @@ def test_game_trails():
         assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
         assert all(x["seconds"] < 240 and x["longest"] < 60 and 0.45 < x["air"] < 0.9 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
 
+    says = "function aims(c, g) {\n"
+    assert source.count(says) == 1
+    tells = source.replace(says, says + '  if (g.phase === "ready") for (const p of riding(g)) console.log(`aims ${p.name} ${Math.round((aimed(g, p).x / g.w) * 480)} ${Math.round(46 + (aimed(g, p).y / g.h) * 514)}`);\n')
     with Session("game-trails") as q:
-        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", source), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])),
+        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", tells), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])), 
             at: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, Math.cos(p.dir), Math.sin(p.dir)]]))}})""", often=True)
         kim = Own(q.s, "Kim", "1000x800")
         ana = q.s.new_cursor("Ana")
         for one in (ana, kim, ana):
             g.press(one, 240, 303)
             time.sleep(0.2)
-        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
-        # A finger comes down: that is a hop, and they turn to where it is.
+        g.until(lambda: g.phase != "lobby" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        # In the countdown a dotted line goes to where each of them points, at once and not with the next number.
+        def drawn():
+            with open(q.log) as f:
+                return [(int(x), int(y)) for x, y in re.findall(r"widget: aims Kim (-?\d+) (-?\d+)", f.read())]
+        wait_for(drawn, "the countdown")
+        time.sleep(0.5) # (until nothing else has it drawn)
+        before = len(drawn())
+        for i in range(21):
+            g.move(kim, 100 + i * 10, 200)
+            time.sleep(0.05)
+        went = set(drawn()[before:])
+        went = [x for x, y in went if 98 < x < 302 and abs(y - 200) < 3]
+        assert len(went) > 12, went
+        g.until(lambda: g.phase == "play", "it to begin")
+        # A tap is a hop. A finger that is held only steers: they turn to where it is.
+        q.cmd("move", kim.cursor, *g.spot(kim, 40, 70))
+        q.cmd("button", kim.cursor, "left")
+        g.until(lambda: g.board["load"]["Kim"] > 2, "a hop")
         q.cmd("move", kim.cursor, *g.spot(kim, 20, 60))
         q.cmd("button", kim.cursor, "left", "down")
-        g.until(lambda: g.board["load"]["Kim"] > 2, "a hop")
         g.until(lambda: "Kim" not in g.board["on"] or g.board["at"]["Kim"][0] < 0.35 or g.board["at"]["Kim"][2] < -0.3, "Kim to turn to the finger")
         q.cmd("button", kim.cursor, "left", "up")
         robin = q.s.new_cursor("Robin")

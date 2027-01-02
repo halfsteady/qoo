@@ -114,11 +114,12 @@ function steer(g, p, dt) {
   }
 }
 
+const above = (g, p, text) => g.float(clamp(p.x, 36, g.w - 36), Math.max(p.y - 24, 14), text, p.color); // (also of who rides along a wall)
 function fall(g, p, by) {
   g.burst(p.x, p.y, p.color, 20);
   for (const run of p.line.runs) for (let i = 0; i < run.length; i += 8) g.burst(run[i], run[i + 1], p.color, 1);
-  for (const o of riding(g)) { o.points++; if (o !== by) g.float(o.x, o.y - 24, "+1", o.color); }
-  if (by && by !== p) { by.points++; g.float(by.x, by.y - 24, by.fell ? "+1" : "+2", by.color); } // (it was their line)
+  for (const o of riding(g)) { o.points++; if (o !== by) above(g, o, "+1"); }
+  if (by && by !== p) { by.points++; above(g, by, by.fell ? "+1" : "+2"); } // (it was their line)
 }
 
 function step(g, dt) {
@@ -209,8 +210,10 @@ function ground(c, g) {
   for (let y = 20; y < g.h; y += 32) for (let x = 20; x < g.w; x += 32) { c.beginPath(); c.arc(x, y, 1.3, 0, 7); c.fill(); }
 }
 
+/* Who is out stays for a moment, pale, so that one sees what they ran into. */
+const fades = (g, since) => (since ? 0.6 * clamp(1 - (g.now - since - 700) / 350, 0, 1) : 1);
 function trail(c, g, line) {
-  const k = line.gone ? clamp(1 - (g.now - line.gone) / 600, 0, 1) : 1, { p } = line;
+  const k = fades(g, line.gone), { p } = line;
   if (k <= 0) return;
   c.lineCap = "round";
   c.lineJoin = "round";
@@ -225,13 +228,13 @@ function trail(c, g, line) {
   c.lineWidth = LINE + 9;
   c.stroke();
   c.globalAlpha = k;
-  c.lineWidth = LINE * (line.gone ? 0.4 + 0.6 * k : 1);
+  c.lineWidth = LINE * (line.gone ? 0.6 : 1);
   c.stroke();
   c.globalAlpha = 1;
 }
 
 function rider(c, g, p, first) {
-  const k = p.fell ? clamp(1 - (g.now - p.fell) / 400, 0, 1) : 1;
+  const k = fades(g, p.fell);
   if (k <= 0) return;
   const up = p.high, r = HEAD * (1 + up * 0.45), y = p.y - up * 9;
   c.globalAlpha = k;
@@ -259,6 +262,27 @@ function rider(c, g, p, first) {
   else if (g.t < 2.5) { c.globalAlpha = clamp((2.5 - g.t) * 2, 0, 1); g.name(c, p, p.x, y - 29); c.globalAlpha = 1; } // (then it would be in the way)
 }
 
+/* Where somebody points. In the countdown too, when the game does not ask yet. */
+function aimed(g, p) {
+  const at = g.phase === "ready" && pointers().find((a) => a.by.id === p.id), { width, height } = g.size, k = width / g.w;
+  return at ? { x: at.x / k, y: (at.y - (height - g.h * k)) / k } : p.at;
+}
+/* A dotted line to there before it begins. It goes on for two fingers at least: so one sees that one can point far ahead,
+   where the hand does not lie on what one looks at. */
+function aims(c, g) {
+  const a = g.phase === "ready" ? 1 : g.phase === "play" && !g.over ? clamp((1 - g.t) / 0.6, 0, 1) : 0;
+  if (a) for (const p of riding(g)) {
+    if (p.bot || p.away) continue;
+    const to = aimed(g, p), dx = to.x - p.x, dy = to.y - p.y, d = Math.hypot(dx, dy) || 1, far = Math.max(d, (110 * g.w) / g.size.width);
+    c.fillStyle = c.strokeStyle = p.color;
+    c.globalAlpha = 0.9 * a;
+    for (let s = HEAD + 11; s < far; s += 13) if (Math.abs(s - d) > 11) { c.beginPath(); c.arc(p.x + (dx / d) * s, p.y + (dy / d) * s, 2.4, 0, 7); c.fill(); }
+    c.lineWidth = 2.5;
+    c.beginPath(); c.arc(to.x, to.y, 7, 0, 7); c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+
 function draw(c, g) {
   const { lines } = g;
   for (const line of lines) trail(c, g, line);
@@ -267,6 +291,7 @@ function draw(c, g) {
   c.strokeStyle = soon ? "#ff8a7a" : "#9fc4ff/70";
   c.lineWidth = soon ? 3.5 : 2;
   c.beginPath(); c.roundRect(d + 1.5, d + 1.5, g.w - d * 2 - 3, g.h - d * 2 - 3, 6); c.stroke();
+  aims(c, g);
   for (const p of g.players) if (p.fell && !p.late) rider(c, g, p);
   for (const p of g.players) if (!p.fell) rider(c, g, p, p === g.won);
   c.textBaseline = "middle";
@@ -306,5 +331,7 @@ export default function Trails({ settings }) {
     press,
     bot: think,
   });
-  return <Game of={game} how="Go to your pointer and do not touch a line. Press to hop over one." back={ground} draw={draw} />;
+  game.size = useSize();
+  useEffect(() => { if (game.phase === "ready") game.animate(2600); }, [game.phase]); // (so that one sees in the countdown where one points)
+  return <Game of={game} how="Point or drag far ahead to steer. Do not touch a line. Tap to hop over one." back={ground} draw={draw} />;
 }
