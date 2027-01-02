@@ -449,7 +449,11 @@ function release(g, p, x, y) {
   g.done = true;
   for (let k = 0; k < 9; k++) g.burst(g.fx + (W * (k + 0.5)) / 9, g.fy + (k % 2 ? 0 : H), g.players[k % g.players.length].color, 10);
   g.animate(1500);
-  g.later(5000, () => g.end(`${c.n} pieces${g.clock < 36000 ? ` in ${clock(g.clock)}` : ""}`)); // (there is time to look at it)
+  finish(g);
+  g.keep();
+}
+function finish(g) { // (there is time to look at it)
+  g.later(5000, () => g.end(`${g.fixed.length} pieces${g.clock < 36000 ? ` in ${clock(g.clock)}` : ""}`));
 }
 
 /* For the picture in the list, and to try it: a hand that takes one and brings it to where it belongs. */
@@ -545,6 +549,7 @@ export default function Jigsaw({ settings }) {
   const ground = useCallback((c) => e.inField(c, (c) => table(c, game)), [view.k, view.x, view.y, game.seed, game.fixed.length]);
   const faint = useCallback((c) => e.inField(c, (c) => { c.translate(game.fx, game.fy); c.beginPath(); c.rect(0, 0, W, H); c.clip(); paint(c, shapes); }), [view.k, view.x, view.y, shapes, game.seed]);
   const live = useCallback((c) => { e.inField(c, (c) => hands(c, game, PICTURES[game.picture] ?? PICTURES.Dusk)); e.inField(c, e.drawEffects, false); }, []);
+  useEffect(() => { if (game.done && game.phase === "play") finish(game); }, []); // (qoo was started anew while it was looked at)
   // The own canvases in place of back and draw: what is held has to be over what lies there.
   return <Game of={game} how="Drag the pieces together. Those that fit click.">
     <Canvas draw={ground} />

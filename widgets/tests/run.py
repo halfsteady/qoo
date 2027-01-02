@@ -8081,6 +8081,56 @@ def test_game_wordsearch():
             assert sum(r["each"]) == len(r["words"]) and r["text"].startswith("All"), r
 
 
+def test_game_jigsaw_finished():
+    """The last piece is not lost if qoo starts anew while everybody looks at the picture: it is still done, and then it ends."""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"')
+    for a, b in (("if (g.fixed.length < c.n) return;", "if (!g.fixed.length) return;"), ("g.later(5000", "g.later(4000")):
+        source = source.replace(a, b)
+    with Session("game-jigsaw-finished") as q:
+        g = Heard(q, source, """(g) => ({board: {done: g.done, fixed: g.fixed, text: g.$.outcome?.text ?? null, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, fx: g.fx, fy: g.fy,
+          one: g.loose.filter((b) => under(g, b.x + W / g.cols * (b.pieces[0] % g.cols + 0.5), b.y + H / g.rows * (Math.floor(b.pieces[0] / g.cols) + 0.5)) === b)[0]}})""")
+        g.until(lambda: g.phase == "play" and g.board["one"], "the pieces")
+        b = g.board
+        i, x, y = b["one"]["pieces"][0], b["one"]["x"], b["one"]["y"]
+        at = lambda x, y: (b["x"] + (x + 80 * (i % 6 + 0.5)) * b["k"], b["y"] + (y + 90 * (i // 6 + 0.5)) * b["k"])
+        g.move(1, *at(x, y))
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.2)
+        g.move(1, *at(b["fx"], b["fy"]))
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: g.board["done"], "the last piece")
+        time.sleep(0.6)
+        assert g.phase == "play", "it has ended already"
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.board["done"] and g.board["fixed"] == [i] and g.phase == "play", "it to be done still")
+        g.until(lambda: g.phase == "lobby" and g.board["text"].startswith("1 pieces"), "the end")
+
+
+def test_game_no_move_after_the_end():
+    """The computer is not asked for a move once the end is being shown, though it was its turn and it was about to be asked again."""
+    source = """
+export const widget = {name: "Ends", size: [480, 420]};
+export default function Ends() {
+  const game = useGame({players: [2, 2], bots: 1, turns: true, start(g) { g.asked = []; }, bot(g) { g.asked.push(!!g.over); }});
+  return <Game of={game} how="Play" />;
+}
+"""
+    r = kit_alone(source, """
+      sit(g, 1);
+      g.later(0, () => { if (!g.turn.bot) g.next(); });
+      for (let k = 0; k < 400 && !g.asked.length; k++) ALONE.on(50);
+      const asked = g.asked.length; // (it thinks, and is to be asked again meanwhile; then it has made the last move)
+      g.over = true;
+      g.later(1400, () => g.end(g.players[0]));
+      for (let k = 0; k < 24; k++) ALONE.on(50);
+      const before = [...g.asked], phase = g.phase;
+      for (let k = 0; k < 12; k++) ALONE.on(50);
+      return { asked, before, phase, after: g.phase };""")
+    assert r["asked"] == 1 and r["before"] == [False] and (r["phase"], r["after"]) == ("play", "lobby"), r
+
+
 def test_game_jigsaw():
     """A jigsaw: a piece clicks into the frame and to another one and then moves with it, several are held at once but none by two, what is
     right stays, what is wrong does not click, going, a restart, the last piece; and the pieces of every cut fill the picture."""

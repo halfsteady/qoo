@@ -206,7 +206,7 @@ function engine() {
 		if (thinks && (!due || thinks.p !== p || thinks.bot !== p.bot)) { never(thinks.id); thinks = null; }
 		if (!due || thinks || waits.length) return;
 		const wait = p.bot ? until - native.now() + 250 : 25000 - (native.now() - handOf(p).gone);
-		thinks = { p, bot: p.bot, id: after(Math.max(wait, 650), () => { thinks = null; rules.bot(g, p, 0); }) };
+		thinks = { p, bot: p.bot, id: after(Math.max(wait, 650), () => { thinks = null; if (!waits.length) rules.bot(g, p, 0); }) }; // (what it thought of can have been the end)
 	}
 	const after = (ms, fn) => later(() => { g.now = native.now(); fn(); settle(); native.dirty(); native.redraw(); }, ms);
 	function dropWaits() {
@@ -512,6 +512,8 @@ function engine() {
 			ticking = later(countdown, 700);
 			native.dirty();
 		},
+		/* What is there is kept although something waits: for an end that is shown for a while before it counts. */
+		keep() { if (kept()) keep(); },
 		later(ms, fn) { const id = after(ms, () => { waits = waits.filter((x) => x !== id); fn(); }); waits.push(id); },
 		animate(ms) { until = Math.max(until, native.now() + ms); native.dirty(); },
 		repaint() { repaint++; native.dirty(); },
