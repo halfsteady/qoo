@@ -532,6 +532,7 @@ function engine() {
 			c.restore();
 		},
 		name(c, p, x, y) {
+			if (g.phase === "lobby") return; // (there is enough to read before it)
 			const k = 1 / view.k, half = width(c, p.name, k) / 2 + 6 * k;
 			x = clamp(x, half, Math.max(g.w - half, half));
 			y = clamp(y, 9 * k, g.h - 9 * k);
