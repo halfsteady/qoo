@@ -49,7 +49,13 @@ And for any screen:
                       Up to 8 MiB, in pieces of up to 48 KiB before encoding.
                       Each answer says "to": "picture", "id": "N", and how
                       many bytes it has "received" so far or an "error".
-    copy              what is on it? (these three are answered, in JSON:
+    get-picture N formats | start | next | cancel
+                      If here said "getPicture": true. "formats" says whether
+                      text and png are offered. "start" reads the first piece,
+                      "next" each further one. Answers say "to": "get-picture",
+                      "id": "N", "size" in bytes for the whole PNG (up to 8 MiB),
+                      "data" in base64 for this piece, and "more": true or false.
+    copy              what is on it? (type, clip and copy are answered in JSON:
                       {"to": "copy", "ok": true, "text": "..."}, or an "error";
                       a copy may take a while, and nothing waits for it)
     typing            what would that be typed in, and where? {"to": "typing",
@@ -239,6 +245,70 @@ class Picture:
         else:
             return fail("Could not read the whole picture.")
         return {"id": number, "ok": True, "received": self.received}
+
+
+class GetPicture:
+    """One read on this page. An app may take time to answer, and a phone may
+    take time over each piece. Neither holds up a key or the next screen."""
+
+    def __init__(self, qoo, web, whose):
+        self.qoo, self.web, self.whose = qoo, web, whose
+        self.reading = None
+        self.waiting = False
+
+    async def close(self):
+        if self.reading:
+            self.reading.cancel()
+            await asyncio.gather(self.reading, return_exceptions=True)
+            self.reading = None
+
+    async def reply(self, number, **result):
+        await self.web.send(Web.TEXT, json.dumps({"to": "get-picture", "id": number, **result}).encode())
+
+    async def request(self, words):
+        number, _, action = words.partition(" ")
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", number):
+            return await self.reply("", ok=False, error="Which picture?")
+        if action == "formats":
+            # What the buttons should offer. Do not ask an app for any bytes.
+            async with self.qoo.another() as line:
+                told = await line.cmd("clip", self.whose, "formats")
+            return await self.reply(number, **{k: told[k] for k in ("ok", "text", "png", "error") if k in told})
+        if self.reading and not self.reading.done():
+            if self.number == number:
+                if action == "cancel":
+                    await self.close()
+                    return await self.reply(number, ok=True)
+                if action == "next" and self.waiting:
+                    self.waiting = False
+                    self.again.set()
+                    return
+                await self.close()
+            else:
+                return await self.reply(number, ok=False, error="Another picture is being read.")
+        elif action == "start":
+            self.number, self.again, self.waiting = number, asyncio.Event(), False
+            self.reading = asyncio.ensure_future(self.read(number))
+            return
+        await self.reply(number, ok=False, error="Get the picture again.")
+
+    async def read(self, number):
+        try:
+            async with self.qoo.another() as line:
+                command = "png-read"
+                while True:
+                    told = await line.cmd("clip", self.whose, command)
+                    if not told["ok"]:
+                        return await self.reply(number, ok=False, error=told["error"])
+                    self.waiting = told["more"]
+                    await self.reply(number, ok=True, size=told["size"], data=told["data"], more=told["more"])
+                    if not told["more"]:
+                        return
+                    await asyncio.wait_for(self.again.wait(), 30)
+                    self.again.clear()
+                    command = "png-next"
+        except (asyncio.TimeoutError, OSError):
+            return  # the line broke, or the page stopped asking
 
 
 class Late(Exception):
@@ -1709,7 +1779,7 @@ class Door:
             web.at = {"screen": "main"}
             if screen:
                 web.at = {"screen": "own", "visit": screen.visit, "key": web.key, "touchSizes": True, **web.personal}
-            web.at["picture"] = True
+            web.at["picture"] = web.at["getPicture"] = True
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             if web.quick:
@@ -1793,6 +1863,7 @@ class Door:
         """All of that, in the order it came."""
         copying, turn = None, screen.words if screen else asyncio.Lock()
         picture = Picture(self.qoo, whose)
+        getting = GetPicture(self.qoo, web, whose)
         try:
             while True:
                 kind, data = await said.get()
@@ -1827,6 +1898,8 @@ class Door:
                     screen.wishes.pop(web, None)
                     if screen.wishes:
                         await asyncio.shield(self.fit(screen))
+                elif what == "get-picture":
+                    await getting.request(words)
                 elif what == "picture":
                     async with turn:
                         await self.tell(web, what, picture.receive(words))
@@ -1840,6 +1913,7 @@ class Door:
                     copying = asyncio.ensure_future(self.tell(web, what, self.text(whose, what, "")))
         finally:
             picture.close()
+            await getting.close()
             if copying:
                 copying.cancel()
                 await asyncio.gather(copying, return_exceptions=True)

@@ -122,6 +122,14 @@ While **Type** has focus, tap **Esc**, **Tab** or an arrow to send that key. Tap
 
 **Clipboard** transfers up to 262,144 code points of text for your cursor. Over HTTPS, **Paste from this device** reads the device clipboard and sends it (`clip`). **Copy to this device** gets the text you copied in the remote app (`copy`) and writes it to the device clipboard. Each needs its own press, and the browser may ask. Over HTTP, or where the browser refuses, use **Transfer by hand**: paste into the field and choose **Send to screen**, or choose **Get from screen** and copy the selected result. An empty field disables sending. The page never reads or writes the device clipboard on its own. Closing the panel clears both fields and discards any pending result. Only one read can be pending, even across panel openings.
 
+To bring a picture back, copy it in the remote app and open **Clipboard**. When the door advertises `getPicture`, the page asks which formats are available. It checks again after you send text or a picture. No clipboard contents are fetched until you press a button.
+
+- **Copy to this device** copies a PNG over HTTPS when the screen offers a picture alone and the browser allows it. When both text and a PNG are available, it copies the text.
+- **Get picture** retrieves a PNG without writing to the device clipboard. This works over HTTP too.
+- Both ways of getting a PNG show the picture, its dimensions and file size. Choose **Save to this device** to download it, even if the browser refused to copy it. The suggested name is `qoo-YYYY-MM-DD-HHmm.png` in local time.
+
+The page requests one piece at a time, up to 48 KiB each and 8 MiB in all. **Cancel** stops the transfer. Closing **Clipboard**, hiding the page or disconnecting stops an unfinished transfer and clears the preview and download link.
+
 To put a picture on your qoo clipboard, open **Clipboard** and choose **Send a picture…**. On a phone the picker may offer the camera. Over HTTPS, **Paste from this device** can also preview a copied image when the browser supports it. Check the preview and size, choose **Send**, then paste in the app. **Cancel** discards an unfinished transfer. An older door keeps the text controls and hides the picture picker.
 
 The browser redraws a supported photo as a PNG, applying its orientation and leaving out the file name and original photo metadata. It reduces the longest side to at most 4096 pixels and scales down further if the PNG exceeds 8 MiB. The door acknowledges each piece. The clipboard changes only after the compositor has received and checked the complete picture. Closing the connection drops the unfinished copy.
@@ -138,7 +146,7 @@ node collaboration/door/page/tests/page.cjs
 
 The test intercepts requests in the browser and supplies sample people, a fake RFB module and simulated WebSockets. It opens no server and uses no credentials or live screens. Set `QOO_PREVIEW` to an existing directory to save sample layout screenshots. Check the gateway's packaged noVNC module, real connection and touch behavior separately.
 
-To check the Clipboard dialog, run `node collaboration/door/page/tests/picture.cjs`. It uses a generated photo and a simulated device clipboard in Chromium and, if installed, Playwright WebKit. Set `QOO_PREVIEW` to an existing directory for pictures of each step.
+To check the Clipboard dialog, run `node collaboration/door/page/tests/picture.cjs`. It sends a generated photo and gets the resulting PNG back with a simulated device clipboard in Chromium and, if installed, Playwright WebKit. Set `QOO_PREVIEW` to an existing directory for pictures of each step.
 
 The owner's named accounts have a test of their own, which can run beside the first one.
 
