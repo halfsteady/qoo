@@ -329,6 +329,10 @@ function think(g, p, dt) {
 
 /* ---- how it looks ---- */
 
+/* Their letter, and the next one too where somebody else has the same. */
+const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
+
 function outline(c, points, more = 0, g) {
   c.beginPath();
   points.forEach(([x, y], i) => { const { cx, cy, hw, hh } = g.table, px = cx + (x - cx) * (1 + more / hw), py = cy + (y - cy) * (1 + more / hh); if (i) c.lineTo(px, py); else c.moveTo(px, py); });
@@ -449,10 +453,11 @@ function hand(c, g, p) {
   c.fillStyle = p.color;
   c.beginPath(); c.arc(p.x - 0.8, p.y - 1.8, HAND - 13, 0, 7); c.fill();
   c.fillStyle = p.ink;
-  c.font = "700 20px sans";
+  const text = sign(g, p);
+  c.font = `700 ${text.length > 1 ? 17 : 20}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x - 0.8, p.y - 1);
+  c.fillText(text, p.x - 0.8, p.y - 1);
 }
 function draw(c, g) {
   for (const s of g.table.sides) { // a goal that was just scored in

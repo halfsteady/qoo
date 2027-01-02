@@ -223,6 +223,10 @@ function think(g, p, dt) {
 
 /* ---- how it looks ---- */
 
+/* Their letter, and the next one too where somebody else has the same. */
+const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
+
 function ground(c, g) {
   const deep = c.createRadialGradient(g.w / 2, g.h / 2, 40, g.w / 2, g.h / 2, Math.max(g.w, g.h) * 0.7);
   deep.addColorStop(0, "#17233a");
@@ -275,10 +279,11 @@ function rider(c, g, p, first) {
     c.beginPath(); c.arc(p.x, y, r + 0.5, -1.5708, -1.5708 + ready * 6.2832); c.stroke();
   }
   c.fillStyle = p.ink;
-  c.font = `700 ${Math.round(r * 1.15)}px sans`;
+  const text = sign(g, p);
+  c.font = `700 ${Math.round(r * (text.length > 1 ? 0.92 : 1.15))}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x, y + 0.5);
+  c.fillText(text, p.x, y + 0.5);
   c.globalAlpha = 1;
   if (p.fell) return;
   if (first) g.icon(c, "crown", p.x, y - 26, 18, "#ffd23f", true);

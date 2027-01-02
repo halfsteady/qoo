@@ -207,6 +207,10 @@ function think(g, p, dt) {
 
 /* ---- how it looks ---- */
 
+/* Their letter, and the next one too where somebody else has the same. */
+const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
+
 function ground(c, g) {
   const sky = c.createRadialGradient(g.cx, g.cy, 40, g.cx, g.cy, Math.max(g.w, g.h) * 0.75);
   sky.addColorStop(0, "#1a1740");
@@ -282,7 +286,7 @@ function piece(c, g, p, first) {
   c.font = `700 ${(17 * r) / R}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x, p.y + 0.5);
+  c.fillText(sign(g, p), p.x, p.y + 0.5);
   c.globalAlpha = 1;
   if (p.fell) return;
   if (first) g.icon(c, "crown", p.x, p.y - R - 11, 18, "#ffd23f", true);

@@ -6994,6 +6994,17 @@ export default function Quits() {
                 assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
 
 
+def test_game_letters():
+    """Where a letter on a piece says whose it is, two who begin with the same one have the next one too."""
+    for name in ("airhockey", "paint", "ring", "trails"):
+        r = kit_alone(library_source(name), """sit(g, 4);
+          ["Alex", "Kim", " ana", "Émile"].forEach((n, i) => { if (g.players[i]) g.players[i].name = n; });
+          const all = g.players.map((p) => sign(g, p));
+          g.players[2].name = "A";
+          return [...all, sign(g, g.players[2])];""", '{"others": 2}')
+        assert r == ["Al", "K", "An", "É", "A"], (name, r)
+
+
 KIT_ALONE = """
 const ALONE = (() => {
   let t = 1000, ids = 0, timers = [], one = null;

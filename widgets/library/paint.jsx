@@ -231,6 +231,10 @@ function runs(g) {
   }
   return g.runs;
 }
+/* Their letter, and the next one too where somebody else has the same. */
+const letter = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
+const sign = (g, p) => letter(p) + (g.players.some((o) => o !== p && letter(o) === letter(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
+
 function painter(c, g, p, first) {
   const wide = p.wide > 0 ? WIDE : BRUSH;
   c.save();
@@ -252,10 +256,11 @@ function painter(c, g, p, first) {
   const left = Math.max(p.wide, p.fast) / LASTS;
   if (left > 0) { c.strokeStyle = p.fast > p.wide ? "#ffe14d" : "#ffffff"; c.lineWidth = 3.5; c.beginPath(); c.arc(p.x, p.y, 21, -1.571, -1.571 + left * 6.283); c.stroke(); }
   c.fillStyle = p.ink;
-  c.font = "700 15px sans";
+  const text = sign(g, p);
+  c.font = `700 ${text.length > 1 ? 13 : 15}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(Array.from(p.name)[0].toUpperCase(), p.x, p.y + 0.5);
+  c.fillText(text, p.x, p.y + 0.5);
   if (first) g.icon(c, "crown", p.x, p.y - 27, 17, "#ffd23f", true);
   g.name(c, p, p.x, p.y - (first ? 45 : 32));
 }
@@ -279,8 +284,9 @@ function draw(c, g) {
     if (m.size < 26) continue;
     c.globalAlpha = 0.26 * clamp((g.now - m.since) / 600, 0, 1);
     c.fillStyle = p.ink;
-    c.font = `700 ${m.size.toFixed(1)}px sans`;
-    c.fillText(Array.from(p.name)[0].toUpperCase(), m.x, m.y);
+    const text = sign(g, p);
+    c.font = `700 ${(m.size * (text.length > 1 ? 0.75 : 1)).toFixed(1)}px sans`;
+    c.fillText(text, m.x, m.y);
   }
   c.globalAlpha = 1;
   for (const s of g.shine) { // what was just closed in lights up, from where that was done
