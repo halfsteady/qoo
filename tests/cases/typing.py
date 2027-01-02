@@ -150,3 +150,160 @@ def test_what_they_type_in(s):
 
 
 test_what_they_type_in.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+class FittedPage:
+    """A page taller than the phone, with a twenty-point line where they press."""
+
+    def __init__(self, s, width=390, height=750, short=430):
+        self.s, self.width, self.height, self.short = s, width, height, short
+        self.phone = Own(s, "Alex", f"{width}x{height}", home=True, touch=True)
+        self.app = Told(s, self.phone.cursor)
+        page = self.app.new("page", f"size={width - 6}x1200", "first=fixed")
+        self.phone.cmd("view", "near", page)
+        assert self.phone.see()["zoom"] == 1
+        w = s.windows()[page]
+        self.border = w["content"]["y"] - w["y"]
+
+    def top(self):
+        return self.phone.spot("page", 30, self.border)[1]
+
+    def size(self, height):
+        self.s.cmd("audience", self.phone.id, "size", f"{self.width}x{height}+touch")
+
+    def press(self, y):
+        line = y - self.top()
+        self.app.do("spot", "page", 30, line - 10, 200, 20, "00ff00")
+        self.phone.cmd("click", 180, y)
+        self.size(self.short)  # before the delay for a second tap is over
+        return line
+
+    def visible(self, line, colour="00ff00"):
+        x, y = self.phone.spot("page", 43, self.border + line)
+        picture = self.phone.picture()
+        rgb = tuple(bytes.fromhex(colour))
+        return (self.phone.cmd("panel")["height"] <= y - 10 and y + 10 <= picture.height and
+                all(picture.getpixel((x, row)) == rgb for row in range(y - 10, y + 10)))
+
+
+def test_fit_above_keyboard(s):
+    """The whole line they pressed is visible before they type a letter."""
+    page = FittedPage(s)
+    line = page.press(696)
+    assert page.visible(line), (page.top() + line, page.short)
+    # Enough room for the next line even if the editor repaints the whole page.
+    assert page.top() + line + 24 + 10 <= page.short
+
+
+def test_fit_visible_line(s):
+    """Already in sight, even close to either edge. There is no need to scroll."""
+    page = FittedPage(s, 700, 800, 450)
+    for y in (64, 240, 430):
+        before = page.top()
+        line = page.press(y)
+        assert page.top() == before and page.visible(line), (y, before, page.top())
+        time.sleep(0.5)
+        assert page.top() == before, (y, before, page.top())
+        page.size(page.height)
+
+
+def test_fit_keyboard_back(s):
+    """Return to the page they were reading, even when it was part way down."""
+    page = FittedPage(s)
+    first = page.top()
+    page.phone.cmd("click", 180, 690)
+    wait_for(lambda: page.top() < first - 100, "a later part of the page")
+    before = page.top()
+    for _ in range(2):
+        line = page.press(670)
+        assert page.top() < before and page.top() + line < page.short
+        page.size(page.height)
+        assert page.top() == before, (first, before, page.top())
+
+
+def test_fit_keyboard_enter(s):
+    """After Enter the next line, too, is wholly above the keyboard."""
+    page = FittedPage(s)
+    line = page.press(410)
+    before = page.top()
+    for key, y, colour in (("a", line, "ff0000"), ("\n", line + 24, "00ff00"), ("b", line + 24, "0000ff")):
+        s.type(page.phone.cursor, key)
+        page.app.do("spot", "page", 30, y - 10, 20, 20, colour)
+        wait_for(lambda: page.visible(y, colour), f"the whole line after {key!r}", 2)
+        assert before - 24 <= page.top() <= before, (key, before, page.top())
+        if key != "\n":
+            assert page.top() == before, (key, before, page.top())
+        before = page.top()
+    page.size(page.height)
+    page.size(page.short)
+    assert page.visible(line + 24, "0000ff")
+
+
+def test_fit_keyboard_steps(s):
+    """The keyboard comes up in two steps. The window need not grow to fill the width."""
+    phone = Own(s, "Alex", "700x800", home=True, touch=True)
+    app = Told(s, phone.cursor)
+    page = app.new("page", "size=564x840", "first=fixed")
+    phone.cmd("view", "near", page)
+    before = phone.see()["zoom"]
+    assert 0.8 < before < 1
+    phone.cmd("click", 250, 720)
+    for height in (612, 450, 612, 800):
+        s.cmd("audience", phone.id, "size", f"700x{height}+touch")
+        assert phone.see()["zoom"] == before, (height, before, phone.see()["zoom"])
+    assert abs(phone.spot("page", 0, 0)[1] - 44) <= 1
+
+
+def test_fit_keyboard_scroll(s):
+    """The redraw from a two-finger scroll is not the answer to the last key."""
+    page = FittedPage(s)
+    line = page.press(395)
+    before = page.top()
+    s.type(page.phone.cursor, "a")
+    page.app.do("spot", "page", 30, line - 10, 20, 20, "ff0000")
+    page.phone.cmd("move", 180, 200)
+    page.phone.cmd("scroll", 1)
+    page.app.do("spot", "page", 30, line + 38, 20, 20, "0000ff")
+    time.sleep(0.5)
+    assert page.top() == before, (before, page.top())
+    s.type(page.phone.cursor, "b")
+    page.app.do("spot", "page", 30, line + 38, 20, 20, "00ff00")
+    wait_for(lambda: page.visible(line + 48), "follow the next key again")
+
+
+def test_fit_keyboard_wrap(s):
+    """A field draws the end of the old line and two more rows in one frame."""
+    page = FittedPage(s)
+    line = page.press(405)
+    for dy in (24, 48):
+        page.app.do("spot", "page", 30, line + dy - 8, 170, 16, "ff0000")
+    s.type(page.phone.cursor, "some more words")
+    page.app.do("plain", "page")  # all three rows change at once
+    wait_for(lambda: page.top() + line + 48 <= page.short - 10, "the end of the text")
+    assert page.top() + line > page.short - 80
+
+
+def test_fit_keyboard_resume(s):
+    """An editor changes the tab, the last line and the status bar on the first edit."""
+    page = FittedPage(s)
+    for at in (30, 610, 1180):
+        page.app.do("spot", "page", 30, at - 8, 36, 16, "ff0000")
+    s.type(page.phone.cursor, "a")
+    page.app.do("plain", "page")
+    page.size(page.short)
+    assert 44 < page.top() + 610 <= page.short - 10, page.top()
+
+
+def test_fit_keyboard_count(s):
+    """The editor refreshes an overview and its counter on consecutive keys."""
+    page = FittedPage(s)
+    page.phone.cmd("click", 180, 390)
+    page.size(page.short)
+    before = page.top()
+    for key in "ab":
+        page.app.do("spot", "page", 300, 40, 8, 180, "ff0000")
+        page.app.do("spot", "page", 30, 1170, 40, 15, "00ff00")
+        s.type(page.phone.cursor, key)
+        page.app.do("plain", "page")
+        time.sleep(0.75)  # the second frame is an answer to the second key only
+        assert page.top() == before

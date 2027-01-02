@@ -235,6 +235,18 @@ static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel
 	audience->near = (struct near){.id = toplevel->id, .timer = audience->near.timer};
 }
 
+/* Leave room for both halves of a line. A letter may draw a little higher
+ * or lower than the last one, so leave a little more when we do move. */
+static double line_in_sight(double top, double at, double part) {
+	if (at - top < 12 || top + part - at < 12) {
+		/* When the keyboard covers it completely, leave room for a
+		 * line break too. A page may redraw all at once as it wraps. */
+		double margin = fmin(at > top + part + 40 ? 40 : 20, part / 2);
+		return within(top, at + margin - part, at - margin);
+	}
+	return top;
+}
+
 /* Where that is looked at from. */
 static void near_place(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	struct near *near = &audience->near;
@@ -254,6 +266,7 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	}
 	zoom = within(zoom, ZOOM_LEAST, ZOOM_MOST);
 	zoom = zoom > 1 && zoom < 1.01 ? 1 : zoom;
+	if (near->height) zoom = fmin(zoom, near->old_zoom); // no nearer for having less room
 	near->zoom = zoom;
 	near->x = frame.x + frame.width / 2.0;
 	near->y = frame.y + frame.height / 2.0;
@@ -265,9 +278,10 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 		if (near->pressed && (in < 0.25 || in > 0.75)) {
 			near->top = at - part / 2; // (there is more, that way)
 		}
-		/* On a change of height leave that place where it is if possible.
-		 * Keep the last pixel inside the picture even after rounding. */
-		near->top = within(near->top, at + 1 / zoom - part, at);
+		/* Leave that place where it is if possible. On a phone turned
+		 * sideways the page itself slides the picture above the keys. */
+		near->top = near->height ? line_in_sight(near->top, at, part) :
+			within(near->top, at + 1 / zoom - part, at);
 		near->top = within(near->top, 0, low);
 		near->y = frame.y + near->top + part / 2;
 	} else {
@@ -699,10 +713,14 @@ void qoo_own_typed(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, dou
 	}
 	double part = 2 * half_h(audience) / near->zoom, in = (y - near->top) / part;
 	near->at = y;
-	if (in > 0.05 && in < 0.95) {
-		return;
+	if (near->height) {
+		/* On an upright phone, follow a new line just as far as necessary.
+		 * Only an actual press at an edge asks to see more that way. */
+		if (near->top == line_in_sight(near->top, y, part)) return;
+	} else {
+		if (in > 0.05 && in < 0.95) return;
+		near->pressed = true;
 	}
-	near->pressed = true;
 	if (!near->timer) {
 		near->timer = wl_event_loop_add_timer(cursor->server->loop, near_settled, audience);
 	}
@@ -1615,6 +1633,15 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	struct wlr_box frame;
 	struct qoo_toplevel *toplevel, *seen = NULL;
 	bool width_changed = width != audience->width;
+	struct near *fit = &audience->near;
+	if (fit->id && fit->zoom > 0 && !width_changed && !fit->height &&
+			height < audience->height && audience->height > width &&
+			audience->coarse && coarse && !audience->visiting) {
+		/* An upright phone makes room for Type in one or more steps. */
+		fit->height = audience->height;
+		fit->old_top = fit->top;
+		fit->old_zoom = fit->zoom;
+	}
 	uint32_t near = stand_back(audience);
 	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
 		int part = qoo_toplevel_on_plane(toplevel) ?
@@ -1665,10 +1692,17 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		/* A turn starts at the top again. For Type, keep the last press,
 		 * even when the keyboard arrived during the double tap delay. */
 		if (width_changed) {
-			audience->near.top = audience->near.at = 0;
+			fit->top = fit->at = 0;
+			fit->height = 0;
+		} else if (fit->height && height >= fit->height) {
+			/* Go back to what they were reading. Remember the new line if
+			 * it is still there when they ask to type again. */
+			fit->top = fit->old_top;
+			fit->at = within(fit->at, fit->top, fit->top + (height - bar - 1) / fit->old_zoom);
+			fit->height = 0;
 		}
-		audience->near.pressed = false;
-		audience->near.zoom = 0; // (it is another picture anyhow)
+		fit->pressed = false;
+		fit->zoom = 0; // (it is another picture anyhow)
 		stand_near(audience, near);
 	}
 	changed(audience);

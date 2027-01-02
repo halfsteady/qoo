@@ -47,6 +47,8 @@ struct near {
 	uint32_t then;   // the one that is next, when it need not stay any more; 0: as it is
 	double top;      // how far down in it the picture begins, if it is higher
 	double at;       // and where in it they pressed last: that stays in sight
+	int height;      // height of the upright phone before Type, or 0
+	double old_top, old_zoom; // how they saw it then
 	bool pressed;    // since it was put in its place
 	uint32_t still;  // until then it stays where it is, whatever happens
 	bool held;       // it is that picture they pressed, and not the bar or a menu
