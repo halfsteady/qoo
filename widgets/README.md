@@ -83,7 +83,7 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 |---|---|
 | Every day | clock, weather, calendar, countdown, focus timer, habits, world clocks, picture, moon |
 | Together | to-do, drawing, note, text pad, shapes and callouts, poll, board, score, who is here |
-| Games | snakes, four in a row, dots and boxes, chess, fireflies (a race with a die), air hockey, painting the floor, out of the ring, light trails, pairs, minefield, word search, night watch (all together) |
+| Games | snakes, four in a row, dots and boxes, chess, fireflies (a race with a die), air hockey, painting the floor, out of the ring, light trails, pairs, minefield, word search, a jigsaw, night watch (all together) |
 | To read | news and feeds, Hacker News, on this day, links, a page of HTML |
 | Numbers | this computer, currencies, coins, a repository |
 

@@ -24,6 +24,7 @@ const WAVES = [ // (n: how many they are, and a little more every night)
 ];
 // What comes down: how big it is, what it takes, what it is worth.
 const MANY = [0, 0.65, 2.3, 4, 6]; // how strong they come for one, two, three and four (who are more than twice as good as two)
+const MORE = [0, 0, 1, 1, 0];        // four are everywhere at once: for two and three, more of the small ones and quicker ones make it close
 const KIND = { moth: [13, 1, 10], swift: [12, 1, 15], beetle: [19, 5, 40], spitter: [17, 3, 30], puff: [20, 3, 20], fluff: [10, 1, 5], hail: [8, 1, 5], giant: [50, 60, 300] };
 const GIFTS = {
   three: ["sparkles", "#ffd45e", "Three at a time"],
@@ -47,7 +48,7 @@ function come(g, after, kind, more) {
   g.plan.push({ kind, r, hp, worth, at: g.t + after, t: 0, x: (more.from ?? Math.random()) * g.w, y: -30, turn: Math.random() * 6.28, lit: 0, in: kind === "moth" ? 40 + Math.random() * 170 : kind === "beetle" || kind === "puff" ? 50 + Math.random() * 60 : 0, ...more, full: more.hp ?? hp });
 }
 function some(g, many, long, kind, after = 0) { // so many of them, one after the other, in so many seconds
-  many = Math.round(many);
+  many = Math.round(many * (1 + (0.2 + 0.05 * g.wave) * MORE[clamp(g.players.length, 1, 4)]));
   for (let i = 0; i < many; i++) come(g, after + (i * long) / many, kind, kind === "hail" ? {} : { from: spread(g, i) });
 }
 function chain(g, after, many, side) { // one behind the other, in loops
@@ -183,7 +184,7 @@ function foes(g, dt) {
     f.lit -= dt;
     if (f.in && f.y < f.in) f.y += Math.min(210, 60 + (f.in - f.y) * 2.2) * slow; // (they are quick to come, and then take their time)
     if (f.kind === "moth") {
-      f.y += (46 + 4 * g.wave) * hard * slow;
+      f.y += (46 + (4 + 2 * MORE[n]) * g.wave) * hard * slow;
       if (f.y < g.h * 0.62) f.x = clamp(f.from * g.w + Math.sin(t * 1.5 + f.turn) * 46, 14, g.w - 14);
       else { f.to ??= lamp(g, f.x); f.x += clamp(f.to - f.x, -80 * slow, 80 * slow); f.y += 46 * slow; }
     } else if (f.kind === "swift") {
@@ -450,7 +451,7 @@ function spark(c, g, p) { // somebody who is out: a small light, that can still 
   c.beginPath(); c.arc(p.x, p.y, 15, 0, 7); c.stroke(); c.setLineDash([]);
   c.fillStyle = p.color;
   c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fill();
-  g.name(c, p, p.x, p.y + 27);
+  g.name(c, p, p.x, p.y - 27);
 }
 
 const wings = (c, f, t, long, wide) => { // (four of them, one path for all that have the same)
@@ -565,7 +566,7 @@ function draw(c, g) {
     g.icon(c, icon, q.x, q.y, 19, color);
   }
   for (const r of g.rings) { const a = clamp(1 - r.r / 760, 0, 1); c.strokeStyle = `#e3d4ff/${Math.round(70 * a)}`; c.lineWidth = 10; c.beginPath(); c.arc(r.x, r.y, r.r, 0, 7); c.stroke(); c.strokeStyle = `#ffffff/${Math.round(80 * a)}`; c.lineWidth = 2; c.stroke(); }
-  for (const p of g.players) if (p.out) spark(c, g, p); else { ship(c, g, p); g.name(c, p, p.x, p.y + 35); }
+  for (const p of g.players) if (p.out) spark(c, g, p); else { ship(c, g, p); if (p.safe > 0) g.name(c, p, p.x, p.y - 37); } // (at the start, and after something has happened to it: else its colour, shape and letter say enough)
   if (g.dust.length) {
     const dots = (r) => { c.beginPath(); for (const d of g.dust) { c.moveTo(d.x + r, d.y); c.arc(d.x, d.y, r, 0, 6.3); } c.fill(); };
     c.fillStyle = "#ff5d7a/32"; dots(9.5);
@@ -609,5 +610,5 @@ export default function NightWatch({ settings, width }) {
     step: (g, dt) => step(g, dt, lift(g), won),
     bot: (g, p, dt) => think(g, p, dt, lift(g)),
   });
-  return <Game of={game} how={night > 1 ? `Night ${night}: more of them come. Keep them off the lights until the sun comes up.` : "Keep them off the lights of the town until the sun comes up."} back={sky} draw={draw} />;
+  return <Game of={game} how={`${night > 1 ? `Night ${night}, and more of them come. ` : ""}Move your ship. It fires by itself. Keep the moths from the lights.`} back={sky} draw={draw} />;
 }
