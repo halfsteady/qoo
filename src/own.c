@@ -232,7 +232,28 @@ static bool can_be_near(struct qoo_audience *audience, struct qoo_toplevel *topl
 /* Start with the first line. The pointer may still be over the app
  * launcher or a window list, which says nothing about where to type. */
 static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
-	audience->near = (struct near){.id = toplevel->id, .timer = audience->near.timer};
+	struct near *near = &audience->near;
+	struct qoo_toplevel *was = qoo_toplevel_by_id(audience->server, near->id);
+	/* (A question about a widget is a window by itself: back to the widget then.) */
+	*near = (struct near){.id = toplevel->id, .timer = near->timer, .about =
+		qoo_widget_asks(toplevel) && was && was->widget ? was->id : 0};
+}
+
+/* Leave room for both halves of a line. A letter may draw a little higher
+ * or lower than the last one, so leave a little more when we do move. */
+static double line_in_sight(double top, double at, double part) {
+	if (at - top < 12 || top + part - at < 12) {
+		/* When the keyboard covers it completely, leave room for a
+		 * line break too. A page may redraw all at once as it wraps. */
+		double margin = fmin(at > top + part + 40 ? 40 : 20, part / 2);
+		return within(top, at + margin - part, at - margin);
+	}
+	return top;
+}
+
+/* Allow for the address bar coming and going on its own. */
+static bool room_for_keys(int before, int height) {
+	return before - height > before / 8;
 }
 
 /* Where that is looked at from. */
@@ -240,20 +261,27 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	struct near *near = &audience->near;
 	struct qoo_toplevel *parent = qoo_toplevel_parent(toplevel);
 	struct wlr_box frame;
-	near->parent = parent ? parent->id : 0;
+	near->parent = parent ? parent->id : near->about;
 	near->then = 0;
 	qoo_audience_frame(audience, toplevel, &frame);
 	double wide = 2 * half_w(audience), high = 2 * half_h(audience);
 	double zoom = wide / fmax(frame.width, 1), whole = high / fmax(frame.height, 1);
-	if (fmin(zoom, whole) >= 0.75) {
+	if (fmin(zoom, whole) >= (toplevel->widget ? 0.5 : 0.75)) {
 		/* Keep the whole frame in sight when it is large enough to read.
-		 * At native size the letters stay sharp. */
+		 * At native size the letters stay sharp. (A widget is a picture more
+		 * than a text: nobody can play with half of a board.) */
 		zoom = fmin(1, fmin(zoom, whole));
 	} else if (whole < zoom && whole > zoom * 0.75) {
 		zoom = whole; // (all of it, if there is not much missing)
 	}
 	zoom = within(zoom, ZOOM_LEAST, ZOOM_MOST);
 	zoom = zoom > 1 && zoom < 1.01 ? 1 : zoom;
+	bool typing = room_for_keys(near->height, audience->height);
+	if (typing) {
+		zoom = fmin(zoom, near->old_zoom); // no nearer for having less room
+	} else if (near->height) {
+		near->top = near->old_top; // go back as far as the last line allows
+	}
 	near->zoom = zoom;
 	near->x = frame.x + frame.width / 2.0;
 	near->y = frame.y + frame.height / 2.0;
@@ -265,14 +293,16 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 		if (near->pressed && (in < 0.25 || in > 0.75)) {
 			near->top = at - part / 2; // (there is more, that way)
 		}
-		/* On a change of height leave that place where it is if possible.
-		 * Keep the last pixel inside the picture even after rounding. */
-		near->top = within(near->top, at + 1 / zoom - part, at);
+		/* Leave that place where it is if possible. On a phone turned
+		 * sideways the page itself slides the picture above the keys. */
+		near->top = near->height ? line_in_sight(near->top, at, part) :
+			within(near->top, at + 1 / zoom - part, at);
 		near->top = within(near->top, 0, low);
 		near->y = frame.y + near->top + part / 2;
 	} else {
 		near->top = 0;
 	}
+	if (!typing) near->height = 0;
 	near->pressed = false;
 	if (zoom == 1) { // (a point of theirs is a point of the desktop)
 		near->x = floor(near->x) + audience->mx - floor(audience->mx);
@@ -295,7 +325,7 @@ static void check_previous(struct qoo_audience *a) {
  * Only remember windows they had up close, never a question of one. */
 static void remember_fit(struct qoo_audience *a, struct qoo_toplevel *next) {
 	struct near *near = &a->near;
-	if (near->parent || qoo_toplevel_parent(next) || !qoo_compact_bar(a->cursor, a->width) ||
+	if (near->parent || qoo_toplevel_parent(next) || qoo_widget_asks(next) || !qoo_compact_bar(a->cursor, a->width) ||
 			!can_be_near(a, qoo_toplevel_by_id(a->server, near->id))) {
 		return;
 	}
@@ -582,26 +612,80 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	qoo_panel_update(cursor->server);
 }
 
+static bool at_phone(struct qoo_audience *audience) {
+	return audience && !audience->visiting && qoo_compact_bar(audience->cursor, audience->width);
+}
+
+/* Is the whole desktop in their picture, as it is by itself? */
+static bool sees_all(struct qoo_audience *audience) {
+	if (!infinite(audience)) {
+		return true;
+	}
+	/* They may have moved or zoomed, or a window moved out of sight
+	 * since they fitted everything. Leave that view alone. */
+	struct own_view *view = view_of(audience, false);
+	double all[4], w = half_w(audience) / audience->zoom, h = half_h(audience) / audience->zoom;
+	return view && view->fitted && everything(audience, all) &&
+		all[0] >= audience->x - w && all[2] <= audience->x + w &&
+		all[1] >= audience->y - h && all[3] <= audience->y + h;
+}
+
 /* At a phone, bring up what they started. Undo fit lasts until another launch,
  * so neither focusing a window nor a dialog appearing is enough. */
 void qoo_own_opened(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	struct qoo_audience *audience = own_of(cursor);
-	if (!audience || audience->visiting || !qoo_compact_bar(cursor, audience->width) ||
-			audience->near.id || cursor->focus != toplevel || qoo_toplevel_parent(toplevel)) {
+	if (at_phone(audience) && !audience->near.id && cursor->focus == toplevel &&
+			!qoo_toplevel_parent(toplevel) && sees_all(audience)) {
+		qoo_own_near_set(cursor, toplevel);
+	}
+}
+
+/* How large one of our own windows has to be to fill their phone: it is laid out for
+ * any size, and large letters are worth more there than a large window. False: they
+ * are at no phone. (The keyboard may be there just now, and goes again.) */
+bool qoo_own_fill(struct qoo_cursor *cursor, int *width, int *height) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (!at_phone(audience)) {
+		return false;
+	}
+	*width = audience->width;
+	*height = audience->height - bar_height(audience);
+	int least = *width < 600 ? *width * 3 / 2 : 320;
+	*height = *height < least ? least : *height;
+	return true;
+}
+
+/* The list of widgets is up close, and their phone is turned, or folded out. */
+static void refill(struct qoo_audience *audience, struct qoo_toplevel *ours) {
+	struct wlr_box box;
+	qoo_toplevel_frame_box(ours, &box);
+	int w = ours->own_w + box.width - ours->content_w, h = ours->own_h + box.height - ours->content_h;
+	if (!qoo_own_fill(audience->cursor, &w, &h)) { // as it is on a monitor, if there is room
+		w = (int)fmin(w, audience->width);
+		h = (int)fmin(h, audience->height - bar_height(audience));
+	}
+	box.x += (box.width - w) / 2;
+	box.y += (box.height - h) / 2;
+	box.width = w;
+	box.height = h;
+	qoo_toplevel_set_frame_box(ours, &box);
+	qoo_toplevel_refit(ours);
+}
+
+/* So does a widget that they have added or gone to, a copy, or what is asked about one:
+ * also when another widget or the list of them is up close. What else they have up close
+ * stays. (When they have done with a question, what they had before comes back.) */
+void qoo_own_shown(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	struct qoo_audience *audience = own_of(cursor);
+	struct qoo_toplevel *near = audience && audience->near.id ?
+		qoo_toplevel_by_id(audience->server, audience->near.id) : NULL;
+	if (!at_phone(audience) || !can_be_near(audience, toplevel)) {
 		return;
+	} else if (near && near->hands) {
+		qoo_cursor_set_focus(cursor, toplevel); // (the picture goes with that)
+	} else if (!near && (audience->near.id || sees_all(audience))) {
+		qoo_own_near_set(cursor, toplevel);
 	}
-	if (infinite(audience)) {
-		/* They may have moved or zoomed, or a window moved out of sight
-		 * since they fitted everything. Leave that view alone. */
-		struct own_view *view = view_of(audience, false);
-		double all[4], w = half_w(audience) / audience->zoom, h = half_h(audience) / audience->zoom;
-		if (!view || !view->fitted || !everything(audience, all) ||
-				all[0] < audience->x - w || all[2] > audience->x + w ||
-				all[1] < audience->y - h || all[3] > audience->y + h) {
-			return;
-		}
-	}
-	qoo_own_near_set(cursor, toplevel);
 }
 
 static int near_settled(void *data) {
@@ -699,10 +783,14 @@ void qoo_own_typed(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, dou
 	}
 	double part = 2 * half_h(audience) / near->zoom, in = (y - near->top) / part;
 	near->at = y;
-	if (in > 0.05 && in < 0.95) {
-		return;
+	if (near->height) {
+		/* On an upright phone, follow a new line just as far as necessary.
+		 * Only an actual press at an edge asks to see more that way. */
+		if (near->top == line_in_sight(near->top, y, part)) return;
+	} else {
+		if (in > 0.05 && in < 0.95) return;
+		near->pressed = true;
 	}
-	near->pressed = true;
 	if (!near->timer) {
 		near->timer = wl_event_loop_add_timer(cursor->server->loop, near_settled, audience);
 	}
@@ -1615,6 +1703,14 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	struct wlr_box frame;
 	struct qoo_toplevel *toplevel, *seen = NULL;
 	bool width_changed = width != audience->width;
+	struct near *fit = &audience->near;
+	if (fit->id && fit->zoom > 0 && !width_changed && !fit->height &&
+			room_for_keys(audience->height, height) && audience->height > width &&
+			audience->coarse && coarse && !audience->visiting) {
+		fit->height = audience->height;
+		fit->old_top = fit->top;
+		fit->old_zoom = fit->zoom;
+	}
 	uint32_t near = stand_back(audience);
 	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
 		int part = qoo_toplevel_on_plane(toplevel) ?
@@ -1652,6 +1748,11 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 			qoo_launcher_redraw(cursor);
 		}
 	}
+	struct qoo_toplevel *ours = near && width_changed && cursor && audience->output ?
+		qoo_toplevel_by_id(audience->server, near) : NULL;
+	if (ours && ours->hands && !ours->widget) {
+		refill(audience, ours);
+	}
 	qoo_own_aim(audience);
 	if (cursor && audience->output && infinite(audience)) {
 		/* A keyboard changes only the height. Don't pan a view they
@@ -1665,10 +1766,11 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		/* A turn starts at the top again. For Type, keep the last press,
 		 * even when the keyboard arrived during the double tap delay. */
 		if (width_changed) {
-			audience->near.top = audience->near.at = 0;
+			fit->top = fit->at = 0;
+			fit->height = 0;
 		}
-		audience->near.pressed = false;
-		audience->near.zoom = 0; // (it is another picture anyhow)
+		fit->pressed = false;
+		fit->zoom = 0; // (it is another picture anyhow)
 		stand_near(audience, near);
 	}
 	changed(audience);

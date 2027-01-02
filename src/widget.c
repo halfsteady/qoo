@@ -557,8 +557,12 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	hand->down[hand->ndown].keycode = event->keycode;
 	hand->down[hand->ndown].sym = hand->sym;
 	hand->down[hand->ndown++].focus_gen = cursor->focus_gen;
-	wl_event_source_timer_update(hand->still, DOWN_MS);
-	if (xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
+	if (hand->still) {
+		wl_event_source_timer_update(hand->still, DOWN_MS);
+	} else { // (nobody would see to it that it comes up)
+		hand_up(hand, hand->ndown - 1);
+	}
+	if (hand->repeat && xkb_keymap_key_repeats(kb->keymap, event->keycode + 8)) {
 		hand->keycode = event->keycode;
 		hand->focus_gen = cursor->focus_gen;
 		int delay = 450, every = 33;
@@ -876,7 +880,7 @@ void qoo_widgets_obey(struct qoo_server *server) {
 struct kept {
 	char output[32], owner[64], *limits, *shared, *page, *home;
 	int desktop, x, y, width, height;
-	uint32_t by;
+	uint32_t by, show; // (`show`: who wants to see it, and has it up close at a phone)
 	bool place, near, every, top, above, window, boxed, unsaid;
 };
 
@@ -916,6 +920,8 @@ static struct kept kept_read(char *words) {
 			kept.window = !strcmp(value, "window");
 		} else if (!strcmp(line, "by")) {
 			kept.by = (uint32_t)strtoul(value, NULL, 10);
+		} else if (!strcmp(line, "show")) {
+			kept.show = (uint32_t)strtoul(value, NULL, 10);
 		} else if (!strcmp(line, "owner")) {
 			snprintf(kept.owner, sizeof(kept.owner), "%s", value);
 		} else if (!strcmp(line, "limits")) {
@@ -1335,6 +1341,10 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 	qoo_arrange_changed(server, NULL);
 	qoo_widget_moved(toplevel);
 	qoo_widgets_look(server);
+	struct qoo_cursor *show = kept.show ? qoo_cursor_by_id(server, kept.show) : NULL;
+	if (show) {
+		qoo_own_shown(show, toplevel);
+	}
 	free(words);
 	return !by;
 }
@@ -1501,6 +1511,7 @@ static void show_to(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 		qoo_toplevel_set_on_top(toplevel, true);
 	}
 	qoo_effect_open(toplevel);
+	qoo_own_shown(by, toplevel);
 }
 
 /* They have gone to where it is. */
@@ -1548,7 +1559,7 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 	struct qoo_toplevel *toplevel;
 	bool first = true;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (!toplevel->widget || !qoo_may_find(by, toplevel)) {
+		if (!toplevel->widget || qoo_widget_asks(toplevel) || !qoo_may_find(by, toplevel)) {
 			continue;
 		}
 		/* The gallery groups by this label. Two screens can both
@@ -1849,7 +1860,8 @@ bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool 
 	return false;
 }
 
-/* Is that the question whether one of them may have something? It goes with that one. (Only
+/* Is that the question whether one of them may have something, or whether one that was taken away
+ * is to come back? It goes with that one, and is in no list. (Only
  * what comes with a ticket can be: no other program is hidden by such a name.) */
 bool qoo_widget_asks(struct qoo_toplevel *toplevel) {
 	const char *id = toplevel->xdg_toplevel->app_id;

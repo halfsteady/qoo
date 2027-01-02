@@ -364,7 +364,7 @@ static void add_widget_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	bool any = false;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!toplevel->widget || !toplevel->mapped || toplevel->output != output ||
+		if (!toplevel->widget || qoo_widget_asks(toplevel) || !toplevel->mapped || toplevel->output != output ||
 				(toplevel->desktop != desktop && !toplevel->sticky) || !qoo_sees(by, toplevel)) {
 			continue;
 		}

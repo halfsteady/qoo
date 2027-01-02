@@ -289,10 +289,15 @@ function engine() {
 	};
 	function quit(p) { // they do not want to go on
 		if (rules.turns || (rules.bot && !rules.join)) Object.assign(p, rules.bot ? { ...bot(), seat: p.seat, color: p.color, ink: p.ink, points: p.points, at: p.at } : { id: 0, away: true });
-		else if (rules.join || rules.open) { rules.leave?.(g, p); g.players = g.players.filter((o) => o !== p); }
+		else if (rules.open || (rules.join && (rules.bot || g.players.length > limits()[0]))) { rules.leave?.(g, p); g.players = g.players.filter((o) => o !== p); }
 		else { Object.assign(p, { id: 0, away: true }); g.out(p); }
 		handOf(p).gone = 0;
 		if (!g.players.some((o) => !o.bot && !o.away) && !rules.open) { stop(); return; }
+		if (rules.join && rules.bot && !rules.open) while (g.players.length < Math.max(limits()[0], machines())) { // (as when a round begins)
+			const b = bot();
+			seat(b);
+			rules.join(g, b);
+		}
 		settle();
 		native.dirty();
 	}
@@ -407,6 +412,7 @@ function engine() {
 			return;
 		}
 		if (rules.turns && waits.length) return;
+		g.now = native.now(); // (somebody can have pressed long before they let go)
 		fn();
 		settle();
 		native.dirty();
@@ -532,6 +538,7 @@ function engine() {
 			c.restore();
 		},
 		name(c, p, x, y) {
+			if (g.phase === "lobby") return; // (there is enough to read before it)
 			const k = 1 / view.k, half = width(c, p.name, k) / 2 + 6 * k;
 			x = clamp(x, half, Math.max(g.w - half, half));
 			y = clamp(y, 9 * k, g.h - 9 * k);

@@ -37,9 +37,9 @@ qooctl = script("qooctl", "tools")
 
 def until_the_clock_rests(seconds):
     """The one in the bar is something new to show, just after each minute: not within that time."""
-    left = 60 - time.time() % 60
-    if left < seconds:
-        time.sleep(left + 0.3)
+    past = (time.time() - 0.3) % 60  # (a minute has begun for a moment before that is drawn)
+    if 60 - past < seconds + 0.3:
+        time.sleep(60 - past)
 
 
 def wait_for(predicate, what, timeout=10.0, *, interval=0.05):

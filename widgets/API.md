@@ -174,7 +174,7 @@ export default function Stars() {
   480 × 480 large (`field: 700`: about 700 × 700; or `(w, h) => w > h ? [600, 400] : [400, 600]`). All places are in these units and it is made to fit: never use the
   size of the widget. `g.w`, `g.h`.
 - `start(g)` a round begins: put all that it needs on `g`, and on each `p` of `g.players`. `join(g, p)` after that for
-  each player; with it people can come in during a round, and `leave(g, p)` is called for who goes. `step(g, dt)` moves everything.
+  each player; with it people can come in during a round, and `leave(g, p)` is called for who goes (if too few are left the computer comes in). `step(g, dt)` moves everything.
 - `press(g, p, x, y, e)`, `release(g, p, x, y, e)`: somebody who plays presses on the field and lets go of it (`e.button` 2: the right
   button; the space bar does it, too). A finger covers what it is on and has no hovering: where the place matters, show it while `p.down` and take it at
   `release`, unless `e.cancelled`. `way(g, p, x, y)`: they pressed an arrow or WASD, or, in a game without `release`, slid a finger: x, y are −1, 0 or 1.

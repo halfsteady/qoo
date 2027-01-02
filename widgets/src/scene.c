@@ -240,12 +240,14 @@ static JSValue n_zone(JSContext *ctx, JSValueConst this, int argc, JSValueConst 
 
 /* The paths of an icon, as a canvas takes them. */
 static JSValue n_icon(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
-	const char *name = JS_ToCString(ctx, argv[0]), *path = name ? icon_path(name) : NULL;
-	if (name && !path) {
+	const char *name = JS_ToCString(ctx, argv[0]);
+	if (!name) return JS_EXCEPTION;
+	const char *path = icon_path(name);
+	if (!path) {
 		const char *near = icon_near(name);
 		scene_warn(of(ctx), "there is no icon \"%s\"%s%s%s", name, near ? ": there is \"" : "", near ? near : "", near ? "\"" : "");
 	}
-	if (name) JS_FreeCString(ctx, name);
+	JS_FreeCString(ctx, name);
 	return JS_NewString(ctx, path ? path : "");
 }
 
@@ -262,7 +264,7 @@ static JSValue n_pointers(JSContext *ctx, JSValueConst self, int argc, JSValueCo
 		JS_SetPropertyStr(ctx, o, "by", person_js(scene, who));
 		JS_SetPropertyStr(ctx, o, "x", JS_NewFloat64(ctx, who->x));
 		JS_SetPropertyStr(ctx, o, "y", JS_NewFloat64(ctx, who->y));
-		JS_SetPropertyStr(ctx, o, "down", JS_NewBool(ctx, who->press));
+		JS_SetPropertyStr(ctx, o, "down", JS_NewBool(ctx, who->press != 0));
 		JS_SetPropertyUint32(ctx, all, n++, o);
 	}
 	return all;
@@ -948,7 +950,7 @@ static uint64_t words_sum(struct node *n) {
 static void inherit(struct table *old, struct node *n) {
 	struct node *was = table_get(old, n->id);
 	if (was && was->kind == n->kind) {
-		if (n->scroll) n->scrolled = was->scrolled;
+		if (n->scroll || was->scroll) n->scrolled = was->scrolled; // (that all of it scrolls turns out with its layout only)
 		if (n->kind == N_TEXT && was->layout && words_sum(was) == words_sum(n)) {
 			n->layout = was->layout;
 			n->layout_w = was->layout_w;
@@ -1666,6 +1668,7 @@ bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char
 	if (n) return false;
 	char name[64] = "", held[16];
 	if (key_name(sym)) snprintf(name, sizeof(name), "%s", key_name(sym));
+	else if ((mods & MOD_CTRL) && sym > ' ' && sym < 127) snprintf(name, sizeof(name), "%c", (char)sym); // (its text is none that can be read)
 	key_held(sym, held);
 	if (!name[0] && text) snprintf(name, sizeof(name), "%s", text);
 	if (!name[0]) return false;

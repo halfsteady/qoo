@@ -12,6 +12,7 @@ after [enabling browser pairing](#connecting-a-mac-from-the-browsers-page-a-tria
 | Viewing a chosen window or all windows of a shared app | Real Mac over SSH |
 | Browser pairing | Tested with simulated windows. Typing and clicking through pairing have not been tried on a real Mac |
 | [Typing and clicking](host/README.md#optional-textedit-input-under-review) | *Let qoo type and click* is experimental and limited to background TextEdit documents in *My apps*. *One window* is view only |
+| [The Mac around a virtual machine](#the-mac-that-this-machine-runs-on): setting up, pictures, clicks, keys | Simulated Mac, in a virtual machine with a real ssh |
 | Two cursors in two apps on one Mac login | Open question (see Turns below) |
 | [Clipboard](#the-clipboard) | Viewer paste tested with a simulated Mac |
 | App-drawn pointers, sound, Mac menu bar, files and dragging between apps | Future work |
@@ -36,6 +37,33 @@ How to get to the Mac is kept in `~/.config/qoo/mac.ssh`, in the way ssh writes 
 things down, with the key of the Mac beside it. ssh reads that in place of
 `~/.ssh/config`, which stays as it is. `qoo-mac --no-launcher NAME` takes everything
 out of the menu again.
+
+### The Mac that this machine runs on
+
+For a qoo in a virtual machine (UTM) that is to show the windows of the Mac around it. At
+the Mac, install and open **Qoo Mac Host** and enable *Remote Login*. Then, in a terminal
+in qoo:
+
+    sh ~/qoo/mac/this-mac.sh
+
+It asks for your user name at the Mac, shows the Mac's key for you to compare, and has ssh
+ask for your password there once, to put the line of step 2 in its place. Every other line
+in that file stays as it is. If there is no `qoo-mac` yet it is built on this machine
+(`mac/build-here.sh`, with three more packages of Ubuntu's). Steps 3 and 4 are as above. It
+can be run again at any time, and asks for the password only if that line is missing or
+starts nothing. To put the line there yourself, leave the password empty: it says which one.
+*Mac windows* is in Apps once the line is there.
+
+It finds the Mac by the name `_gateway`: in UTM's *Shared Network* and *Emulated VLAN* that
+is the Mac, whatever its address is today. With *Bridged*, say where the Mac is:
+`this-mac.sh USER@ADDRESS`.
+
+The real windows stay open on the Mac. Do not minimize them there: of a minimized window
+macOS makes no picture. Do not put the virtual machine into macOS's own full screen: all
+other windows are on another Space then, where the host passes on no clicks or keys. Whether
+there are new pictures of a window while the virtual machine's window covers it, or while it
+is on another Space, has not been measured yet. Browsers and apps made like them are known to
+stop drawing when they are covered.
 
 ### Connecting a Mac from the browser's page (a trial)
 
@@ -202,8 +230,15 @@ at the right time. One it is not sure of it does not show; it sends NOTICE, and
 that window has to be used at the Mac.
 
 **Keys** follow the keyboard layout in qoo: what you would type in a Linux app
-is what the Mac app gets. ⌘ is a setting (`--command alt | super | ctrl`),
-because qoo's own shortcuts and ⌘ want the same key on many keyboards.
+is what the Mac app gets. Who has [a Mac's shortcuts](../README.md#a-macs-shortcuts) in qoo
+has ⌘, ⌥ and ⌃ where they are on a Mac, and the app hears of them as they are. What is a
+shortcut of qoo's own (⌘Space, ⌘Tab, ⌘Q) stays that. For everybody else, and for what a
+program types, ⌘ is a setting (`--command alt | super | ctrl`), because qoo's own shortcuts
+and ⌘ want the same key on many keyboards.
+
+**As sharp as the screen.** The viewer asks for as many pixels for each point as the screen
+has where the window is, and again when that changes. `--scale N` asks for N everywhere,
+for a slow line or a machine with little to spare.
 
 **Hidden windows cost next to nothing.** `qoo-mac` tells the host when a picture
 has waited a second for its window to be on some screen, and when it is again.

@@ -2108,6 +2108,12 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		lx = from.x + from.width / 2;
 		ly = from.y + from.height / 2;
 	}
+	int fill_w, fill_h;
+	bool fill = toplevel->hands && !toplevel->widget && owner && qoo_own_fill(owner, &fill_w, &fill_h);
+	if (fill) { // (where widgets are found, at a phone)
+		most_w = frame.width = fill_w < most_w ? fill_w : most_w;
+		most_h = frame.height = fill_h < most_h ? fill_h : most_h;
+	}
 	tell_most(toplevel, most_w, most_h);
 	/* (Placed by the size it is to have. It draws that a moment later.) */
 	const struct wlr_xdg_toplevel_requested *asks = &toplevel->xdg_toplevel->requested;
@@ -2136,7 +2142,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		struct wlr_box fit = {frame.x, frame.y,
 			frame.width > most_w ? most_w : frame.width,
 			frame.height > most_h ? most_h : frame.height};
-		if (sized || fit.width != frame.width || fit.height != frame.height) {
+		if (sized || fill || fit.width != frame.width || fit.height != frame.height) {
 			qoo_toplevel_set_frame_box(toplevel, &fit);
 		}
 		frame = fit;
@@ -2165,7 +2171,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (owner && !toplevel->widget && !(start && start->orphan && placed) &&
 			(!toplevel->minimized || placed) && (!of || start || at_work_in(owner, of))) {
 		focus_opened(owner, toplevel, placed || restore);
-		if (start && start->cursor_id == owner->id && !start->orphan && !placed) {
+		if (toplevel->hands || (start && start->cursor_id == owner->id && !start->orphan && !placed)) {
 			qoo_own_opened(owner, toplevel);
 		}
 	}

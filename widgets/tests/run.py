@@ -8,6 +8,7 @@ fake-maker, which gives the answers a test has put ready.
 """
 import codecs
 import json
+import math
 import os
 import re
 import socket
@@ -839,7 +840,7 @@ def test_from_its_menu():
         q.shot("desktop-menu")
         click_row(q.s, f"widget-{w['id']}")
         click_row(q.s, "remove")
-        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+        wait_for(lambda: q.window_of(f"qoo.widget.{id}") is None, "it to go")
 
 
 def test_any_window():
@@ -1122,7 +1123,7 @@ def test_home():
         place = next(w["place"] for w in q.run("list")["widgets"] if w["id"] == note)
         assert place["home"] is True, place
         q.call(op="do", id=note, what="duplicate", by=alex.cursor)
-        wait_for(lambda: h.titles(alex).count("Sticky note") == 2, lambda: h.titles(alex))
+        wait_for(lambda: {"Sticky note", "Sticky note 2"} <= set(h.titles(alex)), lambda: h.titles(alex))
         q.cmd("place", w["id"], 520, 340)
         wait_for(lambda: "x=520" in q.about(note)["kept"], lambda: q.about(note))
         time.sleep(0.6)
@@ -1464,8 +1465,8 @@ def test_home_unnamed():
         past = history.History()
         n = past.add("made", id=ids[0], name="Budget", text="what I owe to whom", why="no", model="m", effort="low")
         past.more(n, who="Alex")
-        its = SimpleNamespace(soon=lambda work: work.close(), people=people, widgets={}, held={"abc123": None}, took={ids[0]: 2}, history=past, built_in="/nowhere", qoo=SimpleNamespace(cmd=cmd),
-                              may_have_made=may_have_made, maker=SimpleNamespace(told=lambda *a: None, looked=0))
+        its = SimpleNamespace(soon=lambda work: work.close(), people=people, widgets={}, held={"abc123": None}, took={ids[0]: 2}, took_by={}, drawing={}, history=past, built_in="/nowhere", qoo=SimpleNamespace(cmd=cmd), in_folder=hub.Hub.in_folder,
+                              is_theirs=lambda id, who: hub.Hub.is_theirs(its, id, who), may_have_made=may_have_made, maker=SimpleNamespace(told=lambda *a: None, looked=0))
 
         async def lists(person):
             g = hub.Gallery(its, person, person, None)
@@ -1851,7 +1852,8 @@ def gallery_shows(q, w, what, ready):
 def library_shown(q, w):
     # The coloured margin of the first card appears with the list, before its thumbnail arrives.
     x = 22 if w["width"] < 600 else 32
-    gallery_shows(q, w, "the first library card", lambda image: image.getpixel((x, 355))[2] > 75)
+    y = 395 if w["width"] < 600 else 355 # (there the kinds take two lines)
+    gallery_shows(q, w, "the first library card", lambda image: image.getpixel((x, y))[2] > 75)
 
 
 def gallery_of(q, cursor=1):
@@ -1961,7 +1963,7 @@ def test_gallery_removed():
 
     async def run():
         who = {"id": 1, "cursor": 1, "admin": True}
-        h = SimpleNamespace(widgets={}, held={}, took={}, people=AsyncMock(return_value=[who]),
+        h = SimpleNamespace(widgets={}, held={}, took={}, took_by={}, is_theirs=lambda id, who: hub.Hub.is_theirs(h, id, who), people=AsyncMock(return_value=[who]),
                             qoo=SimpleNamespace(cmd=AsyncMock(return_value={})),
                             may_have_made=AsyncMock(return_value=True), maker=SimpleNamespace(told=lambda *a: None, looked=0))
         g = hub.Gallery(h, 1, 1, None)
@@ -2336,12 +2338,51 @@ def test_gallery_phone():
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
         library_shown(q, w)
-        press(49, 314)  # Numbers, in a second row
-        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((20, 314))[2] > 75)
+        press(49, 326)  # Numbers, in a second row
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((22, 326))[2] > 75)
         q.shot("gallery-phone-numbers")
         press(230, 434)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
         assert added["name"] == "This computer", added
+
+
+def test_too_much_stays_scrolled():
+    """What does not fit can be scrolled to, and it stays where it is when something in it changes."""
+    long = HEARS.replace("300, 260", "220, 120").replace("""    <Box h={40} bg="fill" r={8} onClick={(e) => note(["click", e.by.name, Math.round(e.x), e.by.agent])}><Text>Press</Text></Box>
+""", """    {Array.from({length: 14}, (_, i) => <Box key={i} minH={40} bg="fill" r={8} onClick={() => note(["row", i])}><Text>{"Row " + i}</Text></Box>)}
+""")
+    with Session("too_much") as q:
+        id = q.source(long)
+        w = q.kept(id)
+        rows = lambda: [h[1] for h in q.heard(id, "row")]
+        q.cmd("click", 1, *q.at(w, 100, 90))
+        wait_for(lambda: rows() == [1], rows)
+        q.cmd("scroll", 1, 20)
+        time.sleep(0.5)
+        q.cmd("click", 1, *q.at(w, 100, 90))
+        wait_for(lambda: len(rows()) == 2, rows)
+        down = rows()[1]
+        assert down > 3, rows()
+        time.sleep(0.3)
+        q.shot("too-much")
+        q.cmd("click", 1, *q.at(w, 100, 90))
+        wait_for(lambda: len(rows()) == 3, rows)
+        assert rows()[2] == down, rows()
+
+
+def test_gallery_sideways():
+    """On a phone's side the widgets have most of the page, and all of it moves: what one looks for does not stay in the way."""
+    with Session("gallery_sideways", env={"QOO_HEADLESS_SIZE": "844x390"}) as q:
+        q.call(op="open", by=1)
+        w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and w["height"] <= 360 and w, lambda: q.window_of("qoo.widgets"))
+        card = lambda y: lambda image: image.getpixel((32, y))[2] > 75
+        gallery_shows(q, w, "the first row of them", lambda image: card(215)(image) and card(310)(image))
+        q.shot("gallery-sideways")
+        q.cmd("move", 1, w["x"] + 400, w["y"] + 250)
+        for _ in range(4):
+            q.cmd("scroll", 1, 1)
+        gallery_shows(q, w, "them right below the pages", lambda image: card(95)(image))
+        q.shot("gallery-sideways-down")
 
 
 def test_gallery_window():
@@ -2940,10 +2981,12 @@ def test_history_numbers():
         gallery_shows(q, gallery, "Clear…", lambda image:
                       image.crop((image.width - 86, 163, image.width - 26, 181)).getextrema()[0][1] > 115)
         press(gallery["width"] - 58, 171) # Clear…
-        gallery_shows(q, gallery, "the red confirmation", lambda image:
-                      image.crop((image.width - 120, 163, image.width - 65, 181)).getextrema()[0][1] > 180)
+        gallery_shows(q, gallery, "the question whether that is meant", lambda image: image.crop((100, 268, 170, 288)).getextrema()[0][1] > 180)
         q.shot("history-clear")
-        press(gallery["width"] - 58, 171) # (that is where it asks: again, for yes)
+        press(gallery["width"] - 58, 171) # (once more in the same place is no yes)
+        time.sleep(0.3)
+        assert q.run("history")["history"]
+        press(250, 278) # (the widget on trial lies over the rest of it)
         wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
         q.stop()
         q.serve()
@@ -4072,6 +4115,37 @@ def test_broken_out():
         wait_for(lambda: q.about(id)["agreed"] == ["evil.example"], lambda: q.about(id))
 
 
+def test_why_it_ended():
+    """One that ends without having been told to leaves a number that says why: that is in the log, and nothing else is."""
+    own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+    with Session("why") as q:
+        door = q.cmd("widget-door")["path"]
+
+        def starts(ticket=None):
+            ours, theirs = socket.socketpair()
+            kept = "ticket=" + (ticket or q.cmd("widget-door", text="near=1\n")["ticket"])
+            env = {**os.environ, **q.env, "WAYLAND_DISPLAY": door, "QOO_WIDGET_ID": "why", "QOO_WIDGET_KEPT": kept, "QOO_WIDGETS_JS": os.path.join(FROM, "js")}
+            process = subprocess.Popen([own, "--hub", str(theirs.fileno()), "--size", "200x100"], env=env, pass_fds=[theirs.fileno()], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            theirs.close()
+            return process, ours
+
+        def there():
+            process, ours = starts()
+            shows = b'export const widget = {name: "Why"}; export default () => <Text>Here</Text>;'
+            ours.sendall(b'S{"store": {}, "settings": {}}\nL %d\n%s' % (len(shows), shows))
+            wait_for(lambda: any(w["app_id"] == "qoo.widget.why" for w in q.cmd("windows")["windows"]), lambda: (process.poll(), process.poll() is not None and process.stderr.read(), q.cmd("windows")["windows"]))
+            return process, ours
+        process, ours = there() # told to go
+        ours.sendall(b"Q\n")
+        assert (process.wait(10), process.stderr.read()) == (0, "")
+        process, ours = there() # left alone by the hub
+        ours.close()
+        assert (process.wait(10), process.stderr.read()) == (6, "")
+        process, ours = starts("0" * 32) # shown out by qoo
+        said = process.communicate(timeout=10)[1]
+        assert process.returncode == 5 and "qoo has shown it out: qoo_widget" in said, (process.returncode, said)
+
+
 def test_broken_out_in_qoo():
     """The same at qoo: one surface, of a size, a widget and nothing else; and gone when it is told to go."""
     sys.path.insert(0, HERE)
@@ -4656,6 +4730,11 @@ export default function A() { const [d, set] = useStore("d", null); useEffect(()
         wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 400000, "that to be kept")
         r = q.call(op="try", id=id, source=much + "// again")
         assert r["ok"], r
+        # The name of an icon that is no text at all: it is said where that is.
+        r = q.call(op="try", id=id, source=head % "Icon" + """
+export default function A() { return <Game of={useGame({open: true})} back={(c, g) => g.icon(c, Symbol("x"), 50, 50, 20, "white")} />; }
+""")
+        assert not r["ok"] and "symbol" in r["error"] and "widget.jsx:3" in r["error"], r
         # A picture that would take minutes; a script that never ends where nobody looks for it.
         slow = head % "Slow" + """
 export default function A() {
@@ -4679,6 +4758,903 @@ export default function A() { useEffect(() => { setInterval(() => {}, 1000); set
             r = q.call(op="try", source='export const widget = {name: "Odd", size: %s, settings: 3};\nexport default () => <Col gap={NaN} w={-1e30}><Text lines={1e30}>a</Text><Canvas w={1e9} h={-3} draw={(c) => { c.font = "1e30px x"; c.fillText("a", 0, 0); c.setLineDash([1e-30, NaN]); c.stroke(); }} /></Col>;' % size)
             assert r["ok"] or r["error"], r
         assert len(q.run("list")["widgets"]) >= 4 and q.hub.poll() is None
+
+
+def hub_alone(run, people, **env):
+    """The program that runs the widgets, by itself: `run(hub, h)` with qoo's part of it said here (`people`: who is there)."""
+    import asyncio
+    import tempfile
+    from unittest.mock import AsyncMock, patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"QOO_WIDGETS_DATA": folder + "/data", "XDG_RUNTIME_DIR": folder, "QOO_SOCKET": folder + "/none", "QOO_WIDGETS_MAKER": f"{HERE}/fake-maker",
+                                                                          "QOO_FAKE_ANSWERS": folder, "HOME": folder, "PATH": f"{FROM}:{os.environ['PATH']}", **env}):
+        from hub import hub
+
+        async def all_():
+            h = hub.Hub()
+            h.qoo.cmd = AsyncMock(side_effect=lambda what, *_, **__: {"ok": True, "people": people} if what == "people" else {"ok": True})
+            h.hear_of = lambda g: None
+            await run(hub, h)
+        asyncio.run(all_())
+
+
+def somebody(n, name=None, **more):
+    return {"id": n, "cursor": n, "name": name or str(n), **({"known": True} if name else {}), "here": True, **more}
+
+
+def page_of_one(q, id):
+    """"Name and picture…" in its menu; gives how to press something on that page."""
+    q.cmd("sheet", 1, "window", q.window(id)["id"])
+    click_row(q.s, "do-name")
+    w = wait_for(lambda: q.window_of("qoo.widgets"), "the page")
+    gallery_shows(q, w, "its name", lambda image: image.crop((390, 160, 830, 195)).convert("L").getextrema()[1] > 200)
+
+    def press(x, y):
+        at = q.window_of("qoo.widgets")
+        q.cmd("click", 1, at["x"] + x, at["y"] + y)
+    return press
+
+
+def test_own_name():
+    """What somebody called it stays, whatever becomes of its file: changed, another version, another time, copied."""
+    with Session("own_name") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        title = lambda: q.window(id)["title"]
+        is_called = lambda what: wait_for(lambda: title() == what, lambda: title())
+        assert q.run("name", id, "Doorbell")["ok"]
+        is_called("Doorbell")
+        q.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+        assert "Doorbell" in [r.get("label") for r in sheet(q.s)["rows"]], sheet(q.s)["rows"]
+        q.cmd("key", 1, "Escape")
+        put(q.answers + "/1", HEARS.replace('"Hears"', '"Hears more"'))
+        q.call(op="do", id=id, what="ask", by=1, args={"text": "hear more"})
+        wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"), timeout=12)
+        is_called("Doorbell")
+        q.kept(id)
+        about = q.about(id)
+        assert about["version"] == 2 and about["name"] == "Doorbell" and about["own"] == {"name": "Doorbell"}, about
+        q.call(op="do", id=id, what="version", args={"version": 1})
+        wait_for(lambda: q.about(id)["version"] == 1, lambda: q.about(id))
+        is_called("Doorbell")
+        q.stop()
+        q.serve("--kept")
+        is_called("Doorbell")
+        q.call(op="do", id=id, what="remove")
+        wait_for(lambda: not q.run("list")["widgets"], "it to go")
+        assert q.run("back", id)["ok"]
+        is_called("Doorbell")
+        # And nothing of its own: as its file says, as ever.
+        q.run("name", id)
+        is_called("Hears")
+        assert not q.about(id)["own"], q.about(id)
+
+
+def test_named_on_its_page():
+    """Its page opens from its menu. All the letters count, however fast they come; a new icon is found by what it is like."""
+    with Session("its_page") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        press = page_of_one(q, id)
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text="The bell of the house next door")
+        wait_for(lambda: q.window(id)["title"] == "The bell of the house next door", lambda: q.about(id))
+        press(500, 270)
+        q.cmd("type", 1, text="It rings.")
+        wait_for(lambda: q.about(id)["own"].get("about") == "It rings.", lambda: q.about(id))
+        press(600, 377)
+        time.sleep(0.5)
+        q.cmd("type", 1, text="bell")
+        time.sleep(0.5)
+        q.shot("its-icons")
+        press(403, 245)
+        wait_for(lambda: "bell" in q.about(id).get("icon", ""), lambda: q.about(id))
+        assert q.about(id)["own"]["icon"] == q.about(id)["icon"], q.about(id)
+        # Cleared, it has what its file says.
+        press(500, 177)
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("key", 1, "BackSpace")
+        wait_for(lambda: q.window(id)["title"] == "Hears", lambda: q.about(id))
+        # Who may use it, and no more, has no page for it; nor can they call a copy something, in the line under it.
+        q.cmd("close", q.window_of("qoo.widgets")["id"])
+        wait_for(lambda: not q.window_of("qoo.widgets"), "the page to close")
+        kim = q.s.new_cursor("Kim")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim)
+        q.cmd("person", person, "admin", "off")
+        q.call(op="do", id=id, what="duplicate", by=1)
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        wait_for(lambda: chrome(q, copy) == "copy" and q.window(copy)["height"] > 260, lambda: q.run("list"))
+        q.cmd("person", person, "window", q.window(copy)["id"], "use")
+        q.cmd("sheet", kim, "window", q.window(copy)["id"])
+        rows = (sheet(q.s, kim) or {}).get("rows", [])
+        assert not any(r["id"].startswith("do-") and r["enabled"] for r in rows), rows
+        q.cmd("key", kim, "Escape")
+        for who, title in ((kim, "Hears 2"), (1, "Ours")):
+            w = q.window(copy)
+            q.cmd("click", who, *q.at(w, 200, w["height"] - 20))
+            q.cmd("key", who, "ctrl+a")
+            q.cmd("type", who, text="Ours")
+            time.sleep(1)
+            assert q.window(copy)["title"] == title, (who, q.about(copy))
+
+    async def run(hub, h):
+        names = [n.split() for n in h.icons()]
+        assert len(names) > 1000 and len({n for some in names for n in some}) == sum(map(len, names))
+        assert next(n for n in names if "house" in n) == next(n for n in names if "home" in n), "the same drawing twice"
+    hub_alone(run, [])
+
+
+def test_close_on_a_phone():
+    """A whole desktop is small on a phone. What somebody there adds, copies or goes to comes up close, and so
+    does what they are asked; then they have before them what they had. Nobody else's picture moves."""
+    with Session("phone", env={"QOO_HEADLESS_SIZE": "1600x900"}) as q:
+        alex = Own(q.s, "Alex", "390x780", touch=True)
+        q.cmd("person", alex.who, "level", "all")
+        robin = Own(q.s, "Robin", "1200x800")
+        others = robin.see()["zoom"]
+        near = lambda: q.cmd("view", alex.cursor)["near"]
+        place = {"output": "HEADLESS-1", "desktop": 1, "x": 200, "y": 120}
+        add = lambda source, **more: q.call(op="try", source=source, by=alex.cursor, place=place, **more)["id"]
+
+        def close(window, title):
+            """It is before them, all of it, and no smaller than it is."""
+            w = wait_for(lambda: near() == window()["id"] and window(), lambda: (near(), window()))
+            time.sleep(0.5)
+            x, y = alex.spot(title, 0, 0)
+            zoom = alex.see()["zoom"]
+            assert near() == w["id"] and zoom >= 0.7 and x >= -1 and y >= 44 and y + w["height"] * zoom <= 781, (near(), w, x, y, zoom)
+        # The list of them is as large as the phone, whichever way that is held.
+        q.call(op="open", by=alex.cursor)
+        gallery = lambda: q.window_of("qoo.widgets")
+        for width, height in ((390, 780), (780, 390), (390, 780)):
+            q.cmd("audience", alex.id, "size", f"{width}x{height}+touch")
+            wait_for(lambda: (w := gallery()) and (w["width"], w["height"]) == (width, height - 44), gallery)
+            time.sleep(0.3)
+            assert near() == gallery()["id"] and alex.see()["zoom"] == 1, (near(), gallery(), alex.see()["zoom"])
+            assert alex.spot("Widgets", 0, 0) == (0, 44), alex.spot("Widgets", 0, 0)
+        q.cmd("close", gallery()["id"])
+        wait_for(lambda: near() == 0, near)
+
+        id = add(HEARS)
+        close(lambda: q.window(id), "Hears")
+        # Undo fit: the whole desktop, and that is how it stays while nothing is asked for.
+        q.cmd("view", alex.cursor, "back")
+        q.kept(id)
+        time.sleep(0.6)
+        assert near() == 0
+        # They press it, as small as it is: and the bar has the way to it.
+        fits = lambda: [i for i in q.cmd("panel", alex.cursor)["items"] if i["kind"] == "near"]
+        q.cmd("focus", alex.cursor, "none")
+        wait_for(lambda: not fits(), fits)
+        alex.cmd("click", *alex.spot("Hears", 100, 100))
+        wait_for(lambda: [(i["id"], i["says"]) for i in fits()] == [(q.window(id)["id"], "Fit")], fits)
+        alex.cmd("click", *alex.item("near", q.window(id)["id"]))
+        close(lambda: q.window(id), "Hears")
+
+        # A copy is there instead of the one it was made from.
+        q.cmd("view", alex.cursor, "near", q.window(id)["id"])
+        q.call(op="do", id=id, what="duplicate", by=alex.cursor)
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        close(lambda: q.window(copy), "Hears 2")
+
+        # One is taken away: the way back is up close, and then the one that came back is.
+        q.call(op="do", id=copy, what="remove", by=alex.cursor)
+        close(lambda: question(q) or {"id": -1}, "Taken away")
+        alex.cmd("click", *alex.spot("Taken away", 245, 31))
+        close(lambda: q.window(copy), "Hears 2")
+        # Or, if they leave it at that, the whole desktop.
+        q.call(op="do", id=copy, what="remove", by=alex.cursor)
+        close(lambda: question(q) or {"id": -1}, "Taken away")
+        alex.cmd("click", *alex.spot("Taken away", 320, 31))
+        wait_for(lambda: near() == 0 and not question(q), lambda: (near(), question(q)))
+
+        # A question that it asks, and when that is answered the widget again.
+        reads = add(READS % 9)
+        close(lambda: question(q) or {"id": -1}, "A question")
+        time.sleep(0.8)
+        w = question(q)
+        alex.cmd("click", *alex.spot("A question", w["width"] - 105, w["height"] - 26))
+        wait_for(lambda: not asks(q, reads), "the answer")
+        close(lambda: q.window(reads), "Reads")
+
+        # What they read or write up close stays, whatever is added; one that is gone to is what they want.
+        foot = q.s.spawn_window(alex.cursor, "foot -T letter -w 500x400 sleep 1000")["id"]
+        q.cmd("view", alex.cursor, "near", foot)
+        last = add(HEARS.replace('name: "Hears"', 'name: "Last"'))
+        q.kept(last)
+        time.sleep(0.6)
+        assert near() == foot, (near(), foot)
+        q.cmd("view", alex.cursor, "back")
+        assert q.cmd("widgets", alex.cursor, "visit", q.window(last)["id"])["ok"]
+        close(lambda: q.window(last), "Last")
+        # And nothing that somebody else adds, or nobody, comes before them.
+        q.cmd("view", alex.cursor, "back")
+        for by in (robin.cursor, 1, None):
+            q.kept(q.call(op="add", id="clock", by=by, place=place)["id"])
+        time.sleep(0.6)
+        assert near() == 0 and q.cmd("view", robin.cursor)["near"] == 0 and robin.see()["zoom"] == others
+
+
+def test_named_by_touch():
+    """On a phone "…" has room for a finger: beside it the whole card adds the widget. So has what brings one back."""
+    with Session("by_touch", env={"QOO_HEADLESS_SIZE": "390x780"}) as q:
+        alex = Own(q.s, "Alex", "390x780@2", touch=True)
+        q.cmd("person", alex.who, "level", "all")
+        id = q.call(op="try", source=HEARS.replace('name: "Hears"', 'name: "Hears", about: "What it hears is written down."'), by=alex.cursor, place={"output": "HEADLESS-1", "desktop": 1, "x": 16, "y": 60})["id"]
+        q.kept(id)
+        q.call(op="do", id=id, what="save", by=alex.cursor)
+        q.call(op="do", id=id, what="done")
+        q.call(op="open", by=alex.cursor)
+        w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and w["width"] <= 390 and w, "the gallery to fit")
+        picture = lambda: qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).resize((w["width"], w["height"])).convert("L")
+        click = lambda x, y, title="Widgets": alex.cmd("click", *alex.spot(title, x, y))
+        library_shown(q, w)
+        click(75, 280) # Yours
+        time.sleep(2)
+        click(343 + 14, 538 - 16)
+        wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
+        time.sleep(0.6)
+        q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
+        assert q.window_of("qoo.widgets") and len(q.run("list")["widgets"]) == 1, "it was added"
+        q.cmd("close", w["id"])
+        q.call(op="do", id=id, what="remove", by=alex.cursor)
+        wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        time.sleep(0.5)
+        q.cmd("shot", "audience", alex.id, f"{OUT}/touch-undo.png")
+        click(245, 31 - 19, "Taken away")
+        wait_for(lambda: q.run("list")["widgets"], "it to come back")
+
+
+def pictures_in(folder):
+    """Pictures as somebody has them: {name: path}."""
+    from PIL import Image
+    os.makedirs(folder, exist_ok=True)
+    there = {}
+    for name, size, colour, more in (("wide.png", (1600, 800), "#e07a5f", {}), ("phone.jpg", (400, 200), "#3d405b", {"exif": 6}), ("other.jpg", (400, 200), "#3d405b", {"exif": 8}), ("small.webp", (64, 64), "#81b29a", {})):
+        im = Image.new("RGB", size, colour)
+        im.paste("white", (0, 0, size[0] // 4, size[1])) # (its left)
+        if "exif" in more:
+            more = {"exif": Image.Exif(), "way": more["exif"]}
+            more["exif"][0x0112] = more.pop("way") # (held upright: what is left in it is the top, or the bottom)
+        im.save(os.path.join(folder, name), **more)
+        there[name] = os.path.join(folder, name)
+    return there
+
+
+def test_own_picture():
+    """One's own picture stands for it in the lists: read by nobody but the process that draws it, as it was held."""
+    import io
+    from PIL import Image
+    with Session("own_picture") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        there, path = pictures_in(os.path.join(q.dir, "some")), os.path.join(q.dir, "data", "on", id, "picture.png")
+        for name, size in (("wide.png", (720, 360)), ("phone.jpg", (200, 400)), ("small.webp", (64, 64))):
+            assert q.run("picture", id, there[name])["ok"], name
+            at, im = q.about(id)["picture"], Image.open(path)
+            assert at["kind"] == "own" and im.size == (at["w"], at["h"]) == size, (name, at, im.size)
+        for name, white in (("other.jpg", 380), ("phone.jpg", 20)):
+            q.run("picture", id, there[name])
+            im = Image.open(path).convert("L")
+            assert [y for y in (20, 200, 380) if im.getpixel((100, y)) > 240] == [white] and im.size == (200, 400), ("it lies on its side", name, im.size)
+        # Nothing in it but the picture: not where it was taken, either.
+        assert b"Exif" not in open(path, "rb").read() and not Image.open(path).info.get("exif")
+        was = open(path, "rb").read()
+        for what, data in (("words", b"hello"), ("broken", open(there["wide.png"], "rb").read()[:60] + b"\0" * 500), ("svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+                           ("huge", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\1\0\0\0\1\0\0\x08\x06\0\0\0")):
+            with open(os.path.join(q.dir, what), "wb") as f:
+                f.write(data)
+            said = q.run("picture", id, os.path.join(q.dir, what))
+            assert not said["ok"] and "picture" in said["error"], (what, said)
+            assert open(path, "rb").read() == was, what
+        # A copy has it too, and so has what is saved.
+        q.call(op="do", id=id, what="duplicate", by=1)
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        q.call(op="do", id=id, what="save", by=1)
+        for other in (f"{q.dir}/data/on/{copy}/picture.png", f"{q.dir}/data/mine/hears/picture.png"):
+            wait_for(lambda: os.path.exists(other) and open(other, "rb").read() == was, other)
+        assert q.run("picture", id)["ok"] and not os.path.exists(path) and "picture" not in q.about(id)
+
+
+def test_picture_from_here():
+    """An admin chooses among the newest in Pictures and Downloads, on its page. Nobody else gets at a file of this computer."""
+    with Session("from_here") as q:
+        pictures_in(os.path.join(q.env["HOME"], "Pictures"))
+        os.symlink("/etc/hostname", os.path.join(q.env["HOME"], "Pictures", "link.png"))
+        id = q.source(HEARS)
+        q.kept(id)
+        press = page_of_one(q, id)
+        press(90, 418)
+        time.sleep(2)
+        q.shot("from-here")
+        press(460, 340)
+        picture = wait_for(lambda: q.about(id).get("picture"), lambda: q.about(id))
+        assert picture["kind"] == "own", picture
+
+    async def run(hub, h):
+        path = os.path.join(os.environ["HOME"], "mine.png")
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG")
+        assert await h.picture_from(path, 1, {}) == b"\x89PNG"
+        for by, said in ((2, path), (2, "~/mine.png"), (2, "file://" + path), (3, path), (1, "/dev/zero"), (1, "ftp://example.org/a.png"), (2, "file:abc"), (1, "http://127.0.0.1:1/a.png"), (2, "http://localhost/a.png")):
+            try:
+                await h.picture_from(said, by, {})
+            except ValueError:
+                continue
+            raise AssertionError((by, said))
+        # And the list of them is not given to anybody else either.
+        for by, some in ((1, True), (2, False), (3, False)):
+            g = hub.Gallery(h, by, by, None)
+            g.send = lambda line, data=b"": None
+            from hub import library
+            kept = library.Kept.new({"version": 1, "name": "One"})
+            g.theirs = lambda by, id: asyncio_done((kept, None))
+            os.makedirs(os.path.join(os.environ["HOME"], "Pictures"), exist_ok=True)
+            with open(os.path.join(os.environ["HOME"], "Pictures", "a.png"), "wb") as f:
+                f.write(b"\x89PNG")
+            await g.change("pictures", by, {"id": kept.id})
+            assert bool(g.files) == some, (by, g.files)
+    hub_alone(run, [somebody(1, admin=True), somebody(2, "Kim"), somebody(3, "Helper", admin=True, agent=True)])
+
+
+async def asyncio_done(what):
+    return what
+
+
+def copies(q, by, colour):
+    """Somebody copies a picture. (In their own qoo it is put together from pieces, and read in pieces.)"""
+    import base64
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (310, 200), colour).save(buf, "PNG", compress_level=0)
+    for i in range(0, len(buf.getvalue()), 12000):
+        assert q.cmd("clip", by, "png-more", base64.b64encode(buf.getvalue()[i:i + 12000]).decode())["ok"]
+    assert q.cmd("clip", by, "png-set", len(buf.getvalue()))["ok"]
+
+
+def own_page(q, id):
+    """"Your own…" on its page: (how to press something there, whether the button to use what was copied is there, whether it says what is wrong)."""
+    press = page_of_one(q, id)
+    press(90, 418)
+    image = lambda: qoo_tests.shot_image(q.cmd("shot", "window", q.window_of("qoo.widgets")["id"])).convert("RGB")
+
+    def button():
+        r, g, b = image().getpixel((420, 185))
+        return b > 180 and b > r + 60
+    line = lambda: image().crop((385, 262, 830, 290)).tobytes()
+    return press, button, lambda: any(r > 190 and b < 130 for r, b in (lambda all_: zip(all_[::3], all_[2::3]))(line()))
+
+
+def test_use_copied():
+    """What whoever presses it has copied becomes the picture: theirs and nobody else's, and nothing of it is read before."""
+    from PIL import Image
+    with Session("use_copied", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        path, kim = os.path.join(q.dir, "data", "on", id, "picture.png"), q.s.new_cursor("Kim")
+
+        def is_now(colour):
+            want = tuple(bytes.fromhex(colour[1:]))
+            wait_for(lambda: os.path.exists(path) and max(abs(a - b) for a, b in zip(Image.open(path).convert("RGB").getpixel((60, 60)), want)) < 4, lambda: (colour, q.about(id).get("picture")))
+        none = lambda: "picture" not in q.about(id) and not os.path.exists(path)
+        app = qoo_tests.Told(q.s, 1)
+        window = app.new("app")
+
+        def in_an_app(*how):
+            q.cmd("focus", 1, window)
+            q.cmd("key", 1, "a")
+            app.do("copy", "app", *how)
+            q.cmd("minimize", window)
+            app.listen()
+
+        # Somebody else has one: that is not theirs, who have the page open.
+        copies(q, kim, "#e07a5f")
+        press, button, wrong = own_page(q, id)
+        time.sleep(2)
+        q.shot("copied-none")
+        assert not button()
+        press(600, 195)
+        time.sleep(0.5)
+        assert none() and not wrong()
+        # What an app says is a picture is asked for when they press, and is looked at then.
+        in_an_app("words", "text/plain,image/png")
+        wait_for(button, "the button")
+        time.sleep(2)
+        assert not app.heard("asked-for"), "it was read before they pressed"
+        press(600, 195)
+        wait_for(wrong, "why not")
+        q.shot("copied-no-picture")
+        assert app.heard("asked-for") == ["asked-for image/png"] and none()
+        in_an_app(8 * 1024 * 1024 + 1, "image/png", "many")
+        press(90, 374) # (what was wrong is not said for ever)
+        time.sleep(0.3)
+        press(90, 418)
+        wait_for(lambda: button() and not wrong(), "the button")
+        press(600, 195)
+        wait_for(wrong, "why not")
+        q.shot("copied-too-large")
+        assert none()
+        # It is locked while the app takes its time: what comes then is for nobody. The page is not left waiting.
+        app.do("slowly", "app")
+        in_an_app("half", "image/png")
+        press(90, 374)
+        time.sleep(0.3)
+        press(90, 418)
+        wait_for(lambda: button() and not wrong(), "the button")
+        press(600, 195)
+        wait_for(lambda: app.heard("sending"), "the app to send it")
+        q.cmd("lock")
+        app.do("rest", "app", "late")
+        q.cmd("type", 1, text="open sesame\n")
+        wait_for(lambda: not q.cmd("locked")["locked"], "it to be open")
+        copies(q, 1, "#81b29a")
+        q.shot("copied-locked")
+        wait_for(wrong, "why not")
+        assert none()
+        wait_for(button, "the button")
+        press(600, 195)
+        is_now("#81b29a")
+        # Somebody else presses it on that page: then it is what they have.
+        time.sleep(0.5)
+        press(90, 418)
+        wait_for(button, "the button")
+        at = q.window_of("qoo.widgets")
+        q.cmd("click", kim, at["x"] + 600, at["y"] + 195)
+        is_now("#e07a5f")
+        # The keys that paste do the same, for whoever presses them.
+        time.sleep(0.5)
+        press(90, 418)
+        wait_for(button, "the button")
+        q.cmd("key", 1, "ctrl+v")
+        is_now("#81b29a")
+
+
+def test_use_copied_who_may():
+    """Everybody may use what is on their own clipboard, and no agent; why one cannot be used is said in plain words."""
+    import asyncio
+    import base64
+    from unittest.mock import patch
+
+    async def run(hub, h):
+        from hub import library
+        kept = library.Kept.new({"version": 0, "name": "Notes"})
+        kept.add_version(HEARS)
+        w = h.widgets[kept.id] = hub.Widget(h, kept)
+        await h.save(w, 2, {})
+        people_, there, asked, took = h.qoo.cmd, {2: b"Ana's" * 9, 4: None}, [], []
+
+        async def cmd(line, *words, **how):
+            if words[0] != "clip":
+                return await people_(*words)
+            _, by, what = words
+            asked.append((line, by, what))
+            await asyncio.sleep(0.01)
+            if what == "formats":
+                return {"ok": True, "png": bool(there.get(by)), "text": False}
+            if isinstance(there[by], str):
+                return {"ok": False, "error": there[by]}
+            assert how["patience"] > 15, "qoo waits for the app for that long"
+            at = 0 if what == "png-read" else line.at
+            line.at = at + 20
+            return {"ok": True, "size": 45, "data": base64.b64encode(there[by][at:line.at]).decode(), "more": line.at < 45}
+        h.qoo.cmd = lambda *words, **how: cmd(h.qoo, *words, **how)
+        h.own_picture = lambda kept, data: asyncio_done(took.append(data))
+        with patch.object(hub.qoo.Qoo, "cmd", cmd):
+            for by, has in ((2, True), (4, False), (3, None)):
+                g = hub.Gallery(h, by, by, None)
+                told = []
+                g.send = lambda line, data=b"": told.append(json.loads(line[1:])) if line[0] == "B" else None
+                await g.show("one", w.saved)
+                one = told[-1]
+                assert ("one" in one) == (by != 4) and one.get("copied") == (has if by != 4 else None), (by, one)
+                assert await h.has_copied(by) is has, by
+            # Nothing but what there is was asked for; on a line of its own each time, from its start to its end.
+            assert {what for _, _, what in asked} == {"formats"} and not [by for _, by, _ in asked if by == 3], asked
+            asked.clear()
+            g = hub.Gallery(h, 2, 2, None)
+            g.send = lambda line, data=b"": None
+            g.view, g.one = "one", w.saved
+            await asyncio.gather(*(g.pressed(2, {"op": "own-picture", "id": w.saved, "from": "copied"}) for _ in range(2))) # (pressed twice: once is enough)
+            assert took == [b"Ana's" * 9] and g.more.get("took") and "taking" not in g.more, (took, g.more)
+            own = [(line, what) for line, by, what in asked if line is not h.qoo]
+            assert [what for _, what in own] == ["formats", "png-read", "png-next", "png-next"] and len({line for line, _ in own}) == 1, own
+            for by, has, why in ((3, b"x" * 45, "Only a person"), (None, b"x" * 45, "Only a person"), (4, None, "There is no picture on your clipboard"), (2, "that picture is too large", "8 MB"),
+                                 (2, "incomplete or invalid PNG picture", "no picture that can be shown"), (2, "the app it was copied in does not answer", "The app"), (2, "there is no PNG on that clipboard", "Try it again")):
+                there[by] = has
+                try:
+                    await h.picture_from("copied", by, {})
+                except ValueError as e:
+                    assert why in str(e), (by, has, e)
+                    continue
+                raise AssertionError((by, has))
+            await g.pressed(2, {"op": "own-picture", "id": w.saved, "from": "copied"})
+            assert "Try it again" in g.more["trouble"] and "taking" not in g.more and len(took) == 1, g.more
+    hub_alone(run, [somebody(1, admin=True), somebody(2, "Ana"), somebody(3, "Helper", admin=True, agent=True), somebody(4, "Kim")])
+
+
+def test_use_copied_older():
+    """A qoo that cannot say what is on a clipboard: then there is no button, and nothing that says to copy something."""
+    import threading
+    with Session("use_copied_older") as q:
+        there, older = q.env["QOO_SOCKET"], os.path.join(q.dir, "older.sock")
+        door = socket.socket(socket.AF_UNIX)
+        door.bind(older)
+        door.listen()
+
+        def line(one):
+            other = socket.socket(socket.AF_UNIX)
+            other.connect(there)
+            threading.Thread(target=lambda: [one.sendall(said) for said in iter(lambda: other.recv(1 << 16), b"")], daemon=True).start()
+            for said in one.makefile("rb"):
+                if said.split()[0] == b"clip":
+                    one.sendall(b'{"ok":false,"error":"usage: clip CURSOR | clip CURSOR set|more TEXT"}\n')
+                else:
+                    other.sendall(said)
+            other.shutdown(socket.SHUT_RDWR)
+
+        def lines():
+            while True:
+                threading.Thread(target=line, args=(door.accept()[0],), daemon=True).start()
+        threading.Thread(target=lines, daemon=True).start()
+        id = q.source(HEARS)
+        q.kept(id)
+        copies(q, 1, "#81b29a")
+        q.stop()
+        q.env["QOO_SOCKET"] = older
+        q.serve()
+        wait_for(lambda: q.window(id), "the widget")
+        _, button, _ = own_page(q, id)
+        time.sleep(2)
+        q.shot("copied-older")
+        # The field for an address is in first place, as it was before.
+        field = qoo_tests.shot_image(q.cmd("shot", "window", q.window_of("qoo.widgets")["id"])).convert("RGB")
+        assert not button() and 30 < field.getpixel((420, 185))[0] < 60 and field.getpixel((420, 185)) != field.getpixel((420, 420)), (field.getpixel((420, 185)), field.getpixel((420, 420)))
+
+
+def test_asked_picture():
+    """A picture is drawn for it by the maker, put right if it does not work, and kept; that is in the history. Whoever may have
+    nothing made has none drawn either."""
+    still = 'export const widget = { name: "P", size: [320, 200], look: "clear" };\nexport default () => <Box w={320} h={200} bg="#e07a5f" />;\n'
+    with Session("asked_picture", env={"QOO_FAKE_PACE": "0.3"}) as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        press = page_of_one(q, id)
+        put(q.answers + "/1", still.replace("Box w", "Boxx w"))
+        put(q.answers + "/2", still)
+        press(270, 418)
+        time.sleep(0.6)
+        q.cmd("type", 1, text="A red bell")
+        q.cmd("key", 1, "ctrl+Return")
+        time.sleep(0.3)
+        if not q.run("history")["history"][0]["what"] == "pictured":
+            press(790, 357)
+        picture = wait_for(lambda: q.about(id).get("picture"), lambda: q.run("history"), timeout=12)
+        assert picture["kind"] == "asked" and picture["text"] == "A red bell" and (picture["w"], picture["h"]) == (640, 400), picture
+        asked = open(q.answers + "/asked1").read()
+        assert "A red bell" in asked and "Hears" in asked and "one still drawing" in asked.replace("\n", " "), asked[-900:]
+        was = wait_for(lambda: (h := q.run("history")["history"][0])["end"] == "kept" and h, lambda: q.run("history"))
+        assert was["what"] == "pictured" and was["text"] == "A red bell" and was["times"] == 2 and was["who"] == "1", was
+        assert q.about(id)["version"] == 1, "it is the widget that was changed"
+
+    async def run(hub, h):
+        from hub import library
+        kept = library.Kept.new({"version": 1, "name": "One"})
+        drawn = []
+        h.draw = lambda *a: drawn.append(a)
+        h.maker.look = lambda *a, **kw: asyncio_done(None)
+        h.qoo.cmd.side_effect = lambda what, *a, **__: {"ok": True, "people": people} if what == "people" else {"ok": True, "value": "admins"}
+        for by in (2, 1):
+            h.may_have_made = lambda by: asyncio_done(by == 1)
+            g = hub.Gallery(h, by, by, None)
+            g.send = lambda line, data=b"": None
+            g.theirs = lambda by, id: asyncio_done((kept, None))
+            await g.change("ask-picture", by, {"id": kept.id, "text": "x"})
+            assert len(drawn) == (by == 1), (by, drawn)
+    people = [somebody(1, admin=True), somebody(2, "Kim")]
+    hub_alone(run, people)
+
+
+def test_copies_told_apart():
+    """A copy has a name of its own from the start, and can be given another right there. Saved under a name that is there
+    already, it is asked which: in its place, or beside it."""
+    with Session("copies") as q:
+        saved = lambda: {w["name"]: w for w in q.run("library")["widgets"] if w["mine"]}
+        id = q.source(HEARS)
+        q.kept(id)
+        q.cmd("sheet", 1, "window", q.window(id)["id"])
+        click_row(q.s, "do-duplicate")
+        copy = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != id), None), "the copy")
+        wait_for(lambda: q.window(copy)["title"] == "Hears 2" and chrome(q, copy) == "copy", lambda: q.run("list"))
+        time.sleep(0.5)
+        w = q.window(copy)
+        assert w["height"] > 260, w
+        q.shot("copied")
+        q.cmd("click", 1, *q.at(w, 200, w["height"] - 20))
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text="Hears for Kim")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: q.window(copy)["title"] == "Hears for Kim", lambda: q.about(copy))
+        wait_for(lambda: chrome(q, copy) is None and q.window(copy)["height"] == 260, lambda: (chrome(q, copy), q.window(copy)))
+        assert q.window(id)["title"] == "Hears", q.about(id)
+        q.call(op="do", id=id, what="duplicate", by=1)
+        third = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] not in (id, copy)), None), "another")
+        wait_for(lambda: q.window(third)["title"] == "Hears 2", lambda: q.about(third))
+        # The same again is no question; something else under that name is one.
+        for _ in range(2):
+            q.call(op="do", id=id, what="save", by=1)
+            wait_for(lambda: list(saved()) == ["Hears"] and chrome(q, id) == "saved", lambda: (saved(), chrome(q, id)))
+        q.source(HEARS.replace("Press", "Ring"), id)
+        q.kept(id)
+        q.call(op="do", id=id, what="save", by=1)
+        wait_for(lambda: chrome(q, id) == "same", lambda: q.run("list"))
+        time.sleep(0.4)
+        q.shot("same-name")
+        assert len(saved()) == 1 and "Ring" not in open(saved()["Hears"]["file"]).read()
+        q.call(op="do", id=id, what="save", by=1, args={"as": "Hears 2"})
+        wait_for(lambda: set(saved()) == {"Hears", "Hears 2"} and q.window(id)["title"] == "Hears 2", lambda: (saved(), q.about(id)))
+        assert "Ring" in open(saved()["Hears 2"]["file"]).read() and "Ring" not in open(saved()["Hears"]["file"]).read()
+        q.run("name", id)
+        q.call(op="do", id=id, what="save", by=1, args={"replace": True})
+        wait_for(lambda: "Ring" in open(saved()["Hears"]["file"]).read(), saved)
+        off = f"{q.dir}/data/off"
+        assert len(saved()) == 2 and [open(f"{off}/{d}/widget.jsx").read() for d in os.listdir(off)] == [HEARS], "the one before is not kept"
+
+
+def test_whose_it_is():
+    """Everybody can add what was saved; called something else, or taken off, it is by whoever saved it, or by admins."""
+    async def run(hub, h):
+        from hub import library
+        people[:] = [somebody(1, admin=True), somebody(2, "Ana"), somebody(3, "Kim"), somebody(4)]
+        ids = {}
+        for by, name in ((2, "Notes"), (3, "Tally"), (4, "Guest"), (None, "Older")):
+            kept = library.Kept.new({"version": 0, "name": name})
+            kept.add_version(HEARS.replace("Hears", name))
+            w = hub.Widget(h, kept)
+            h.widgets[kept.id] = w
+            await h.save(w, by or 0, {})
+            ids[name] = w.saved
+        assert {n: library.Saved(i.removeprefix("mine/")).by for n, i in ids.items()} == {"Notes": {"key": "n:Ana", "name": "Ana"}, "Tally": {"key": "n:Kim", "name": "Kim"}, "Guest": {"key": "c:4", "name": "4"}, "Older": {}}
+        galleries = {}
+        for by in (1, 2, 3, 4):
+            g = galleries[by] = hub.Gallery(h, by, by, None)
+            g.told_ = []
+            g.send = lambda line, data=b"", g=g: g.told_.append(json.loads(line[1:])) if line[0] == "B" else None
+            await g.fill()
+            cards = {w["name"]: w for w in g.told_[-1]["widgets"] if w["mine"]}
+            own = {1: None, 2: "Notes", 3: "Tally", 4: "Guest"}[by]
+            assert set(cards) == set(ids), (by, cards)
+            assert {n for n, c in cards.items() if c["may"]} == (set(ids) if by == 1 else {own}), (by, cards)
+            assert cards["Notes"]["by"] == (None if by == 2 else "Ana") and cards["Older"]["by"] is None, (by, cards)
+        # Who else tries it gets nowhere, whatever their window says.
+        kim = galleries[3]
+        for m in ({"op": "one"}, {"op": "call", "name": "Mine now"}, {"op": "picture"}, {"op": "own-picture", "from": "https://example.org/a.png"}, {"op": "ask-picture"}, {"op": "forget"}):
+            await kim.pressed(3, {**m, "id": ids["Notes"]})
+            assert "not yours" in (kim.told_[-1].get("trouble") or ""), (m, kim.told_[-1])
+        assert library.Saved("notes").name == "Notes" and library.saved("off") == []
+        # A name that somebody else has used is not theirs to take.
+        kept = library.Kept.new({"version": 0})
+        kept.add_version(HEARS.replace("Hears", "Notes").replace("Press", "Ring"))
+        w = h.widgets[kept.id] = hub.Widget(h, kept)
+        same = await h.save(w, 3, {"replace": True})
+        assert same and not same["may"] and same["by"] == "Ana" and same["free"] == "Notes 2", same
+        assert "Ring" not in library.Saved("notes").source()
+        # An admin has another put in its place: it is still hers, who began it.
+        assert await h.save(w, 1, {"replace": True}) is None
+        assert "Ring" in library.Saved("notes").source() and library.Saved("notes").by["key"] == "n:Ana"
+        # Taken off the list by her, it is for her to put back, and for no other; and then under a name that is free.
+        ana = galleries[2]
+        await ana.pressed(2, {"op": "call", "id": ids["Notes"], "name": "Ana’s notes"})
+        await ana.pressed(2, {"op": "forget", "id": ids["Notes"]})
+        assert ana.told_[-1]["undo"]["text"] == "“Ana’s notes” is off the list", ana.told_[-1]
+        off = next(o["id"] for o in ana.told_[-1]["off"] if o["name"] == "Ana’s notes")
+        await kim.show("add")
+        assert not kim.told_[-1]["off"], kim.told_[-1]["off"]
+        await kim.pressed(3, {"op": "list-again", "id": off})
+        assert len(library.saved()) == 3
+        # She is called something else by now: it goes along. And when nobody is that any more, it is for admins.
+        people[1]["name"] = "Anna"
+        await h.people()
+        await ana.pressed(2, {"op": "undo"})
+        assert {w.name: w.by for w in library.saved()}["Ana’s notes"] == {"key": "n:Anna", "name": "Anna"}, [w.about for w in library.saved()]
+        del people[1]
+        await h.people()
+        left = next(w for w in library.saved() if w.name == "Ana’s notes")
+        assert "key" not in left.by and h.may(left, people[0]) and not h.may(left, people[1]), left.by
+    people = []
+    hub_alone(run, people)
+
+
+def test_taken_away_by_mistake():
+    """Taken away on its page, it is asked first, in words; two quick presses are no yes; and it comes back with one."""
+    with Session("by_mistake", env={"QOO_WIDGETS_STAYS": "4"}) as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        there = lambda: [w["id"] for w in q.run("list")["widgets"]]
+        press = page_of_one(q, id)
+        press(450, 520)
+        press(690, 545)
+        time.sleep(0.6)
+        assert there() == [id], "nobody can have read it yet"
+        press(690, 545)
+        wait_for(lambda: not there(), "it to be taken away")
+        assert not q.window_of("qoo.widget.question"), "it is asked in two places"
+        time.sleep(0.5)
+        q.shot("taken-away")
+        press(770, 155)
+        wait_for(lambda: there() == [id], "it to come back")
+        # From its own menu, and with what was in it: where it was there is a small window for a moment.
+        q.cmd("close", q.window_of("qoo.widgets")["id"])
+        wait_for(lambda: not q.window_of("qoo.widgets"), "the page to close")
+        w = q.window(id)
+        q.cmd("click", 1, *q.at(w, 60, 30))
+        wait_for(lambda: q.heard(id, "click"), "the press")
+        q.cmd("sheet", 1, "window", w["id"])
+        click_row(q.s, "remove")
+        undo = wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        assert abs(undo["x"] + undo["width"] // 2 - w["x"] - w["width"] // 2) < 40 and abs(undo["y"] + 31 - w["y"] - w["height"] // 2) < 40, (undo, w)
+        q.shot("undo-window")
+        # That is not one of the widgets: it is in no list.
+        assert not q.cmd("widgets", 1)["widgets"], q.cmd("widgets", 1)
+        q.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+        assert not any(r["id"].startswith("widget-") and r["id"] != "widget-add" for r in sheet(q.s)["rows"]), sheet(q.s)["rows"]
+        q.cmd("key", 1, "Escape")
+        q.cmd("click", 1, undo["x"] + 265, undo["y"] + 31)
+        wait_for(lambda: there() == [id], "it to come back from there")
+        assert q.heard(id, "click") and (q.window(id)["x"], q.window(id)["y"]) == (w["x"], w["y"]), q.window(id)
+        wait_for(lambda: not q.window_of("qoo.widget.question"), "that window to go")
+        # It does not stay for long; and where nobody pressed anything there is none.
+        q.call(op="do", id=id, what="remove", by=1)
+        wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        wait_for(lambda: not q.window_of("qoo.widget.question"), "that to go by itself", timeout=8)
+        q.run("back", id)
+        q.window(id)
+        q.run("remove", id)
+        wait_for(lambda: not there(), "it to go")
+        time.sleep(0.6)
+        assert not q.window_of("qoo.widget.question")
+        # What was on trial, and was dismissed, comes back to be tried.
+        new = q.source(HEARS)
+        q.window(new)
+        q.call(op="do", id=new, what="dismiss", by=1)
+        undo = wait_for(lambda: q.window_of("qoo.widget.question"), "the way back")
+        time.sleep(0.4)
+        q.cmd("click", 1, undo["x"] + 265, undo["y"] + 31)
+        wait_for(lambda: there() == [new] and chrome(q, new) == "trial", lambda: q.run("list"))
+
+
+def test_off_the_list():
+    """A saved one that was taken off is kept for a week, and put back from the list, or from the history."""
+    with Session("off_the_list") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        saved = lambda: [w["name"] for w in q.run("library")["widgets"] if w["mine"]]
+        q.cmd("place", q.window(id)["id"], 20, 60)
+        q.call(op="do", id=id, what="save", by=1)
+        wait_for(saved, "it to be saved")
+        w = gallery_of(q)
+        def press(x, y):
+            q.cmd("click", 1, w["x"] + x, w["y"] + y)
+        press(437, 264) # Yours
+        time.sleep(1)
+        q.shot("yours")
+        # What was the bin there opens its page, and takes nothing away.
+        press(269, 473)
+        gallery_shows(q, w, "its page", lambda image: image.crop((390, 160, 830, 195)).convert("L").getextrema()[1] > 200)
+        assert saved() == ["Hears"]
+        press(450, 520)
+        time.sleep(0.6)
+        q.shot("off-sure")
+        press(690, 545)
+        wait_for(lambda: not saved(), "it to be off the list")
+        assert [x["id"] for x in q.run("list")["widgets"]] == [id], "that on the desktop is still there"
+        press(690, 61) # History
+        time.sleep(1)
+        q.shot("off-history")
+        press(780, 223)
+        wait_for(lambda: saved() == ["Hears"], "it to be on the list again")
+        assert not os.listdir(f"{q.dir}/data/off")
+    async def run(hub, h):
+        from hub import library
+        kept = library.Kept.new({"version": 0})
+        kept.add_version(HEARS)
+        names = []
+        for age in (8, 6):
+            new, _ = library.save_mine(kept, by={"key": "c:1", "name": "1"})
+            names.append(new.off("c:1"))
+            at = time.time() - age * 86400
+            os.utime(os.path.join(library.home(), "off", names[-1]), (at, at))
+        library.expire_removed()
+        assert os.listdir(os.path.join(library.home(), "off")) == names[1:], "how long they are kept"
+        # Another of that name came meanwhile: nothing takes the place of anything.
+        library.save_mine(kept)
+        back = library.saved("off")[0].back()
+        assert sorted(w.name for w in library.saved()) == ["Hears", "Hears 2"] and back.name == "Hears 2", [w.about for w in library.saved()]
+    hub_alone(run, [somebody(1, admin=True)])
+
+
+def test_given_with_its_name():
+    """The file that is given to somebody says what it is called here; one that is written in some other way is given as it is."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import library
+    about = {"own": {"name": 'Ana\'s "bell" {1}', "about": "Rings: twice, and {again}", "icon": "bell"}}
+    for source in (HEARS, HEARS.replace('name: "Hears"', "name: 'He\\'rs', about: 'name: \"x\"', icon: \"ear\""), HEARS.replace("{name:", "{ /* what it is } */ size: [1, 2], // {\n name:").replace("settings: {", "other: {name: \"inner\"}, settings: {")):
+        new = library.dressed(source, about)
+        says = library.meta(new)
+        assert {k: says[k] for k in ("name", "about", "icon")} == about["own"], new[:400]
+        assert new.split("export default")[1] == source.split("export default")[1]
+        assert 'other: {name: "inner"}' in new or "inner" not in source
+    for source in (HEARS.replace('name: "Hears"', "name: CALLED"), HEARS.replace("{name:", "{other: {name: \"inner\"}, name:"), HEARS.replace("export const widget = {", "export const widget = make({")):
+        assert library.dressed(source, about) == source, library.dressed(source, about)[:300]
+    assert library.dressed(HEARS, {}) == HEARS
+    with Session("given") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        q.run("name", id, "Doorbell")
+        q.call(op="do", id=id, what="share", by=1)
+        q.call(op="do", id=id, what="share-file", by=1)
+        given = wait_for(lambda: [os.path.join(d, f) for d, _, fs in os.walk(q.env["HOME"]) if "/data" not in d for f in fs if f.endswith(".jsx") and "one.jsx" not in f], "the file")
+        assert library.meta(open(given[0]).read())["name"] == "Doorbell" and "doorbell" in given[0], given
+        again = q.source(open(given[0]).read())
+        wait_for(lambda: q.window(again)["title"] == "Doorbell", lambda: q.about(again))
+
+
+def test_read_by_older_and_newer():
+    """What was saved before there were names and pictures is as it was; and what is written now has all that an older one reads."""
+    async def run(hub, h):
+        from hub import library
+        mine, on = (os.path.join(library.home(), *p) for p in (("mine", "old"), ("on", "abc234")))
+        for path, name, about in ((mine, "widget.jsx", {"settings": {"big": True}, "hosts": [], "agreed": []}), (on, "versions/1.jsx", {"version": 1, "name": "Hears", "icon": "ear", "settings": {}, "hosts": [], "agreed": [], "asks": []})):
+            os.makedirs(os.path.dirname(os.path.join(path, name)))
+            put(os.path.join(path, name), HEARS)
+            put(os.path.join(path, "about.json"), json.dumps(about))
+        old, = library.saved()
+        assert old.name == "Hears" and not old.by and h.may(old, people[0]) and not h.may(old, people[1]) and old.told()["settings"] == {"big": True}, old.told()
+        kept = library.Kept("abc234")
+        assert kept.name == "Hears" and not library.given(kept.about) and not kept.picture() and library.last_asked(kept.about) is None
+        # (It reads name and icon there, and what the file says of one that was saved.)
+        kept.call(name="Doorbell", icon="bell")
+        about = library.read_json(os.path.join(on, "about.json"), {})
+        assert about["name"] == "Doorbell" and about["icon"] == "bell" and {"version", "settings", "hosts", "agreed", "asks"} <= set(about), about
+        kept.add_version(HEARS.replace("Hears", "Other"))
+        assert library.read_json(os.path.join(on, "about.json"), {})["name"] == "Doorbell"
+        # Somebody has written nonsense there: then it is as if there were nothing.
+        for own, picture in (([1], 3), ({"name": 7, "icon": ["x"]}, {"kind": "own"}), (None, {"kind": "own", "w": "x", "h": 1, "at": 1})):
+            kept.about.update(own=own, picture=picture)
+            assert library.given(kept.about) == {} and kept.picture() is None, (own, picture)
+    people = [somebody(1, admin=True), somebody(2, "Kim")]
+    hub_alone(run, people)
+
+
+def test_named_at_home():
+    """One on a desktop of somebody's own: what they called it, and what they asked for there, is for nobody else."""
+    with Session("named_at_home") as q:
+        h = Homes(q)
+        id = q.call(op="add", id="todo", by=h.alex.cursor)["id"]
+        h.at_home(id, h.alex)
+        h.kept(id)
+        q.run("name", id, "What I owe to whom")
+        wait_for(lambda: h.titles(h.alex) == ["What I owe to whom"], lambda: h.titles(h.alex))
+        wait_for(lambda: q.files(id) == ["home.json"], lambda: q.files(id))
+        assert "owe" not in json.dumps(q.cmd("widgets", h.kim.cursor)), q.cmd("widgets", h.kim.cursor)
+        kim = q.call(op="add", id="todo", by=h.kim.cursor)["id"]
+        h.at_home(kim, h.kim)
+        h.kept(kim)
+        q.run("name", kim, "What I owe to whom")
+        q.call(op="do", id=kim, what="duplicate")
+        # (What somebody else calls theirs is not told by a number behind the name either.)
+        wait_for(lambda: sorted(h.titles(h.kim)) == ["What I owe to whom", "What I owe to whom 2"], lambda: h.titles(h.kim))
+        q.call(op="do", id=id, what="duplicate")
+        wait_for(lambda: sorted(h.titles(h.alex)) == ["What I owe to whom", "What I owe to whom 2"], lambda: h.titles(h.alex))
+        os.environ["QOO_WIDGETS_DATA"] = f"{q.dir}/data"
+        sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+        from hub import library
+        kept = library.Kept(id)
+        kept.about["asks"] = [{"version": 2, "text": "add what I owe to Kim", "by": "Alex", "at": 1}]
+        kept.about["version"] = 2
+        put(os.path.join(kept.dir, "versions", "2.jsx"), kept.source(1))
+        new, _ = library.save_mine(kept)
+        assert "last" not in new.about and "Kim" not in json.dumps(new.about), new.about
 
 
 HELD = """
@@ -4859,10 +5835,14 @@ function useTold(g, more) {
 }
 """
 
-    def __init__(self, q, source, more="null"):
+    def __init__(self, q, source, more="null", often=False):
+        """(`often`: also while nothing is to be seen but what moves by itself.)"""
         assert source.count("return <Game") == 1
-        self.q, self.id = q, q.source(source.replace("return <Game", f"useTold(game, {more}); return <Game") + self.TOLD)
-        self.w = q.kept(self.id)
+        again = "const [, again] = useState(0); useInterval(() => again((n) => n + 1), 150); " if often else ""
+        self.q, self.id = q, q.source(source.replace("return <Game", f"{again}useTold(game, {more}); return <Game") + self.TOLD)
+        q.kept(self.id)
+        size = [int(x) for x in re.search(r"size: \[(\d+), (\d+)\]", source).groups()]
+        self.w = wait_for(lambda: (w := q.window(self.id)) and [w["content"]["width"], w["content"]["height"]] == size and w, lambda: q.window(self.id)) # (it opens)
         self.title = self.w["title"]
 
     def __getattr__(self, key):
@@ -4890,9 +5870,43 @@ function useTold(g, more) {
     def until(self, what, why, timeout=12):
         return wait_for(what, lambda: f"{why}: {self.q.data(self.id)}", timeout=timeout)
 
-    def in_it(self, name):
-        """(Whoever has come in and waits is not in what the game itself says.)"""
-        time.sleep(0.15)
+
+class Heard(Played):
+    """The same, heard at once: what is kept is written down a second later, which is too late to say that nothing has happened."""
+
+    TOLD = """
+function useTold(g, more) {
+  const now = {phase: g.phase, round: g.round, turn: g.turn?.name ?? null, points: g.points, ...more?.(g),
+    players: g.players.map((p) => ({name: p.name, seat: p.seat, points: p.points, bot: p.bot, away: p.away}))};
+  const text = JSON.stringify(now);
+  useEffect(() => console.log("heard " + text), [text]);
+}
+"""
+
+    def now(self):
+        with open(self.q.log) as f:
+            lines = [x for x in f.read().split("\n")[:-1] if x.startswith("widget: heard ")]
+        return json.loads(lines[-1].split("heard ", 1)[1]) if lines else {}
+
+    def __getattr__(self, key):
+        if key not in ("phase", "round", "turn", "points", "players", "board"):
+            raise AttributeError(key)
+        return self.now().get(key)
+
+    def until(self, what, why, timeout=12):
+        return wait_for(what, lambda: f"{why}: {self.now()}", timeout=timeout)
+
+    def stays(self, why):
+        """Nothing comes of what was done just now."""
+        was = self.now()
+        time.sleep(0.5)
+        now = self.now()
+        assert now == was, (why, was, now)
+
+    def won(self, **by):
+        """So often, each of them. (That is written down.)"""
+        got = lambda: {x["name"]: x["won"] for x in self.q.data(self.id).get("standings", {"by": {}})["by"].values()}
+        wait_for(lambda: got() == by, lambda: f"{by} to have won: {got()}")
 
 
 def api_game():
@@ -5087,6 +6101,27 @@ def test_game_seats():
         assert me
 
 
+def test_game_hold():
+    """Somebody who keeps their finger where it is for a while: what they do then begins when they let go."""
+    source = """
+export const widget = {name: "Hold", size: [480, 420]};
+export default function Hold() {
+  const game = useGame({players: [1, 2], turns: true, start(g) { g.log = []; }, press(g) { g.since = g.now; }, release(g) { g.log.push(g.now - g.since); } });
+  return <Game of={game} how="Press." draw={(c, g) => g.name(c, g.turn, g.w / 2, 60)} />;
+}
+"""
+    with Session("game-hold") as q:
+        g = Played(q, source, "(g) => ({board: g.log})")
+        g.press(1)
+        g.press(1)
+        g.until(lambda: g.phase == "play", "it to begin")
+        g.move(1, 150, 300)
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.8)
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: g.board and g.board[0] >= 750, "the time it was held")
+
+
 def test_game_away():
     """Turns with somebody away: nobody goes on for them at once, and once they are back the computer does not wait either."""
     source = """
@@ -5153,6 +6188,945 @@ export default function Clip() {
         few = lambda: [s for s in sizes() if s[0] < 130 and s[1] < 56] # (from the last place of it to the first is the most)
         wait_for(lambda: len(few()) > 15, lambda: f"only a little of it to be painted: {sizes()}")
         wait_for(lambda: len([s for s in sizes() if s[0] > 200 and s[1] > 100]) > 8, lambda: f"what is beside the clip, too: {sizes()}")
+def test_game_turns():
+    """Four in a row: turns, the computer, somebody who takes its place, a game that goes on when qoo starts anew."""
+    with Session("game-turns") as q:
+        g = Played(q, library_source("fourinarow"), "(g) => ({board: g.board})")
+        k = (460 - 24) / 460
+        col = lambda c: 12 + (13 + (c + 0.5) * 62) * k
+        count = lambda: sum(v >= 0 for v in g.board or [])
+        def drop(who, c):
+            n = count()
+            g.press(who, col(c), 300)
+            g.until(lambda: count() > n, f"a piece in {c}")
+            time.sleep(0.9)
+        def after(board, c, who):
+            r = next((r for r in range(5, -1, -1) if board[r * 7 + c] < 0), None)
+            return None if r is None else board[:r * 7 + c] + [who] + board[r * 7 + c + 1:]
+        def four(b, who):
+            return any(all(0 <= r + i * dr < 6 and 0 <= c + i * dc < 7 and b[(r + i * dr) * 7 + c + i * dc] == who for i in range(4))
+                       for r in range(6) for c in range(7) for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)))
+        # One alone, against the computer: that one does not let three become four.
+        g.press(1)
+        time.sleep(1)
+        assert g.phase == "lobby", "it does not wait for a second one"
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.turn == "1", "to begin with the one who came first")
+        bot = g.names(bot=True)[0]
+        for n in range(1, 4):
+            drop(1, 0 if g.board[14] < 0 else 1)
+            g.until(lambda: count() == 2 * n and g.turn == "1", "its answer")
+            time.sleep(0.6)
+            assert not any(b and four(b, 0) for b in (after(g.board, c, 0) for c in range(7))), g.board
+        # Kim sits down where the computer was. What is not their turn does nothing.
+        kim = q.s.new_cursor("Kim")
+        g.press(kim, col(3), 300)
+        g.until(lambda: g.names() == ["1", "Kim"] and not g.names(bot=True), f"Kim in place of {bot}")
+        g.press(kim, col(3), 300)
+        time.sleep(0.8)
+        assert count() == 6 and g.turn == "1", (count(), g.turn)
+        # (A finger comes down on one column and slides to another: that is the one.)
+        q.cmd("move", 1, *q.at(g.w, col(1), 300))
+        q.cmd("button", 1, "left", "down")
+        q.cmd("move", 1, *q.at(g.w, col(5), 300))
+        time.sleep(0.3)
+        assert count() == 6, g.board
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: count() == 7 and g.board[35 + 5] == 0 or g.board[28 + 5] == 0, "a piece where it was let go")
+        time.sleep(0.9)
+        assert g.turn == "Kim"
+        # qoo starts anew: it goes on, and each has their own place again.
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.board == before and g.turn == "Kim", "the same game")
+        g.press(1, col(5), 300) # (not theirs)
+        g.until(lambda: not g.one("1")["away"] and g.one("Kim")["away"], "the one at the machine to be back")
+        assert q.s.new_cursor("Kim") == kim
+        drop(kim, 5)
+        assert g.turn == "1" and len(g.players) == 2, g.players
+        # By the keys as well.
+        drop(1, 5)
+        g.move(kim, col(6), 300)
+        q.cmd("button", kim, "right")
+        n = count()
+        for key in ("Left", "Left", "Down"):
+            q.cmd("key", kim, key)
+        g.until(lambda: count() == n + 1 and g.turn == "1", "a piece by the keys")
+        # On to four of them, by the shortest way there is from here.
+        def way(b, who, left):
+            for c in range(7) if left else ():
+                b2 = after(b, c, who)
+                if b2 and four(b2, who):
+                    if who == 0:
+                        return [c]
+                elif b2 and (rest := way(b2, 1 - who, left - 1)) is not None:
+                    return [c, *rest]
+        moves = next(m for m in (way(g.board, 0, n) for n in (1, 3, 5, 7)) if m)
+        for i, c in enumerate(moves[:-1]):
+            drop((1, kim)[i % 2], c)
+        g.press(1, col(moves[-1]), 300)
+        g.until(lambda: g.phase == "lobby", "the end")
+        data = q.data(g.id)
+        assert data.get("game") is None and {x["name"]: x["won"] for x in data["standings"]["by"].values()} == {"1": 1, "Kim": 0}, data
+
+
+def test_game_agent():
+    """An agent sits down like everybody else, is shown as one, and plays in its turn."""
+    with Session("game-agent") as q:
+        g = Played(q, library_source("fourinarow"), "(g) => ({board: g.board})")
+        k = (460 - 24) / 460
+        col = lambda c: 12 + (13 + (c + 0.5) * 62) * k
+        count = lambda: sum(v >= 0 for v in g.board or [])
+        share, _, _, raw = an_agent(q, "windows=all", "Finch")
+        def click(c):
+            x, y = q.at(g.w, col(c), 300)
+            return raw(f"click {share['cursor']} {round(x)} {round(y)}")
+        g.press(1)
+        time.sleep(0.2)
+        r = click(4)
+        assert r["ok"], r
+        g.until(lambda: g.phase == "play" and g.turn == "1", "it to begin with the two of them")
+        finch = g.players[1]
+        assert finch["name"] == "Finch" and finch["agent"] and not finch["bot"] and not g.one("1")["agent"], g.players
+        click(4) # (not its turn)
+        time.sleep(0.8)
+        assert count() == 0, g.board
+        g.press(1, col(3), 300)
+        g.until(lambda: count() == 1 and g.turn == "Finch", "a piece")
+        time.sleep(0.9)
+        click(4)
+        g.until(lambda: count() == 2 and g.board[35 + 4] == 1 and g.turn == "1", "the agent's")
+        time.sleep(0.9)
+        q.shot("game-agent")
+
+
+def test_game_snakes():
+    """Snakes, in a small widget, with four people: each one's goes where they point, with a finger and with keys; one runs into
+    another and is there again; somebody in the middle of it and somebody who goes away and comes back; who has won is kept."""
+    with Session("game-snakes") as q:
+        source = library_source("snakes").replace("size: [480, 560]", "size: [360, 480]").replace("value: 2 }", "value: 0.8 }").replace("value: 5 }", "value: 3 }")
+        source = source.replace("  const game = useGame({", "  const [, again] = useState(0);\n  useInterval(() => again((n) => n + 1), 100);\n  const game = useGame({")
+        g = Played(q, source, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, p.back > 0, p.body?.length ?? 0, p.points]]))})")
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        place = lambda x, y: (360 * x, 46 + 434 * y) # (a part of the field; the line with the names is 46 high)
+        def near(name, x, y):
+            at = (g.board or {}).get(name)
+            return at and not at[2] and math.hypot((at[0] - x) * 360, (at[1] - y) * 434) < 60
+        for one in (ana, kim):
+            g.press(one, *place(0.5, 0.5))
+            time.sleep(0.2)
+        g.press(ana, *place(0.1, 0.1))
+        g.until(lambda: g.phase == "play" and len(g.players) == 3, "it to begin with one of the computer's")
+        bot = g.names(bot=True)[0]
+        g.until(lambda: g.one(bot)["points"] > 0, "the computer's to eat")
+        # A third one in the middle of it: the computer's goes (and is in nobody's way from here on).
+        g.press(1, *place(0.5, 0.2))
+        g.until(lambda: len(g.players) == 3 and not g.names(bot=True), "a third one in place of the computer")
+        # To where they point: Ana with a mouse, Kim with a finger that stays down.
+        g.move(kim, *place(0.9, 0.9))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: near("Ana", 0.1, 0.1), "Ana's in one corner")
+        g.until(lambda: near("Kim", 0.9, 0.9), "Kim's in another")
+        g.move(ana, *place(0.1, 0.9))
+        g.move(kim, *place(0.9, 0.1))
+        g.until(lambda: near("Ana", 0.1, 0.9), "Ana's in the next one")
+        g.until(lambda: near("Kim", 0.9, 0.1), "Kim's in the next one")
+        q.cmd("button", kim.cursor, "left", "up")
+        # And a fourth one.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, *place(0.5, 0.5))
+        g.until(lambda: sorted(g.names()) == ["1", "Ana", "Kim", "Robin"], "a fourth one")
+        assert len({p["color"] for p in g.players}) == 4, g.players
+        # With the keys, for as long as they are held (half way up, where nobody else is).
+        g.until(lambda: near("Robin", 0.5, 0.5), "Robin's to be there")
+        q.cmd("key", robin, "Left", "down")
+        g.until(lambda: g.board["Robin"][0] < 0.06, "Robin's at the left")
+        q.cmd("key", robin, "Left", "up")
+        g.move(robin, *place(0.9, 0.5)) # (and straight up, wherever the pointer is)
+        q.cmd("key", robin, "Up", "down")
+        g.until(lambda: g.board["Robin"][1] < 0.1, "Robin's at the top")
+        assert g.board["Robin"][0] < 0.35, g.board
+        q.cmd("key", robin, "Up", "up")
+        # All to one place: one of them runs into another, who gets ten for it.
+        for who in (ana.cursor, kim.cursor, 1, robin):
+            g.move(ana if who == ana.cursor else kim if who == kim.cursor else who, *place(0.5, 0.5))
+        was = {}
+        def crash():
+            now = g.board
+            fell = [n for n in now if now[n][2] and n in was and not was[n][2]]
+            got = [n for n in now if n in was and now[n][4] >= was[n][4] + 10]
+            was.update(now)
+            return next((one for one in fell if set(got) - {one}), None)
+        fell = g.until(crash, "one to run into another, who gets ten for it")
+        g.until(lambda: not g.board[fell][2] and g.board[fell][3] > 0, f"{fell} to be there again", timeout=4)
+        # One goes away: theirs creeps on, and is theirs again.
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        had = g.one("Ana")["points"]
+        time.sleep(1.5)
+        at = g.board["Ana"]
+        time.sleep(0.5)
+        assert g.board["Ana"][:2] != at[:2] or at[2], "it lies there"
+        ana = Own(q.s, "Ana", "1000x800")
+        g.move(ana, *place(0.1, 0.5))
+        g.until(lambda: not g.one("Ana")["away"] and g.one("Ana")["points"] >= had, "Ana to be back")
+        g.until(lambda: near("Ana", 0.1, 0.5), "Ana's to go where Ana points again")
+        # The time is over; and who has won is still known when qoo has started anew.
+        g.until(lambda: g.phase == "lobby", "the end", timeout=50)
+        most = max(p["points"] for p in g.players)
+        best = {p["name"]: int(p["points"] == most) for p in g.players}
+        won = lambda: {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()}
+        assert won() == best and len(best) == 4, (won(), g.players)
+        time.sleep(1)
+        q.again()
+        assert won() == best, won()
+
+
+def test_game_dots():
+    """Dots and boxes: the nearest free line is taken when the finger is lifted; who closes a box goes on; somebody who is away and comes back; the end."""
+    n, field = 3, 3 * 80 + 2 * 38
+    ends = [(c, r, c + 1, r) for r in range(n + 1) for c in range(n)] + [(c, r, c, r + 1) for r in range(n) for c in range(n + 1)]
+    down = len(ends) // 2
+    sides = [(r * n + c, (r + 1) * n + c, down + r * (n + 1) + c, down + r * (n + 1) + c + 1) for r in range(n) for c in range(n)]
+    with Session("game-dots") as q:
+        g = Heard(q, library_source("dots").replace("value: 5", f"value: {n}"), "(g) => ({board: {lines: g.lines, boxes: g.boxes}})")
+        k = min((460 - 24) / field, (530 - 46 - 24) / field)
+        def at(e, dx=0, dy=0): # (the middle of a line, in the widget)
+            a, b, c, d = ends[e]
+            return 230 + ((a + c) * 40 + 38 + dx - field / 2) * k, 46 + (530 - 46) / 2 + ((b + d) * 40 + 38 + dy - field / 2) * k
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim, ana):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names() == ["Ana", "Kim"], "it to begin with the one who came first")
+        lines, boxes, points, turn = [-1] * len(ends), [-1] * len(sides), [0, 0], 0
+        def same():
+            return g.board["lines"] == lines and g.board["boxes"] == boxes and [p["points"] for p in g.players] == points
+        def take(who, e, by): # (the rules, once more)
+            nonlocal turn
+            g.press(who, *at(e, *by))
+            lines[e] = turn
+            closed = [b for b, s in enumerate(sides) if e in s and all(lines[i] >= 0 for i in s)]
+            for b in closed:
+                boxes[b] = turn
+                points[turn] += 1
+            turn = turn if closed else 1 - turn
+            if -1 in boxes:
+                g.until(lambda: same() and g.turn == ("Ana", "Kim")[turn], f"line {e}: {lines} {boxes} {points} {turn}")
+        # A finger comes down somewhere, slides on, and what it is at when it is lifted is taken; not before.
+        g.move(ana, *at(0, 0, 14))
+        q.cmd("button", ana.cursor, "left", "down")
+        g.move(ana, *at(4, -9, 12))
+        g.stays("it is taken before the finger is lifted")
+        q.cmd("button", ana.cursor, "left", "up")
+        lines[4], turn = 0, 1
+        g.until(lambda: same() and g.turn == "Kim", "the line where it was lifted")
+        # Not hers any more, and what is taken is not taken again: the nearest free one is.
+        g.press(ana, *at(8))
+        g.stays("it is not her turn")
+        g.press(kim, *at(4, 20, 3))
+        g.until(lambda: sum(v == 1 for v in g.board["lines"]) == 1, "the nearest free line")
+        e = g.board["lines"].index(1)
+        a, b, c, d = ends[e]
+        assert e in (down + 5, down + 6, down + 9, down + 10, 1, 7), ends[e]
+        lines[e], turn = 1, 0
+        # Ana goes and comes back: the lines are there, and it is still her turn.
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        ana = Own(q.s, "Ana", "1000x800", touch=True)
+        g.move(ana, 200, 300)
+        g.until(lambda: not g.one("Ana")["away"] and same() and g.turn == "Ana", "Ana to be back")
+        # On to the end: Kim takes what there is, Ana gives it away.
+        q.shot("game-dots")
+        while -1 in boxes:
+            sizes = lambda e: [sum(lines[i] >= 0 for i in s) for s in sides if e in s]
+            left = [e for e, v in enumerate(lines) if v < 0]
+            e = sorted(left, key=lambda e: (-max(sizes(e)) if turn else max(sizes(e)) == 3, max(sizes(e)) != 2, e))[0]
+            take((ana, kim)[turn], e, (11, -9))
+        g.until(lambda: g.phase == "lobby", "the end")
+        assert points[1] > points[0], points
+        g.won(Ana=0, Kim=1)
+        assert [p["points"] for p in g.players] == points, g.players
+        # The same one alone, against the computer: it takes what is given to it, all of it and at once.
+        time.sleep(1.7)
+        g.press(ana)
+        time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and len(g.names(bot=True)) == 1, "the computer")
+        while sum(p["points"] for p in g.players) < 2:
+            g.until(lambda: g.turn == "Ana" or sum(p["points"] for p in g.players) > 1, "its turn to be over", timeout=6)
+            now = g.board["lines"]
+            count = [sum(now[i] >= 0 for i in s) for s in sides]
+            e = sorted((e for e, v in enumerate(now) if v < 0), key=lambda e: -max(count[b] if count[b] < 3 else -1 for b, s in enumerate(sides) if e in s))[0]
+            g.press(ana, *at(e))
+            g.until(lambda: g.board["lines"] != now, "her line")
+        assert g.one(g.names(bot=True)[0])["points"] > 0, g.players
+    told = alone(library_source("dots"))
+    assert all(sum(x["points"]) == 25 for x in told) and {x["count"] for x in told} == {2, 3, 4}, told
+    for seat in (0, 1):
+        assert 2 <= sum(seat in x["won"] for x in told) < 18, (seat, told)
+    # It knows about chains: against one that only takes what is there, it wins more often than not.
+    plain = library_source("dots").replace("line(g, p, choose(g));", "g.sly = !p.seat; line(g, p, choose(g));")
+    told = alone(plain, 30, people=2)
+    assert sum(0 in x["won"] for x in told) >= 19, [x["won"] for x in told]
+
+
+def test_game_chess():
+    """Chess: two people, by finger and by pressing twice; castling, in passing, a knight for a pawn, a move taken back, qoo that
+    starts anew, somebody who is away, mate, and the other colour the next time."""
+    start = "6k1/P1p2ppp/8/6P1/4B3/8/8/3QK2R w K - 0 1" # (all of it can come up in a few moves)
+    with Session("game-chess") as q:
+        source = re.sub(r'START = "[^"]*"', f'START = "{start}"', library_source("chess"))
+        g = Heard(q, source, "(g) => ({board: {now: g.past[g.past.length - 1], moves: g.list.map((m) => m.text), choice: !!g.choice, ask: g.ask?.what ?? null, white: g.players[g.white]?.name}})")
+        k, turned = min((470 - 24) / 480, (590 - 70) / 568), False
+        def at(x, y):
+            return 235 + (x - 240) * k, 46 + 272 + (y - 284) * k
+        def square(name):
+            c, r = "abcdefgh".index(name[0]), 8 - int(name[1])
+            return at(((7 - c if turned else c) + 0.5) * 60, 44 + ((7 - r if turned else r) + 0.5) * 60)
+        def tap(who, *names):
+            for name in names:
+                g.press(who, *square(name))
+                time.sleep(0.1)
+        def said(*moves):
+            g.until(lambda: g.board["moves"] == list(moves), f"{moves}")
+        menu, back, yes, no = at(458, 546), (235, 46 + 272 - 52), (300, 46 + 272 + 22), (160, 46 + 272 + 22)
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin: all places are taken")
+        # A finger carries the king to where it cannot go, and it is back; then two squares, and the rook comes, too.
+        for to in ("e3", "g1"):
+            g.move(ana, *square("e1"))
+            q.cmd("button", ana.cursor, "left", "down")
+            g.move(ana, *square(to))
+            g.stays("it is still in her hand")
+            q.cmd("button", ana.cursor, "left", "up")
+            if to == "e3":
+                g.stays("the king cannot go there")
+        said("O-O")
+        assert g.board["now"] == "6k1/P1p2ppp/8/6P1/4B3/8/8/3Q1RK1 b - - 1 1", g.board
+        # Not hers any more. Kim's pawn goes two, and is taken in passing.
+        tap(ana, "d1", "d7")
+        g.stays("it is not her turn")
+        tap(kim, "h7", "h5")
+        said("O-O", "h5")
+        assert " w - h6 " in g.board["now"], g.board
+        tap(ana, "g5", "h6")
+        said("O-O", "h5", "gxh6")
+        assert g.board["now"].startswith("6k1/P1p2pp1/7P/8/"), g.board
+        tap(kim, "g8", "h8")
+        said("O-O", "h5", "gxh6", "Kh8")
+        # Kim would like that back: nobody but Ana can say so. It is as it was, and Kim does it again.
+        g.press(kim, *menu)
+        time.sleep(0.3)
+        g.press(kim, *back)
+        g.until(lambda: g.board["ask"] == "back", "the question")
+        q.shot("game-chess-ask")
+        g.press(kim, *yes)
+        g.stays("the one who asks cannot say yes")
+        g.press(ana, *yes)
+        g.until(lambda: g.board["moves"] == ["O-O", "h5", "gxh6"] and g.turn == "Kim" and g.board["ask"] is None, "it to be taken back")
+        tap(kim, "g8", "h8")
+        said("O-O", "h5", "gxh6", "Kh8")
+        # Ana asks for hers, and Kim does not want that.
+        g.press(ana, *menu)
+        time.sleep(0.3)
+        g.press(ana, *back)
+        g.until(lambda: g.board["ask"] == "back", "the question")
+        g.press(kim, *no)
+        g.until(lambda: g.board["ask"] is None, "a no")
+        assert len(g.board["moves"]) == 4 and g.turn == "Ana", g.board
+        # A pawn on the last row: it is asked what it becomes. Somewhere else: nothing, and it is asked again.
+        tap(ana, "a7", "a8")
+        g.until(lambda: g.board["choice"], "the choice")
+        q.shot("game-chess-choice")
+        g.press(ana, *at(240, 500))
+        g.until(lambda: not g.board["choice"], "no choice")
+        assert len(g.board["moves"]) == 4, g.board
+        tap(ana, "a7", "a8")
+        g.until(lambda: g.board["choice"], "the choice")
+        # qoo starts anew in the middle of that, and each of them comes back.
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.board["choice"], "the same game")
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.move(one, 200, 60)
+        g.until(lambda: g.names(away=False) == ["Ana", "Kim"], "both to be back")
+        g.press(ana, *at(240 + 156, 284))
+        said("O-O", "h5", "gxh6", "Kh8", "a8=N")
+        assert g.board["now"].startswith("N6k/2p2pp1/7P/"), g.board
+        tap(kim, "c7", "c6")
+        g.until(lambda: g.turn == "Ana", "Kim's")
+        tap(ana, "d1", "d8")
+        said("O-O", "h5", "gxh6", "Kh8", "a8=N", "c6", "Qd8#")
+        g.until(lambda: g.phase == "lobby", "the end")
+        g.won(Ana=1, Kim=0)
+        # The next time Kim has white. Ana is at the bottom again: the board is turned.
+        time.sleep(2.2)
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Kim" and g.board["white"] == "Kim", "the other colour")
+        turned = True
+        tap(kim, "e1", "g1")
+        said("O-O")
+        q.shot("game-chess-turned")
+        # Ana gives up.
+        g.press(ana, *menu)
+        time.sleep(0.3)
+        g.press(ana, 235, 46 + 272 + 52)
+        g.until(lambda: g.phase == "lobby", "the end")
+        g.won(Ana=1, Kim=1)
+        # Alone, against the computer: it answers soon, and does not mind if a move is taken back.
+        time.sleep(1.6)
+        turned = False
+        g.press(ana)
+        time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.names(bot=True), "the computer")
+        tap(ana, "e1", "g1")
+        g.until(lambda: len(g.board["moves"]) == 2 and g.turn == "Ana", "its answer", timeout=3)
+        g.press(ana, *menu)
+        time.sleep(0.3)
+        g.press(ana, 235, 46 + 272 - 26) # (there is no draw to offer)
+        g.until(lambda: g.board["moves"] == [] and g.turn == "Ana", "hers and its own to be taken back")
+
+
+def test_game_chess_rules():
+    """All moves there are, counted; how they are written; each of the ways to end; the computer against itself, and what it sees."""
+    source = library_source("chess").replace("export default function Chess(", "function Chess(")
+    counts = [["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 4, 197281], ["r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 3, 97862],
+              ["8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 4, 43238], ["r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 3, 9467],
+              ["rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 3, 62379],
+              ["r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", 3, 13744]]
+    told = told_by(source, """
+const COUNTS = %s, sums = COUNTS.map(() => 0);
+const jobs = COUNTS.flatMap(([text, deep], i) => legal(read(text)).map((m) => ({ i, m, deep })));
+function count(pos, deep) { let n = 0; for (const m of moves(pos)) { if (make(pos, m)) n += deep > 1 ? count(pos, deep - 1) : 1; undo(pos); } return n; }
+export default function Counted() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    for (const since = Date.now(); jobs.length && Date.now() - since < 600;) {
+      const j = jobs.shift(), pos = read(COUNTS[j.i][0]), was = JSON.stringify(pos);
+      make(pos, j.m); sums[j.i] += count(pos, j.deep - 1); undo(pos);
+      if (JSON.stringify(pos) !== was) tell("not as it was");
+    }
+    if (jobs.length) setN(n + 1); else tell(sums);
+  }, [n]);
+  return null;
+}""" % json.dumps(counts))
+    assert told == [[n for _, _, n in counts]], told
+    told = told_by(source, """
+const move = (pos, name) => legal(pos).find((m) => called(pos, m) === name);
+const played = (text, names) => { const pos = read(text), past = [write(pos)]; for (const name of names) { const m = move(pos, name); if (m === undefined) return "no " + name; make(pos, m); past.push(write(pos)); } return [over(pos, past), past[past.length - 1]]; };
+const knights = ["Nf3", "Nf6", "Ng1", "Ng8"];
+function best(text, seed) { Math.random = () => (seed = (seed * 16807) %% 2147483647) / 2147483647; const pos = read(text), steps = think(read(text), [text], LEVELS.Well()); let at, most = 0; do { const was = looked; at = steps.next(); most = Math.max(most, looked - was); } while (!at.done); return [called(pos, at.value), most]; }
+export default function Ends() {
+  useEffect(() => {
+    tell(played(%s, ["f3", "e5", "g4", "Qh4#"])[0]);
+    tell(played("7k/5Q2/8/6K1/8/8/8/8 w - - 0 1", ["Kg6"])[0]);
+    tell(played(%s, [...knights, ...knights])[0]);
+    tell(played(%s, [...knights, "Nf3", "Nf6"])[0]);
+    tell(played("7k/8/8/8/8/8/R7/K7 w - - 98 90", ["Ra3", "Kg7"])[0]);
+    tell(played("7k/8/8/8/8/8/R7/K7 w - - 98 90", ["Ra3"])[0]);
+    tell(played("7k/8/8/8/8/2n5/1P6/K7 w - - 0 1", ["bxc3"])[0]);
+    tell(played("7k/8/8/8/8/2n5/1N6/K7 b - - 0 1", ["Na4", "Nxa4"])[0]);
+    tell(played("7k/8/5b2/8/8/2p5/1P6/K1B5 w - - 0 1", ["bxc3", "Bxc3+"])[0]);
+    tell(played("7k/8/8/3b4/8/8/8/K1B5 w - - 0 1", ["Bb2+"])[0]);
+    const names = (text, which) => legal(read(text)).map((m) => called(read(text), m)).filter((n) => which.test(n)).sort();
+    tell(["r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "4k3/8/8/8/8/8/3p4/R3K2R w KQ - 0 1", "4k3/8/8/8/8/8/6p1/R3K2R w KQ - 0 1", "1r2k3/8/8/8/8/8/8/R3K2R w Q - 0 1"].map((t) => names(t, /^O/)));
+    tell([names("6k1/8/8/8/8/8/1R3R2/4K3 w - - 0 1", /^R.?d2/), names("6k1/8/8/8/R7/8/8/R3K3 w - - 0 1", /^R.?a2/)]);
+    tell([best("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", 3), best("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", 5), best("rnb1kbnr/pppp1ppp/8/4p3/4P2q/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3", 7)]);
+  }, []);
+  return null;
+}""" % ((json.dumps(counts[0][0]),) * 3))
+    less, same = "A draw: too little is left to win", "A draw: the same position three times"
+    assert told[:10] == ["mate", "A draw: no move is left", same, None, "A draw: fifty moves with nothing taken", None, None, less, less, None], told
+    assert told[10:12] == [[["O-O", "O-O-O"], [], ["O-O-O"], ["O-O-O"]], [["Rbd2", "Rfd2"], ["R1a2", "R4a2"]]], told[10:12]
+    assert [m for m, _ in told[12]] == ["Ra8#", "Qxf7#", "Nxh4"] and max(n for _, n in told[12]) < 4000, told[12]
+    told = alone(library_source("chess"), 20, people=2, more="(g) => ({moves: g.list.length, how: g.won_[0], mate: g.over.mate})")
+    for seat in (0, 1):
+        assert sum(x["won"] == [seat] for x in told) >= 3, (seat, told)
+    assert all(x["moves"] > 8 and (x["mate"] >= 0 or x["how"].startswith("A draw: ")) for x in told), told
+
+
+def test_game_fireflies():
+    """A race with a die: what goes by itself, what one chooses by finger, caught and not caught, a six, somebody who is away,
+    qoo that starts anew, all home; and the computer, quick, and against itself."""
+    source = library_source("fireflies")
+    with Session("game-fireflies") as q:
+        known = (source.replace("1 + Math.floor(Math.random() * 6)", "(DICE.shift() ?? 1 + Math.floor(Math.random() * 6))")
+                 .replace("p.lights = Array(LIGHTS).fill(0);", "{ p.lights = g.round > 1 ? [0, 0, 0, 0] : [[0, 10, 25, 25], [0, 2, 25, 25]][p.seat]; p.points = p.lights.filter((n) => n === HOME).length; }")
+                 + "\nconst DICE = [4, 6, 4, 2, 1, 6, 5, 1, 6, 6, 6, 6, 1];\n")
+        assert known.count("DICE.shift()") == 1 and "[0, 10, 25, 25]" in known
+        g = Heard(q, known, """(g) => ({board: {step: g.step, die: g.die?.n, lights: g.players.map((p) => p.lights),
+            can: choices(g, g.turn).map((c) => [c.n, ...(c.n ? spot(g, g.turn, c.i, c.n) : grass(corner(g, g.turn)))])}})""")
+        k = min((460 - 24) / 480, (560 - 70) / 550)
+        at = lambda x, y: (230 + (x - 240) * k, 46 + 257 + (y - 275) * k)
+        where = lambda n: at(*next(c[1:] for c in g.board["can"] if c[0] == n))
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        def throw(who, n, *can):
+            g.press(who, *at(240, 275))
+            g.until(lambda: g.board["step"] != "roll" and g.board["die"] == n, f"a {n}", timeout=2)
+            if can:
+                g.until(lambda: sorted(c[0] for c in g.board["can"]) == list(can), f"{can} to choose from")
+                time.sleep(0.65) # (it comes to rest)
+        def now(turn, *lights):
+            g.until(lambda: g.turn == turn and g.board["step"] == "roll" and g.board["lights"] == list(lights), f"{turn}: {lights}", timeout=4)
+        for one in (ana, kim, ana):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin")
+        g.press(kim, *at(240, 275))
+        g.stays("it is not their turn")
+        throw(ana, 4, 0, 10)
+        g.press(ana, *at(240, 275))
+        g.stays("nobody is there")
+        q.shot("game-fireflies")
+        g.press(ana, *where(10))
+        now("Kim", [0, 14, 25, 25], [0, 0, 25, 25]) # (Kim’s was there: caught)
+        # With nothing to choose it goes by itself. After a six it is theirs again.
+        throw(kim, 6)
+        now("Kim", [0, 14, 25, 25], [0, 6, 25, 25])
+        throw(kim, 4, 0, 6)
+        # Kim goes and comes back, puts a finger on one of them, and thinks better of it.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *at(240, 275))
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.move(kim, *where(6))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.move(kim, *where(0))
+        g.stays("the finger is still down")
+        q.cmd("button", kim.cursor, "left", "up")
+        now("Ana", [0, 14, 25, 25], [4, 6, 25, 25])
+        # On a flower nobody is caught.
+        throw(ana, 2, 0, 14)
+        g.press(ana, *where(14))
+        now("Kim", [0, 16, 25, 25], [4, 6, 25, 25])
+        # qoo starts anew while Kim chooses: the die lies as it lay.
+        throw(kim, 1, 4, 6)
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.turn == "Kim" and g.board["die"] == 1 and len(g.board["can"]) == 2 and g.one("Kim")["away"], "the same game")
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.move(one, *at(240, 275))
+        g.until(lambda: not g.names(away=True), "both to be back")
+        g.press(kim, *where(6))
+        now("Ana", [0, 16, 25, 25], [4, 7, 25, 25])
+        # On to the end. (The same numbers again, since it has begun anew.) Who comes past the last leaf is home, whatever is left of it.
+        for who, n, can, take, lights in ((ana, 4, (0, 16), 16, ([0, 20, 25, 25], [4, 7, 25, 25])), (kim, 6, (4, 7), 7, ([0, 20, 25, 25], [4, 13, 25, 25])),
+                                          (kim, 4, (4, 13), 13, ([0, 20, 25, 25], [4, 17, 25, 25])), (ana, 2, (0, 20), 20, ([0, 22, 25, 25], [4, 17, 25, 25])),
+                                          (kim, 1, (4, 17), 4, ([0, 22, 25, 25], [5, 17, 25, 25])), (ana, 6, (0, 22), 22, ([0, 25, 25, 25], [5, 17, 25, 25])),
+                                          (ana, 5, (), None, ([5, 25, 25, 25], [5, 0, 25, 25])), (kim, 1, (0, 5), 5, ([5, 25, 25, 25], [6, 0, 25, 25])),
+                                          (ana, 6, (), None, ([11, 25, 25, 25], [6, 0, 25, 25])), (ana, 6, (), None, ([17, 25, 25, 25], [6, 0, 25, 25])),
+                                          (ana, 6, (), None, ([23, 25, 25, 25], [6, 0, 25, 25]))):
+            throw(who, n, *can)
+            if can:
+                g.press(who, *where(take))
+            now("Ana" if (who is ana) == (n == 6) else "Kim", *lights)
+        assert g.one("Ana")["points"] == 3 and g.one("Kim")["points"] == 2, g.players
+        throw(ana, 6)
+        g.until(lambda: g.phase == "lobby", "all home")
+        g.won(Ana=1, Kim=0)
+        # The same one against the computer: that is done in a moment.
+        time.sleep(1.6)
+        g.press(ana)
+        time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names(bot=True), "the computer")
+        for _ in range(12): # (as often as she has a six)
+            if g.turn != "Ana":
+                break
+            g.press(ana, *at(240, 275))
+            time.sleep(0.8)
+            if len(g.board["can"]) > 1:
+                g.press(ana, *where(0))
+            time.sleep(0.9)
+        g.until(lambda: g.turn == "Ana" and sum(g.board["lights"][1]) > 0, "its turn to be over", timeout=3.5)
+    more = "(g) => ({lights: g.players.map((p) => p.lights), throws: g.throws})"
+    counted = source.replace("  g.step = \"go\";\n", "  g.step = \"go\"; g.throws = (g.throws ?? 0) + 1;\n")
+    assert counted != source
+    told = alone(counted, 30, more=more)
+    for x in told:
+        assert x["points"][x["won"][0]] == 4 and sorted(x["points"])[-2] < 4 and all(0 <= n <= 25 for l in x["lights"] for n in l), x
+    for n, most in ((2, 110), (3, 180), (4, 250)): # (nobody should sit at it for ever)
+        long = [x["throws"] for x in told if x["count"] == n]
+        assert len(long) == 10 and sum(long) / 10 < most, (n, long)
+    told = alone(counted, 30, people=2, more=more)
+    assert all(8 <= sum(x["won"] == [seat] for x in told) <= 22 for seat in (0, 1)), told
+    # It does not play by chance: against one that does it wins nearly always.
+    told = alone(source.replace("go(g, p, pick(g, p, all))", "go(g, p, p.seat ? all[Math.floor(Math.random() * all.length)] : pick(g, p, all))"), 30, people=2)
+    assert sum(x["won"] == [0] for x in told) >= 22, [x["won"] for x in told]
+
+
+def told_by(source, js):
+    """What a widget without a window says (`tell(…)`), once it has done what `js` says."""
+    path = os.path.join(tempfile.mkdtemp(), "alone.jsx")
+    with open(path, "w") as f:
+        f.write(source + "\nconst tell = (what) => console.log(`told ${JSON.stringify(what)}`);\n" + js)
+    own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+    js = {"QOO_WIDGETS_JS": f"{FROM}/js"} if os.path.isdir(f"{FROM}/js") else {}
+    r = subprocess.run([own, "--check", path], capture_output=True, text=True, env={**os.environ, "QOO_WIDGET_LOG": "1", **js})
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    return [json.loads(x.split("told ", 1)[1]) for x in r.stderr.splitlines() if x.startswith("widget: told ")]
+
+
+ALONE = """
+/* The computer against itself: the rules as they are, without a window and with a clock of its own. */
+function useGame(rules) {
+  const [n, setN] = useState(0), all = useRef(null);
+  all.current ??= itsRounds(rules);
+  useEffect(() => { const since = Date.now(); let step; do step = all.current.next(); while (!step.done && Date.now() - since < 900); if (!step.done) setN(n + 1); }, [n]);
+  return {};
+}
+let its = null;
+const setTimeout = (fn, ms) => its.later(ms, fn);
+function* itsRounds(rules) { for (let n = 1; n <= ROUNDS; n++) yield* itsRound(rules, n); }
+function* itsRound(rules, n) {
+  let seed = n * 7919 + FROM;
+  Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const waits = [], [w, h] = typeof rules.field === "function" ? rules.field(460, 480) : rules.field, count = PEOPLE ?? 2 + (n % (rules.players[1] - 1));
+  const g = (its = { phase: "play", w, h, round: n, now: 1000, clock: 0, time: 0, points: 0, turn: null, animate() {}, repaint() {}, burst() {}, float() {},
+    later(ms, fn) { waits.push({ at: g.now + ms, fn }); },
+    next(p) { const all = g.players.length, at = g.players.indexOf(g.turn); g.turn = p ?? Array.from({ length: all }, (_, i) => g.players[(at + 1 + i) % all]).find((q) => !q.out) ?? g.turn; },
+    end(won) { g.phase = "over"; g.won_ = [].concat(won ?? []).map((p) => p.seat ?? p); } });
+  g.players = Array.from({ length: count }, (_, i) => ({ id: 0, who: "", name: "ABCD"[i], color: "#4299ff", ink: "#000000", seat: i, points: 0, bot: true, agent: false, away: false, out: false, at: { x: w / 2, y: h / 2 }, down: false, way: { x: 0, y: 0 } }));
+  const ours = [...Object.keys(g), "won_"];
+  rules.start(g);
+  g.turn ??= g.players[(n - 1) % count];
+  let steps = 0;
+  for (; g.phase === "play"; steps++) {
+    if (steps > 6000) throw new Error(`round ${n} does not end`);
+    /* (What is on it has to be plain: that is how it is kept until tomorrow.) */
+    if (steps % 16 === 0) { const own = Object.fromEntries(Object.entries(g).filter(([k, v]) => !ours.includes(k) && v !== undefined)), plain = JSON.stringify(own); if (!alike(own, JSON.parse(plain))) throw new Error("not plain: " + plain.slice(0, 300)); }
+    if (waits.length) { const next = waits.reduce((a, b) => (b.at < a.at ? b : a)); waits.splice(waits.indexOf(next), 1); g.now = Math.max(g.now, next.at); next.fn(); } else { g.now += 650; rules.bot(g, g.turn, 0); }
+    yield;
+  }
+  tell({ n, count, won: g.won_, points: g.players.map((p) => p.points), steps, seconds: Math.round(g.now / 1000), ...(MORE)(g) });
+}
+const alike = (a, b) => (typeof a !== "object" || a === null ? Object.is(a, b) : typeof b === "object" && b !== null && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => alike(a[k], b[k])));
+function Game() { return null; }
+"""
+
+
+def alone(source, rounds=20, people=None, more="() => ({})", seed=0):
+    """What came of so many rounds that the computer plays against itself, each from a seed of its own."""
+    told = told_by(source, ALONE.replace("ROUNDS", str(rounds)).replace("PEOPLE", str(people or "null")).replace("FROM", str(seed)).replace("MORE", more))
+    assert len(told) == rounds, told[-3:]
+    return told
+
+
+def test_game_quits():
+    """Somebody does not want to go on where others can come in at any time: nobody is left without anyone to play with."""
+    source = """
+export const widget = {name: "Quits", size: [480, 420]};
+export default function Quits() {
+  const game = useGame({players: [2, 4], BOT join(g, p) { p.joined = true; }, step(g, dt) {}});
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w / 2, 60 + p.seat * 40))} />;
+}
+"""
+    for bot in ("bots: true, bot(g, p) {}, ", ""):
+        with Session("game-quits") as q:
+            g = Played(q, source.replace("BOT ", bot), "(g) => ({board: g.players.filter((p) => p.joined).length})")
+            ana, kim = q.s.new_cursor("Ana"), q.s.new_cursor("Kim")
+            for one in (ana, kim, ana):
+                g.press(one)
+                time.sleep(0.2)
+            g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"], "both to play")
+            for _ in range(2): # (twice: that is meant)
+                g.press(kim, 110, 22)
+                time.sleep(0.2)
+            if bot:
+                g.until(lambda: g.names(bot=False) == ["Ana"] and len(g.names(bot=True)) == 1 and g.board == 2, "the computer in Kim's place")
+                assert g.phase == "play"
+            else:
+                g.until(lambda: g.phase == "lobby", "the end")
+                assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
+
+
+KIT_ALONE = """
+const ALONE = (() => {
+  let t = 1000, ids = 0, timers = [], one = null;
+  const around = new Map(), parts = {};
+  return { around,
+    inside: { around, ears: new Set(), holding: new Map(), hook: (make) => (one ??= make()), meta: () => widget, sample: () => null, still: () => false,
+      native: { now: () => t, dirty() {}, redraw() {}, pointers: () => [], icon: () => "" },
+      part: (key, first) => (parts[key] ??= { value: first, set(v) { this.value = v; } }),
+      later(fn, ms = 0) { timers.push({ id: ++ids, fn, at: t + ms }); return ids; },
+      never(id) { timers = timers.filter((x) => x.id !== id); } },
+    on(ms) { t += ms; for (const x of timers.filter((x) => x.at <= t)) { timers = timers.filter((y) => y !== x); x.fn(); } } };
+})();
+(KIT)(ALONE.inside);
+/* So many people sit down and it begins. on(hands) is one picture further: where hands(g, p, dt) puts p.at, they point.
+   (on(hands, 0.05): where pictures come slowly.) */
+function sit(g, people = 1, seed = 1) {
+  Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const e = g.$, every = 1 / (e.rules.fps ?? 30), { around } = ALONE, press = (by) => e.drag({ phase: "start", by, x: 200, y: 200, dx: 0, dy: 0, button: 0 });
+  around.clear();
+  for (let i = 0; i < people; i++) around.set(i + 1, { id: i + 1, who: "w" + i, name: ["Ana", "Kim", "Robin", "Alex", "Sam", "Jo", "Mika", "Noa"][i], color: "#4299ff" });
+  ALONE.on(2000);
+  for (const by of around.values()) press(by);
+  if (g.phase === "lobby") press(around.get(1));
+  const on = (hands, dt = every) => {
+    ALONE.on(dt * 1000);
+    if (e.paused) press(around.get(1)); // (their real pointers never move)
+    if (g.phase === "play" && hands) for (const p of g.players) if (!p.bot && !p.out) hands(g, p, dt);
+    e.frame(dt);
+  };
+  while (g.phase !== "play") on();
+  return { e, dt: every, on };
+}
+/* A whole round, in which the computer plays for them if `hands` do not. */
+function* round(g, { people, seed, hands = g.$.rules.bot, watch, longest = 400 }) {
+  const { e, dt, on } = sit(g, people, seed);
+  for (let n = 1; n * dt < longest; n++) {
+    on(hands);
+    watch?.(g, n * dt);
+    if (g.phase === "lobby") return { won: e.outcome.won.map((p) => p.seat), seconds: Math.round(n * dt), points: g.players.map((p) => p.points) };
+    if (n % 100 === 0) yield;
+  }
+  throw new Error("it does not end: " + JSON.stringify(g.players.map((p) => [p.name, p.points, p.x, p.y])));
+}
+function Alone({ g }) {
+  const all = useRef(null), [n, go] = useState(0);
+  all.current ??= (function* () { SCRIPT })();
+  useEffect(() => { // (a little at a time: what takes long is taken for stuck)
+    for (const until = Date.now() + 700; Date.now() < until;) { const r = all.current.next(); if (r.done) return console.log("ALONE " + JSON.stringify(r.value)); }
+    go(n + 1);
+  }, [n]);
+  return <Text>{n}</Text>;
+}
+"""
+
+
+def kit_alone(source, script, settings="{}"):
+    """A game without a window, in the kit that all of them have but with a clock of its own, so that an
+    evening takes a second. `script` is what happens (`g`: what its rules know), and what it returns comes back."""
+    with open(f"{HERE}/../js/game.jsx") as f:
+        kit = f.read().strip()
+    assert source.count("return <Game") == 1
+    whole = source.replace("return <Game", "return <Alone g={game} />; <Game") + KIT_ALONE.replace("(KIT)", f"({kit})").replace("SCRIPT", script)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+        f.write(whole)
+        f.flush()
+        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{FROM}/qoo-widget"), "--check", "--settings", settings, f.name], capture_output=True, text=True,
+                           env={**os.environ, "QOO_WIDGET_LOG": "1", "QOO_WIDGETS_JS": f"{HERE}/../js"}, timeout=120)
+    said = re.search("ALONE (.*)", r.stderr)
+    assert r.returncode == 0 and said, (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
+    return json.loads(said[1])
+
+
+def test_game_airhockey():
+    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner; each side can
+    win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
+    source = library_source("airhockey")
+    r = kit_alone(source, """
+      const { on } = sit(g, 2), p = g.players[0], t = g.table, x0 = t.cx, y0 = t.cy + t.hh * 0.5, r = { through: 0, missed: 0, held: 0, hard: [], over: 0 };
+      const put = (x, y, hx, hy, vx = 0, vy = 0) => {
+        for (const o of g.players) o.points = 0;
+        g.pucks = [];
+        g.calm = 0;
+        serve(g);
+        Object.assign(p, { x: hx, y: hy, vx: 0, vy: 0 });
+        return Object.assign(g.pucks[0], { x, y, vx, vy, wait: 0 });
+      };
+      const go = (x, y, dt) => on((g, q) => { q.at = q === p ? { x, y } : { x: t.cx, y: 0 }; }, dt);
+      for (let i = 0; i < 300; i++) { // as fast as can be, from everywhere, while it lies there or flies
+        const a = Math.random() * 7, c = Math.cos(a), s = Math.sin(a), far = 60 + Math.random() * 90, off = (Math.random() - 0.5) * 60, v = i % 2 ? 1400 : 0;
+        const b = put(x0, y0, x0 - c * far - s * off, y0 - s * far + c * off, (Math.random() - 0.5) * v, (Math.random() - 0.5) * v);
+        let least = 1e9;
+        for (let k = 0; k < 16 && g.pucks.includes(b); k++) { go(x0 + c * 300, y0 + s * 300, i % 3 ? 0.05 : undefined); least = Math.min(least, Math.hypot(b.x - p.x, b.y - p.y)); }
+        if (least < BOTH - 3) r.through++;
+        if (!v && !b.by) r.missed++;
+      }
+      yield;
+      for (const [dx, dy] of [[1, 1], [-1, 1], [0.6, 1], [1, 0.5], [-1, 0.3]]) { // held against the edge
+        const x = x0 + dx * (t.hw - 30), y = t.cy + dy * (t.hh - 30), b = put(x, y, x - dx * 80, y - dy * 80);
+        let n = 0;
+        while (n < 600 && g.pucks.includes(b) && Math.hypot(b.x - x, b.y - y) < 90) { n++; go(x + dx * 60, y + dy * 60); }
+        r.held = Math.max(r.held, n / 60);
+      }
+      for (const fast of [100, 400, 1400]) {
+        const b = put(x0, y0, x0, y0 + 90);
+        let most = 0;
+        for (let k = 0, y = y0 + 90; k < 90 && b.y > t.cy; k++) { y = Math.max(y - fast / 60, y0 - 60); go(x0, y); most = Math.max(most, Math.hypot(b.vx, b.vy)); }
+        r.hard.push(Math.round(most));
+      }
+      for (let k = 0; k < 60; k++) go(x0, 0);
+      r.over = t.cy - p.y;
+      const far = put(x0, t.cy, x0, t.cy + 200); // (where nobody moves it)
+      for (let k = 0; k < 200; k++) go(x0, t.cy + 200);
+      r.moved = Math.hypot(far.x - x0, far.y - t.cy);
+      return r;""")
+    assert r["through"] == 0 and r["missed"] == 0 and r["held"] < 1, r
+    assert 100 < r["hard"][0] < 260 and 350 < r["hard"][1] < 650 and r["hard"][1] + 60 < r["hard"][2] <= 760, r
+    assert r["over"] < -30 and r["moved"] > 20, r
+    for people in (2, 3, 4):
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < 20; i++) {
+            let calm = 0, longest = 0, out = 0, was = 0;
+            all.push({...yield* round(g, { people: PEOPLE, seed: 50 + i, watch(g) {
+              const { cx, cy, hw, hh } = g.table, sum = g.players.reduce((a, p) => a + p.points, 0);
+              if (g.pucks.some((b) => Math.abs(b.x - cx) > hw + 30 || Math.abs(b.y - cy) > hh + 30)) out++;
+              calm = g.pucks.some((b) => b.wait > 0 || Math.hypot(b.vx, b.vy) > 60) ? 0 : calm + 1 / 60;
+              longest = Math.max(longest, calm);
+            } }), longest, out, table: g.table.two });
+          }
+          return all;""".replace("PEOPLE", str(people)))
+        assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
+        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
+
+    straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
+    with Session("game-airhockey") as q:
+        g = Played(q, straight, "(g) => ({board: {two: g.table.two, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two")
+        g.move(kim, 240, 110) # (both stand in their goals)
+        g.move(ana, 240, 500)
+        near = lambda who, x, y: who in g.board["at"] and abs(g.board["at"][who][0] - x) <= 1 and abs(g.board["at"][who][1] - y) <= 1
+        g.until(lambda: near("Ana", 10, 17) and near("Kim", 10, 3), "the hands to go where they point")
+        g.move(ana, 100, 90)
+        g.until(lambda: g.board["at"]["Ana"][1] == 11, "a hand to stay in its part")
+        g.move(ana, 240, 500)
+        # A finger: it comes down, slides and goes.
+        for what, x in (("down", 100), (None, 300), ("up", 300)):
+            q.cmd("move", kim.cursor, *g.spot(kim, x, 130))
+            if what:
+                q.cmd("button", kim.cursor, "left", what)
+        g.until(lambda: near("Kim", 12, 4), "a hand to be where the finger was")
+        # Somebody else comes in: now each has a side.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, 60, 300)
+        g.until(lambda: not g.board["two"] and g.names() == ["Ana", "Kim", "Robin"], "a table with a place for Robin")
+        # One goes: the computer's hand, and their points, until they are back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        had = g.one("Kim")["points"]
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["at"]["Kim"])) or len(seen) > 2, "the computer to go on for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 90)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] >= had, "Kim to be back")
+        # Robin has had enough, and Ana and Kim let everything in: every puck is a point, and nine of them are enough.
+        for _ in range(2):
+            g.press(robin, 205, 22)
+            time.sleep(0.2)
+        g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
+        g.move(ana, 30, 320)
+        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        most = max(p["points"] for p in g.players)
+        assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
+
+
+def test_game_paint():
+    """Painting the floor: what one walks around is filled, unless there is a gap or somebody is in it; another colour is
+    harder to get over; what lies about is good for a while. Then people who come, go, come back and win."""
+    source = library_source("paint")
+    r = kit_alone(source, """
+      const { on } = sit(g, 2), [p, o] = g.players, r = {}, tile = (g.w / g.cols) * (g.h / g.rows);
+      const has = (q) => Math.round(g.floor.reduce((a, v) => a + (v === q.seat), 0) * tile);
+      const clean = (x, y, all = FREE) => {
+        g.floor.fill(all);
+        g.stale.fill(1);
+        g.finds = [];
+        g.next = 1e9;
+        g.time = 60;
+        for (const [q, a, b] of [[p, 300, 300], [o, x, y]]) { q.x = q.at.x = a; q.y = q.at.y = b; q.dir = q.vx = q.vy = q.wide = q.fast = 0; }
+      };
+      const walk = (...way) => { // straight from corner to corner: says how long that took
+        let n = 0;
+        for (const [x, y] of way) while (Math.hypot(p.x - x, p.y - y) > 9 && n++ < 900) on((g, q) => { if (q === p) q.at = { x, y }; });
+        for (let k = 0; k < 15; k++) on();
+        return n / 60;
+      };
+      const ring = [[420, 300], [420, 420], [300, 420], [300, 290]];
+      clean(40, 40);
+      walk(...ring.slice(0, 3), [300, 360]);
+      r.open = has(p);
+      walk(ring[3]);
+      r.closed = has(p);
+      clean(360, 360); // (the other one stands in the middle of it)
+      walk(...ring);
+      r.guarded = has(p);
+      clean(40, 40, o.seat);
+      r.slow = walk([500, 300]);
+      r.over = has(p);
+      walk([500, 420], [300, 420], [300, 300]);
+      r.taken = has(p);
+      clean(40, 40, p.seat);
+      r.quick = walk([500, 300]);
+      clean(40, 40);
+      r.bare = walk([500, 300]);
+      r.line = has(p);
+      for (const what of Object.keys(FINDS)) {
+        clean(40, 40);
+        g.finds = [{ x: 330, y: 300, what, since: 0 }];
+        r[what] = [walk([500, 300]), has(p)];
+        r[what].push(g.finds.length);
+      }
+      count(g);
+      r.points = [p.points, Math.round(has(p) / (g.w * g.h) * 100)];
+      return r;""", '{"others": 1}')
+    assert r["closed"] > r["open"] + 5000 and r["guarded"] < r["closed"] - 5000, r
+    assert r["over"] < r["line"] * 0.8 and r["taken"] > 24000, r
+    assert r["quick"] < r["bare"] * 0.95 < r["slow"] * 0.85, r
+    assert r["wide"][1] > r["line"] * 1.5 and r["fast"][0] < r["bare"] * 0.8 and r["splash"][1] > r["line"] + 8000 and not any(r[k][2] for k in ("wide", "fast", "splash")), r
+    assert r["points"][0] == r["points"][1], r
+    for people, others in ((1, 4), (2, 1), (5, 1), (8, 1)):
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < 20; i++) {
+            let least = 1e9;
+            const r = yield* round(g, { people: PEOPLE, seed: 31 + i, watch: (g) => { for (const p of g.players) least = Math.min(least, p.x, p.y, g.w - p.x, g.h - p.y); } });
+            all.push({ ...r, least, sum: r.points.reduce((a, v) => a + v, 0) });
+          }
+          return all;""".replace("PEOPLE", str(people)), json.dumps({"others": others}))
+        assert {w for x in rounds for w in x["won"]} == set(range(max(people, others))), (people, [x["won"] for x in rounds])
+        assert all(74 <= x["seconds"] <= 77 and min(x["points"]) > 0 and 60 < x["sum"] <= 104 and x["least"] >= 12 for x in rounds), rounds
+
+    short = re.sub(r"(seconds: .*?value: )75", r"\g<1>32", source)
+    with Session("game-paint") as q:
+        g = Played(q, short, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))})", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 300)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        near = lambda who, x, y: abs(g.board[who][0] - x) <= 1 and abs(g.board[who][1] - y) <= 1
+        # With a finger only: where it is when it has come down, and where it slides to.
+        q.cmd("move", kim.cursor, *g.spot(kim, 60, 90))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: near("Kim", 2, 2), "Kim to walk to the finger")
+        q.cmd("move", kim.cursor, *g.spot(kim, 420, 90))
+        g.until(lambda: near("Kim", 17, 2), "Kim to follow it")
+        q.cmd("button", kim.cursor, "left", "up")
+        # Somebody comes in where the computer was, with what that one had.
+        robin, had = q.s.new_cursor("Robin"), {p["seat"]: p["points"] for p in g.players if p["bot"]}
+        g.press(robin, 240, 300)
+        g.until(lambda: "Robin" in g.names(bot=False) and len(g.players) == 4, "Robin to come in")
+        assert g.one("Robin")["points"] >= had[g.one("Robin")["seat"]] - 4 > 0, (had, g.players)
+        # Kim goes: the computer walks for them, and what is theirs stays theirs.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["Kim"])) or len(seen) > 4, "the computer to walk for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 500)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] > 0 and near("Kim", 17, 18), "Kim to be back")
+        g.until(lambda: g.phase == "lobby", "the end", timeout=40)
+        most = max(p["points"] for p in g.players)
+        assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
 
 
 def test_game_picture():

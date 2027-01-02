@@ -1,10 +1,12 @@
 """The browser page, door, gate and sign-in."""
 import asyncio
+import base64
 import contextlib
 import gc
 import glob
 import gzip
 import http.client
+import io
 import json
 import os
 import queue
@@ -24,7 +26,7 @@ import urllib.parse
 import urllib.request
 
 from support import (
-    ROOT, script, wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, click_row,
+    ROOT, qooctl, script, wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, click_row,
     qooers, chosen_of, Wire, lend, screen_name, Told, titled, Browser, Own, Desk, at_desk_visit,
     tailscale, the_door, started_by, certificate,
 )
@@ -1205,11 +1207,12 @@ def test_a_line_that_is_asked_about(s):
         return told
     keys = {}
 
-    assert here(main) == here(main, "7a") == {"to": "here", "ok": True, "screen": "main"}
+    assert here(main) == here(main, "7a") == {
+        "to": "here", "ok": True, "screen": "main", "picture": True, "getPicture": True}
     alex, robin = come(), come("Robin")
     first = here(alex)
     assert first["ok"] and first["to"] == "here" and first["screen"] == "own" and first["visit"]
-    assert first["homeHint"] is True and first["touchSizes"] is True
+    assert first["homeHint"] is True and first["touchSizes"] is True and first["picture"] is first["getPicture"] is True
     assert here(alex) == here(alex, "x" * 32) == first
     assert here(robin)["visit"] != first["visit"]
     # The hint describes each new connection, even when the screen is already in use.
@@ -1270,6 +1273,301 @@ def test_a_door_without_the_main_screen(s):
     sam = Browser(port, "screen=own&name=Sam&width=1000&height=700").viewer()
     assert (sam.width, sam.height) == (1000, 700)
     s.alive()
+
+
+def test_picture_by_the_door(s):
+    """A picture belongs to the page's own cursor. Only a complete send replaces a copy."""
+    from PIL import Image
+
+    _, port = the_door(s)
+    alex = Browser(port, "screen=own&name=Alex&width=700&height=800")
+    alex.viewer()
+    cursor = next(c["id"] for c in s.cursors().values() if c["name"] == "Alex")
+    share = next(a["guest"]["share"] for a in s.cmd("audiences")["audiences"] if a["name"] == "Alex")
+    app = Told(s, cursor)
+    editor = app.new("editor")
+
+    def tell(words):
+        alex.send(1, words.encode())
+        while True:
+            kind, data = alex.message()
+            if kind == 1:
+                return json.loads(data)
+
+    def picture(words, ok=True, number=1):
+        reply = tell(f"picture {number} {words}")
+        assert reply["to"] == "picture" and reply["id"] == str(number) and reply["ok"] == ok, reply
+        return reply.get("received")
+
+    def more(piece, ok=True):
+        return picture("more " + base64.b64encode(piece).decode(), ok)
+
+    assert tell("here")["picture"]
+    assert tell("clip previous")["ok"]
+    s.cmd("clip", 1, "set", text="elsewhere")
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 130), "#338855").save(buf, "PNG", compress_level=0)
+    png = buf.getvalue()
+    start = f"start {len(png)}"
+    # The initial copy stays until send, even after all bytes have arrived.
+    assert picture(start) == 0
+    assert more(png[:49152]) == 49152
+    picture(start, False, 2)
+    assert more(png[49152:]) == len(png)
+    assert tell("copy")["text"] == "previous"
+    picture("cancel")
+    picture("send", False)
+    picture("start 8388609", False)
+    picture(start)
+    more(png[:24])
+    picture("send", False)
+    picture("start 33")
+    more(png[:34], False)
+    picture(start)
+    picture("more not-base64!", False)
+    picture(start)
+    more(png[:24])
+    s.cmd("share-pause", share, "on")
+    more(png[24:64], False)
+    s.cmd("share-pause", share, "off")
+    assert tell("copy")["text"] == "previous"
+
+    picture(start)
+    for pos in range(0, len(png), 32003):  # even where the base64 piece ends in padding
+        more(png[pos:pos + 32003])
+    assert picture("send") == len(png)
+    assert s.cmd("clip", 1)["text"] == "elsewhere"
+    s.cmd("focus", cursor, editor)
+    path = os.path.join(s.dir, "received.png")
+    app.do("save", "editor", "image/png", path)
+    with open(path, "rb") as saved:
+        assert saved.read() == png, app.heard("saved")
+    assert tell("clip after")["ok"] and tell("copy")["text"] == "after"
+    picture(start)
+    more(png[:100])
+    alex.close()
+    assert s.cmd("clip", cursor)["text"] == "after"
+
+
+def test_picture_clipboard_limits(s):
+    """The compositor checks the PNG even when another program supplies the bytes."""
+    from PIL import Image
+
+    s.cmd("clip", 1, "set", text="kept")
+    for width, height in ((4097, 1), (1, 4097), (1, 1)):
+        buf = io.BytesIO()
+        Image.new("RGB", (width, height)).save(buf, "PNG")
+        data = buf.getvalue()
+        if width == height:
+            good = data
+            data = b"?" + good[1:]
+        s.cmd("clip", 1, "png-more", base64.b64encode(data).decode())
+        assert not s.q.cmd("clip", 1, "png-set", len(data))["ok"]
+    s.cmd("clip", 1, "png-more", base64.b64encode(good).decode())
+    assert not s.q.cmd("clip", 1, "png-set", len(good) + 1)["ok"]
+    s.cmd("clip", 1, "png-more", base64.b64encode(good).decode())
+    assert not s.q.cmd("clip", 1, "set", text="mixed")["ok"]
+    block = base64.b64encode(bytes(8192)).decode()
+    for _ in range(1024):
+        s.cmd("clip", 1, "png-more", block)
+    assert not s.q.cmd("clip", 1, "png-more", "AA==")["ok"]
+    assert s.cmd("clip", 1)["text"] == "kept"
+
+
+def test_pictures_on_their_way(s):
+    """Nobody can fill the memory with pictures that never come to an end."""
+    block = base64.b64encode(bytes(8192)).decode()
+    lines = [qooctl.Qoo(s.env["QOO_SOCKET"]) for _ in range(9)]
+    for line in lines[:8]:
+        for _ in range(513):  # (more than half of it: room for all of it is taken)
+            assert line.cmd("clip", 1, "png-more", block)["ok"]
+    told = lines[8].cmd("clip", 1, "png-more", block)
+    assert not told["ok"] and "on their way" in told["error"], told
+    assert lines[8].cmd("clip", 1, "set", "words")["ok"]  # (text has nothing to do with it)
+    lines[0].cmd("clip", 1, "png-set", 1)  # given up
+    assert lines[8].cmd("clip", 1, "png-more", block)["ok"]
+
+
+def offer_picture(cursor, line):
+    """Enough for three or more pieces, also when read back."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (310, 200), "#0088cc").save(buf, "PNG", compress_level=0)
+    png = buf.getvalue()
+    for pos in range(0, len(png), 12000):
+        assert line.cmd("clip", cursor, "png-more", base64.b64encode(png[pos:pos + 12000]).decode())["ok"]
+    assert line.cmd("clip", cursor, "png-set", len(png))["ok"]
+    return png
+
+
+def test_picture_from_the_door(s):
+    """Reading a picture changes neither clipboard. It stops at the piece asked for."""
+    _, port = the_door(s)
+    page = Browser(port, "screen=own&name=Alex&width=700&height=800")
+    page.viewer()
+    a = next(a for a in s.cmd("audiences")["audiences"] if a["name"] == "Alex")
+    c = a["cursor"]
+
+    def say(words):
+        page.send(1, words.encode())
+        while True:
+            kind, data = page.message()
+            if kind == 1:
+                return json.loads(data)
+
+    def get(command, number=1, ok=True):
+        reply = say(f"get-picture {number} {command}")
+        assert reply["to"] == "get-picture" and reply["id"] == str(number) and reply["ok"] == ok, reply.keys()
+        return reply
+
+    assert say("here")["getPicture"]
+    offer_picture(1, s)
+    assert say("clip Alex")["ok"]
+    offered = get("formats")
+    assert offered["text"] and not offered["png"]
+    get("start", ok=False)  # somebody else's picture
+    assert say("copy")["text"] == "Alex"
+    png = offer_picture(c, s)
+    offered = get("formats")
+    assert offered["png"] and not offered["text"]
+    assert not say("copy")["ok"]  # an older page still asks for text only
+    assert get("start")["more"]
+    get("start", 2, False)
+    get("cancel")
+    get("next", ok=False)
+    assert get("start")["more"]
+    assert say("clip different")["ok"]
+    get("next", ok=False)
+    assert say("copy")["text"] == "different"
+    offer_picture(c, s)
+    assert get("start")["more"]
+    s.cmd("share-pause", a["guest"]["share"], "on")
+    get("next", ok=False)
+    get("formats", ok=False)
+    s.cmd("share-pause", a["guest"]["share"], "off")
+    assert get("start")["more"]
+    s.cmd("share-pause", a["guest"]["share"], "on")
+    s.cmd("share-pause", a["guest"]["share"], "off")
+    get("next", ok=False)
+    pieces = bytearray()
+    while True:
+        reply = get("next" if pieces else "start", 3)
+        assert reply["size"] == len(png)
+        data = base64.b64decode(reply["data"], validate=True)
+        assert 0 < len(data) <= 48 * 1024
+        pieces.extend(data)
+        if not reply["more"]:
+            break
+        assert say("here")["ok"]  # no unsolicited next piece
+    assert pieces == png
+    get("next", 3, False)
+    assert get("formats")["png"]
+    page.close()
+
+
+def test_picture_from_a_slow_app(s):
+    """Do not read any bytes until asked. Let the app go on cancel and disconnect."""
+    _, port = the_door(s)
+    page = Browser(port, "screen=own&name=Lee&width=390&height=750")
+    page.viewer()
+    c = next(a["cursor"] for a in s.cmd("audiences")["audiences"] if a["name"] == "Lee")
+    app = Told(s, c)
+    window = app.new("app")
+    s.cmd("focus", c, window)
+    s.cmd("key", c, "a")
+    app.do("copy", "app", "words", "text/plain,image/png")
+    app.listen()
+
+    def answer():
+        while True:
+            kind, data = page.message()
+            if kind == 1:
+                return json.loads(data)
+
+    page.send(1, b"get-picture 1 formats")
+    offered = answer()
+    assert offered["png"] and offered["text"] and not app.heard("asked-for")
+    page.send(1, b"copy")
+    assert answer()["text"] == "words"
+    page.send(1, b"get-picture 2 start")
+    assert not answer()["ok"]  # offering image/png does not make these bytes a picture
+    s.cmd("key", c, "b")
+    app.do("slowly", "app")  # do not close the pipe when all the bytes are in
+    app.do("copy", "app", 8388609, "image/png", "many")
+    page.send(1, b"get-picture 3 start")
+    rejected = answer()
+    assert not rejected["ok"] and "too large" in rejected["error"] and "data" not in rejected, rejected.keys()
+    app.do("rest", "app", "late")
+    s.cmd("key", c, "c")
+    app.do("copy", "app", "half", "image/png")
+    files = lambda: len(os.listdir(f"/proc/{s.proc.pid}/fd"))
+    before = files()
+    for closing in (False, True):
+        app.listen()
+        page.send(1, b"get-picture 4 start")
+        wait_for(lambda: app.heard("sending"), "the app starting to send a PNG")
+        if closing:
+            page.close()
+        else:
+            page.send(1, b"typing")
+            assert answer()["to"] == "typing"
+            page.send(1, b"get-picture 4 cancel")
+            assert answer()["ok"]
+        wait_for(lambda: files() <= before, "the reader to let go")
+        app.do("rest", "app", "late")
+        assert "nobody reads" in app.said()[app.at:]
+    s.alive()
+
+
+def test_picture_reads_on_loan(s):
+    """Like words, only the agent's own picture, still theirs at each request."""
+    share, agent = lend(s, "windows=own", "Robin")
+    c = share["cursor"]
+    offer_picture(c, s)
+    for who in (1, c):
+        for what in ("formats", "png-read", "png-next"):
+            assert not agent.cmd("clip", who, what)["ok"]
+    png = offer_picture(c, agent)
+    assert agent.cmd("clip", c, "formats")["png"]
+    first = agent.cmd("clip", c, "png-read")
+    assert first["more"] and first["size"] == len(png)
+    assert agent.cmd("clip", c, "png-next")["more"]
+    assert not s.q.cmd("clip", c, "png-next")["ok"]
+    s.cmd("share-pause", share["id"], "on")
+    s.cmd("share-pause", share["id"], "off")
+    assert not agent.cmd("clip", c, "png-next")["ok"]
+    assert agent.cmd("clip", c, "png-read")["more"]
+    s.cmd("lock")
+    assert not s.q.cmd("clip", c, "formats")["ok"]
+    assert not s.q.cmd("clip", c, "png-read")["ok"]
+    s.type(1, "pw\n")
+    assert not agent.cmd("clip", c, "png-next")["ok"]
+
+
+test_picture_reads_on_loan.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_picture_reads_are_bounded(s):
+    """Leave room for people even when a loan has two pictures on the way."""
+    share, agent = lend(s, "windows=own", "Robin")
+    c = share["cursor"]
+    offer_picture(c, agent)
+    others = [qooctl.Qoo(s.env["QOO_SOCKET"]) for _ in range(5)]
+    try:
+        for line in others[:2]:
+            assert line.raw("as " + share["token"])["ok"]
+            assert line.cmd("clip", c, "png-read")["more"]
+        assert not agent.cmd("clip", c, "png-read")["ok"]
+        for line in others[2:4]:
+            assert line.cmd("clip", c, "png-read")["more"]
+        assert not others[4].cmd("clip", c, "png-read")["ok"]
+        assert others[0].cmd("clip", c, "formats")["png"]  # a different command releases the rest
+        assert agent.cmd("clip", c, "png-read")["more"]
+    finally:
+        for line in others:
+            line.file.close()
+            line.sock.close()
 
 
 def test_words_by_the_door(s):
@@ -1447,6 +1745,10 @@ def test_words_at_the_main_screen(s):
     assert tell(one, "type open sesame\n")["ok"]
     wait_for(lambda: tell(one, "copy")["ok"], "it to be unlocked")
     assert tell(one, "copy")["text"] == "x\nquit"
+    offer_picture(1, s)
+    assert tell(one, "get-picture 1 start")["more"]
+    assert not tell(two, "get-picture 1 start")["ok"]
+    assert tell(one, "get-picture 1 cancel")["ok"]
     # Who has gone has no cursor there.
     one.send(8, b"\x03\xe8")
     assert tell(two, "copy")["text"] == "of the other"
