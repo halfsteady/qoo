@@ -64,7 +64,7 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 - **A game** is for several people at once, each with their own pointer: who takes part, colours and
   names, turns, points and the result are the same in all of them, and come with the widgets
   ([`js/game.jsx`](js/game.jsx)). Whoever writes one, a person or a model, only writes its rules and
-  its field: see *Games* in [`API.md`](API.md). In the library there is air hockey (two to four).
+  its field: see *Games* in [`API.md`](API.md). In the library there are air hockey (two to four) and painting the floor (one to eight).
 
 `qoo-widgets help` lists what a terminal or a script can do. Agents write widgets by
 [`API.md`](API.md), and see what theirs looks like with `qoo-widgets check FILE PICTURE.png`.
