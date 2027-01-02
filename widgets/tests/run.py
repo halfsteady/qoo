@@ -5120,6 +5120,41 @@ export default function Turns() {
         g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
 
 
+def test_within_the_clip():
+    """What moves behind a clip is painted again only as far as the clip lets it through; what comes after the clip, all of it."""
+    source = """
+export const widget = {name: "Clip", size: [400, 300]};
+export default function Clip() {
+  const n = useRef(0);
+  const draw = useCallback((c) => {
+    const x = 20 + (n.current++ % 20) * 4;
+    c.save(); c.beginPath(); c.rect(x, 100, 40, 40); c.clip();
+    c.fillStyle = "#3366ff"; c.fillRect(0, 0, 400, 300);
+    c.fillStyle = "#ff8800"; c.fill("M0 0L400 0L400 120L0 120Z");
+    c.fillStyle = "white"; c.fillText("Something long that goes on and on and on", 0, 110);
+    c.restore();
+    if (n.current > 30 && n.current % 2) c.fillRect(350, 250, 10, 10);
+  }, []);
+  useFrame(() => {}, 10);
+  return <Canvas live draw={draw} />;
+}
+"""
+    with Session("within_the_clip") as q:
+        own = q.env.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        said = os.path.join(q.dir, "said")
+        with open(f"{q.dir}/aloud", "w") as f:
+            f.write(f'#!/bin/sh\nexec env WAYLAND_DEBUG=client "{own}" "$@" 2>"{said}-$QOO_WIDGET_ID"\n')
+        os.chmod(f"{q.dir}/aloud", 0o755)
+        q.stop()
+        q.env["QOO_WIDGET_BIN"] = f"{q.dir}/aloud"
+        q.serve()
+        id = q.source(source)
+        sizes = lambda: [(int(w), int(h)) for w, h in re.findall(r"damage_buffer\(-?\d+, -?\d+, (\d+), (\d+)\)", open(f"{said}-{id}").read())]
+        few = lambda: [s for s in sizes() if s[0] < 130 and s[1] < 56] # (from the last place of it to the first is the most)
+        wait_for(lambda: len(few()) > 15, lambda: f"only a little of it to be painted: {sizes()}")
+        wait_for(lambda: len([s for s in sizes() if s[0] > 200 and s[1] > 100]) > 8, lambda: f"what is beside the clip, too: {sizes()}")
+
+
 def test_game_picture():
     """The picture of a game in the library is that of one in the middle of it, also where something happens only after a while."""
     source = """
