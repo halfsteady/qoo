@@ -7365,6 +7365,22 @@ def test_game_ring():
       for (let k = 0; k < 40; k++) on();
       r.less = size - g.size;
       return r;""", '{"others": 2, "rounds": 1}')
+    # Who is out first of four or more does not watch for long: the floor goes soon, with the same sign. Of three it goes as ever.
+    for people in (3, 4, 8):
+        seen = kit_alone(source, """const { on } = sit(g, PEOPLE), [p] = g.players, far = (i) => (i / (PEOPLE - 1)) * 6.283;
+          const still = (g, q) => { const i = g.players.indexOf(q); q.at = i ? { x: g.cx + Math.cos(far(i)) * 78, y: g.cy + Math.sin(far(i)) * 78 } : { x: g.cx, y: -900 }; }; // (one walks off, and the others do nothing)
+          g.players.forEach((q, i) => { if (i) { q.x = g.cx + Math.cos(far(i)) * 78; q.y = g.cy + Math.sin(far(i)) * 78; } });
+          let first = 0, least = 9, was = [], told = 0;
+          while (!g.over && g.t < 90) {
+            on(still);
+            if (p.fell && !first) first = g.t;
+            if (was[0] > g.size) least = Math.min(least, told); // (for how long one saw that just this would fall)
+            if (was[0] !== g.size || was[1] !== g.band) told = 0;
+            if (g.falls < WARN) told += 1 / 60;
+            was = [g.size, g.band];
+          }
+          return { watched: g.t - first, haste: g.haste, least };""".replace("PEOPLE", str(people)), '{"others": 2, "rounds": 1}')
+        assert seen["haste"] == (people > 3) and (seen["watched"] < 10.6 if people > 3 else seen["watched"] > 14) and seen["least"] > 1.5, (people, seen)
     assert 120 < r["rolls"] < 170 and r["thrust"] > 300 and r["again"] and r["loaded"] == 0, r
     assert r["passed"][0] > 2 * r["passed"][1] and r["passed"][2] > 30, r
     assert r["fell"] and r["points"] == [2, 0, 1] and r["less"] == 32, r

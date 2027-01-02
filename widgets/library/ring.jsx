@@ -17,6 +17,7 @@ const SPEED = 165, GRIP = 3.1;    // a second: how fast one rolls, and how soon
 const THRUST = 300, LOAD = 1.5;   // how hard a press pushes, and how long until the next
 const BAND = 32;                  // how much of the floor falls at a time
 const FIRST = 7, NEXT = 4, WARN = 2; // seconds until the first of it falls, between two of them, and how long one is told before
+const MANY = 4, LAST = 10.2, HASTE = 1.6; // with so many it is over so long after the first one is out (who has to watch), and then it falls so fast
 
 const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
 
@@ -37,6 +38,10 @@ function lay(g) { // everybody stands in a ring again, in another order each tim
   g.size = g.full;
   g.t = 0;
   g.falls = FIRST;
+  g.band = BAND;
+  g.many = g.players.length;
+  g.watched = 0;
+  g.haste = false;
   const n = g.players.length, turn = Math.random() * 7;
   g.players.forEach((p, i) => stand(g, p, turn + (i / n) * 6.283));
 }
@@ -120,10 +125,18 @@ function step(g, dt) {
     return g.ready();
   }
   g.t += dt;
+  const many = inside(g).length;
+  if (g.many >= MANY && many < g.many) g.watched += dt;
+  if (!g.haste && g.watched > 0 && (many < 3 || g.watched > LAST / 2)) { // the end: all that is left of it in three or four pieces
+    g.haste = true;
+    g.band = Math.max(BAND, g.size / clamp(1 + Math.floor((LAST - g.watched - WARN) / HASTE), 3, 4));
+    g.falls = WARN; // (also if a narrow one was about to: what one is told is to hold)
+  }
   if ((g.falls -= dt) <= 0) {
-    g.falls = NEXT;
-    g.bits.push({ band: g.size, to: Math.max(0, g.size - BAND), age: 0, life: 0.8 });
-    g.size = Math.max(0, g.size - BAND);
+    g.falls = g.haste ? HASTE : NEXT;
+    const to = g.size - g.band < 1 ? 0 : g.size - g.band;
+    g.bits.push({ band: g.size, to, age: 0, life: 0.8 });
+    g.size = to;
   }
   const far = (p) => Math.hypot(p.x - g.cx, p.y - g.cy);
   for (const p of inside(g).sort((a, b) => far(b) - far(a))) if (far(p) > g.size + 4 && inside(g).length > 1) fall(g, p); // (not before one's middle is over the edge)
@@ -142,7 +155,7 @@ const best = (g) => { const most = Math.max(...g.players.map((p) => p.points)); 
 function think(g, p, dt) {
   if (p.fell || (p.wait -= dt) > 0) return;
   p.wait = 0.16 + Math.random() * 0.16;
-  const out = Math.hypot(p.x - g.cx, p.y - g.cy), safe = g.falls < WARN ? g.size - BAND : g.size;
+  const out = Math.hypot(p.x - g.cx, p.y - g.cy), safe = g.falls < WARN ? g.size - g.band : g.size;
   const ahead = { x: p.x + p.vx * 0.35, y: p.y + p.vy * 0.35 }, soon = Math.hypot(ahead.x - g.cx, ahead.y - g.cy);
   if (soon > safe - R * 1.1) { // back, and with a push if it is late for that
     p.at.x = g.cx;
@@ -202,7 +215,7 @@ function floor(c, g) {
     const k = 1 - g.falls / WARN;
     c.strokeStyle = "#ff6b5e";
     c.globalAlpha = 0.25 + 0.5 * k;
-    const wide = Math.min(BAND, size);
+    const wide = Math.min(g.band, size);
     c.lineWidth = wide;
     c.beginPath(); c.arc(cx, cy, size - wide / 2, 0, 7); c.stroke();
     c.globalAlpha = 1;
