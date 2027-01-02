@@ -291,7 +291,8 @@ up to 64 people, including named accounts, and reserves room for the owner.
   host has audio controls.
 - Open *Clipboard → Transfer by hand* to move text. On HTTPS you can
   also choose *Paste from this device* or *Copy to this device* if the
-  browser allows it.
+  browser allows it. *Send a picture…* puts a photo on your clipboard in
+  qoo. Then paste it in an app.
 - A phone with three pixels per point starts at two. *High-res picture*
   on the join page requests all three. The default limit for extra
   detail is six million pixels (`qoo-door --points 6`). Available memory

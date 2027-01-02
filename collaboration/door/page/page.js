@@ -638,10 +638,16 @@ function windowTip(width) {
   }
 }
 
-// A reply has no request number. Keep its slot until it arrives, even if
+// A text reply has no request number. Keep its slot until it arrives, even if
 // the dialog was closed. Each opening gets its own clipboard operations.
 let panel = null;
 function clearTransfer() {
+  if (panel?.picture) finishPicture('', true);
+  if (active && !document.hidden) active.choosing = null;
+  if (!active?.choosing) {
+    $('pick-picture').onclick = $('picture-file').onchange = $('picture-file').oncancel = null;
+    $('picture-file').value = '';
+  }
   panel?.write?.cancel();
   panel = null;
   if ($('transfer').open) {
@@ -653,10 +659,10 @@ function clearTransfer() {
   for (const status of $('transfer').querySelectorAll('[role=status]')) status.textContent = '';
 }
 function updateTransfer() {
-  const sending = !!active?.clip || !!panel?.reading;
-  $('paste-device').disabled = sending;
+  const sending = !!active?.clip || !!panel?.reading || !!panel?.picture;
+  $('pick-picture').disabled = $('paste-device').disabled = sending;
   $('send').disabled = sending || !$('outgoing').value;
-  $('get').disabled = $('copy-device').disabled = !!active?.copy || !!panel?.writing;
+  $('get').disabled = $('copy-device').disabled = !!active?.copy || !!panel?.writing || !!panel?.picture;
 }
 $('outgoing').oninput = () => {
   updateTransfer();
@@ -666,13 +672,16 @@ function manual(reason) {
   $('by-hand').open = true;
   $('manual-reason').textContent = reason;
 }
-$('quick-clipboard').onclick = $('clipboard').onclick = () => {
+$('quick-clipboard').onclick = $('clipboard').onclick = openTransfer;
+function openTransfer() {
   if (!active?.live || active.paused) return;
   stopFollowing();
+  active.choosing = null;
   panel = {};
   const secure = location.protocol === 'https:' && window.isSecureContext;
   const device = secure && navigator.clipboard;
-  $('paste-device').hidden = !device?.readText;
+  pictureControls();
+  $('paste-device').hidden = !(device?.readText || (active.picture && device?.read));
   $('copy-device').hidden = !(device?.writeText || (device?.write && window.ClipboardItem));
   $('direct').hidden = $('paste-device').hidden && $('copy-device').hidden;
   $('by-hand').open = false;
@@ -681,7 +690,7 @@ $('quick-clipboard').onclick = $('clipboard').onclick = () => {
   else if ($('copy-device').hidden) manual('This browser needs you to copy by hand.');
   updateTransfer();
   $('transfer').showModal();
-};
+}
 $('done').onclick = clearTransfer;
 $('transfer').oncancel = clearTransfer;
 
@@ -693,8 +702,9 @@ function exceedsLimit(text) {
   return text.length > limit * 2 || (text.length > limit && [...text].length > limit);
 }
 function transfer(command, direct, text) {
-  if (!current(panel) || active[command]) return;
+  if (!current(panel) || active[command] || panel.picture) return;
   const send = command === 'clip';
+  if (send) $('picture-status').textContent = '';
   const status = $((send ? 'sent' : 'received') + (direct ? '-direct' : ''));
   if (send && !text) {
     status.textContent = 'The device clipboard is empty.';
@@ -717,12 +727,27 @@ $('send').onclick = () => transfer('clip', false, $('outgoing').value);
 $('get').onclick = () => transfer('copy', false);
 $('paste-device').onclick = async event => {
   const target = panel;
-  if (!event.isTrusted || !current(target) || target.reading || active.clip) return;
+  if (!event.isTrusted || !current(target) || target.reading || target.picture || active.clip) return;
   target.reading = true;
   updateTransfer();
-  $('sent-direct').textContent = 'Reading text…';
+  $('picture-status').textContent = '';
+  $('sent-direct').textContent = active.picture ? 'Reading clipboard…' : 'Reading text…';
   try {
-    const text = await navigator.clipboard.readText();
+    const device = navigator.clipboard;
+    let text;
+    if (active.picture && device.read) {
+      const items = await device.read();
+      if (!current(target)) return;
+      const image = items.find(item => item.types.some(type => type.startsWith('image/')));
+      if (image) {
+        const type = image.types.find(type => type.startsWith('image/'));
+        const blob = await image.getType(type);
+        if (current(target)) preparePicture(blob);
+        return;
+      }
+      const plain = items.find(item => item.types.includes('text/plain'));
+      text = plain ? await (await plain.getType('text/plain')).text() : '';
+    } else text = await device.readText();
     if (current(target)) transfer('clip', true, text);
   } catch {
     if (current(target)) {
@@ -735,6 +760,141 @@ $('paste-device').onclick = async event => {
     if (current(target)) updateTransfer();
   }
 };
+
+// On a phone the native picker can hide the page. Only a new selection
+// may come back after that screen has been checked again, never an upload.
+function pictureControls() {
+  const session = active, target = panel;
+  $('picture').hidden = !session.picture;
+  if (!session.picture) return;
+  const old = $('picture-file'), input = old.cloneNode(false);
+  old.replaceWith(input);
+  const chosen = () => {
+    const file = input.files[0];
+    if (!file || active !== session || !session.picture || session.paused || document.hidden) return;
+    if (!current(target)) {
+      if (session.choosing !== chosen) return;
+      openTransfer();
+    }
+    session.choosing = null;
+    input.value = '';
+    if (!panel.reading && !panel.picture && !session.clip) preparePicture(file);
+  };
+  input.onchange = chosen;
+  input.oncancel = event => {
+    event.stopPropagation(); // Keep the Clipboard dialog open.
+    if (session.choosing === chosen) session.choosing = null;
+  };
+  $('pick-picture').onclick = () => {
+    if (!current(target)) return;
+    session.choosing = chosen;
+    input.click();
+  };
+}
+
+function finishPicture(message, cancel = false) {
+  const picture = panel?.picture;
+  if (!picture) return;
+  panel.picture = null;
+  clearTimeout(picture.timer);
+  if (cancel && picture.id && picture.socket.readyState === WebSocket.OPEN) {
+    picture.socket.send('picture ' + picture.id + ' cancel');
+  }
+  $('picture-preview')?.remove();
+  $('picture-review').hidden = $('picture-progress').hidden = true;
+  $('picture-send').disabled = true;
+  $('picture-size').textContent = '';
+  $('picture-status').textContent = message;
+  updateTransfer();
+  if (current(panel)) $('pick-picture').focus();
+}
+$('picture-cancel').onclick = () => finishPicture('', true);
+
+// Draw only decoded pixels. The selected file, its name and its metadata
+// stay on this device. Redraw from the original at each smaller size.
+async function preparePicture(file) {
+  const picture = panel.picture = { socket: active.socket };
+  $('sent').textContent = $('sent-direct').textContent = '';
+  $('picture-review').hidden = false;
+  $('picture-status').textContent = 'Preparing picture…';
+  updateTransfer();
+  $('picture-cancel').focus();
+  let image;
+  try {
+    if (file.type === 'image/svg+xml' || /\.svgz?$/i.test(file.name)) throw new Error();
+    image = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const canvas = document.createElement('canvas'), limit = 8 * 1024 * 1024;
+    let scale = Math.min(1, 4096 / Math.max(image.width, image.height));
+    while (panel?.picture === picture) {
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (panel?.picture !== picture) return;
+      if (png.size > limit) {
+        scale *= Math.min(.85, .95 * Math.sqrt(limit / png.size));
+        continue;
+      }
+      picture.bytes = new Uint8Array(await png.arrayBuffer());
+      if (panel?.picture !== picture) return;
+      const size = png.size < 1024 * 1024 ? Math.ceil(png.size / 1024) + ' KB' :
+        (png.size / 1024 / 1024).toFixed(1) + ' MB';
+      $('picture-size').textContent = canvas.width + ' × ' + canvas.height + ' · ' + size;
+      $('picture-status').textContent = '';
+      canvas.id = 'picture-preview';
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', 'Picture to send');
+      $('picture-review').prepend(canvas);
+      $('picture-send').disabled = false;
+      return;
+    }
+  } catch {
+    if (panel?.picture === picture) finishPicture('Couldn’t open that picture. Try a PNG or JPEG.');
+  } finally {
+    image?.close();
+  }
+}
+
+// One command at a time. A late reply cannot advance a different upload.
+function pictureCommand(picture, command) {
+  if (picture.socket.readyState !== WebSocket.OPEN) return finishPicture('The screen disconnected.');
+  picture.socket.send('picture ' + picture.id + ' ' + command);
+  picture.timer = setTimeout(() => {
+    if (panel?.picture === picture) finishPicture('Sending timed out. Try again.', true);
+  }, 30000);
+}
+$('picture-send').onclick = () => {
+  const picture = panel?.picture;
+  if (!current(panel) || !picture?.bytes || picture.id) return;
+  active.pictureNumber = (active.pictureNumber || 0) + 1;
+  if (active.pictureNumber > 999999999) return finishPicture('Reopen your screen to send more pictures.');
+  picture.id = String(active.pictureNumber);
+  picture.sent = 0;
+  $('picture-send').disabled = true;
+  $('picture-progress').max = picture.bytes.length;
+  $('picture-progress').value = 0;
+  $('picture-progress').hidden = false;
+  $('picture-status').textContent = 'Sending…';
+  pictureCommand(picture, 'start ' + picture.bytes.length);
+};
+function pictureReply(reply) {
+  const picture = panel?.picture;
+  if (!current(panel) || !picture?.id || reply.id !== picture.id) return;
+  clearTimeout(picture.timer);
+  if (reply.ok !== true) {
+    return finishPicture(typeof reply.error === 'string' ? reply.error : 'Couldn’t send the picture.');
+  }
+  if (reply.received !== picture.sent) return finishPicture('The picture transfer was interrupted.', true);
+  if (picture.finishing) return finishPicture('Sent. Paste it in the app.');
+  $('picture-progress').value = picture.sent;
+  if (picture.sent === picture.bytes.length) {
+    picture.finishing = true;
+    return pictureCommand(picture, 'send');
+  }
+  const chunk = picture.bytes.subarray(picture.sent, picture.sent + 48 * 1024);
+  picture.sent += chunk.length;
+  pictureCommand(picture, 'more ' + btoa(String.fromCharCode(...chunk)));
+}
 
 // WebKit needs the write itself inside the click. Supply plain text only
 // when the gateway answers, rejecting the item on cancellation or refusal.
@@ -756,7 +916,7 @@ function startWrite() {
   }
 }
 $('copy-device').onclick = event => {
-  if (!event.isTrusted || !current(panel) || panel.writing || active.copy) return;
+  if (!event.isTrusted || !current(panel) || panel.writing || panel.picture || active.copy) return;
   panel.write = startWrite();
   transfer('copy', true);
 };
@@ -1675,6 +1835,8 @@ function hereReply(session, reply) {
   if (!session.id || reply.id !== session.id || reply.ok !== true || reply.screen !== previous.screen) return;
   if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
   session.id = null;
+  session.picture = reply.picture === true && typeof createImageBitmap === 'function';
+  if (panel) pictureControls();
   if (typeof reply.session === 'string') session.generation = reply.session;
   if (session.own && typeof reply.key === 'string') previous.key = reply.key;
   // The first picture of a new Home already says how to start.
@@ -1728,6 +1890,8 @@ function verify(session) {
   controls(true);
   session.rfb.focus();
   collapseLater();
+  if (session.picture && !changed) session.choosing?.();
+  else session.choosing = null;
 }
 
 function wake(session, checkedAccess) {
@@ -2031,6 +2195,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       let reply;
       try { reply = JSON.parse(event.data); } catch { return; }
       if (reply?.to === 'here') hereReply(session, reply);
+      else if (reply?.to === 'picture') pictureReply(reply);
       else if (reply && !session.paused) textReply(session, reply);
       else if (session.paused && ['copy', 'clip'].includes(reply?.to)) session[reply.to] = null;
     });
@@ -2172,6 +2337,8 @@ window.addEventListener('offline', () => {
   const session = active;
   if (!session?.live) return;
   if (session.paused) return suspend(session);
+  // If this socket survives, release its draft before filtering out sends.
+  if (panel?.picture) finishPicture('', true);
   const socket = session.socket, send = socket.send;
   session.releases = [];
   socket.send = data => {

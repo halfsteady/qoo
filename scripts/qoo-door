@@ -44,6 +44,11 @@ And for any screen:
 
     type TEXT         type that where they are, whatever letters it has
     clip TEXT         put that on their clipboard
+    picture N start BYTES | more BASE64 | send | cancel
+                      A PNG for that clipboard, if here said "picture": true.
+                      Up to 8 MiB, in pieces of up to 48 KiB before encoding.
+                      Each answer says "to": "picture", "id": "N", and how
+                      many bytes it has "received" so far or an "error".
     copy              what is on it? (these three are answered, in JSON:
                       {"to": "copy", "ok": true, "text": "..."}, or an "error";
                       a copy may take a while, and nothing waits for it)
@@ -104,6 +109,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 HEAD_MOST = 16 * 1024          # of a request
 FRAME_MOST = 4 * 1024 * 1024   # of what a browser sends in one go
 PIECE = 64 * 1024
+PICTURE_MOST = 8 * 1024 * 1024
 TYPE_MOST, CLIP_MOST = 2000, 256 * 1024  # letters: typed at once, and copied
 SAID_MOST = FRAME_MOST + 65536 # of what they sent, waiting for its turn ...
 SAID_FIRST = 64 * 1024         # ... and before their screen is there
@@ -175,6 +181,64 @@ class Qoo:
         if not reply:
             raise ConnectionError("qoo has stopped")
         return json.loads(reply)
+
+
+class Picture:
+    """One picture from a page. The draft belongs to a separate control socket.
+    Closing it without png-set leaves the clipboard exactly as it was."""
+
+    def __init__(self, qoo, whose):
+        self.qoo, self.whose = qoo, whose
+        self.draft = None
+
+    def close(self):
+        if self.draft:
+            self.draft.writer.close()
+            self.draft = None
+
+    async def receive(self, words):
+        number, _, rest = words.partition(" ")
+        action, _, body = rest.partition(" ")
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", number):
+            return {"id": "", "ok": False, "error": "Which picture?"}
+        if self.draft and self.number != number:
+            return {"id": number, "ok": False, "error": "Another picture is being sent."}
+
+        def fail(why):
+            self.close()
+            return {"id": number, "ok": False, "error": why}
+
+        if action == "start" and not self.draft:
+            if not re.fullmatch(r"[1-9][0-9]{0,6}", body) or not 33 <= int(body) <= PICTURE_MOST:
+                return fail("Choose a picture up to 8 MB.")
+            draft = Qoo()
+            await draft.open(self.qoo.path)
+            self.draft, self.number, self.total, self.received = draft, number, int(body), 0
+        elif not self.draft:
+            return fail("Send the picture again.")
+        elif action == "cancel" and not body:
+            self.close()
+        elif action == "more" and 0 < len(body) <= PIECE:
+            try:
+                count = len(base64.b64decode(body, validate=True))
+            except ValueError:
+                return fail("Could not read the picture.")
+            if not count or count > self.total - self.received:
+                return fail("The picture is larger than expected.")
+            # Split at complete groups of four, within qoo's control line limit.
+            for start in range(0, len(body), 16000):
+                told = await self.draft.cmd("clip", self.whose, "png-more", body[start:start + 16000])
+                if not told.get("ok"):
+                    return fail(told["error"])
+            self.received += count
+        elif action == "send" and not body and self.received == self.total:
+            told = await self.draft.cmd("clip", self.whose, "png-set", self.total)
+            self.close()
+            if not told.get("ok"):
+                return fail(told["error"])
+        else:
+            return fail("Could not read the whole picture.")
+        return {"id": number, "ok": True, "received": self.received}
 
 
 class Late(Exception):
@@ -1645,6 +1709,7 @@ class Door:
             web.at = {"screen": "main"}
             if screen:
                 web.at = {"screen": "own", "visit": screen.visit, "key": web.key, "touchSizes": True, **web.personal}
+            web.at["picture"] = True
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             if web.quick:
@@ -1727,6 +1792,7 @@ class Door:
     async def do(self, web, said, writer, screen, whose):
         """All of that, in the order it came."""
         copying, turn = None, screen.words if screen else asyncio.Lock()
+        picture = Picture(self.qoo, whose)
         try:
             while True:
                 kind, data = await said.get()
@@ -1761,6 +1827,9 @@ class Door:
                     screen.wishes.pop(web, None)
                     if screen.wishes:
                         await asyncio.shield(self.fit(screen))
+                elif what == "picture":
+                    async with turn:
+                        await self.tell(web, what, picture.receive(words))
                 elif what in ("type", "clip"):
                     async with turn:
                         await self.tell(web, what, self.text(whose, what, words))
@@ -1770,6 +1839,7 @@ class Door:
                     # (An app may be slow over it. Their mouse is not to wait for that.)
                     copying = asyncio.ensure_future(self.tell(web, what, self.text(whose, what, "")))
         finally:
+            picture.close()
             if copying:
                 copying.cancel()
                 await asyncio.gather(copying, return_exceptions=True)

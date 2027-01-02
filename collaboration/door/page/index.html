@@ -175,6 +175,19 @@
         <p id="device-help">First copy text in the remote app.</p>
         <p id="received-direct" role="status"></p>
       </div>
+      <div id="picture" hidden>
+        <button id="pick-picture">Send a picture…</button>
+        <input type="file" id="picture-file" accept="image/*" hidden>
+        <div id="picture-review" hidden>
+          <p id="picture-size"></p>
+          <progress id="picture-progress" aria-label="Picture sent" hidden></progress>
+          <div>
+            <button id="picture-send" class="primary" aria-describedby="picture-size" disabled>Send</button>
+            <button id="picture-cancel">Cancel</button>
+          </div>
+        </div>
+        <p id="picture-status" role="status"></p>
+      </div>
       <p id="manual-reason" role="status"></p>
       <details id="by-hand">
         <summary>Transfer by hand</summary>
