@@ -136,6 +136,22 @@ function aim(g, p, x, y) {
   return (p.aim = best);
 }
 
+/* Whether they have pointed at it since it began. (Where one was when one sat down says nothing.) */
+const before = new WeakMap();
+function been(p) {
+  if (!before.has(p.at)) before.set(p.at, [p.at.x, p.at.y]);
+  const was = before.get(p.at);
+  if (was !== true && (p.down || p.at.x !== was[0] || p.at.y !== was[1])) before.set(p.at, true);
+  return before.get(p.at) === true;
+}
+/* The line that is shown to the one whose turn it is: as an offer, or as what they have their finger on. */
+function shown(g) {
+  const all = g.phase === "play" ? g.players.filter((p) => !p.bot && !p.away && been(p)) : [];
+  if (g.won || !all.includes(g.turn)) return null;
+  const e = aim(g, g.turn, g.turn.at.x, g.turn.at.y);
+  return e < 0 ? null : { e, held: !!g.turn.down };
+}
+
 function line(g, p, e) {
   if (g.lines[e] !== FREE) return;
   const s = shape(g.n), closed = s.near[e].filter((b) => s.sides[b].every((i) => i === e || g.lines[i] !== FREE));
@@ -223,8 +239,8 @@ function stroke(c, [x1, y1, x2, y2], color, wide, k = 1) {
 }
 
 function draw(c, g) {
-  const s = shape(g.n), by = (seat) => g.players.find((p) => p.seat === seat), turn = g.phase === "play" && !g.won && g.turn && !g.turn.bot && !g.turn.away ? g.turn : null;
-  const e = turn ? aim(g, turn, turn.at.x, turn.at.y) : -1, since = (at, ms) => { const t = g.now - at; return t < 0 || t > ms ? 1 : t / ms; };
+  const s = shape(g.n), by = (seat) => g.players.find((p) => p.seat === seat), { e, held } = shown(g) ?? { e: -1 }, { turn } = g;
+  const since = (at, ms) => { const t = g.now - at; return t < 0 || t > ms ? 1 : t / ms; };
   g.boxes.forEach((seat, b) => {
     const p = by(seat), got = g.got.find((x) => x.b === b);
     if (!p) return;
@@ -236,7 +252,7 @@ function draw(c, g) {
     }
     box(c, g, s, b, p, Math.max(size, 0.05), alpha);
   });
-  if (e >= 0) for (const b of s.near[e]) if (s.sides[b].filter((i) => g.lines[i] === FREE).length === 1) box(c, g, s, b, turn, 1, 0.35);
+  if (e >= 0) for (const b of s.near[e]) if (s.sides[b].filter((i) => g.lines[i] === FREE).length === 1) box(c, g, s, b, turn, 1, held ? 0.4 : 0.2);
   c.lineCap = "round";
   const last = g.won ? [] : g.players.map((p) => g.last?.[p.seat]);
   g.lines.forEach((seat, i) => {
@@ -245,14 +261,18 @@ function draw(c, g) {
     if (last.includes(i) && p) stroke(c, s.ends[i], p.color + "/40", 17, g.fresh?.e === i ? since(g.fresh.since, 130) : 1);
     stroke(c, s.ends[i], last.includes(i) && p ? p.color : "#d5def0", 7, g.fresh?.e === i ? since(g.fresh.since, 130) : 1);
   });
-  if (e >= 0) {
-    stroke(c, s.ends[e], turn.color + (turn.down ? "/45" : "/25"), turn.down ? 26 : 18);
-    stroke(c, s.ends[e], turn.color + (turn.down ? "" : "/75"), turn.down ? 10 : 7);
+  if (held) {
+    stroke(c, s.ends[e], turn.color + "/45", 26);
+    stroke(c, s.ends[e], turn.color, 10);
+  } else if (e >= 0) { // (dashed: it is not there yet)
+    c.setLineDash([5, 12.5]);
+    stroke(c, s.ends[e], turn.color + "/85", 5, 0.72);
+    c.setLineDash([]);
   }
   c.fillStyle = "#f2f6ff";
   for (let r = 0; r <= g.n; r++) for (let i = 0; i <= g.n; i++) { c.beginPath(); c.arc(EDGE + i * CELL, EDGE + r * CELL, 6.5, 0, 7); c.fill(); }
-  if (e >= 0) { // (its ends are larger: a finger hides the rest)
-    const [x1, y1, x2, y2] = s.ends[e], r = turn.down ? 13 : 9;
+  if (held) { // (its ends are larger: a finger hides the rest)
+    const [x1, y1, x2, y2] = s.ends[e], r = 13;
     for (const [x, y] of [[x1, y1], [x2, y2]]) { c.fillStyle = turn.color; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.fillStyle = "#ffffff"; c.beginPath(); c.arc(x, y, r - 4, 0, 7); c.fill(); }
   }
   const run = g.run, age = run ? g.now - run.since : -1;
@@ -282,7 +302,7 @@ export default function Dots({ settings }) {
       g.run = null;
       g.sly = Math.random() < 0.7; // (now and then it only sees what is there)
     },
-    release(g, p, x, y, e) { const at = aim(g, p, x, y); if (at >= 0 && !e.cancelled) line(g, p, at); },
+    release(g, p, x, y, e) { const at = aim(g, p, x, y); if (at >= 0 && !e.cancelled && (been(p) || !e.key)) line(g, p, at); }, // (by the keys: none that is not shown)
     way,
     bot,
   });
