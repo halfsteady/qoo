@@ -240,6 +240,14 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #paste-device:not([hidden]) ~ #copy-device { margin-top: 18px }
 #direct p:not(:empty) { margin-top: 5px }
 #direct [role=status], #manual-reason { color: var(--ink); font-weight: 550 }
+#direct:not([hidden]) + #picture { margin-top: 18px }
+#transfer:has(#picture-review:not([hidden])) :is(#direct, #pick-picture, #manual-reason, #by-hand) { display: none }
+#picture-preview { display: block; max-width: 100%; max-height: min(180px, 32dvh); margin: auto; border-radius: 6px; background: var(--bg) }
+#picture-progress { width: 100%; margin-top: 10px; accent-color: var(--accent) }
+#picture-review > div { display: flex; margin-top: 12px; gap: 10px }
+#picture-send { margin: 0 }
+#picture-size, #picture-status { text-align: center }
+#picture-status { color: var(--ink); font-weight: 550 }
 #by-hand summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: 12px 0 }
 #by-hand { margin-top: 16px; border-top: 1px solid var(--line) }
 #direct[hidden] ~ #by-hand { border: 0 }
