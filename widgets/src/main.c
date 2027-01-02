@@ -84,9 +84,16 @@ static cairo_status_t png_out(void *file, const unsigned char *data, unsigned n)
 	return fwrite(data, 1, n, file) == n ? CAIRO_STATUS_SUCCESS : CAIRO_STATUS_WRITE_ERROR;
 }
 
+struct out {
+	int fd;
+	bool asked; // it has said something: an answer may come
+};
+
 static void say_out(void *data, const char *line) {
-	int fd = *(int *)data;
+	struct out *to = data;
+	int fd = to->fd;
 	if (fd < 0) return;
+	to->asked = true;
 	struct str out = {0};
 	str_puts(&out, "w 0 ");
 	for (const char *p = line; *p; p++) str_add(&out, *p == '\n' || *p == '\r' ? " " : p, 1); // (one line is one thing)
@@ -100,7 +107,8 @@ static void say_out(void *data, const char *line) {
 }
 
 /* Without a window: run it until nothing comes any more, or for so long. */
-static void settle(struct scene *scene, int hub, double ms) {
+static void settle(struct scene *scene, struct out *to, double ms) {
+	int hub = to->fd;
 	double frame_at = 0;
 	double until = now_ms() + ms, quiet = now_ms() + (hub < 0 ? 0 : 400);
 	struct str in = {0};
@@ -113,6 +121,7 @@ static void settle(struct scene *scene, int hub, double ms) {
 		double now = now_ms(), left = fmin(until, quiet) - now;
 		if (left <= 0 || scene->error) break;
 		double next = scene_next(scene);
+		if (!to->asked && !scene->animation && !scene->dirty && (next <= 0 || next > left)) break; // (nothing can come)
 		if (scene->animation && !frame_at) frame_at = now + 16; // simulate a screen
 		if (frame_at) left = fmin(left, fmax(0, frame_at - now));
 		struct pollfd p = {.fd = hub, .events = POLLIN};
@@ -221,7 +230,8 @@ int main(int argc, char **argv) {
 	FILE *out = shot ? fopen(shot, "wb") : NULL; // (it could not be opened later)
 	if (!free_ && !sandbox(assets)) return 1;
 	struct scene *scene = scene_new(prelude, false);
-	scene->hooks = (struct hooks){.say = say_out, .data = &hub};
+	struct out to = {.fd = hub};
+	scene->hooks = (struct hooks){.say = say_out, .data = &to};
 	if (source && scene_load(scene, source, "widget.jsx")) meta_read(scene, &w, &h, &scene->clear);
 	if (aw > 0) w = aw;
 	if (ah > 0) h = ah;
@@ -237,13 +247,13 @@ int main(int argc, char **argv) {
 			*end = '\0'; // (nothing comes after it before something is asked for)
 		} else {
 			start.n = 0;
-			hub = -1;
+			hub = to.fd = -1;
 		}
 	}
 	if (!start.n) str_fmt(&start, "{\"store\":%s,\"settings\":%s,\"still\":true,\"sample\":%s}", store, settings, sample ? "true" : "false");
 	scene_start(scene, start.s);
 	scene_size(scene, w, h);
-	settle(scene, hub, wait > 0 ? wait : hub >= 0 ? 6000 : 1);
+	settle(scene, &to, wait > 0 ? wait : hub >= 0 ? 6000 : 1);
 	if (out) {
 		w = fminf(w, 4000);
 		h = fminf(h, 4000);

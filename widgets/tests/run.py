@@ -2443,6 +2443,38 @@ def test_search():
     assert found("world clocks for my team", sentence=False) == [], "where no new one can be asked for it is only a search"
 
 
+def test_pictures_soon():
+    """The pictures in the list are there soon: none waits for an answer to what it has not asked. One that does something later is waited for."""
+    import asyncio
+    import tempfile
+    from unittest.mock import patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run(folder):
+        h = hub.Hub()
+        h.built_in, h.few = folder, asyncio.Semaphore(1) # (one after the other)
+        for n in range(8):
+            with open(os.path.join(folder, f"w{n}.jsx"), "w") as f:
+                f.write(f"export default () => <Text>{n}</Text>")
+        try:
+            start = time.time()
+            for n in range(8):
+                assert (await h.preview(f"w{n}"))[:4] == b"\x89PNG", n
+            took = time.time() - start
+            assert took < 3, f"eight pictures took {took:.1f} s"
+            late = "export default () => { useEffect(() => { const id = setTimeout(() => { throw new Error('later'); }, 250); return () => clearTimeout(id); }, []); return null; }"
+            said = await h.command({"op": "check", "source": late})
+            assert "later" in json.dumps(said), said
+        finally:
+            h.threads.shutdown()
+
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, HOME=folder,
+            XDG_RUNTIME_DIR=folder, XDG_CACHE_HOME=folder,
+            QOO_WIDGETS_DATA=folder, QOO_SOCKET=os.path.join(folder, "none")):
+        asyncio.run(run(folder))
+
+
 def test_found():
     """Those on the desktops: in a list, gone to, brought, taken away and put back; and in Apps."""
     with Session("found") as q:
@@ -5017,7 +5049,7 @@ def test_named_by_touch():
         click(75, 280) # Yours
         time.sleep(2)
         click(343 + 14, 538 - 16)
-        wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
+        wait_for(lambda: picture().crop((52, 425, 112, 443)).getextrema()[1] > 200, "the page") # ("Your own...": its picture comes later)
         time.sleep(0.6)
         q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
         assert q.window_of("qoo.widgets") and len(q.run("list")["widgets"]) == 1, "it was added"
