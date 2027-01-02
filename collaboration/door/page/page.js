@@ -912,7 +912,7 @@ function pictureReply(reply) {
 // Ask what the screen offers before the tap. A PNG-only clipboard needs a
 // different ClipboardItem at the time of the tap. Never fetch data to decide.
 function pictureFormats() {
-  $('from-screen').hidden = !active.getPicture;
+  $('from-screen').hidden = true;
   panel.pngOnly = false;
   $('device-help').textContent = 'First copy text in the remote app.';
   if (active.getPicture) requestPicture('formats');
@@ -934,13 +934,19 @@ function clearDownload(message = '', cancel = true) {
     $('get-picture-preview').removeAttribute('src');
     $('save-picture').removeAttribute('href');
     URL.revokeObjectURL(panel.url);
-    panel.url = null;
+    panel.url = panel.backTo = null;
   }
-  $('get-picture-review').hidden = $('get-picture-progress').hidden = $('get-picture-cancel').hidden = true;
+  $('get-picture-review').hidden = $('get-picture-actions').hidden = true;
+  $('get-picture-progress').hidden = $('get-picture-cancel').hidden = true;
   $('get-picture-size').textContent = '';
   $('get-picture-status').textContent = message;
   updateTransfer();
 }
+$('get-picture-back').onclick = () => {
+  const button = panel.backTo;
+  clearDownload();
+  button.focus();
+};
 $('get-picture-cancel').onclick = () => clearDownload();
 $('get-picture').onclick = event => {
   if (event.isTrusted && !$('get-picture').disabled) requestPicture('start');
@@ -980,14 +986,17 @@ function getPictureReply(reply) {
   if (!current(panel) || !request || request.complete || reply.id !== request.id) return;
   clearTimeout(request.timer);
   if (reply.ok !== true) {
-    return clearDownload(typeof reply.error === 'string' ? reply.error : 'Couldn’t get the picture.', false);
+    const error = reply.error === 'there is no PNG on that clipboard' ?
+      'There is no picture on the clipboard.' : reply.error;
+    return clearDownload(typeof error === 'string' ? error : 'Couldn’t get the picture.', false);
   }
   if (request.formats) {
     clearDownload();
+    $('from-screen').hidden = reply.png !== true;
     panel.pngOnly = reply.png === true && reply.text === false;
-    if (panel.pngOnly) $('device-help').textContent = 'Copy the picture or get it below to save it.';
+    if (panel.pngOnly) $('device-help').textContent = 'Copy the picture or save it below.';
     else if (reply.png === true && reply.text === true) {
-      $('device-help').textContent = 'Copy the text or choose Get picture below.';
+      $('device-help').textContent = 'Copy the text or save the picture below.';
     }
     return;
   }
@@ -1033,7 +1042,8 @@ async function showPicture(request) {
   save.download = 'qoo-' + date.slice(0, 16).replace('T', '-').replace(':', '') + '.png';
   save.href = panel.url;
   $('get-picture-size').textContent = pictureSize(image.naturalWidth, image.naturalHeight, blob.size);
-  $('get-picture-review').hidden = false;
+  panel.backTo = $(request.direct ? 'copy-device' : 'get-picture');
+  $('get-picture-review').hidden = $('get-picture-actions').hidden = false;
   $('get-picture-progress').hidden = $('get-picture-cancel').hidden = true;
   const status = $('get-picture-status');
   status.textContent = '';

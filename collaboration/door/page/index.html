@@ -176,14 +176,17 @@
         <p id="received-direct" role="status"></p>
       </div>
       <div id="from-screen" hidden>
-        <button id="get-picture">Get picture</button>
+        <button id="get-picture">Save picture…</button>
         <progress id="get-picture-progress" aria-label="Picture received" hidden></progress>
         <button id="get-picture-cancel" hidden>Cancel</button>
-        <p id="get-picture-status" role="status"></p>
         <div id="get-picture-review" hidden>
           <img id="get-picture-preview" alt="Picture from the screen">
           <p id="get-picture-size"></p>
+        </div>
+        <p id="get-picture-status" role="status"></p>
+        <div id="get-picture-actions" hidden>
           <a id="save-picture" class="primary" download>Save to this device</a>
+          <button id="get-picture-back">Back</button>
         </div>
       </div>
       <div id="picture" hidden>
