@@ -7202,7 +7202,7 @@ def test_game_nightwatch():
     """Night watch: who shoots what, lights that go out, who is out comes back after the wave, what is caught helps all,
     the computer flies for who goes away, the end of a night and the next one, and how hard it is."""
     waves = """WAVES.splice(0, 8,
-      ["one", (g) => come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300})],
+      ["one", (g) => { g.players[1] && (g.players[1].safe = 5); come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300}); }],
       ["through", (g) => come(g, 0, "beetle", {from: 0.5, hp: 1, in: 400})],
       ["out", (g) => { g.players[1].shield = 1; come(g, 0, "beetle", {from: 0.8, hp: 90, in: 300}); }],
       ["gift", (g) => { g.out(g.players[1]); g.players[0].shield = 1; come(g, 0, "beetle", {from: 0.5, hp: 90, in: 300}); g.gifts.push({kind: "shield", x: g.w * 0.8, y: 200, t: 0}); }],
@@ -7222,10 +7222,15 @@ export default function"""
         # A ship is a little over the pointer, where a finger does not cover it.
         g.press(1, 96, 500)
         g.press(kim, 384, 500)
+        def named(): # (who it is stands over the ship, as long as nothing can touch it)
+            image, (x, y, *_) = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), g.board["at"]["Kim"]
+            return sum(image.getpixel((round(x + dx), round(y + 46 - 37)))[:3] == image.getpixel((round(x), round(y + 46 - 11)))[:3] for dx in (-14, 14))
+        wait_for(lambda: named() == 2, "the name over the ship")
         time.sleep(1)
         g.press(1, 96, 500)
         x, y, *_ = g.until(lambda: g.board["at"]["1"][0] < 130 and g.board["at"]["1"], "the ship to be there")
         assert abs(x - 96) < 8 and 30 < 500 - 46 - y < 80, (x, y)
+        wait_for(lambda: named() == 0, "nothing over the ship, when one has to look there")
         g.until(lambda: g.one("1")["points"] == 40, "what has come over the first one's ship")
         assert g.one("Kim")["points"] == 0 and g.board["lit"] == 10, g.board
         # Nobody is where the next one comes: a light goes out.
@@ -7256,11 +7261,14 @@ export default function"""
         assert g.points >= 40 + 100 + 500, g.points
         assert wait_for(lambda: q.data(g.id).get("nights"), "the next night")["night"] == 2
     # And all of the night, by the computer: two make it mostly in the first, and not any more in the fifth.
-    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length})"
-    first = by_itself("nightwatch", tell=tell)
+    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length, lost: g.losses ?? 0})"
+    lost = [("  g.lit[best] = false;\n", "  g.lit[best] = false;\n  g.losses = (g.losses ?? 0) + 1;\n")]
+    first = by_itself("nightwatch", tell=tell, changes=lost)
+    second = by_itself("nightwatch", tell=tell, changes=[*lost, ("nights.night : 1", "nights.night : 2")])
     fifth = by_itself("nightwatch", tell=tell, rounds=12, changes=[("nights.night : 1", "nights.night : 5")])
     won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
-    assert won(first) >= 0.5 and won(fifth) <= 0.4, (first, fifth)
+    assert won(first) >= 0.7 and won(second) <= won(first) - 0.15 and won(fifth) <= 0.4, (first, second, fifth)
+    assert sum(r["lost"] for r in first) >= 1.2 * len(first), f"the lights are in no danger: {first}"
     assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
 
 
