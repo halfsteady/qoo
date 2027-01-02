@@ -171,7 +171,7 @@ export default function Stars() {
 ```
 
 **useGame({ … })**, all optional:
-- `players: [min, max]`, `bots: n` (or true: up to the fewest) with `bot(g, p, dt)`, `time`, `fps` (30, or 60).
+- `players: [min, max]`, `bots: n` (or true: up to the fewest) with `bot(g, p, dt)`, `time`, `fps` (30, or 60), `unit: "%"` what stands behind the points.
 - `field`: `[w, h]` for a board of a fixed shape. Otherwise it has the shape of the widget and is about
   480 × 480 large (`field: 700`: about 700 × 700; or `(w, h) => w > h ? [600, 400] : [400, 600]`). All places are in these units and it is made to fit: never use the
   size of the widget. `g.w`, `g.h`.
@@ -181,22 +181,24 @@ export default function Stars() {
   button; the space bar does it, too). A finger covers what it is on and has no hovering: where the place matters, show it while `p.down` and take it at
   `release`, unless `e.cancelled`. `way(g, p, x, y)`: they pressed an arrow or WASD, or, in a game without `release`, slid a finger: x, y are −1, 0 or 1.
 - `turns: true`: one after the other. `g.turn` is whose turn it is, `press` comes only from them, `g.next()` goes on to the
-  next one (`g.next(p)`: to p). `bot` is called once when it is the computer's turn. No `step` is needed.
+  next one (`g.next(p)`: to p). `bot` is called once when it is the computer's turn, or that of somebody who is away and for whom it goes on (`p.bot || p.auto`; only `p.away`: they can still come back, so do nothing for them). The game says so, and asks if only one is left. No `step` is needed.
 - `together: true`: all of them against the game. Count in `g.points`. The best result is remembered.
 - `open: true`: no rounds and no waiting, whoever presses takes part (a puzzle, a shared board).
 - With `turns` or `open` the round is kept, also when qoo starts anew: then everything you put on `g` and `p` must be plain data.
 
-**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `out`;
+**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `auto` (the computer plays for them until they are back), `out`, `backIn` (seconds until they are in it again);
 `p.at.x`, `p.at.y` where they point (the arrow keys move that, too), `p.down` (they press), `p.way.x`, `p.way.y` (arrows held). Put your own on it.
 
 **g** also has: `g.end(p)` they have won (`[p, q]`: both, nothing: a draw, a text: what to say instead); `g.out(p)` is out, and the last one left has won;
+`g.out(p, 2)` is out for two seconds, which the line with everybody in it counts down, and then `join(g, p)` is called again (with `step`: leave out who is `p.out`);
+`g.free(edge, more)` a place `[x, y]` to begin at, with most room from every pointer and player (`p.x`, `p.y`), and from the places in `more`;
 `g.ready()` 3, 2, 1 again, after a goal; `g.later(ms, fn)` in this round (with turns nobody can press until then);
 `g.animate(ms)` draws for so long, for a piece that moves in a game without `step`: take the time from `g.now` (ms);
 `g.by(e)` the player of an event, or null if it is not for them now (they do not play, or it is not their turn); `g.follow(p, most)`; `g.time` left, `g.clock` gone, in seconds; `g.round`.
-To look at: `g.name(c, p, x, y)` their name in their colour, `g.burst(x, y, color)`, `g.float(x, y, "+5", color)`,
+To look at: `g.name(c, p, x, y)` their name in their colour (draw it with each one's piece: then it is not written beside their pointer as well, which would cover the field), `g.sign(p)` one or two letters to put on what is theirs (no two players have the same), `g.burst(x, y, color)`, `g.float(x, y, "+5", color)`,
 `g.icon(c, "crown", x, y, size, color)` any Lucide icon (a last `true` fills it), `g.repaint()` draws `back` again.
 
-**`<Game of={game} how="…" back={(c, g) => } draw={(c, g) => } />`**: `how` is one short sentence: what to do to win. `back` is what stays
+**`<Game of={game} how="…" back={(c, g) => } draw={(c, g) => } />`**: `how` is one short sentence: what to do to win. What there is to say while they play is in the line above: the whole field is yours. `back` is what stays
 the same during a round (drawn once: put the ground and the grid there), `draw` all that changes. Elements between `<Game>` and `</Game>` lie over the field, for a board
 made of boxes or a line to type in: `onClick={(e) => { const p = game.by(e); if (p) … }}`. For the picture in the list:
 `sample: { players: [{ name: "Ana", color: "#4299ff", points: 7 }, …], run: 8 }` plays 8 seconds with `bot`.

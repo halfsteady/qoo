@@ -1343,7 +1343,8 @@ void qoo_own_people(struct qoo_audience *audience) {
 		qoo_audience_icon(audience, cursor, &other->carried, x, y);
 		show(audience, other->image, &other->drawn, cursor->images[shape],
 			x - cursor->hot[shape][0], y - cursor->hot[shape][1]);
-		show(audience, other->tag, &other->named, cursor->label, x + 14, y + 26);
+		show(audience, other->tag, &other->named,
+			qoo_widget_names(cursor) ? NULL : cursor->label, x + 14, y + 26);
 		qoo_launcher_fade(own->launcher, other->tag);
 	}
 	while (audience->nother > n) {

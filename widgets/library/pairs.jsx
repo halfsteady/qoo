@@ -140,7 +140,7 @@ function table(c, g) { // what lies still
       c.beginPath(); c.roundRect(-fw / 2 + 2, -fh / 2 + 2, fw - 4, fh - 4, fw * 0.16); c.fill(); c.stroke();
       g.icon(c, PICTURES[what][0], 0, -fh * 0.05, fw * 0.5, color);
       c.fillStyle = color; c.font = `700 ${Math.round(fw * 0.17)}px sans`; c.textAlign = "right"; c.textBaseline = "middle"; // (and whose it is, for who cannot tell the colours)
-      c.fillText((p?.name ?? "").slice(0, 1).toUpperCase(), fw / 2 - fw * 0.1, fh / 2 - fw * 0.16);
+      c.fillText(p ? g.sign(p) : "", fw / 2 - fw * 0.1, fh / 2 - fw * 0.16);
     } else if (g.open.some((o) => o.i === i)) {
       c.fillStyle = "#000000/22";
       c.beginPath(); c.roundRect(-fw / 2, -fh / 2, fw, fh, fw * 0.16); c.fill();

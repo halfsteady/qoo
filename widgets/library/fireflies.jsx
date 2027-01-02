@@ -68,7 +68,7 @@ function roll(g, p) {
   g.animate(THROW + 60);
   after(g, THROW, () => {
     const all = choices(g, p);
-    if (p.bot || p.away || drawn) return go(g, p, pick(g, p, all));
+    if (p.bot || p.auto || drawn) return go(g, p, pick(g, p, all));
     // (Nothing to choose: it goes by itself in a moment, or at a press.)
     if (all.length === 1) { const { die } = g; setTimeout(() => { if (g.die === die && g.step === "go" && g.turn === p && g.phase === "play") g.later(0, () => go(g, p, all[0])); }, 350); }
   });
@@ -288,8 +288,8 @@ function told(c, { text, color }) {
 function draw(c, g) {
   const part = (since, ms) => { const t = g.now - since; return t < 0 || t > ms ? 1 : t / ms; }, by = (seat) => g.players.find((p) => p.seat === seat);
   const turn = g.phase === "play" && !g.turn.bot && !g.turn.away ? g.turn : null, f = g.flown, k = f ? part(f.since, f.ms) : 1, back = f?.hits.length ? part(f.since + f.ms, 480) : 1;
-  const first = (p) => p.name.slice(0, 1).toUpperCase(), rolling = g.die && part(g.die.since, THROW);
-  for (const p of g.players) p.sign = g.players.some((o) => o !== p && first(o) === first(p)) ? first(p) + p.name.slice(1, 2).toLowerCase() : first(p);
+  const rolling = g.die && part(g.die.since, THROW);
+  for (const p of g.players) p.sign = g.sign(p);
   // Whose turn it is: their corner is lit. And what has come home shines.
   for (const p of g.players) {
     const q = corner(g, p), [x, y] = grass(q), [lx, ly] = lantern(q), home = p.lights.filter((n, i) => n === HOME && !(k < 1 && f.seat === p.seat && f.i === i)).length;

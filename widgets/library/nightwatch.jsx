@@ -439,10 +439,11 @@ function ship(c, g, p) {
   c.stroke(HULL[p.seat % 4]);
   c.restore();
   c.fillStyle = p.ink; // (it stays upright: letters that turn have to be made anew for every picture)
-  c.font = "700 11px sans";
+  const sign = g.sign(p);
+  c.font = `700 ${sign.length > 1 ? 9.5 : 11}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText(p.name.slice(0, 1).toUpperCase(), Math.round(p.x), Math.round(p.y + 2));
+  c.fillText(sign, Math.round(p.x), Math.round(p.y + 2));
 }
 function spark(c, g, p) { // somebody who is out: a small light, that can still catch something
   c.fillStyle = p.color + "/22";

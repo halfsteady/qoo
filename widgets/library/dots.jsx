@@ -208,11 +208,6 @@ function ground(c, g) {
   c.stroke();
 }
 
-/* Their first letter; two, if somebody else begins with the same. */
-function sign(g, p) {
-  const first = (o) => o.name.slice(0, 1).toUpperCase();
-  return g.players.some((o) => o !== p && first(o) === first(p)) ? first(p) + p.name.slice(1, 2).toLowerCase() : first(p);
-}
 const spring = (k) => (k >= 1 ? 1 : 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2);
 
 function box(c, g, s, b, p, size, alpha) {
@@ -227,7 +222,7 @@ function box(c, g, s, b, p, size, alpha) {
   c.fillStyle = light; c.fill();
   if (!g.won || g.now - g.won.since < 2500) { // (after that there is something to read over them)
     c.fillStyle = p.ink + "/80"; c.font = `700 ${30 * size}px sans`; c.textAlign = "center"; c.textBaseline = "middle";
-    c.fillText(sign(g, p), x + m, y + m + 1);
+    c.fillText(g.sign(p), x + m, y + m + 1);
   }
   c.globalAlpha = 1;
 }

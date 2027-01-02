@@ -340,8 +340,6 @@ function think(g, p, dt) {
 /* ---- how it looks ---- */
 
 /* Their letter, and the next one too where somebody else has the same. */
-const first = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
-const sign = (g, p) => first(p) + (g.players.some((o) => o !== p && first(o) === first(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
 
 function outline(c, points, more = 0, g) {
   c.beginPath();
@@ -463,7 +461,7 @@ function hand(c, g, p) {
   c.fillStyle = p.color;
   c.beginPath(); c.arc(p.x - 0.8, p.y - 1.8, HAND - 13, 0, 7); c.fill();
   c.fillStyle = p.ink;
-  const text = sign(g, p);
+  const text = g.sign(p);
   c.font = `700 ${text.length > 1 ? 17 : 20}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";

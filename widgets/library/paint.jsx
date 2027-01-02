@@ -231,9 +231,6 @@ function runs(g) {
   }
   return g.runs;
 }
-/* Their letter, and the next one too where somebody else has the same. */
-const letter = (p) => (Array.from(p.name.trim())[0] ?? "?").toUpperCase();
-const sign = (g, p) => letter(p) + (g.players.some((o) => o !== p && letter(o) === letter(p)) ? (Array.from(p.name.trim())[1] ?? "").toLowerCase() : "");
 
 function painter(c, g, p, first) {
   const wide = p.wide > 0 ? WIDE : BRUSH;
@@ -256,7 +253,7 @@ function painter(c, g, p, first) {
   const left = Math.max(p.wide, p.fast) / LASTS;
   if (left > 0) { c.strokeStyle = p.fast > p.wide ? "#ffe14d" : "#ffffff"; c.lineWidth = 3.5; c.beginPath(); c.arc(p.x, p.y, 21, -1.571, -1.571 + left * 6.283); c.stroke(); }
   c.fillStyle = p.ink;
-  const text = sign(g, p);
+  const text = g.sign(p);
   c.font = `700 ${text.length > 1 ? 13 : 15}px sans`;
   c.textAlign = "center";
   c.textBaseline = "middle";
@@ -284,7 +281,7 @@ function draw(c, g) {
     if (m.size < 26) continue;
     c.globalAlpha = 0.26 * clamp((g.now - m.since) / 600, 0, 1);
     c.fillStyle = p.ink;
-    const text = sign(g, p);
+    const text = g.sign(p);
     c.font = `700 ${(m.size * (text.length > 1 ? 0.75 : 1)).toFixed(1)}px sans`;
     c.fillText(text, m.x, m.y);
   }
@@ -323,6 +320,7 @@ export default function Paint({ settings }) {
     time: clamp(Number(settings.seconds) || 75, 20, 600),
     field: 600,
     fps: 60,
+    unit: "%",
     start,
     join,
     step,

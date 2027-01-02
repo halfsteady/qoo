@@ -99,7 +99,7 @@ function above(r, ms) { // how high over its place it is by then
 
 /* ---- how it looks ---- */
 
-function piece(c, p, x, y, alpha = 1) {
+function piece(c, g, p, x, y, alpha = 1) {
   const r = CELL / 2 - 6;
   c.globalAlpha = alpha;
   c.fillStyle = p.color;
@@ -107,7 +107,7 @@ function piece(c, p, x, y, alpha = 1) {
   c.strokeStyle = "#ffffff/34"; c.lineWidth = 2.5;
   c.beginPath(); c.arc(x, y, r - 5, 0, 7); c.stroke();
   c.fillStyle = p.ink + "/70"; c.font = "700 17px sans"; c.textAlign = "center"; c.textBaseline = "middle";
-  c.fillText(p.name.slice(0, 1).toUpperCase(), x, y + 0.5);
+  c.fillText(g.sign(p), x, y + 0.5);
   c.globalAlpha = 1;
 }
 
@@ -118,13 +118,13 @@ function draw(c, g) {
     const r = lowest(g.board, col);
     c.fillStyle = turn.color + "/16";
     c.beginPath(); c.roundRect(middle(col) - CELL / 2 + 2, 2, CELL - 4, TALL - 4, 14); c.fill();
-    piece(c, turn, middle(col), 30, r < 0 ? 0.3 : 1);
+    piece(c, g, turn, middle(col), 30, r < 0 ? 0.3 : 1);
   }
   c.fillStyle = "#12151f";
   c.beginPath(); c.roundRect(4, TOP + 4, WIDE - 8, TALL - TOP - 8, 16); c.fill();
   g.board.forEach((v, i) => {
     const p = g.players.find((o) => o.seat === v), r = Math.floor(i / COLS);
-    if (p) piece(c, p, middle(i % COLS), height(r) - (g.last?.at === i ? above(r, ms) : 0), g.four && !g.four.includes(i) ? 0.3 : 1);
+    if (p) piece(c, g, p, middle(i % COLS), height(r) - (g.last?.at === i ? above(r, ms) : 0), g.four && !g.four.includes(i) ? 0.3 : 1);
   });
   // The board stands before them, with its holes.
   const wood = c.createLinearGradient(0, TOP, 0, TALL);

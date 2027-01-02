@@ -530,7 +530,7 @@ function hands(c, g, shapes) {
     // (Their name is at the pointer. This is for who cannot tell the colours.)
     const one = s.loops[0][0], x = at.x + one.x, y = at.y + one.y;
     c.fillStyle = p.color; c.beginPath(); c.arc(x, y, 14, 0, 7); c.fill();
-    c.fillStyle = p.ink; c.font = "700 19px sans"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(p.name.slice(0, 1).toUpperCase(), x, y + 0.5);
+    c.fillStyle = p.ink; c.font = `700 ${g.sign(p).length > 1 ? 14 : 19}px sans`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(g.sign(p), x, y + 0.5);
   }
 }
 
