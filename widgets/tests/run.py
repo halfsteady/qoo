@@ -2335,10 +2335,10 @@ def test_gallery_phone():
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
         library_shown(q, w)
-        press(337, 285)  # Numbers
-        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((309, 285))[2] > 75)
+        press(49, 314)  # Numbers, in a second row
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((20, 314))[2] > 75)
         q.shot("gallery-phone-numbers")
-        press(230, 405)
+        press(230, 434)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
         assert added["name"] == "This computer", added
 
