@@ -47,6 +47,7 @@
 #define MOST_PIXELS (16 << 20) // of a picture of one: 64 MB
 #define SHOWN_MS 4000      // what somebody looked for is in front, at least
 #define ROOM 16            // between one widget and the next
+#define TOP 44             // of a widget: there it says what it is
 #define PULL 9             // so near they are drawn to where they line up
 #define MOST_DOWN 16       // keys that somebody holds down in it
 #define DOWN_MS 100        // how often it is looked whether they still do
@@ -1041,8 +1042,26 @@ static void at_pointer(struct qoo_toplevel *toplevel, struct qoo_cursor *by, str
 	box->y = (int)y - box->height / 2;
 }
 
+/* How much of the others it would hide there: what part of each, and of its top once more,
+ * as that says what it is. */
+static double hides(struct qoo_toplevel *toplevel, struct wlr_box at) {
+	double all = 0;
+	struct qoo_toplevel *other;
+	wl_list_for_each(other, &toplevel->server->toplevels, link) {
+		struct wlr_box part, its;
+		qoo_toplevel_frame_box(other, &its);
+		for (int i = 0; i < 2 && other_widget(other, toplevel); i++) {
+			if (wlr_box_intersection(&part, &at, &its)) {
+				all += (double)part.width * part.height / its.width / its.height;
+			}
+			its.height = its.height < TOP ? its.height : TOP;
+		}
+	}
+	return all;
+}
+
 /* The place nearest to (x, y) where it is not over another widget. The places tried are
- * around that in ever larger squares; where there are none, it is where it was asked for. */
+ * around that in ever larger squares; where none is free, it is where it hides the least. */
 static void find_room(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 	struct qoo_output *output = toplevel->output;
 	struct wlr_box within = output->usable;
@@ -1074,6 +1093,19 @@ static void find_room(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 				}
 				best = at;
 				least = far;
+			}
+		}
+	}
+	if (edges && least == INFINITY) {
+		double most = hides(toplevel, start);
+		for (int y = within.y; y + box->height <= within.y + within.height; y += step) {
+			for (int x = within.x; x + box->width <= within.x + within.width; x += step) {
+				struct wlr_box at = {x, y, box->width, box->height};
+				double much = hides(toplevel, at) + hypot(x - start.x, y - start.y) / 1e5;
+				if (much < most) { // (of two that are as good it is the nearer one)
+					most = much;
+					best = at;
+				}
 			}
 		}
 	}

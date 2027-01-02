@@ -889,6 +889,23 @@ def test_room():
         assert (now["x"], now["y"]) == (40, 60), now
 
 
+def test_nowhere_free():
+    """Where no place is free a new one hides as little of the others as it can: never one of them altogether, nor what its top says."""
+    with Session("nowhere_free", env={"QOO_HEADLESS_SIZE": "1920x1080"}) as q:
+        place = {"output": "HEADLESS-1", "desktop": 1, "x": 300, "y": 300}
+        for i in range(6):
+            q.call(op="try", source=HEARS.replace("300, 260", "480, 560"), by=1, place=place)
+            wait_for(lambda: len(q.run("list")["widgets"]) == i + 1 and all(w["state"] == "trial" for w in q.run("list")["widgets"]), lambda: q.run("list"))
+            time.sleep(0.4)
+        q.shot("nowhere_free")
+        all_ = [q.window(w["id"]) for w in q.run("list")["widgets"]]
+        assert len({(a["x"], a["y"]) for a in all_}) == 6, all_
+        for n, a in enumerate(all_): # (the later ones are above it)
+            assert a["x"] >= 0 and a["x"] + a["width"] <= 1920 and a["y"] + a["height"] <= 1080, a
+            seen = [x for x in range(a["x"] + 4, a["x"] + a["width"], 8) if not any(b["x"] <= x < b["x"] + b["width"] and b["y"] <= a["y"] + 20 < b["y"] + b["height"] for b in all_[n + 1:])]
+            assert len(seen) * 8 > a["width"] / 2, (n, len(seen) * 8, [(b["x"], b["y"]) for b in all_])
+
+
 def test_links():
     """A part of a text that can be pressed by itself, and the rest of it that cannot."""
     with Session("links") as q:
@@ -2441,6 +2458,38 @@ def test_search():
                        ("the exchange rate cad to eur", ["Currencies"]), ("World clocks for my team", ["World clocks"]), ("a whiteboard", [])):
         assert found(text) == want, (text, found(text), want)
     assert found("world clocks for my team", sentence=False) == [], "where no new one can be asked for it is only a search"
+
+
+def test_pictures_soon():
+    """The pictures in the list are there soon: none waits for an answer to what it has not asked. One that does something later is waited for."""
+    import asyncio
+    import tempfile
+    from unittest.mock import patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run(folder):
+        h = hub.Hub()
+        h.built_in, h.few = folder, asyncio.Semaphore(1) # (one after the other)
+        for n in range(8):
+            with open(os.path.join(folder, f"w{n}.jsx"), "w") as f:
+                f.write(f"export default () => <Text>{n}</Text>")
+        try:
+            start = time.time()
+            for n in range(8):
+                assert (await h.preview(f"w{n}"))[:4] == b"\x89PNG", n
+            took = time.time() - start
+            assert took < 3, f"eight pictures took {took:.1f} s"
+            late = "export default () => { useEffect(() => { const id = setTimeout(() => { throw new Error('later'); }, 250); return () => clearTimeout(id); }, []); return null; }"
+            said = await h.command({"op": "check", "source": late})
+            assert "later" in json.dumps(said), said
+        finally:
+            h.threads.shutdown()
+
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, HOME=folder,
+            XDG_RUNTIME_DIR=folder, XDG_CACHE_HOME=folder,
+            QOO_WIDGETS_DATA=folder, QOO_SOCKET=os.path.join(folder, "none")):
+        asyncio.run(run(folder))
 
 
 def test_found():
@@ -5017,7 +5066,7 @@ def test_named_by_touch():
         click(75, 280) # Yours
         time.sleep(2)
         click(343 + 14, 538 - 16)
-        wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
+        wait_for(lambda: picture().crop((52, 425, 112, 443)).getextrema()[1] > 200, "the page") # ("Your own...": its picture comes later)
         time.sleep(0.6)
         q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
         assert q.window_of("qoo.widgets") and len(q.run("list")["widgets"]) == 1, "it was added"
@@ -7690,7 +7739,7 @@ def test_game_nightwatch():
     """Night watch: who shoots what, lights that go out, who is out comes back after the wave, what is caught helps all,
     the computer flies for who goes away, the end of a night and the next one, and how hard it is."""
     waves = """WAVES.splice(0, 8,
-      ["one", (g) => come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300})],
+      ["one", (g) => { g.players[1] && (g.players[1].safe = 5); come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300}); }],
       ["through", (g) => come(g, 0, "beetle", {from: 0.5, hp: 1, in: 400})],
       ["out", (g) => { g.players[1].shield = 1; come(g, 0, "beetle", {from: 0.8, hp: 90, in: 300}); }],
       ["gift", (g) => { g.out(g.players[1]); g.players[0].shield = 1; come(g, 0, "beetle", {from: 0.5, hp: 90, in: 300}); g.gifts.push({kind: "shield", x: g.w * 0.8, y: 200, t: 0}); }],
@@ -7710,10 +7759,15 @@ export default function"""
         # A ship is a little over the pointer, where a finger does not cover it.
         g.press(1, 96, 500)
         g.press(kim, 384, 500)
+        def named(): # (who it is stands over the ship, as long as nothing can touch it)
+            image, (x, y, *_) = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), g.board["at"]["Kim"]
+            return sum(image.getpixel((round(x + dx), round(y + 46 - 37)))[:3] == image.getpixel((round(x), round(y + 46 - 11)))[:3] for dx in (-14, 14))
+        wait_for(lambda: named() == 2, "the name over the ship")
         time.sleep(1)
         g.press(1, 96, 500)
         x, y, *_ = g.until(lambda: g.board["at"]["1"][0] < 130 and g.board["at"]["1"], "the ship to be there")
         assert abs(x - 96) < 8 and 30 < 500 - 46 - y < 80, (x, y)
+        wait_for(lambda: named() == 0, "nothing over the ship, when one has to look there")
         g.until(lambda: g.one("1")["points"] == 40, "what has come over the first one's ship")
         assert g.one("Kim")["points"] == 0 and g.board["lit"] == 10, g.board
         # Nobody is where the next one comes: a light goes out.
@@ -7744,11 +7798,14 @@ export default function"""
         assert g.points >= 40 + 100 + 500, g.points
         assert wait_for(lambda: q.data(g.id).get("nights"), "the next night")["night"] == 2
     # And all of the night, by the computer: two make it mostly in the first, and not any more in the fifth.
-    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length})"
-    first = by_itself("nightwatch", tell=tell)
+    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length, lost: g.losses ?? 0})"
+    lost = [("  g.lit[best] = false;\n", "  g.lit[best] = false;\n  g.losses = (g.losses ?? 0) + 1;\n")]
+    first = by_itself("nightwatch", tell=tell, changes=lost)
+    second = by_itself("nightwatch", tell=tell, changes=[*lost, ("nights.night : 1", "nights.night : 2")])
     fifth = by_itself("nightwatch", tell=tell, rounds=12, changes=[("nights.night : 1", "nights.night : 5")])
     won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
-    assert won(first) >= 0.5 and won(fifth) <= 0.4, (first, fifth)
+    assert won(first) >= 0.7 and won(second) <= won(first) - 0.15 and won(fifth) <= 0.4, (first, second, fifth)
+    assert sum(r["lost"] for r in first) >= 1.2 * len(first), f"the lights are in no danger: {first}"
     assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
 
 
@@ -7955,6 +8012,71 @@ def test_game_minefield():
         time.sleep(2)
         g.press(1, *spot(30))
         g.until(lambda: g.phase == "play" and g.board["hits"] == 0 and not any(g.board["boom"]), "a new field")
+    # Slips, and two who are at the same one, where it is known what lies where: a mine in every third cell of every third row.
+    laid = """function lay(g, first) {
+  g.mine = g.open.map((_, i) => +(i % g.cols % 3 === 1 && Math.floor(i / g.cols) % 3 === 1));
+  g.near = g.mine.map((_, i) => touching(g)[i].reduce((a, k) => a + g.mine[k], 0));
+  return;"""
+    with Session("game-minefield-2") as q:
+        g = Played(q, source.replace("function lay(g, first) {", laid).replace("HOLD = 380", "HOLD = 900"), more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["left"] > 0, "a field")
+        at = lambda x, y: y * g.board["cols"] + x
+        def spot(x, y, dx=0):
+            b = g.board
+            return b["x"] + (x + 0.5) * b["cell"] + dx, b["y"] + (y + 0.5) * b["cell"]
+        def slip(x, y, dx, to, wait=0.0):
+            g.move(kim, *spot(x, y, dx))
+            kim.cmd("button", "left", "down")
+            time.sleep(0.06)
+            g.move(kim, *spot(x, y, to))
+            time.sleep(0.06 + wait)
+            kim.cmd("button", "left", "up")
+        half = g.board["cell"] / 2
+        g.press(1, *spot(0, 0))
+        g.press(kim, *spot(11, 0))
+        g.until(lambda: g.board["open"][at(0, 0)] and g.board["open"][at(11, 0)] and sum(g.board["open"]) == 2, "one each")
+        # A finger that stays, but slides over the border to a mine: a flag where it came down, and nothing opens.
+        slip(3, 1, half - 3, half + 7, 1.1)
+        g.until(lambda: g.board["flag"][at(3, 1)] == "K", "a flag where it came down")
+        # A short press that slides as far opens where it came down.
+        slip(3, 4, half - 3, half + 7)
+        g.until(lambda: g.board["open"][at(3, 4)], "what was pressed")
+        assert not g.board["hits"] and sum(g.board["open"]) == 3, g.board
+        # Further away it is taken back, short or long.
+        slip(6, 4, 0, 2 * half)
+        slip(6, 7, 0, 2 * half, 1.1)
+        g.press(kim, *spot(0, 3))
+        g.until(lambda: g.board["open"][at(0, 3)], "the next one")
+        assert not g.board["hits"] and sum(g.board["open"]) == 4 and sum(f is not None for f in g.board["flag"]) == 1, g.board
+        # One sets two flags, and right after that another one the first of them: it stays.
+        g.move(kim, *spot(1, 1))
+        g.move(1, *spot(1, 1))
+        q.cmd("button", 1, "right")
+        g.move(1, *spot(1, 4))
+        q.cmd("button", 1, "right")
+        time.sleep(0.1)
+        q.cmd("button", kim.cursor, "right")
+        g.move(kim, *spot(7, 7))
+        q.cmd("button", kim.cursor, "right")
+        g.until(lambda: g.board["flag"][at(7, 7)] == "K" and g.board["flag"][at(1, 4)] == "1", "the last flag")
+        assert g.board["flag"][at(1, 1)] == "1", "the second one took it away"
+        # Two who open the same number at once: the second does not open what is around it. Nor does a flag that was set meanwhile go.
+        g.move(1, *spot(2, 3))
+        g.move(kim, *spot(2, 3))
+        q.cmd("button", 1, "left", "down")
+        kim.cmd("button", "left", "down")
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        time.sleep(0.1)
+        kim.cmd("button", "left", "up")
+        g.press(kim, *spot(9, 9))
+        g.until(lambda: g.board["open"][at(9, 9)], "the next one")
+        assert g.board["open"][at(2, 3)] and sum(g.board["open"]) == 6, [i for i, o in enumerate(g.board["open"]) if o]
+        # A press that begins on the number does, and it may take its time.
+        slip(2, 3, 0, 1, 1.1)
+        g.until(lambda: all(g.board["open"][at(x, y)] for x, y in ((1, 2), (2, 2), (3, 2), (1, 3), (3, 3), (2, 4), (3, 4))), "all around it")
+        assert not g.board["hits"] and g.board["flag"][at(1, 4)] == "1", g.board
     # By itself: whoever only opens what can be known never hits one, if it says that it is fair; and most fields are.
     tell = "(g) => ({hits: g.hits, fair: g.fair, left: g.left, many: g.many})"
     for share, most in (("Few", 0.9), ("Some", 0.8), ("Many", 0.3)):
@@ -7968,7 +8090,7 @@ def test_game_minefield():
 def test_game_wordsearch():
     """Word search: lines at the same time, backwards, a little too short, and with two presses; what is no word and what somebody has;
     a letter lights up after a while; going and coming back, a restart, the end; and no word in it that is not kind."""
-    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject,
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject, said: Object.fromEntries(g.players.filter((p) => p.down && p.from >= 0).map((p) => [p.name, said(g, line(g, p.from, p.at.x, p.at.y))])),
       cell: CELL * g.$.view.k, x: g.$.view.x + PAD * g.$.view.k, y: g.$.view.y + 46 + PAD * g.$.view.k}})"""
     source = library_source("wordsearch")
     with Session("game-wordsearch") as q:
@@ -7988,10 +8110,25 @@ def test_game_wordsearch():
                 button(who, "up")
         word = lambda text: next(w for w in g.board["words"] if w["text"] == text)
         left = lambda: [w for w in g.board["words"] if not w["by"]]
+        # The words of the list are large (a phone shows all of it at little more than half the size), and end above what is said at the bottom.
+        def listed():
+            image, rows, n = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), [], 0
+            for y in range(round(g.board["y"] + g.board["rows"] * g.board["cell"]), g.w["height"]):
+                ink = any(image.getpixel((x, y))[:3] == (0x4a, 0x46, 0x58) for x in range(20, g.w["width"] - 20))
+                if ink and not n:
+                    rows.append([y, y])
+                n = ink
+                if ink:
+                    rows[-1][1] = y
+            return [(a, b) for a, b in rows if b - a > 5]
+        rows = wait_for(listed, "the list")
+        assert len(rows) in (2, 3) and all(b - a >= 13 for a, b in rows), rows
+        assert rows[-1][1] < g.w["height"] - 14 - 33, rows
         a, b, c, d = left()[:4]
         # Two at the same time, one of them from the last letter to the first.
         line(1, a["from"], a["to"], hold=True)
         line(kim, b["to"], b["from"], hold=True)
+        g.until(lambda: g.board["said"] == {"1": a["text"], "Kim": b["text"]}, "both of them the right way round")
         button(1, "up")
         button(kim, "up")
         g.until(lambda: word(a["text"])["by"] == "1" and word(b["text"])["by"] == "Kim", "a word each")
@@ -8066,6 +8203,125 @@ def test_game_wordsearch():
                      for of in (lambda x, y: x, lambda x, y: y, lambda x, y: x - y, lambda x, y: x + y) for k in range(-rows, cols + rows)]
             assert not [n for n in bad for line in lines if n in line or n in line[::-1]], r
             assert sum(r["each"]) == len(r["words"]) and r["text"].startswith("All"), r
+
+
+def test_game_jigsaw():
+    """A jigsaw: a piece clicks into the frame and to another one and then moves with it, several are held at once but none by two, what is
+    right stays, what is wrong does not click, going, a restart, the last piece; and the pieces of every cut fill the picture."""
+    more = """(g) => ({board: {fx: g.fx, fy: g.fy, cols: g.cols, rows: g.rows, picture: g.picture, fixed: g.fixed, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, w: g.w, h: g.h,
+      held: Object.fromEntries(g.players.filter((p) => p.hold && p.down).map((p) => [p.name, p.hold.id])),
+      loose: g.loose.map((b) => ({...b, grab: b.pieces.flatMap((i) => [[0.5, 0.5], [0.3, 0.4], [0.7, 0.4], [0.3, 0.7], [0.7, 0.7]].map(([u, v]) => [b.x + (i % g.cols + u) * W / g.cols, b.y + (Math.floor(i / g.cols) + v) * H / g.rows])).find(([x, y]) => x > 4 && y > 4 && x < g.w - 4 && y < g.h - 4 && under(g, x, y) === b)}))}})"""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"').replace("g.later(5000", "g.later(700")
+    around = "{ const k = spots.length; best = k < 10 ? [0, k % 2 ? 712 : 60, 45 + (k >> 1) * 114] : [0, 160 + ((k - 10) % 7) * 75, k < 17 ? 45 : 503]; } spots.push("
+    assert source.count("spots.push(") == 1
+    source = source.replace("spots.push(", around) # (all of them around the frame, and it is not left to chance what lies where)
+    with Session("game-jigsaw") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24, "the pieces")
+        def move(who, x, y):
+            b = g.board
+            g.move(who, b["x"] + x * b["k"], b["y"] + y * b["k"])
+        button = lambda who, which: q.cmd("button", getattr(who, "cursor", who), "left", which)
+        of = lambda i: next((b for b in g.board["loose"] if i in b["pieces"]), None)
+        name = lambda who: "Kim" if who is kim else "1"
+        def take(who, i):
+            b = of(i)
+            move(who, *b["grab"])
+            button(who, "down")
+            g.until(lambda: g.board["held"].get(name(who)) == b["id"], f"{i} to be held")
+            return b
+        def bring(who, i, x, y): # so that the corner of the whole picture would be there
+            b = take(who, i)
+            move(who, b["grab"][0] + x - b["x"], b["grab"][1] + y - b["y"])
+            time.sleep(0.05)
+            button(who, "up")
+            g.until(lambda: name(who) not in g.board["held"], "it to be put down")
+        fx, fy, cols, w, h = g.board["fx"], g.board["fy"], g.board["cols"], 480 / g.board["cols"], 360 / g.board["rows"]
+        free = lambda: [i for b in g.board["loose"] if b.get("grab") for i in b["pieces"]] # (that nothing lies over)
+        beside = lambda i, k: (abs(i - k) == 1 and i // cols == k // cols) or abs(i - k) == cols
+        # Into the frame, not quite where it belongs: it clicks, and nobody takes it out again.
+        a = free()[0]
+        bring(1, a, fx + 6, fy - 5)
+        g.until(lambda: g.board["fixed"] == [a] and g.one("1")["points"] == 1, "the first piece")
+        move(1, fx + (a % cols + 0.5) * w, fy + (a // cols + 0.5) * h)
+        over = [b for b in g.board["loose"] if abs(b["x"] - fx) < 60 and abs(b["y"] - fy) < 60]
+        button(1, "down")
+        time.sleep(0.3)
+        assert over or not g.board["held"], g.board["held"]
+        button(1, "up")
+        # Two at the same time, and nobody takes what another one holds.
+        b, c = [i for i in free() if not beside(i, a)][:2]
+        at = take(1, b)
+        take(kim, c)
+        assert g.board["held"] == {"1": b, "Kim": c}, g.board["held"]
+        button(kim, "up")
+        g.until(lambda: list(g.board["held"]) == ["1"], "Kim's to be put down")
+        move(kim, *at["grab"])
+        button(kim, "down")
+        time.sleep(0.2)
+        button(1, "up")
+        time.sleep(0.1)
+        move(kim, at["grab"][0] + (90 if at["grab"][0] < 390 else -90), at["grab"][1])
+        time.sleep(0.1)
+        button(kim, "up")
+        take(kim, c) # (what is told from now on is newer than that)
+        assert g.board["held"] == {"Kim": c} and (of(b)["x"], of(b)["y"]) == (at["x"], at["y"]), ("two had the same one", of(b), at)
+        button(kim, "up")
+        g.until(lambda: not g.board["held"] and g.one("Kim")["points"] == 0, "both of them free")
+        # Where it does not belong it stays, and does not click.
+        n, points = len(g.board["fixed"]), g.one("1")["points"]
+        bring(1, b, fx + w, fy)
+        g.until(lambda: abs(of(b)["x"] - fx - w) < 2, "it to lie there")
+        assert len(g.board["fixed"]) == n and g.one("1")["points"] == points and of(b)["pieces"] == [b], g.board
+        # And one that does not touch it stays by itself, though it lies as far from it as it should.
+        o = next(i for i in free() if i not in (a, b) and not beside(i, b))
+        bring(1, o, fx + w + 3, fy + 2)
+        g.until(lambda: abs(of(o)["x"] - fx - w - 3) < 2, "the other one to lie there")
+        assert of(o)["pieces"] == [o] and of(b)["pieces"] == [b] and g.one("1")["points"] == points, g.board
+        # Two that belong together, but not where they belong: from then on they move as one.
+        d = next(i for i in free() if of(i)["pieces"] == [i] and i not in (b, o) and any(beside(i, k) and i < k and k not in (b, o) for k in free()))
+        e = next(k for k in free() if beside(d, k) and d < k and k not in (b, o))
+        bring(kim, d, fx + (0.5 - d % cols) * w, fy + (0.5 - d // cols) * h)
+        was = of(d)
+        bring(kim, e, was["x"] + 5, was["y"] + 5)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and g.one("Kim")["points"] == 1, "the two to click")
+        assert (of(d)["x"], of(d)["y"]) == (was["x"], was["y"]), (of(d), was)
+        bring(1, e, was["x"] + 150, was["y"] + 100)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and abs(of(d)["x"] - was["x"] - 150) < 2 and abs(of(d)["y"] - was["y"] - 100) < 2, "both of them to move")
+        # Somebody goes with one in the hand: it is put down. And all of it is still there when qoo starts anew.
+        f = next(i for i in free() if len(of(i)["pieces"]) == 1)
+        take(kim, f)
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"] and not g.board["held"], "it to be put down")
+        before = g.board
+        time.sleep(0.5)
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        move(kim, 10, 10)
+        g.until(lambda: (k := g.one("Kim")) and not k["away"] and k["points"] == 1, "Kim to be back")
+        assert all(g.board[k] == before[k] for k in ("picture", "fixed", "loose")), (g.board, before)
+        # All the others.
+        for turn in range(30):
+            if not free() or g.phase != "play":
+                break
+            n, i = len(g.board["fixed"]), free()[0]
+            bring((1, kim)[turn % 2], i, fx, fy)
+            g.until(lambda: len(g.board["fixed"]) > n or g.phase != "play", "the next one")
+        g.until(lambda: g.phase == "lobby" and len(g.board["fixed"]) == 24, "the end")
+        time.sleep(2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24 and g.board["picture"] != before["picture"], "another picture")
+    # By itself, all sizes: it is done in the end, and the pieces leave no gap and do not lie on each other.
+    tell = """(g) => { const c = cutIs(g), all = Array.from({length: c.n}, (_, i) => i), s = c.shape(all), two = c.shape([0, 1, c.cols]);
+      const area = (i) => Math.abs(c.polygon(i).reduce((sum, [x, y], k, p) => { const [u, v] = p[(k + 1) % p.length]; return sum + (x * v - u * y) / 2; }, 0));
+      return {n: c.n, fixed: g.fixed.length, area: all.reduce((sum, i) => sum + area(i), 0), loops: s.loops.length, around: s.loops[0].length, inner: s.inner.length, box: s.box, few: [two.loops.length, two.loops[0].length, two.inner.length], picture: g.picture}; }"""
+    for n, (cols, rows) in ((24, (6, 4)), (48, (8, 6)), (96, (12, 8))):
+        for r in by_itself("jigsaw", rounds=20 if n == 48 else 6, tell=tell, settings={"pieces": str(n)}, changes=[("open: true,", "bots: 3,")]):
+            assert r["n"] == r["fixed"] == n and r["text"].startswith(f"{n} pieces") and min(r["each"]) > 0, r
+            assert abs(r["area"] - 480 * 360) < 60 and r["loops"] == 1 and r["around"] == 2 * (cols + rows) and r["inner"] == cols * (rows - 1) + rows * (cols - 1) and r["box"] == [0, 0, 480, 360], r
+            assert r["few"] == [1, 8, 2], r
 
 
 def main():
