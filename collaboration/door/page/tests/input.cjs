@@ -44,6 +44,82 @@ function screen(ws, input, probes, sizes, areas, requests, offer) {
   ws.send(hello);
 }
 
+// Two overlapping Tight JPEGs. Decode the second one first, then check that
+// the last tile wins and that neither decoded image is kept after the flip.
+async function tiles(page, line, test) {
+  const jpeg = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 16;
+    const ctx = c.getContext('2d');
+    return ['red', 'blue'].map(color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 16, 16);
+      return Array.from(atob(c.toDataURL('image/jpeg').split(',')[1]), ch => ch.charCodeAt(0));
+    });
+  });
+  const tile = (bytes, width = 16) => [0, 0, 0, 0, 0, width, 0, 16, 0, 0, 0, 7, 0x90,
+    (bytes.length & 127) | 128, bytes.length >> 7, ...bytes];
+  const update = (...parts) => line.send(Buffer.from([0, 0, 0, parts.length, ...parts.flat()]));
+  if (test === 'fallback') {
+    update(tile(jpeg[0]));
+    await page.waitForFunction(() => document.querySelector('#display canvas')
+      .getContext('2d').getImageData(5, 5, 1, 1).data[0] > 240);
+    return;
+  }
+  await page.evaluate(waking => {
+    const decode = window.createImageBitmap.bind(window);
+    window.tiles = [];
+    window.releaseTile = null;
+    window.tileColors = () => {
+      const ctx = document.querySelector('#display canvas').getContext('2d');
+      const color = x => [...ctx.getImageData(x, 5, 1, 1).data].map(v => v > 127);
+      return [color(5), color(21)];
+    };
+    if (waking) {
+      const cover = document.querySelector('#cover');
+      const observer = new MutationObserver(() => {
+        if (!cover.hidden) return;
+        window.firstColors = tileColors();
+        observer.disconnect();
+      });
+      observer.observe(cover, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    window.createImageBitmap = async blob => {
+      const i = tiles.length;
+      tiles.push(null);
+      const image = tiles[i] = await decode(blob);
+      if (!i) await new Promise(resolve => { window.releaseTile = resolve; });
+      return image;
+    };
+  }, test === 'wake');
+  // Copy the red square to the right, then paint the original blue.
+  const copy = [0, 16, 0, 0, 0, 16, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0];
+  update(tile(jpeg[0]), copy, tile(jpeg[1]));
+  if (test === 'resize') update([0, 0, 0, 0, 3, 33, 2, 88, 255, 255, 255, 33]); // 801 by 600
+  await page.waitForFunction(() => window.releaseTile && tiles[1]);
+  assert.equal(await page.evaluate(() => tiles[1].width), 16);
+  if (test === 'disconnect') return;
+  if (test === 'wake') assert(await page.isVisible('#cover'), 'Uncovered before the first tile');
+  else assert.equal(await page.locator('#display canvas').evaluate(c => c.width), 800);
+  await page.evaluate(() => releaseTile());
+  await page.waitForFunction(() => tiles.every(image => !image.width));
+  const expected = [[false, false, true, true], [true, false, false, true]];
+  if (test === 'wake') {
+    await page.waitForFunction(() => window.firstColors);
+    assert.deepEqual(await page.evaluate(() => firstColors), expected, 'Incomplete first picture');
+  } else {
+    await page.waitForFunction(() => document.querySelector('#display canvas').width === 801);
+    assert.deepEqual(await page.evaluate(() => tileColors()), expected, 'Resize overtook CopyRect');
+  }
+
+  // Bad dimensions and a rejected decode must both end the line cleanly.
+  if (test === 'resize') update(tile(jpeg[0], 15));
+  else update(tile(new Array(200).fill(0)));
+  await page.locator('#lost').waitFor();
+  if (test === 'resize') assert.equal(await page.evaluate(() => tiles[2].width), 0);
+  console.log('PASS JPEG, CopyRect, bitmap release and', test === 'resize' ? 'resize and wrong size' : 'first reveal and failed decode');
+}
+
 async function phoneMouse(page, main, input, click, seen, renew) {
   const button = page.locator('#follow');
   const canvas = page.locator('#display canvas');
@@ -433,7 +509,16 @@ async function hardwareKeys(page, line, input) {
   assert.deepEqual(await keys(), [0x3a, -0x3a]);
 }
 
-async function run(page, main, phone = false) {
+async function run(page, main, phone = false, trial) {
+  if (trial) await page.addInitScript(mode => {
+    window.trials = window.closedTrials = 0;
+    window.createImageBitmap = async () => {
+      window.trials++;
+      if (mode === 'pending') return new Promise(() => {});
+      if (mode === 'reject') throw new Error('Unsupported JPEG');
+      return { width: 15, height: 16, close() { window.closedTrials++; } };
+    };
+  }, trial);
   const modules = new Set();
   const input = [], probes = [], lines = [], errors = [], sizes = [], areas = [], requests = [];
   if (phone === 'wide') await page.addInitScript(() => {
@@ -549,10 +634,25 @@ async function run(page, main, phone = false) {
       }
     };
   });
+  if (!phone) await page.evaluate(main => {
+    window.originalDecode = window.createImageBitmap;
+    if (main) window.createImageBitmap = undefined;
+  }, main);
   if (!main) await page.fill('#name', 'Alex');
   await page.click(main ? '#main' : '#join button');
   await visible('#state.live');
   await answer();
+  if (trial) {
+    assert.equal(await page.evaluate(() => window.trials), 1, 'Try JPEG once at page load');
+    await tiles(page, lines.at(-1), 'fallback');
+    assert.deepEqual(await page.evaluate(() => [window.trials, window.closedTrials]),
+      [1, trial === 'wrong size' ? 1 : 0]);
+    assert.equal(lines.length, 1);
+    assert(await page.isVisible('#state.live'));
+    assert.deepEqual(errors, []);
+    console.log('PASS first JPEG with bitmap trial', trial);
+    return;
+  }
   // Even an unsolicited ServerCutText must leave the device clipboard alone.
   lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
   if (phone === 'keyboard') {
@@ -730,6 +830,11 @@ async function run(page, main, phone = false) {
 
   assert.deepEqual(areas, []);
 
+  // Exercise an older browser on one line and a disconnect partway
+  // through two decodes on the other, before replacing the viewer.
+  await tiles(page, lines.at(-1), main ? 'fallback' : 'disconnect');
+  await page.evaluate(() => { window.createImageBitmap = originalDecode; });
+
   // Lose the line mid-check. A delayed answer must not unlock its successor.
   await seen(true);
   await wake();
@@ -739,6 +844,11 @@ async function run(page, main, phone = false) {
   await visible('#retry:enabled');
   await page.click('#retry');
   await page.locator('#state.live').waitFor({ state: 'attached' });
+  if (!main) {
+    await page.waitForFunction(() => !tiles[1].width);
+    await page.evaluate(() => releaseTile());
+    await page.waitForFunction(() => !tiles[0].width);
+  }
   assert.equal(lines.length, 2);
   assert.deepEqual(areas.splice(0), [empty, 'here', full, 'here']);
   assert.notEqual(probes.at(-1), stale);
@@ -757,6 +867,24 @@ async function run(page, main, phone = false) {
   assert.equal(presses() - extra, 5);
   assert(!input.some(m => m[0] === 6), 'Unexpected RFB clipboard write');
   assert.deepEqual(await page.evaluate(() => clipboardCalls), []);
+  if (!main) {
+    await seen(true);
+    await wake();
+    const id = probes.at(-1);
+    await reply({ to: 'here', ok: true, id, screen: 'own', visit: 'first', fresh: true });
+    for (let i = 0; i < 50 && !input.includes('front ' + id); i++) await page.waitForTimeout(10);
+    assert(input.includes('front ' + id));
+    await reply({ to: 'front', ok: true, id });
+  }
+  await tiles(page, lines.at(-1), main ? 'resize' : 'wake');
+  // A browser that failed on a real tile gets the original decoder on Reconnect.
+  await visible('#retry:enabled');
+  await page.click('#retry');
+  await page.locator('#state.live').waitFor({ state: 'attached' });
+  await answer();
+  await tiles(page, lines.at(-1), 'fallback');
+  assert.equal(await page.evaluate(() => tiles.length), 3, 'Retried failed bitmap decoder');
+  assert.equal(lines.length, 3);
   assert.deepEqual(errors, []);
   console.log('PASS', main ? 'admin' : 'personal', 'real noVNC key, pointer and text traffic, offline and online, both wake orders, replacement and manual clipboard only');
 }
@@ -765,6 +893,11 @@ async function run(page, main, phone = false) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
+    for (const trial of ['reject', 'pending', 'wrong size']) {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+      await run(page, false, false, trial);
+      await page.close();
+    }
     for (const main of [false, true]) {
       const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
       await run(page, main);

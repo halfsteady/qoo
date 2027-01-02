@@ -1530,6 +1530,71 @@ function releaseMouse(canvas, init) {
     canvas?.dispatchEvent(new MouseEvent('mouseup', init));
 }
 
+// Some browsers have the API but cannot decode our JPEGs. Try a 16 x 16
+// solid colour once, without holding up the first screen.
+let bitmapJPEG = false;
+async function decodeJPEG(bytes) {
+  return createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+}
+async function tryJPEG() {
+  if (typeof createImageBitmap !== 'function' || typeof ImageBitmap === 'undefined' ||
+      !ImageBitmap.prototype.close) return;
+  try {
+    const sample = atob(
+      '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg' +
+      'JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIy' +
+      'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QA' +
+      'FQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAA' +
+      'AAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCKAMnn/9k=');
+    const image = await decodeJPEG(Uint8Array.from(sample, c => c.charCodeAt(0)));
+    const fits = image.width === 16 && image.height === 16;
+    image.close();
+    bitmapJPEG = fits;
+  } catch { /* Leave JPEGs to noVNC. */ }
+}
+tryJPEG();
+
+// noVNC 1.6 makes an Image with a data URL for each JPEG. With hundreds
+// of tiles a second the browser can keep whole screens' worth of them.
+// Its video queue already draws in wire order, closes each frame and
+// keeps flush() waiting for the flip, even when the decodes finish out of order.
+function bitmapTiles(session) {
+  const display = session.rfb._display;
+  if (typeof createImageBitmap !== 'function' || !display?.videoFrame || !display.imageRect ||
+      !Array.isArray(display._renderQ) || !display._scanRenderQ) return;
+
+  function failed(reason) {
+    bitmapJPEG = false; // Reconnect must work even if only the sample decoded.
+    lost(session, reason);
+  }
+  const original = display.imageRect;
+  display.imageRect = function(x, y, width, height, type, bytes) {
+    if (!bitmapJPEG || type !== 'image/jpeg') return original.apply(this, arguments);
+    if (!width || !height) return;
+    const tile = { ready: false };
+    // The receive buffer can be reused as soon as imageRect returns.
+    tile.promise = decodeJPEG(bytes).then(image => {
+      if (session !== active) return image.close();
+      if (image.width !== width || image.height !== height) {
+        image.close();
+        return failed('The picture did not match the screen.');
+      }
+      tile.frame = image;
+      tile.ready = true;
+    }, () => failed('Couldn’t read the screen picture.'));
+    display.videoFrame(x, y, width, height, tile);
+  };
+
+  // On a failed decode or a closed line there may already be decoded
+  // frames behind the one we were waiting for. Release them and any flush.
+  session.stopTiles = () => {
+    for (const item of display._renderQ.splice(0)) {
+      if (item.type === 'frame') item.frame.promise.then(() => item.frame.frame?.close());
+    }
+    display._scanRenderQ();
+  };
+}
+
 // noVNC takes a finger for a drag once it has gone 50 CSS pixels. Until then it
 // could be the first of two, and if it is let go, it was a tap: a short stroke, or
 // something to be moved by a little, never arrived. Here 12 pixels will do when it
@@ -2222,6 +2287,7 @@ function stop({ keepFullscreen = false } = {}) {
   clearTimeout(session.deadline);
   session.stopWatching?.();
   try { session.rfb?.disconnect(); } catch { /* A failed viewer may already be detached. */ }
+  session.stopTiles?.();
   session.socket?.close();
 }
 
@@ -2480,6 +2546,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
     if (active !== session || socket.readyState >= WebSocket.CLOSING) return;
     trackViewer(socket, mount, session);
     const rfb = session.rfb = new RFB(mount, socket);
+    bitmapTiles(session);
     shortDrags(rfb);
     if (replacement) rfb.viewOnly = true;
     rfb.scaleViewport = true;
