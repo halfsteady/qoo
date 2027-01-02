@@ -6457,7 +6457,7 @@ export default function Turns() {
 }
 """.replace("NAME", name).replace("N, N", f"{n}, {n}")
     # (What is told draws it anew, too: so the seconds in fives.)
-    told = "(g) => ({board: {log: g.log, auto: g.players.filter((p) => p.auto).map((p) => p.name), gap: g.$.gap && [g.$.gap.p.name, Math.ceil(g.$.gap.left / 5) * 5, g.$.gap.ask]}})"
+    told = "(g) => ({board: {log: g.log, auto: g.players.filter((p) => p.auto).map((p) => p.name), gap: g.$.gap && [g.$.gap.p.name, Math.ceil(g.$.gap.left / 5) * 5, g.$.gap.ask], said: g.$.hint?.first ? g.$.hint.text : undefined}})"
     with Session("game-waits") as q:
         three, two = (Played(q, source(name, n), told) for name, n in (("Three", 3), ("Two", 2)))
         q.cmd("place", two.w["id"], 30, 60)
@@ -6469,7 +6469,7 @@ export default function Turns() {
                 time.sleep(0.2)
             g.until(lambda: g.phase == "play" and g.turn == "Bea", "to begin with who came first")
         draws = lambda: [open(q.log).read().count(f"{name} draws") for name in ("Three", "Two")]
-        button = lambda: two.press(ana, 300, 22) # (in the line above the field)
+        button = lambda who=ana: two.press(who, 300, 22) # (in the line above the field)
         q.cmd("cursor-remove", bea)
         gone = time.time()
         time.sleep(0.3)
@@ -6495,7 +6495,11 @@ export default function Turns() {
         three.until(lambda: three.board["log"] == ["Bea"] and three.turn == "Ana", "what it does")
         time.sleep(3)
         assert two.board == {"log": [], "auto": [], "gap": ["Bea", 0, True]} and two.turn == "Bea", two.board
-        # Somebody wants it to, and it stays so.
+        # Somebody wants it to, and it stays so. (Who only watches does not, and learns who can.)
+        button(kim)
+        two.until(lambda: two.board.get("said") == "Ana can choose that.\nPress below to play for Bea", "who can say so")
+        two.until(lambda: not two.board.get("said"), "the question to be there again", timeout=4)
+        assert two.board["auto"] == [] and two.turn == "Bea", two.board
         button()
         two.until(lambda: two.board["log"] == ["Bea"] and two.board["auto"] == ["Bea"] and two.turn == "Ana", "the computer to go on")
         two.press(ana, 200, 200)
@@ -7400,6 +7404,38 @@ def test_game_letters():
       const all = (...names) => { names.forEach((n, i) => { g.players[i].name = n; }); return g.players.map(g.sign); };
       return [all("Alex", "Kim", " ana", "Émile"), all("Alex", "Alexa", "Ana", "Kim"), all("Jo", "Jo", "J", "jan"), all("Kim", "Kim Lee", "", "Ana")];""", '{"others": 2}')
     assert r == [["Al", "K", "An", "É"], ["Al", "Aa", "An", "K"], ["Jo", "Jo", "J", "Ja"], ["Ki", "Kl", "?", "A"]], r
+
+
+def test_game_same_name():
+    """Two with the same name are told apart, wherever the game says it: as they come in, later, renamed, gone and back."""
+    r = kit_alone(library_source("ring"), """const { around } = ALONE, of = () => g.players.filter((p) => !p.bot).map((p) => p.name).join(), by = (id, name, who = "w" + id) => ({ id, name, who, color: "#4299ff" }), all = [];
+      const { ear } = g.$, tell = (p) => { around.set(p.id, p); ear.known(p); };
+      sit(g, 3);
+      all.push(of());
+      tell(by(2, "Ana", "w1")); all.push(of(), g.players.map(g.sign).slice(0, 2).join());
+      tell(by(3, "ana", "w2")); all.push(of());
+      tell(by(2, "Ana", "w1")); all.push(of());
+      around.delete(1); ear.gone(1); tell(by(9, "Ana", "w0")); all.push(of());
+      tell(by(2, "Kim", "w1")); all.push(of());
+      return all;""", '{"others": 2}')
+    assert r == ["Ana,Kim,Robin", "Ana,Ana 2,Robin", "An,A2", "Ana,Ana 2,ana 3", "Ana,Ana 2,ana 3", "Ana,Ana 2,ana 3", "Ana,Kim,ana 3"], r
+
+
+def test_game_results_in_sight():
+    """Who is in the results has no name beside their pointer for as long as it takes to read them. Who only watches has."""
+    r = kit_alone(library_source("ring"), """const { around, inside } = ALONE, on = {}, all = [];
+      inside.native.named = (id, yes) => { on[id] = yes; };
+      inside.native.pointers = () => [...around.values()].map((by) => ({ by, x: 0, y: 0 }));
+      sit(g, 2);
+      for (const p of g.players) if (!p.bot) around.get(p.id).color = p.color;
+      around.set(7, { id: 7, name: "Sam", who: "w7", color: "#4299ff" });
+      const now = (ms) => { ALONE.on(ms); g.$.names(); all.push([1, 2, 7].map((id) => (on[id] ? "-" : "N")).join("")); };
+      now(0);
+      g.players[0].points = 3; g.end(g.players[0]);
+      now(10); now(7800);
+      ALONE.on(300); all.push([1, 2, 7].map((id) => (on[id] ? "-" : "N")).join("")); // (nobody has done anything)
+      return all;""", '{"others": 2}')
+    assert r == ["NNN", "--N", "--N", "NNN"], r
 
 
 KIT_ALONE = """
@@ -8986,6 +9022,42 @@ export default function Early() {
         wait_for(lambda: q.heard(id) == ["add weather"], lambda: q.heard(id))
         typed(" in my garden")
         wait_for(lambda: q.heard(id) == ["add weather", "ask weather in my garden"], lambda: q.heard(id))
+
+
+def test_press_stays():
+    """Somebody goes to another page of it while something about the one before is still on its way: they stay there, with what
+    they type. And Enter with nothing typed goes nowhere."""
+    with Session("press_stays") as q:
+        id = q.source(gallery_part("""
+let heard = () => {};
+const hub = (m) => heard(m.op + " " + (m.view ?? m.window ?? m.text));
+const ADD = { view: "add", widgets: [] }, W = (name, window) => ({ id: name, name, window, icon: "cloud", where: "Voyages", size: [300, 200], all: true });
+const TOLD = [ADD, { ...ADD, count: 2 }, { ...ADD, view: "on", on: [W("Clock", 7), W("To-do", 8)], gone: [], held: [] }];
+export const widget = { name: "Early", size: [860, 600] };
+export default function Early() {
+  const [n, setN] = useState(0), [, setHeard] = useStore("heard", []);
+  heard = (what) => setHeard((was) => [...was, what]);
+  return <Col flex={1}><Box h={40} bg="accent" onClick={() => setN(n + 1)} /><Gallery settings={{ now: TOLD[n] }} width={860} height={560} /></Col>;
+}
+"""))
+        w = q.kept(id)
+        press = lambda x, y: q.cmd("click", 1, *q.at(w, x, y))
+        press(200, 69) # On the desktops
+        wait_for(lambda: q.heard(id) == ["view on"], lambda: q.heard(id))
+        press(300, 20) # (something late about the one before)
+        time.sleep(0.3)
+        press(300, 120)
+        q.cmd("type", 1, text="to-do")
+        press(300, 20) # (now it is there)
+        time.sleep(0.3)
+        press(300, 120)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: q.heard(id) == ["view on", "go 8"], lambda: q.heard(id))
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("key", 1, "BackSpace")
+        q.cmd("key", 1, "Return")
+        time.sleep(0.5)
+        assert q.heard(id) == ["view on", "go 8"], q.heard(id)
 
 
 def test_enter_adds():

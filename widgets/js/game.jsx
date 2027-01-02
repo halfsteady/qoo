@@ -50,6 +50,14 @@ function signOf(p, all) {
 	return initial(p.name) + (mine[at > 0 ? at : 1]?.trim() ?? "").toLowerCase();
 }
 
+/* What they are called in a game: two with the same name are to be told apart. */
+function calledIn(name, others) {
+	const taken = others.map((o) => o.name.trim().toLowerCase());
+	let n = 1, out = name;
+	while (taken.includes(out.trim().toLowerCase())) out = `${name} ${++n}`;
+	return out;
+}
+
 function engine() {
 	let rules = null, ins = [], queue = [], dealt = false, outcome = null, startsAt = 0, count = 0, ticking = 0;
 	let waits = [], outs = [], effects = [], until = 0, idle = native.now(), paused = false, began = 0, seen = "", hint = null, arm = null, thinks = null, asks = null, keptAt = 0, placed = false, cameAt = 0, spot = [0.5, 0.5], writes = null;
@@ -63,7 +71,8 @@ function engine() {
 	const of = (by) => (by ? g.players.find((p) => p.id === by.id && !p.bot) ?? null : null);
 	const handOf = (p) => { let k = hand.get(p); if (!k) hand.set(p, (k = {})); return k; };
 
-	const player = (by, bot) => ({ who: by.who, id: bot ? 0 : by.id, name: by.name, color: by.color, ink: "#000000", seat: 0, points: 0, bot: !!bot, agent: !!by.agent, away: false, auto: false, out: false, backIn: 0,
+	const call = (p, name) => { p.said = name; p.name = calledIn(name, g.players.filter((o) => o !== p)); };
+	const player = (by, bot) => ({ who: by.who, id: bot ? 0 : by.id, name: calledIn(by.name, g.players), said: by.name, color: by.color, ink: "#000000", seat: 0, points: 0, bot: !!bot, agent: !!by.agent, away: false, auto: false, out: false, backIn: 0,
 		at: { x: g.w / 2, y: g.h / 2 }, down: false, way: { x: 0, y: 0 } });
 
 	function paint(p, others) {
@@ -162,7 +171,7 @@ function engine() {
 	}
 
 	function enter(by) { // somebody presses who is not in yet
-		if (ins.length >= limits()[1]) return say("All places are taken. You can watch", by.color);
+		if (ins.length >= limits()[1]) return say(`All places are taken. ${by.name} can watch`, by.color); // (everybody sees it: so never “you”)
 		ins.push({ ...by });
 		if (!outcome) deal(ins);
 		if (ins.length === limits()[1]) return begin();
@@ -177,7 +186,8 @@ function engine() {
 		const [, max] = limits();
 		if (rules.turns && free) {
 			say(`${by.name} goes on for ${free.name}`, by.color);
-			Object.assign(free, { who: by.who, id: by.id, name: by.name, agent: !!by.agent, bot: false, away: false, auto: false, color: by.color });
+			Object.assign(free, { who: by.who, id: by.id, agent: !!by.agent, bot: false, away: false, auto: false, color: by.color });
+			call(free, by.name);
 			paint(free, g.players.filter((p) => p !== free));
 			hand.set(free, { new: true });
 			repaint++;
@@ -194,12 +204,12 @@ function engine() {
 			return p;
 		}
 		if (!queue.some((q) => q.id === by.id)) queue.push({ ...by });
-		say(rules.open || rules.join ? "All places are taken. You are in for the next round" : "You are in for the next round", by.color);
+		say(`${rules.open || rules.join ? "All places are taken. " : ""}${by.name} is in for the next round`, by.color);
 		return null;
 	}
 
-	function say(text, color, ms = 2400) {
-		const mine = (hint = { text, color });
+	function say(text, color, ms = 2400, first = false) { // (`first`: also where they are asked something)
+		const mine = (hint = { text, color, first });
 		later(() => { if (hint === mine) { hint = null; native.dirty(); } }, ms);
 		native.dirty();
 	}
@@ -289,7 +299,8 @@ function engine() {
 	function back(by) {
 		const p = g.players.find((p) => p.away && !p.bot && p.who === by.who);
 		if (!p || of(by)) return;
-		Object.assign(p, { away: false, auto: false, id: by.id, name: by.name });
+		Object.assign(p, { away: false, auto: false, id: by.id });
+		call(p, by.name);
 		hand.delete(p);
 		look(0);
 		if (g.phase === "play") say(`${p.name} is back`, p.color);
@@ -298,7 +309,7 @@ function engine() {
 	const ear = {
 		known(by) {
 			const p = of(by);
-			if (p && p.name !== by.name) { p.name = by.name; native.dirty(); }
+			if (p && p.said !== by.name) { call(p, by.name); native.dirty(); }
 			if (p) p.who = by.who;
 			for (const q of [...ins, ...queue]) if (q.id === by.id) Object.assign(q, { name: by.name, who: by.who });
 			if (!p && g.phase !== "lobby") back(by);
@@ -436,7 +447,7 @@ function engine() {
 		if (!p && g.phase === "play") p = come(by);
 		else if (!p) {
 			if (!queue.some((q) => q.id === by.id)) queue.push({ ...by });
-			say(rules.join ? "You are in, in a moment" : "You are in for the next round", by.color);
+			say(`${by.name} is in${rules.join ? ", in a moment" : " for the next round"}`, by.color);
 		}
 		if (!p) return native.dirty();
 		if (rules.turns && handOf(p).new) { handOf(p).new = false; look(0); settle(); return native.dirty(); } // (they have sat down: that was all)
@@ -547,6 +558,7 @@ function engine() {
 				s.set({ at: Date.now(), by: all });
 			}
 			if (kept()) part("game", null).set(null);
+			if (ranked()) later(names, READ + 50);
 			if (!sample()) {
 				const colors = outcome.won.length ? outcome.won.map((p) => p.color) : outcome.best || typeof result === "string" ? g.players.map((p) => p.color) : [];
 				for (let i = 0; i < (colors.length ? 70 : 0); i++) effect({ x: Math.random() * g.w, y: -Math.random() * g.h * 0.5, vx: (Math.random() - 0.5) * 60, vy: 90 + Math.random() * 120, fall: 90, life: 3, spin: (Math.random() - 0.5) * 12, turn: Math.random() * 6, size: 4 + Math.random() * 4, color: i % 4 ? colors[i % colors.length] : "#ffffff", flat: true });
@@ -659,12 +671,15 @@ function engine() {
 		writes = null;
 		names();
 	}
+	/* (The same for a moment with who has how many points at the end: their pointers are right there.) */
+	const ranked = () => g.phase === "lobby" && !!outcome && !rules.together && g.players.some((p) => p.points);
+	const READ = 8000;
 	function names() {
 		if (!native.named) return;
-		const on = (g.phase === "play" || g.phase === "ready") && !paused;
+		const on = (g.phase === "play" || g.phase === "ready") && !paused, end = ranked() && native.now() < outcome.at + READ;
 		for (const { by } of native.pointers()) {
-			const p = on ? of(by) : null;
-			native.named(by.id, !!p && p.color === by.color && (!!written.back?.has(p) || !!written.draw?.has(p)));
+			const p = on || end ? of(by) : null;
+			native.named(by.id, !!p && p.color === by.color && (end || !!written.back?.has(p) || !!written.draw?.has(p)));
 		}
 	}
 	function drawEffects(c) {
@@ -726,7 +741,7 @@ function engine() {
 	}
 
 	const e = {
-		g, ear, use, frame, moving, drag, move, key, inField, write, names, drawEffects, quit, stop, get spot() { return spot; }, get big() { return big(); },
+		g, ear, use, frame, moving, drag, move, key, inField, write, names, drawEffects, quit, stop, ranked, get spot() { return spot; }, get big() { return big(); },
 		get rules() { return rules; }, get view() { return view; }, get ins() { return ins; }, get outcome() { return outcome; }, get count() { return count; }, get paused() { return paused; },
 		get hint() { return hint; }, get repaint() { return repaint; }, get startsIn() { return startsAt ? Math.max(1, Math.ceil((startsAt - native.now()) / 1000 - 0.05)) : 0; },
 		get shown() { return !outcome || native.now() >= outcome.at + (rules.turns ? 1500 : 900); },
@@ -735,7 +750,11 @@ function engine() {
 			const p = rules.turns && g.phase === "play" ? g.turn : null;
 			return p?.away && !p.auto ? { p, left: thinks?.at ? Math.max(1, Math.ceil((thinks.at - native.now()) / 1000 - 0.05)) : 0, ask: asks?.p === p } : null;
 		},
-		goOn() { if (asks && e.gap?.p === asks.p && native.now() > asks.at + 900) goOn(asks.p); }, // (and not by a press that was for the field)
+		goOn({ by }) { // for the one who is left to say, and not by a press that was for the field
+			if (!asks || e.gap?.p !== asks.p || native.now() < asks.at + 900) return;
+			if (of(by)) goOn(asks.p);
+			else say(`${g.players.find((o) => !o.bot && !o.away).name} can choose that.\nPress below to play for ${asks.p.name}`, by.color, 2500, true);
+		},
 		alone(by) { // the button for that
 			if (!ins.some((q) => q.id === by.id)) return enter(by);
 			if (native.now() > cameAt + 900) begin(); // (and not by a double press)
@@ -777,32 +796,33 @@ function Mark({ p, size = 22, text, sign = initial(p.name) }) {
 	</Box>;
 }
 
-/* (`many`: how there is room for all of them, if they are many: "wide", "close" or "high", with the letter above the number.) */
-function Chip({ e, p, full, many, w, points, lead }) {
+/* (`many`: how there is room for all of them, if they are many: "wide", "close" or "high", with the letter above the number.
+ * Who is out for a moment has only an edge there: their seconds would be taken for their points.) */
+function Chip({ e, p, full, many, w, points, unit, lead }) {
 	const turn = e.g.turn === p && e.g.phase === "play", mine = `leave ${p.seat}`, armed = e.armed(mine), seen = p.auto ? { ...p, bot: true } : p;
 	const leave = p.auto ? () => e.say(e.plays(p, "\n"), p.color) : p.bot || p.away ? undefined : (x) => { if (x.by.id === p.id) e.sure(mine, x.by, () => e.quit(p)); };
 	const rest = p.out && p.backIn ? Math.ceil(p.backIn) : 0, sign = e.g.sign(p); // (the first: out for so many seconds)
 	const tip = rest ? `${p.name} is out for a moment` : p.out ? `${p.name} is out` : p.bot ? `${p.name}, the computer` : p.auto ? e.plays(p) : p.away ? `${p.name} is away` : `${p.name}${p.agent ? ", an agent" : ""}. Press twice to leave`;
 	if (many) {
 		const high = many === "high", In = high ? Col : Row, small = many === "wide" ? 12 : 10.5;
-		return <In h={high ? 31 : 26} w={w} gap={high ? 0 : many === "wide" ? 3 : 2} radius={high ? 9 : 13} shrink={0} bg={rest ? p.color + "/18" : p.color} opacity={rest ? 1 : p.auto ? 0.7 : p.out || p.away ? 0.35 : 1} border={turn ? "white" : rest ? p.color + "/60" : undefined} borderW={2} align="center" justify="center" tip={tip} onClick={leave}>
+		return <In h={high ? 31 : 26} w={w} gap={high ? 0 : many === "wide" ? 3 : 2} radius={high ? 9 : 13} shrink={0} bg={rest ? p.color + "/18" : p.color} opacity={p.away && rest ? 0.5 : rest ? 1 : p.auto ? 0.7 : p.out || p.away ? 0.35 : 1} border={turn ? "white" : rest ? p.color + "/60" : undefined} borderW={2} align="center" justify="center" tip={tip} onClick={leave}>
 			{lead && <Row left={0} right={0} top={high ? -7 : -10} justify="center"><Icon name="crown" size={high ? 10 : 12} color="#ffd23f" fill /></Row>}
-			{p.auto && !points ? <Icon name="cpu" size={15} color={p.ink} /> : <Text size={points || rest ? small : 12.5} weight={points || rest ? "medium" : "bold"} color={rest ? "dim" : p.ink}>{sign}</Text>}
-			{(points || rest > 0) && <Text size={many === "wide" ? 12.5 : 11.5} weight="bold" color={rest ? "text" : p.ink} tabular>{rest || p.points}</Text>}
+			{p.auto && !points ? <Icon name="cpu" size={15} color={p.ink} /> : <Text size={points ? small : 12.5} weight={points ? "medium" : "bold"} color={rest ? "dim" : p.ink}>{sign}</Text>}
+			{points && <Text size={many === "wide" ? 12.5 : 11.5} weight="bold" color={rest ? "dim" : p.ink} tabular>{p.points}{unit}</Text>}
 		</In>;
 	}
-	return <Row h={30} pl={4} pr={full || points ? 10 : 4} gap={6} radius={15} align="center" shrink={0} bg={armed ? "bad" : turn ? p.color : p.color + "/20"} opacity={rest ? 1 : p.out ? 0.35 : p.auto ? 0.8 : p.away ? 0.55 : 1} tip={tip} onClick={leave}>
+	return <Row h={30} pl={4} pr={full || points ? 10 : 4} gap={6} radius={15} align="center" shrink={0} bg={armed ? "bad" : turn ? p.color : p.color + "/20"} opacity={p.away && rest ? 0.5 : rest ? 1 : p.out ? 0.35 : p.auto ? 0.8 : p.away ? 0.55 : 1} tip={tip} onClick={leave}>
 		{lead && <Row left={4} w={22} top={-7} justify="center"><Icon name="crown" size={12} color="#ffd23f" fill /></Row>}
 		{rest ? <Box w={22} h={22} radius={11} shrink={0} border={p.color + "/60"} borderW={2} align="center" justify="center"><Text size={11.5} weight="bold" tabular>{rest}</Text></Box> : <Mark p={turn ? { ...seen, color: p.ink, ink: p.color } : seen} sign={sign} />}
 		{full && <Text size={13} weight="semibold" lines={1} shrink={1} color={armed ? "white" : rest ? "dim" : turn ? p.ink : "text"}>{armed ? "Leave?" : p.name}</Text>}
-		{points && !armed && <Text size={13.5} weight="bold" tabular color={rest ? "dim" : turn ? p.ink : "text"}>{p.points}{e.rules.unit}</Text>}
+		{points && !armed && <Text size={13.5} weight="bold" tabular color={rest ? "dim" : turn ? p.ink : "text"}>{p.points}{unit}</Text>}
 	</Row>;
 }
 
 /* What is said while they play, and how wide that is in one line. */
 const long = (text, size = 13) => Array.from(text).length * size * 0.5, PLAY_ON = 184;
 const newsWide = ({ text, color, ask }) => (color ? 17 : 0) + long(text) + (ask ? PLAY_ON + 10 : 0);
-const away = ({ p, left, ask }, rules) => ({ p, ask, color: p.color, text: ask ? `${p.name}\nis away` : `${p.name} is away` + (left ? `.\nThe computer plays for ${p.name} in ${left}` : rules.bot ? "" : `.\nSomebody else can press to go on for ${p.name}`) });
+const away = ({ p, left, ask }, rules) => ({ p, ask, color: p.color, text: ask ? `${p.name}\nis away` : `${p.name} is away` + (left ? `.\nThe computer plays for ${p.name} in ${left} s` : rules.bot ? "" : `.\nSomebody else can press to go on for ${p.name}`) });
 function News({ e, news, room }) {
 	const { text, color, ask, p } = news, rest = room - (color ? 17 : 0) - (ask ? PLAY_ON + 10 : 0), most = Math.max(...text.split("\n").map((t) => long(t)));
 	const one = long(text) <= rest, words = !ask || most <= rest;
@@ -832,17 +852,17 @@ function Head({ e, width, how }) {
 	const named = sum(() => true) <= room ? () => true : sum((p) => !p.bot) <= room ? (p) => !p.bot : () => false, many = n > 2 && sum(() => false) > room;
 	/* (Of many at least the first letter, in their colour. Each is as wide as two figures, so that nothing moves with the points.) */
 	const figures = points ? Math.max(...g.players.map((p) => String(p.points).length), 2) : 0, all = width - 16 - side, each = Math.floor((all + 3) / Math.max(n, 1)) - 3;
-	const more = g.players.some((p) => g.sign(p).length > 1) ? 6 : 0, wide1 = Math.round(24 + figures * 7.6 + more), close = Math.round(18 + figures * 6.9 + more), form = !many ? null : each >= wide1 + 1 ? "wide" : each >= close ? "close" : "high", w = form === "wide" ? wide1 : form === "close" ? close : clamp(each, 16, 26);
+	const more = g.players.some((p) => g.sign(p).length > 1) ? 6 : 0, wide1 = Math.round(24 + figures * 7.6 + more), close = Math.round(18 + figures * 6.9 + more), form = !many ? null : each >= wide1 + 1 ? "wide" : each >= close ? "close" : "high", room1 = (rules.unit ?? "").length * 10, unit = !many || (form === "wide" && each > wide1 + room1) ? rules.unit : undefined, w = form === "wide" ? wide1 + (unit ? room1 : 0) : form === "close" ? close : clamp(each, 16, 26);
 	/* (Who leads, whether they are in it at that moment or not.) */
 	const most = points && !rules.together && g.players.some((p) => p.points !== g.players[0].points) ? Math.max(...g.players.map((p) => p.points)) : 0;
 	const last = rules.time && g.time <= 10;
 	/* (What there is to say: beside everybody, or in their place if there is no room. Nothing lies over the field while they play.) */
-	const { hint, gap } = e, news = hint && !gap?.ask ? hint : gap ? away(gap, rules) : rules.open && !n && how ? { text: how } : null;
+	const { hint, gap } = e, news = hint && (hint.first || !gap?.ask) ? hint : gap ? away(gap, rules) : rules.open && !n && how ? { text: how } : null;
 	const beside = news && newsWide(news) <= room - (many ? n * (w + 4) : n ? sum(named) : long(m.name ?? "") + 30) - 8, alone = news && !beside, again = over && !(alone && width < 340);
 	return <Col h={HEAD}>
 		<Row flex={1} px={many ? 8 : 10} gap={form === "wide" ? 4 : many ? 3 : 6} align="center">
 			{n === 0 && <Icon name={m.icon ?? "gamepad-2"} size={18} color="accent" />}
-			{!alone && g.players.map((p) => <Chip key={"p" + p.seat} e={e} p={p} full={named(p)} many={form} w={w} points={points} lead={most > 0 && p.points === most} />)}
+			{!alone && g.players.map((p) => <Chip key={"p" + p.seat} e={e} p={p} full={named(p)} many={form} w={w} points={points} unit={unit} lead={most > 0 && p.points === most} />)}
 			{n === 0 && !alone && <Text weight="semibold" size={14}>{m.name}</Text>}
 			{!alone && <Spacer />}
 			{news && <News e={e} news={news} room={alone ? width - 20 - (again ? 40 : 0) - (rules.time ? 56 : 0) - (rules.together && n ? 60 : 0) - (n ? 0 : 27) : 1e9} />}
@@ -858,22 +878,23 @@ function Head({ e, width, how }) {
 /* Where one comes in: a place for each, and somebody who presses anywhere sits down in it. */
 function Places({ e, width, low, bare }) { // (`bare`: there is room for who is in, and that is all)
 	const [min, max] = e.limits(), { ins } = e, free = bare ? 0 : Math.max(0, Math.min(max, Math.max(min, ins.length + 1, 4)) - ins.length);
-	const used = [], all = ins.map((by) => { const color = colorFor(by.color, used); used.push(color); return { ...by, color, ink: far(color, "#000000") > 0.62 ? "#14171f" : "#ffffff" }; });
+	const used = [], all = [];
+	for (const by of ins) { const color = colorFor(by.color, used); used.push(color); all.push({ ...by, name: calledIn(by.name, all), color, ink: far(color, "#000000") > 0.62 ? "#14171f" : "#ffffff" }); }
 	const many = ins.length + free > 4, size = bare ? 24 : low && many ? 34 : width < 420 && many ? 40 : 50;
-	if (bare) return <Row gap={4} justify="center">{all.map((p) => <Seat key={"in" + p.id} p={p} size={size} />)}</Row>;
+	if (bare) return <Row gap={4} justify="center">{all.map((p) => <Seat key={"in" + p.id} p={p} size={size} sign={signOf(p, all)} />)}</Row>;
 	return <Row gap={low && many ? 4 : 10} wrap justify="center">
-		{all.map((p) => <Col key={"in" + p.id} w={size + 16} gap={5} align="center"><Seat p={p} size={size} /><Text size={12} weight="semibold" lines={1} color="white">{p.name}</Text></Col>)}
+		{all.map((p) => <Col key={"in" + p.id} w={size + 16} gap={5} align="center"><Seat p={p} size={size} sign={signOf(p, all)} /><Text size={12} weight="semibold" lines={1} color="white">{p.name}</Text></Col>)}
 		{Array.from({ length: free }, (_, i) => <Col key={"free" + i} w={size + 16} gap={5} align="center">
 			<Canvas w={size} h={size} draw={(c, { w }) => { c.strokeStyle = "#ffffff/45"; c.lineWidth = 1.6; c.setLineDash([5, 4.4]); c.beginPath(); c.arc(w / 2, w / 2, w / 2 - 1.5, 0, 6.3); c.stroke(); c.setLineDash([]); c.lineWidth = 2; c.lineCap = "round"; c.beginPath(); c.moveTo(w / 2 - 6, w / 2); c.lineTo(w / 2 + 6, w / 2); c.moveTo(w / 2, w / 2 - 6); c.lineTo(w / 2, w / 2 + 6); c.stroke(); }} />
 			<Text size={12} color="white/50">{i + ins.length < (e.machines() ? 1 : min) ? "needed" : "free"}</Text>
 		</Col>)}
 	</Row>;
 }
-function Seat({ p, size }) { // (it pops up as they come in)
+function Seat({ p, size, sign }) { // (it pops up as they come in)
 	const [on, setOn] = useState(still() ? 1 : 0), k = useSmooth(on, 260);
 	useEffect(() => setOn(1), []);
 	const d = size * (0.4 + 0.6 * k);
-	return <Box w={size} h={size} shrink={0} align="center" justify="center"><Mark p={p} size={d} /></Box>;
+	return <Box w={size} h={size} shrink={0} align="center" justify="center"><Mark p={p} size={d} sign={sign} /></Box>;
 }
 
 function Lobby({ e, how, width, height }) {
@@ -883,11 +904,11 @@ function Lobby({ e, how, width, height }) {
 		: n ? `Starts in ${n}. Press again to start now`
 		: !e.enough() ? (rest === 1 ? "Waiting for one more" : `Waiting for ${rest} more`)
 		: lone ? "Somebody else can press now to join" : "Press again to start";
-	const won = outcome?.won ?? [], rank = outcome && !rules.together && g.players.some((p) => p.points) ? [...g.players].sort((a, b) => b.points - a.points) : [];
+	const won = outcome?.won ?? [], rank = e.ranked() ? [...g.players].sort((a, b) => b.points - a.points) : [];
 	const two = rank.length > (low ? 3 : 5), half = two ? Math.ceil(rank.length / 2) : rank.length; // (all of them: in two columns if they are many)
 	return <Col bg="#0b0e15/72" align="center" justify="center" p={18} gap={low ? 12 : 18} quiet>
 		{outcome ? <Col align="center" gap={10}>
-			{won.length > 0 && !(low && two) && <Row gap={6}>{won.map((p) => <Mark p={p} size={low ? 38 : 52} />)}</Row>}
+			{won.length > 0 && !(low && two) && <Row gap={6}>{won.map((p) => <Mark p={p} size={low ? 38 : 52} sign={g.sign(p)} />)}</Row>}
 			<Text size={low ? 23 : 29} weight="bold" color={won.length === 1 ? won[0].color : "white"} align="center">{outcome.text}</Text>
 			{outcome.best && <Text color="warn" weight="semibold">The best so far</Text>}
 			{rank.length > 1 && <Row gap={18} w={Math.min(two ? 330 : 230, width - 28)}>{[rank.slice(0, half), rank.slice(half)].map((some) => some.length > 0 && <Col gap={4} flex={1}>

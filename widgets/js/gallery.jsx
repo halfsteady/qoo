@@ -253,7 +253,7 @@ function On({ now, width, tap }) {
     <Gone all={gone} title="Taken away" op="put-back" {...{ tap, width }} twelve={now.twelve} /></>;
   return (
     <Col flex={1} gap={12}>
-      <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => !lost && found[0] && hub({ op: "go", window: found[0].window })} placeholder={width < 480 ? "Name, desktop or person" : "Find one by its name, its desktop, or who made it"} />
+      <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => words.length && !lost && found[0] && hub({ op: "go", window: found[0].window })} placeholder={width < 480 ? "Name, desktop or person" : "Find one by its name, its desktop, or who made it"} />
       {now.trouble && <Text color="warn">{now.trouble}</Text>}
       <Undo now={now} tap={tap} />
       <Scroll flex={1} pb={24} gap={10} from={words.join(" ")}>
@@ -298,7 +298,7 @@ function Icons({ one, all = [], width, tap, narrow, done }) {
   return (
     <Col flex={1} gap={12}>
       <Title {...{ tap, narrow, done }} more={one.own.icon && <Button size="sm" h={tap ? 40 : 28} kind="quiet" icon={one.says.icon} tip="The one that the widget has by itself" onClick={() => take(null)}>As it came</Button>}>Icon</Title>
-      <Field focus h={tap ? 44 : 38} icon="search" value={text} onChange={setText} onSubmit={() => found[0] && take(found[0])} placeholder="Game, heart, weather…" />
+      <Field focus h={tap ? 44 : 38} icon="search" value={text} onChange={setText} onSubmit={() => text.trim() && found[0] && take(found[0])} placeholder="Game, heart, weather…" />
       <Scroll flex={1} pb={20} gap={10}>
         {!found.length && <Text color="dim">There is none called that. Try another word.</Text>}
         <Row wrap gap={gap}>{shown.map((n) => { const on = n === one.icon;
@@ -548,8 +548,11 @@ function How({ now, width }) {
 
 export default function Gallery({ settings, width, height }) {
   const now = settings.now ?? { widgets: [], waiting: true }; // (one can type at once, before it is known what there is)
-  const [want, setWant] = useState(null), view = want && want.over === settings.now ? want.view : now.view ?? "add"; // (until it is there)
-  const go = (v) => { if (v !== view) { setWant({ view: v, over: settings.now }); hub({ op: "view", view: v }); } };
+  // Where they have pressed to go stays in sight until it is there. (Something about the one before can still be on its way.)
+  const told = now.view ?? "add", [want, setWant] = useState(null), coming = want && want.over === told, view = coming ? want.view : told;
+  const go = (v) => { if (v !== view) { setWant({ view: v, over: told }); hub({ op: "view", view: v }); } };
+  useEffect(() => { if (want && !coming) setWant(null); }, [want, coming]);
+  useEffect(() => { if (!want) return; const id = setTimeout(() => setWant(null), 5000); return () => clearTimeout(id); }, [want]);
   const compact = width < 600, pad = compact ? 14 : 24, low = !compact && height < 420, tap = compact || !!now.tap, [at, setAt] = useState({});
   const View = { on: On, one: One, history: Past, settings: How }[view] ?? Add, from = view !== "one" ? view : now.one?.saved ? "add" : "on";
   return (
