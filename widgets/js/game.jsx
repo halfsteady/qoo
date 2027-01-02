@@ -625,7 +625,8 @@ function engine() {
 		deal(s.players.map((p, i) => ({ id: i + 1, who: "s" + i, color: COLORS[i], ...p })));
 		rules = all;
 		g.phase = "play";
-		const now = waits;
+		const now = waits, { later } = g;
+		g.later = (ms, fn) => { if (g.phase === "play") fn(); }; // (nobody waits for it)
 		for (let i = 0; i < (s.run ?? 0) * (rules.turns ? 1 : 30) && g.phase === "play"; i++) {
 			if (rules.turns) rules.bot?.(g, g.turn, 0);
 			else { for (const p of g.players) if (!p.out) rules.bot?.(g, p, 1 / 30); rules.step?.(g, 1 / 30); g.time = Math.max(0, g.time - 1 / 30); }
@@ -633,6 +634,7 @@ function engine() {
 		dropWaits();
 		waits = now;
 		until = 0;
+		g.later = later;
 		s.players.forEach((p, i) => { if (p.points !== undefined && g.players[i]) g.players[i].points = p.points; });
 		g.now = native.now() + 1e6; // (whatever was on its way has come there)
 	}

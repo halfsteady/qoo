@@ -6,6 +6,7 @@
 They use the session of qoo's own tests (tests/run.py). What is made on request is made by
 fake-maker, which gives the answers a test has put ready.
 """
+import codecs
 import json
 import math
 import os
@@ -7093,6 +7094,236 @@ def test_game_paint():
         g.until(lambda: g.phase == "lobby", "the end", timeout=40)
         most = max(p["points"] for p in g.players)
         assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
+
+
+def test_game_picture():
+    """The picture of a game in the library is that of one in the middle of it, also where something happens only after a while."""
+    source = """
+export const widget = {name: "Later", size: [300, 300], sample: {players: [{name: "Ana"}, {name: "Kim"}], run: 5}};
+export default function Later() {
+  const game = useGame({players: [2, 2], bots: true, turns: true, start(g) { g.log = []; }, bot(g, p) { g.later(900, () => { g.log.push(p.name); g.next(); }); }});
+  return <Game of={game} how="Wait." draw={(c, g) => console.log(g.log.join("+"))} />;
+}
+"""
+    with tempfile.TemporaryDirectory() as dir:
+        with open(f"{dir}/later.jsx", "w") as f:
+            f.write(source)
+        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--sample", f"{dir}/later.jsx"],
+                           env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, capture_output=True, text=True, timeout=30)
+    assert "widget: Ana+Kim+Ana+Kim+Ana" in r.stderr and not json.loads(r.stdout)["error"], (r.stdout, r.stderr)
+
+
+BY_ITSELF = """
+function useByItself(g, seed, most, tell) {
+  const [n, set] = useState(0), e = g.$, { rules } = e;
+  if (!n) {
+    let k = seed * 7919 + 17;
+    Math.random = () => { k = (k * 48271) % 2147483647; return k / 2147483647; };
+    for (let i = 0; i < 5; i++) Math.random();
+    g.later = (ms, fn) => { g.now += ms; fn(); };
+    g.round = seed;
+    e.stop();
+    g.phase = "play";
+  }
+  let steps = n;
+  for (; steps < n + 600 && g.phase === "play"; steps++) {
+    g.now += 1000 / 30;
+    if (rules.turns) rules.bot(g, g.turn, 0);
+    else for (const p of g.players) if (!p.out) rules.bot(g, p, 1 / 30);
+    rules.step?.(g, 1 / 30);
+  }
+  const over = g.phase !== "play" || steps >= most * 30;
+  useEffect(() => { if (over) console.log("by itself " + JSON.stringify({over: g.phase !== "play", seconds: Math.round(steps / 30), points: g.points, text: e.outcome?.text, won: (e.outcome?.won ?? []).map((p) => p.seat), each: g.players.map((p) => p.points), ...tell?.(g)})); else set(steps); }, [steps]);
+}
+"""
+
+
+def by_itself(name, rounds=20, most=900, tell="null", settings={}, changes=()):
+    """The computer plays a game with itself, without a window and as quickly as it goes, always the
+    same way for the same number. Any mistake in it, and one that does not end, is said by name."""
+    source = library_source(name)
+    for a, b in changes:
+        assert a in source, a
+        source = source.replace(a, b)
+    assert source.count("return <Game") == 1
+    said, running = [], []
+    with tempfile.TemporaryDirectory() as dir:
+        for seed in range(1, rounds + 1):
+            with open(f"{dir}/{seed}.jsx", "w") as f:
+                f.write(source.replace("return <Game", f"useByItself(game, {seed}, {most}, {tell}); return <Game") + BY_ITSELF)
+        for seed in range(1, rounds + 1):
+            running.append(subprocess.Popen([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--settings", json.dumps(settings), f"{dir}/{seed}.jsx"],
+                                            env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            if len(running) == 3 or seed == rounds: # (a few at a time)
+                for one in running:
+                    out, err = one.communicate(timeout=60)
+                    found = re.search(r"by itself (.*)", err)
+                    assert found and not json.loads(out)["error"], f"round {len(said) + 1}: {out[:600]} {err[-600:]}"
+                    said.append(json.loads(found.group(1)))
+                    assert said[-1]["over"], f"round {len(said)} does not end: {said[-1]}"
+                running = []
+    return said
+
+
+def test_game_nightwatch():
+    """Night watch: who shoots what, lights that go out, who is out comes back after the wave, what is caught helps all,
+    the computer flies for who goes away, the end of a night and the next one, and how hard it is."""
+    waves = """WAVES.splice(0, 8,
+      ["one", (g) => come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300})],
+      ["through", (g) => come(g, 0, "beetle", {from: 0.5, hp: 1, in: 400})],
+      ["out", (g) => { g.players[1].shield = 1; come(g, 0, "beetle", {from: 0.8, hp: 90, in: 300}); }],
+      ["gift", (g) => { g.out(g.players[1]); g.players[0].shield = 1; come(g, 0, "beetle", {from: 0.5, hp: 90, in: 300}); g.gifts.push({kind: "shield", x: g.w * 0.8, y: 200, t: 0}); }],
+      LAST);
+export default function"""
+    both = """["all out", (g) => { for (const p of g.players) { p.shield = 1; come(g, 3, "beetle", {from: 0.2 + 0.6 * p.seat, hp: 90, in: 300}); } }]"""
+    more = "(g) => ({board: {wave: g.wave, lit: g.lit.filter((on) => on).length, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 480), Math.round(p.y / g.h * 534), p.shield, p.out]]))}})"
+    source = library_source("nightwatch").replace("fps: 60", "fps: 30")
+    with Session("game-nightwatch") as q:
+        g = Played(q, source.replace("export default function", waves.replace("LAST", both)), more)
+        kim = Own(q.s, "Kim", "1000x800")
+        g.press(1)
+        time.sleep(0.2)
+        g.press(kim)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.names() == ["1", "Kim"], "the two of them")
+        # A ship is a little over the pointer, where a finger does not cover it.
+        g.press(1, 96, 500)
+        g.press(kim, 384, 500)
+        time.sleep(1)
+        g.press(1, 96, 500)
+        x, y, *_ = g.until(lambda: g.board["at"]["1"][0] < 130 and g.board["at"]["1"], "the ship to be there")
+        assert abs(x - 96) < 8 and 30 < 500 - 46 - y < 80, (x, y)
+        g.until(lambda: g.one("1")["points"] == 40, "what has come over the first one's ship")
+        assert g.one("Kim")["points"] == 0 and g.board["lit"] == 10, g.board
+        # Nobody is where the next one comes: a light goes out.
+        g.until(lambda: g.board["lit"] == 9 and g.board["wave"] == 2, "a light to go out")
+        # Kim is hit, and is there again once the others are through with it.
+        g.until(lambda: g.one("Kim")["out"] and g.board["wave"] == 3, "Kim to be out")
+        g.until(lambda: not g.one("Kim")["out"], "Kim to be back")
+        assert g.board["at"]["Kim"][2] == 2, g.board
+        # Out again, but still able to catch something for both of them.
+        g.until(lambda: g.one("Kim")["out"] and g.board["wave"] == 4, "Kim to be out again")
+        g.until(lambda: g.one("Kim")["out"] and g.one("Kim")["points"] == 25 and g.board["at"]["1"][2] == 2, "a shield for the other one")
+        # One goes: the computer flies on with that ship. And is back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 384, 480)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.phase == "lobby", "the end, with all of them out", timeout=25)
+        data = wait_for(lambda: (d := q.data(g.id)).get("best") and d.get("nights") and d, "the best")
+        assert data["best"]["points"] == g.points and set(data["best"]["names"]) == {"1", "Kim"} and data["nights"]["night"] == 1, data
+    with Session("game-nightwatch-2") as q: # (one alone, with the computer's, makes it to the morning)
+        g = Played(q, source.replace("export default function", waves[:waves.index('["through"')] + ");\nexport default function"), more)
+        g.press(1)
+        time.sleep(0.2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.names(bot=True)) == 1, "the computer's ship")
+        g.until(lambda: g.phase == "lobby", "the morning", timeout=25)
+        assert g.points >= 40 + 100 + 500, g.points
+        assert wait_for(lambda: q.data(g.id).get("nights"), "the next night")["night"] == 2
+    # And all of the night, by the computer: two make it mostly in the first, and not any more in the fifth.
+    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length})"
+    first = by_itself("nightwatch", tell=tell)
+    fifth = by_itself("nightwatch", tell=tell, rounds=12, changes=[("nights.night : 1", "nights.night : 5")])
+    won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
+    assert won(first) >= 0.5 and won(fifth) <= 0.4, (first, fifth)
+    assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
+
+
+def test_game_pairs():
+    """Pairs: two that match are theirs and they go on, two that do not are turned back and it is the next one's turn; a finger that
+    slides; a game that goes on when qoo starts anew; the end; boards for few and for many; the computer does not know it all."""
+    more = """(g) => ({board: {cards: g.cards, open: g.open.map((o) => o.i), cols: g.cols,
+      spots: g.cards.map((_, i) => place(g, i).map((v, k) => Math.round(v * g.$.view.k + (k ? g.$.view.y + 46 : g.$.view.x))))}})"""
+    with Session("game-pairs") as q:
+        g = Played(q, library_source("pairs"), more)
+        kim = Own(q.s, "Kim", "1000x800")
+        who = {"1": 1, "Kim": kim}
+        g.press(1)
+        time.sleep(0.2)
+        g.press(kim)
+        time.sleep(0.2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.names() == ["1", "Kim"] and g.turn == "1", "the two of them")
+        assert len(g.board["cards"]) == 20 and sorted(c["what"] for c in g.board["cards"])[::2] == sorted({c["what"] for c in g.board["cards"]}), g.board
+        left = lambda: [i for i, c in enumerate(g.board["cards"]) if c["by"] < 0]
+        same = lambda i: next(k for k in left() if k != i and g.board["cards"][k]["what"] == g.board["cards"][i]["what"])
+        def turn(name, i):
+            g.press(who[name], *g.board["spots"][i])
+            g.until(lambda: i in g.board["open"] or g.board["cards"][i]["by"] >= 0, f"card {i} to be turned over")
+        # Two that do not match: they are turned back after a while, and it is Kim's turn.
+        a = left()[0]
+        b = next(i for i in left() if i not in (a, same(a)))
+        turn("1", a)
+        g.press(1, *g.board["spots"][a])
+        g.press(kim, *g.board["spots"][b]) # (neither the same again nor somebody else is the second one)
+        time.sleep(0.5)
+        assert g.board["open"] == [a] and g.turn == "1", g.board["open"]
+        turn("1", b)
+        time.sleep(0.8)
+        assert g.board["open"] == [a, b] and g.turn == "1", "there was no time to look at them"
+        g.until(lambda: g.turn == "Kim" and g.board["open"] == [], "them to be turned back")
+        # Two that match: a point, and it is still Kim's turn.
+        turn("Kim", a)
+        turn("Kim", same(a))
+        g.until(lambda: g.one("Kim")["points"] == 1 and g.board["open"] == [], "a pair")
+        assert g.turn == "Kim" and [c["by"] for c in g.board["cards"]].count(1) == 2 and len(left()) == 18, g.board
+        # A finger comes down on one and slides to another.
+        c, d = left()[:2]
+        x, y = kim.spot(g.title, *g.board["spots"][c])
+        kim.cmd("move", x, y)
+        kim.cmd("button", "left", "down")
+        kim.cmd("move", *kim.spot(g.title, *g.board["spots"][d]))
+        time.sleep(0.2)
+        assert g.board["open"] == [], g.board["open"]
+        kim.cmd("button", "left", "up")
+        g.until(lambda: g.board["open"] == [d], "the one where it was let go")
+        # It goes on when qoo starts anew, and Kim has the place again.
+        time.sleep(0.5)
+        before = g.board["cards"]
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.board["cards"] == before and g.board["open"] == [d] and g.turn == "Kim", "the same game")
+        kim = who["Kim"] = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 200, 300)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        e = next(i for i in left() if i not in (d, same(d)))
+        turn("Kim", e)
+        g.until(lambda: g.turn == "1", "the next turn")
+        # And all the others, one after the other.
+        while len(left()) > 2:
+            i = left()[0]
+            k, n = same(i), len(left())
+            turn("1", i)
+            turn("1", k)
+            g.until(lambda: len(left()) == n - 2 and g.board["open"] == [], "a pair")
+            assert g.turn == "1"
+        i, k = left()
+        turn("1", i)
+        turn("1", k)
+        g.until(lambda: g.phase == "lobby", "the end")
+        assert {x["name"]: x["won"] for x in wait_for(lambda: q.data(g.id).get("standings"), "who has won")["by"].values()} == {"1": 1, "Kim": 0}
+    with Session("game-pairs-2") as q: # (one alone plays with the computer)
+        g = Played(q, library_source("pairs"), more)
+        g.press(1)
+        time.sleep(0.4)
+        g.press(1)
+        bot = g.until(lambda: g.phase == "play" and g.names(bot=True), "the computer")[0]
+        cards = g.board["cards"]
+        a = 0
+        b = next(i for i in range(1, 20) if cards[i]["what"] != cards[a]["what"])
+        for i in (a, b):
+            g.press(1, *g.board["spots"][i])
+            time.sleep(0.4)
+        g.until(lambda: g.turn == bot and len(g.board["open"]) == 1, "the computer's first")
+        g.until(lambda: g.turn == "1" or g.one(bot)["points"], "its second")
+    # By itself: each of them wins some, and it does not find them all at once.
+    for n, cards in ((2, 20), (4, 30), (6, 42)):
+        rounds = by_itself("pairs", tell="(g) => ({cards: g.cards.length, seats: [...new Set(g.cards.map((c) => c.by))].length})", changes=[("bots: settings.computer ? 2 : 0", f"bots: {n}")])
+        assert all(r["cards"] == cards and sum(r["each"]) == cards / 2 and r["won"] is not None for r in rounds), rounds[:3]
+        assert len({s for r in rounds for s in r["won"]}) >= min(n, 4), [r["won"] for r in rounds]
+        assert all(max(r["each"]) < cards / 2 for r in rounds), [r["each"] for r in rounds]
 
 
 def main():
