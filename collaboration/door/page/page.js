@@ -1531,31 +1531,50 @@ function releaseMouse(canvas, init) {
 
 // noVNC takes a finger for a drag once it has gone 50 CSS pixels. Until then it
 // could be the first of two, and if it is let go, it was a tap: a short stroke, or
-// something to be moved by a little, never arrived. Two fingers that belong
-// together come down at almost the same time, so after that 12 pixels will do.
-const NUDGE = 12, TOGETHER = 150, DRAG = 8;
+// something to be moved by a little, never arrived. Here 12 pixels will do when it
+// is let go, or after 250 ms, in which a second finger comes down if there is one.
+// With 24, which is no trembling, it begins after 150 ms. What counts is how far it
+// has been: a quick stroke there and back is no tap either.
+const NUDGE = 12, STROKE = 24, SOON = 150, ALONE = 250, DRAG = 8;
 function shortDrags(rfb) {
-  const fingers = rfb._gestures, { _touchMove: move, _touchEnd: end } = fingers ?? {};
-  if (!move || !end || !fingers._pushEvent || !fingers._hasDetectedGesture) return; // (another noVNC)
-  let timer;
-  const begin = () => {
-    const [touch, other] = fingers._tracked;
-    if (!touch || other || !(fingers._state & DRAG) || fingers._hasDetectedGesture() ||
-      Math.hypot(touch.lastX - touch.firstX, touch.lastY - touch.firstY) < NUDGE) return;
+  const fingers = rfb._gestures, { _touchStart: start, _touchMove: move, _touchEnd: end } = fingers ?? {};
+  if (!start || !move || !end || !fingers._pushEvent || !fingers._hasDetectedGesture) return; // (another noVNC)
+  let timer, far;
+  const only = () => fingers._tracked.length === 1 && fingers._state & DRAG && !fingers._hasDetectedGesture() && fingers._tracked[0];
+  const begin = lifted => {
+    clearTimeout(timer);
+    const touch = only();
+    if (!touch || !far) return;
+    const age = Date.now() - touch.started;
+    if (!lifted && age < (far.way < STROKE ? ALONE : SOON)) {
+      timer = setTimeout(begin, (age < SOON ? SOON : ALONE) - age);
+      return;
+    }
+    const went = () => { rfb._mouseLastMoveTime = 0; fingers._pushEvent('gesturemove'); }; // (not only every 17 ms)
     fingers._stopLongpressTimeout();
     fingers._state = DRAG;
     fingers._pushEvent('gesturestart'); // (where it came down)
-    fingers._pushEvent('gesturemove');
+    const { lastX, lastY } = touch;
+    if (Math.hypot(lastX - touch.firstX, lastY - touch.firstY) < NUDGE) {
+      Object.assign(touch, { lastX: far.x, lastY: far.y });
+      went();
+      Object.assign(touch, { lastX, lastY });
+    }
+    went();
+  };
+  fingers._touchStart = function(id, x, y) {
+    clearTimeout(timer);
+    far = null;
+    start.call(this, id, x, y);
   };
   fingers._touchMove = function(id, x, y) {
     move.call(this, id, x, y);
-    clearTimeout(timer);
-    const since = this._tracked[0]?.started + TOGETHER - Date.now();
-    if (since > 0) timer = setTimeout(begin, since); else begin();
+    const touch = only(), way = touch ? Math.hypot(x - touch.firstX, y - touch.firstY) : 0;
+    if (way >= NUDGE && way >= (far?.way ?? 0)) far = { x, y, way };
+    begin();
   };
   fingers._touchEnd = function(id, x, y) {
-    clearTimeout(timer);
-    if (this._tracked[0]?.id === id) begin();
+    begin(true);
     end.call(this, id, x, y);
   };
 }

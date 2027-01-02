@@ -348,6 +348,17 @@ async function strokes(browser) {
   await go([100, 300], [100, 318], 2, 10);
   await send('touchEnd');
   assert.deepEqual((await came()).slice(0, 3), [1, [100, 300], [100, 318]]);
+  // There and back before anybody could tell: it was where it was, and that is no tap.
+  for (const back of [300, 306]) {
+    await send('touchStart', [100, 300]);
+    await send('touchMove', [100, 316]);
+    await send('touchMove', [100, 332]);
+    await send('touchMove', [100, back]);
+    await send('touchEnd');
+    await page.waitForTimeout(120);
+    const way = mouse.splice(0).filter(([buttons]) => buttons).map(([, x, y]) => Math.round(x / box.k) + ',' + Math.round(y / box.k));
+    assert.deepEqual(way.filter((at, i) => at !== way[i - 1]), ['100,300', '100,332', '100,' + back], 'There and back: ' + JSON.stringify(way));
+  }
   // It goes a little, and then rests: that is no long press, which would be the other button.
   await go([200, 300], [214, 300], 2, 10);
   await page.waitForTimeout(250);
@@ -370,17 +381,21 @@ async function strokes(browser) {
   await send('touchEnd');
   assert.deepEqual((await came()).slice(0, 3), [4, [200, 200], [200, 200]]);
   // The second finger comes a moment after the first, which has moved by then.
-  await send('touchStart', [150, 400]);
-  await send('touchMove', [150, 416]);
-  await page.waitForTimeout(50);
-  await send('touchStart', [150, 416], [230, 400]);
-  for (let i = 1; i <= 10; i++) {
-    await send('touchMove', [150, 416 + i * 12], [230, 400 + i * 12]);
-    await page.waitForTimeout(16);
+  for (const late of [50, 190]) {
+    await page.waitForTimeout(300);
+    mouse.length = 0;
+    await send('touchStart', [150, 400]);
+    await send('touchMove', [150, 416]);
+    await page.waitForTimeout(late);
+    await send('touchStart', [150, 416], [230, 400]);
+    for (let i = 1; i <= 10; i++) {
+      await send('touchMove', [150, 416 + i * 12], [230, 400 + i * 12]);
+      await page.waitForTimeout(16);
+    }
+    await send('touchEnd');
+    const wheel = mouse.filter(([buttons]) => buttons);
+    assert(wheel.length && wheel.every(([buttons]) => buttons & 0x78), late + ', two fingers scroll: ' + JSON.stringify(mouse));
   }
-  await send('touchEnd');
-  const wheel = mouse.filter(([buttons]) => buttons);
-  assert(wheel.length && wheel.every(([buttons]) => buttons & 0x78), 'Two fingers scroll: ' + JSON.stringify(mouse));
   assert.deepEqual(errors, []);
   await page.close();
 }
