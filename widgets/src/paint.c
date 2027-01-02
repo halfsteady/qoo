@@ -334,7 +334,7 @@ void paint_ops(cairo_t *cr, const uint8_t *ops, size_t size) {
 
 /* How much of a canvas those from `from` on can have touched, at most. */
 void ops_extents(const uint8_t *all, size_t size, size_t from, float *x1, float *y1, float *x2, float *y2) {
-	struct { cairo_matrix_t m; float width, font; } s = {.width = 1, .font = 10}, saved[24];
+	struct { cairo_matrix_t m; float width, font, clip[4]; } s = {.width = 1, .font = 10, .clip = {-1e9f, -1e9f, 1e9f, 1e9f}}, saved[24];
 	int depth = 0;
 	struct reader r = {all, all + size};
 	cairo_matrix_init_identity(&s.m);
@@ -344,7 +344,9 @@ void ops_extents(const uint8_t *all, size_t size, size_t from, float *x1, float 
 	k *= sqrt(fabs(s.m.xx * s.m.yy - s.m.xy * s.m.yx)) * 1.5; \
 	l = fminf(l, px - k); t = fminf(t, py - k); rr = fmaxf(rr, px + k); bb = fmaxf(bb, py + k); } while (0)
 #define PATH(a, b, more) REACH(a, b, more, p1, q1, p2, q2)
-#define DRAWN(a, b, more) REACH(a, b, more, *x1, *y1, *x2, *y2)
+#define DRAWN(l, t, rr, bb) do { /* (no more of it than the clip lets through) */ \
+	float dl = fmaxf(l, s.clip[0]), dt = fmaxf(t, s.clip[1]), dr = fminf(rr, s.clip[2]), db = fminf(bb, s.clip[3]); \
+	if (dl < dr && dt < db) *x1 = fminf(*x1, dl), *y1 = fminf(*y1, dt), *x2 = fmaxf(*x2, dr), *y2 = fmaxf(*y2, db); } while (0)
 	while (r.p < r.end) {
 		bool counts = (size_t)(r.p - all) >= from;
 		int op = *r.p++;
@@ -365,19 +367,29 @@ void ops_extents(const uint8_t *all, size_t size, size_t from, float *x1, float 
 		case OP_FILL: case OP_FILL_ODD: case OP_STROKE:
 			if (counts && p1 <= p2) {
 				float k = op == OP_STROKE ? s.width * 1.5f * sqrt(fabs(s.m.xx * s.m.yy - s.m.xy * s.m.yx)) + 1 : 1;
-				*x1 = fminf(*x1, p1 - k), *y1 = fminf(*y1, q1 - k), *x2 = fmaxf(*x2, p2 + k), *y2 = fmaxf(*y2, q2 + k);
+				DRAWN(p1 - k, q1 - k, p2 + k, q2 + k);
 			}
 			break;
-		case OP_FILLRECT: case OP_STROKERECT:
-			if (!counts) break;
-			for (int i = 0; i < 4; i++) DRAWN(v[0] + (i & 1 ? v[2] : 0), v[1] + (i & 2 ? v[3] : 0), s.width);
+		case OP_CLIP:
+			s.clip[0] = fmaxf(s.clip[0], p1 - 1), s.clip[1] = fmaxf(s.clip[1], q1 - 1);
+			s.clip[2] = fminf(s.clip[2], p2 + 1), s.clip[3] = fminf(s.clip[3], q2 + 1);
 			break;
+		case OP_FILLRECT: case OP_STROKERECT: {
+			if (!counts) break;
+			float d[] = {1e9f, 1e9f, -1e9f, -1e9f};
+			for (int i = 0; i < 4; i++) REACH(v[0] + (i & 1 ? v[2] : 0), v[1] + (i & 2 ? v[3] : 0), s.width, d[0], d[1], d[2], d[3]);
+			DRAWN(d[0], d[1], d[2], d[3]);
+			break;
+		}
 		case OP_TEXT: case OP_STROKETEXT: {
 			for (int i = 0; i < 3; i++) v[i] = num(&r);
 			char *text = words(&r);
 			float reach = strlen(text) * s.font * 1.1f;
 			free(text);
-			if (counts) for (int i = 0; i < 4; i++) DRAWN(v[0] + (i & 1 ? reach : -reach), v[1] + (i & 2 ? s.font : -s.font) * 1.4f, 0);
+			if (!counts) break;
+			float d[] = {1e9f, 1e9f, -1e9f, -1e9f};
+			for (int i = 0; i < 4; i++) REACH(v[0] + (i & 1 ? reach : -reach), v[1] + (i & 2 ? s.font : -s.font) * 1.4f, 0, d[0], d[1], d[2], d[3]);
+			DRAWN(d[0], d[1], d[2], d[3]);
 			break;
 		}
 		case OP_SAVE: if (depth < (int)COUNT(saved)) memcpy(&saved[depth++], &s, sizeof(s)); break;
