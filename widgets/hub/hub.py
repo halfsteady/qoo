@@ -446,14 +446,14 @@ class Runner:
 class Check(Runner):
     """Runs one for a moment, out of sight, to see whether it works."""
 
-    def __init__(self, hub, source, about, data, allowed=None, sample=False):
+    def __init__(self, hub, source, about, data, allowed=None, sample=False, scale=2):
         self.file = os.path.join(hub.scratch, f"check-{os.getpid()}-{id(self)}.jsx")
         self.shot = self.file[:-4] + ".png"
         library.write(self.file, source)
         self.hosts = set()
         self.may = allowed
         self.begins = json.dumps({"store": data, "settings": about.get("settings", {}), "still": True, "sample": sample})
-        super().__init__(hub, ["--check", "--shot", self.shot, "--scale", "2", self.file])
+        super().__init__(hub, ["--check", "--shot", self.shot, "--scale", str(scale), self.file])
 
     async def said(self, by, m): # (nobody is there who could press anything)
         if m.get("op") == "qoo": # (what is really open is for one that is there, and may know)
@@ -2510,13 +2510,15 @@ class Hub:
             if w["id"] != id:
                 continue
             source = library.read(w["file"])
-            key = hashlib.sha256((source + str(os.stat(runtime()).st_mtime)).encode()).hexdigest()[:16]
+            # (Sharp on a card and on its own page, and no larger: the gallery has all of them in memory.)
+            scale = min(2, 600 / max(w["size"][0], 1), 360 / max(w["size"][1], 1))
+            key = hashlib.sha256(f"{source}{os.stat(runtime()).st_mtime} {scale}".encode()).hexdigest()[:16]
             path = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "qoo-widgets", key + ".png")
             if not os.path.exists(path):
                 if key not in self.previews:
                     async def make():
                         async with self.few:
-                            report = await Check(self, source, {"settings": w.get("settings", {})}, {}, sample=True).run()
+                            report = await Check(self, source, {"settings": w.get("settings", {})}, {}, sample=True, scale=scale).run()
                         if report.get("picture") and not report["error"]:
                             library.write(path, report["picture"])
                     self.previews[key] = asyncio.ensure_future(make())
