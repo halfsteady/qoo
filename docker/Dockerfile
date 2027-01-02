@@ -13,16 +13,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libavcodec-dev libavfilter-dev libavutil-dev \
     && rm -rf /var/lib/apt/lists/*
 # (How much is sent before a viewer has answered: see in there.)
-COPY neatvnc-flow.patch /
+COPY neatvnc-flow.patch neatvnc-tiles.patch test-tight.c /
 RUN git init -q /neatvnc && cd /neatvnc \
     && git fetch -q --depth 1 https://github.com/any1/neatvnc \
          3295c11b934a83dbcb44beabf3f21a8b885a2d11 \
     && git checkout -q FETCH_HEAD \
     && git apply /neatvnc-flow.patch \
+    && git apply /neatvnc-tiles.patch \
+    && cp /test-tight.c . \
+    && echo "executable('test-tight', 'test-tight.c', objects: neatvnc.extract_all_objects(recursive: true), dependencies: dependencies, include_directories: inc)" >> meson.build \
     # (Else it is called after the commit as well, which is longer than wayvnc expects.)
     && rm -rf .git \
     && meson setup build --prefix /usr/local --libdir lib --buildtype release \
          -Djpeg=enabled -Dtls=enabled -Dnettle=enabled -Dgbm=enabled -Dh264=enabled \
+    && ninja -C build test-tight && ./build/test-tight \
     && ninja -C build install && strip /usr/local/lib/libneatvnc.so.0.0.0
 
 FROM ubuntu:26.04
