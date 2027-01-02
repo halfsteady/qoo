@@ -2338,7 +2338,7 @@ def test_mac_entry_in_the_launcher(s):
     config = s.env["XDG_CONFIG_HOME"] = os.path.join(s.dir, "config")
     told = lambda *argv: subprocess.run([BIN, *argv], env=s.env, capture_output=True, text=True, timeout=10)
     names = lambda: sorted(re.search("^Name=(.*)$", run.read(os.path.join(data, "applications", f)), re.M)[1]
-                           for f in os.listdir(os.path.join(data, "applications")))
+                           for f in os.listdir(os.path.join(data, "applications")) if f.endswith(".desktop"))
     done = told("--menu", "studio")
     assert done.returncode == 0 and "Mac windows" in done.stdout and names() == ["Mac windows"], done
     assert not os.path.exists(said), "it needs no Mac for that"
