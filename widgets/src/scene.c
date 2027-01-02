@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "ops.h"
 #include "rt.h"
@@ -1155,11 +1155,26 @@ void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *
 
 /* ---- what somebody does ---- */
 
+/* The script hears of a person by their number: `gone`, or `up` with a key (none: all of them). */
+static void tell_id(struct scene *scene, const char *what, uint32_t id, const char *key) {
+	if (scene->error) return;
+	JSContext *ctx = scene->ctx;
+	JSValue args[] = {JS_NewUint32(ctx, id), key ? JS_NewString(ctx, key) : JS_NULL};
+	slice(scene, true);
+	JSValue v = api_call(scene, what, 2, args);
+	if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+	JS_FreeValue(ctx, v);
+	jobs(scene);
+	slice(scene, false);
+	JS_FreeValue(ctx, args[1]);
+}
+
 struct person *scene_person(struct scene *scene, uint32_t id) {
 	for (int i = 0; i < scene->npeople; i++) if (scene->people[i].id == id) return &scene->people[i];
 	int at = scene->npeople;
 	if (at == MOST_PEOPLE) { // the place of one who is not here
 		for (at = 0; at < MOST_PEOPLE - 1 && (scene->people[at].in || scene->people[at].typing);) at++;
+		tell_id(scene, "gone", scene->people[at].id, NULL);
 		free(scene->people[at].path);
 	} else {
 		scene->npeople++;
@@ -1178,7 +1193,24 @@ static JSValue person_js(struct scene *scene, struct person *who) {
 	JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, who->name));
 	JS_SetPropertyStr(ctx, o, "color", JS_NewString(ctx, color));
 	JS_SetPropertyStr(ctx, o, "agent", JS_NewBool(ctx, who->agent));
+	/* (An older qoo does not say it: then somebody of the same name is taken to be them.) */
+	char as[80];
+	snprintf(as, sizeof(as), who->as[0] ? "%s" : "~%s", who->as[0] ? who->as : who->name);
+	JS_SetPropertyStr(ctx, o, "who", JS_NewString(ctx, as));
 	return o;
+}
+
+void scene_known(struct scene *scene, struct person *who) {
+	if (scene->error) return;
+	JSContext *ctx = scene->ctx;
+	JSValue by = person_js(scene, who);
+	slice(scene, true);
+	JSValue v = api_call(scene, "known", 1, &by);
+	if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+	JS_FreeValue(ctx, v);
+	jobs(scene);
+	slice(scene, false);
+	JS_FreeValue(ctx, by);
 }
 
 /* Calls it with what there is to say, and last of all with who it was. (The arguments are
@@ -1378,6 +1410,7 @@ void scene_gone(struct scene *scene, uint32_t id) {
 		free(who->path);
 		for (; i + 1 < scene->npeople; i++) scene->people[i] = scene->people[i + 1];
 		scene->npeople--;
+		tell_id(scene, "gone", id, NULL);
 	}
 }
 
@@ -1503,6 +1536,7 @@ static struct node *wants_focus(struct node *n) { // the field that is there to 
 }
 
 void scene_focus(struct scene *scene, struct person *who, bool on) {
+	if (!on && who->typing) tell_id(scene, "up", who->id, NULL);
 	who->typing = on;
 	struct node *n = who->edit.node ? scene_node(scene, who->edit.node) : NULL;
 	if (!n && on && scene->root && (n = wants_focus(scene->root))) {
@@ -1511,23 +1545,44 @@ void scene_focus(struct scene *scene, struct person *who, bool on) {
 	if (n) damage_node(scene, n);
 }
 
+/* What a key is called that does not write anything. */
+static const char *key_name(uint32_t sym) {
+	static const struct { uint32_t sym; const char *name; } keys[] = {{XKB_KEY_Left, "ArrowLeft"}, {XKB_KEY_Right, "ArrowRight"},
+		{XKB_KEY_Up, "ArrowUp"}, {XKB_KEY_Down, "ArrowDown"}, {XKB_KEY_Return, "Enter"}, {XKB_KEY_KP_Enter, "Enter"}, {XKB_KEY_Escape, "Escape"},
+		{XKB_KEY_BackSpace, "Backspace"}, {XKB_KEY_Delete, "Delete"}, {XKB_KEY_Tab, "Tab"}, {XKB_KEY_Home, "Home"}, {XKB_KEY_End, "End"},
+		{XKB_KEY_Page_Up, "PageUp"}, {XKB_KEY_Page_Down, "PageDown"}};
+	for (size_t i = 0; i < COUNT(keys); i++) if (keys[i].sym == sym) return keys[i].name;
+	return NULL;
+}
+
+/* And any key, for as long as it is held: the same with Shift as without it. */
+static void key_held(uint32_t sym, char name[16]) {
+	const char *is = key_name(sym);
+	if (is) snprintf(name, 16, "%s", is);
+	else if (xkb_keysym_to_utf8(xkb_keysym_to_lower(sym), name, 16) <= 0) name[0] = '\0';
+}
+
+void scene_key_up(struct scene *scene, struct person *who, uint32_t sym) {
+	char name[16];
+	key_held(sym, name);
+	if (name[0]) tell_id(scene, "up", who->id, name);
+}
+
 bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char *text, uint32_t mods) {
 	up_to_date(scene);
 	if (!scene->root || scene->error) return false;
 	struct node *n = who->edit.node ? scene_node(scene, who->edit.node) : NULL;
 	if (n && n->kind == N_EDIT && edit_key(scene, who, n, sym, text, mods)) return true;
 	if (n) return false;
-	char name[64] = "";
-	static const struct { uint32_t sym; const char *name; } keys[] = {{XKB_KEY_Left, "ArrowLeft"}, {XKB_KEY_Right, "ArrowRight"},
-		{XKB_KEY_Up, "ArrowUp"}, {XKB_KEY_Down, "ArrowDown"}, {XKB_KEY_Return, "Enter"}, {XKB_KEY_KP_Enter, "Enter"}, {XKB_KEY_Escape, "Escape"},
-		{XKB_KEY_BackSpace, "Backspace"}, {XKB_KEY_Delete, "Delete"}, {XKB_KEY_Tab, "Tab"}, {XKB_KEY_Home, "Home"}, {XKB_KEY_End, "End"},
-		{XKB_KEY_Page_Up, "PageUp"}, {XKB_KEY_Page_Down, "PageDown"}};
-	for (size_t i = 0; i < COUNT(keys); i++) if (keys[i].sym == sym) snprintf(name, sizeof(name), "%s", keys[i].name);
+	char name[64] = "", held[16];
+	if (key_name(sym)) snprintf(name, sizeof(name), "%s", key_name(sym));
+	key_held(sym, held);
 	if (!name[0] && text) snprintf(name, sizeof(name), "%s", text);
 	if (!name[0]) return false;
 	JSContext *ctx = scene->ctx;
 	JSValue e = JS_NewObject(ctx), by = person_js(scene, who);
 	JS_SetPropertyStr(ctx, e, "key", JS_NewString(ctx, name));
+	JS_SetPropertyStr(ctx, e, "held", JS_NewString(ctx, held));
 	JS_SetPropertyStr(ctx, e, "shift", JS_NewBool(ctx, mods & MOD_SHIFT));
 	JS_SetPropertyStr(ctx, e, "ctrl", JS_NewBool(ctx, mods & MOD_CTRL));
 	JS_SetPropertyStr(ctx, e, "by", JS_DupValue(ctx, by));

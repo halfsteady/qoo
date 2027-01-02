@@ -228,8 +228,18 @@ function useFetch(url, options = {}) {
 const useSystem = (every = 2) => { hook(() => ({})); return listen("system", { op: "system", every: Math.max(Number(every) || 2, 1) }).data; };
 const useQoo = () => { hook(() => ({})); return listen("qoo", { op: "qoo" }).data ?? { people: [], desktops: [], windows: [] }; };
 const useSize = () => { hook(() => ({})); return size; };
-let keyed = [];
+let keyed = [], heeded = false;
 const useKeys = (fn) => { hook(() => ({})); keyed.push(fn); };
+
+const around = new Map(); // everybody who has been heard of and has not gone, by id
+const ears = new Set();   // who is told when that changes: { known(by), gone(id) }
+const holding = new Map(); // the keys that somebody holds down, by id
+const held = (key, who) => {
+	if (who !== undefined && who !== null) return !!holding.get(who.id ?? who)?.has(key);
+	for (const keys of holding.values()) if (keys.has(key)) return true;
+	return false;
+};
+const useHeld = () => { hook(() => ({})); heeded = true; return held; };
 
 const open = (url) => say({ op: "open", url: String(url) });
 const asPage = (what) => say({ op: "page", what: String(what) }); // an address, or HTML
@@ -652,6 +662,7 @@ function render() {
 	round++;
 	effects = [];
 	keyed = [];
+	heeded = false;
 	tick = 0;
 	now = new Date();
 	top ??= new Place(null);
@@ -674,7 +685,7 @@ const console = {};
 for (const k of ["log", "info", "warn", "error", "debug"]) console[k] = (...a) => native.log(a.map((x) => (typeof x === "string" ? x : stringify(x) ?? String(x))).join(" "));
 
 Object.assign(globalThis, known, { h, $h: h, $Fragment: Fragment, Fragment, useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect: useEffect, useId,
-	createContext, useContext, memo, forwardRef, useStore, useNow, useInterval, useFetch, useSystem, useQoo, useSize, useKeys, useSmooth,
+	createContext, useContext, memo, forwardRef, useStore, useNow, useInterval, useFetch, useSystem, useQoo, useSize, useKeys, useHeld, useSmooth,
 	setTimeout, setInterval, clearTimeout, clearInterval: clearTimeout, requestAnimationFrame, cancelAnimationFrame,
 	open, asPage, copy, notify, goTo, format, inZone, console });
 if (native.trusted) Object.assign(globalThis, { hub: say, Field });
@@ -709,10 +720,32 @@ return {
 	},
 	key(who, e) {
 		let used = false;
+		if (e.held) {
+			if (!holding.has(who.id)) holding.set(who.id, new Set());
+			const keys = holding.get(who.id);
+			e.repeat = keys.has(e.held);
+			if (heeded && !e.repeat) native.dirty();
+			keys.add(e.held);
+			delete e.held;
+		}
 		const was = acting;
 		acting = who;
 		try { for (const fn of keyed) { fn(e.key, e); used = true; } } finally { acting = was; }
 		return used;
+	},
+	up(id, key) { // (no key: none of them is held any more)
+		const keys = holding.get(id);
+		if (!keys || (key !== null && !keys.delete(key))) return;
+		if (key === null || !keys.size) holding.delete(id);
+		if (heeded) native.dirty();
+	},
+	known(by) {
+		around.set(by.id, by);
+		for (const ear of ears) ear.known(by);
+	},
+	gone(id) {
+		holding.delete(id);
+		if (around.delete(id)) for (const ear of ears) ear.gone(id);
 	},
 	canvas(fn, c, w, h) { fn(c, { w, h, width: w, height: h }); },
 };

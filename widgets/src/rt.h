@@ -153,7 +153,7 @@ struct edit { // where somebody is in a text field
 
 struct person {
 	uint32_t id;
-	char name[64];
+	char name[64], as[20]; // (the second: who they are, also with another number)
 	struct rgba color;
 	bool agent, in;
 	float x, y;
@@ -221,11 +221,13 @@ struct person *scene_person(struct scene *scene, uint32_t id);
 void scene_enter(struct scene *scene, struct person *who, float x, float y);
 void scene_leave(struct scene *scene, struct person *who); // (what they held down is not let go of, but gone)
 void scene_gone(struct scene *scene, uint32_t id);
+void scene_known(struct scene *scene, struct person *who); // who that is has been said
 bool scene_scrolls(struct scene *scene);
 bool scene_button(struct scene *scene, struct person *who, uint32_t button, bool down, uint32_t time);
 bool scene_scroll(struct scene *scene, struct person *who, float dx, float dy);
 void scene_focus(struct scene *scene, struct person *who, bool on);
 bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char *text, uint32_t mods);
+void scene_key_up(struct scene *scene, struct person *who, uint32_t sym);
 void scene_paste(struct scene *scene, struct person *who, const char *text);
 void scene_warn(struct scene *scene, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 

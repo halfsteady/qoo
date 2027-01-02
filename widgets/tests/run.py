@@ -4680,6 +4680,116 @@ export default function A() { useEffect(() => { setInterval(() => {}, 1000); set
         assert len(q.run("list")["widgets"]) >= 4 and q.hub.poll() is None
 
 
+HELD = """
+export const widget = {name: "Held", size: [300, 200]};
+const KEYS = ["a", "d", "x", " ", "ArrowLeft", "ArrowUp"];
+export default function Held() {
+  const [now, setNow] = useStore("now", {});
+  const [who, setWho] = useStore("who", []);
+  const [all, setAll] = useState({});
+  const held = useHeld();
+  useKeys((key, e) => { if (!all[e.by.id]) setAll((was) => ({...was, [e.by.id]: e.by})); });
+  const is = Object.fromEntries(Object.values(all).map((by) => [by.name, KEYS.filter((k) => held(k, by)).join("+")]));
+  const any = KEYS.filter((k) => held(k)).join("+"), text = JSON.stringify([is, any]);
+  useEffect(() => setNow({...is, any}), [text]);
+  return <Col p={16} gap={8}><Box h={60} bg="fill" onClick={(e) => setWho((was) => [...was, [e.by.name, e.by.id, e.by.who]])}><Text>{text}</Text></Box><Input placeholder="Type" /></Col>;
+}
+"""
+
+
+def test_keys_held():
+    """What each of them holds down, and that none of it stays so when they cannot hold it any more."""
+    with Session("held", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        id = q.source(HELD)
+        w = q.kept(id)
+        one, two = qoo_tests.Typist(q.s, *q.at(w, 40, 40)), qoo_tests.Typist(q.s, *q.at(w, 60, 40))
+        name = {t: q.s.cursors()[t.cursor]["name"] for t in (one, two)}
+        says = lambda **kw: wait_for(lambda: all(q.data(id).get("now", {}).get(k) == v for k, v in kw.items()), lambda: f"{kw}: {q.data(id)}")
+        is_ = lambda t, keys: says(**{name[t]: keys})
+        for t in (one, two):
+            q.cmd("button", t.cursor, "left")
+        # Two at a time, and another person's at the same time; they come up in any order.
+        one.down("a")
+        is_(one, "a")
+        one.down("left")
+        two.down("d")
+        is_(one, "a+ArrowLeft")
+        is_(two, "d")
+        says(any="a+d+ArrowLeft")
+        time.sleep(0.8) # (and stay so, whatever is repeated meanwhile)
+        is_(one, "a+ArrowLeft")
+        one.up("a")
+        is_(one, "ArrowLeft")
+        one.up("left")
+        two.up("d")
+        is_(one, "")
+        says(any="")
+        # The same key, whether Shift is down or not, when it goes down or when it comes up.
+        one.down("shift", "a")
+        is_(one, "a")
+        one.up("shift")
+        is_(one, "a")
+        one.up("a")
+        is_(one, "")
+        # What they type goes elsewhere now.
+        one.down("a")
+        is_(one, "a")
+        q.cmd("focus", one.cursor, "none")
+        is_(one, "")
+        one.up("a")
+        q.cmd("click", one.cursor, *q.at(w, 40, 40))
+        one.down("a")
+        is_(one, "a")
+        q.cmd("launcher", one.cursor, "open") # (Apps: that is where their keys go now, also with the finger still on this one)
+        is_(one, "")
+        one.up("a")
+        q.cmd("launcher", one.cursor, "close")
+        q.cmd("click", one.cursor, *q.at(w, 40, 40))
+        # The screen is locked; who may not use it any more; the keyboard is pulled out; they are gone.
+        one.down("a", "left")
+        is_(one, "a+ArrowLeft")
+        q.cmd("lock")
+        is_(one, "")
+        one.up("a", "left")
+        q.cmd("type", 1, text="open sesame")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: not q.cmd("locked")["locked"], "it to be open")
+        for t in (one, two):
+            q.cmd("click", t.cursor, *q.at(w, 40, 40))
+        one.down("a")
+        is_(one, "a")
+        one.line.close()
+        is_(one, "")
+        two.down("d", "up")
+        is_(two, "d+ArrowUp")
+        q.cmd("cursor-remove", two.cursor)
+        says(any="")
+
+
+def test_who_comes_back():
+    """Somebody who goes and comes back is the same, whatever number they have then, and nobody else is."""
+    with Session("back") as q:
+        id = q.source(HELD)
+        w = q.kept(id)
+        def press(one):
+            n = len(q.data(id).get("who", []))
+            one.cmd("click", *one.spot("Held", 40, 40)) if isinstance(one, qoo_tests.Own) else q.cmd("click", one, *q.at(w, 40, 40))
+            return wait_for(lambda: q.data(id).get("who", [])[n:], "a press")[0]
+        ana = qoo_tests.Own(q.s, "Ana", "900x700")
+        kim = qoo_tests.Own(q.s, "Kim", "900x700")
+        first, other, desk = press(ana), press(kim), press(1)
+        assert len({first[2], other[2], desk[2]}) == 3 and all(re.fullmatch("[0-9a-f]{16}", x[2]) for x in (first, other, desk)), (first, other, desk)
+        q.cmd("audience", ana.id, "end")
+        wait_for(lambda: not ana.now(), "them to be gone")
+        robin = press(qoo_tests.Own(q.s, "Robin", "900x700")) # (who may get the number that is free now)
+        again = press(qoo_tests.Own(q.s, "Ana", "900x700"))
+        assert again[2] == first[2] and robin[2] not in (first[2], other[2], desk[2]), (first, again, robin)
+        # And the one at the machine, when qoo starts anew.
+        q.again()
+        w = q.window(id)
+        assert press(1)[2] == desk[2], q.data(id)
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)

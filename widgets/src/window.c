@@ -75,6 +75,8 @@ static struct win {
 	struct xkb_state *keys;
 	uint32_t serial;
 	uint32_t repeat_sym, repeat_mods; char repeat_text[16]; double repeat_at;
+	bool no_ups;           // an older qoo does not say that a key comes up
+	struct { uint32_t who, sym; double until; } down[16]; // then it is up when it comes no more
 	uint32_t paster;
 	bool paste_chrome;
 	struct { uint32_t who; bool chrome, typing_chrome, taken; } with[MOST_PEOPLE]; // which of the two each is in
@@ -435,12 +437,14 @@ static bool load(const char *source) {
 		for (int i = 0; i < old->npeople; i++) {
 			struct person *from = &old->people[i], *to = scene_person(new, from->id);
 			memcpy(to->name, from->name, sizeof(to->name));
+			memcpy(to->as, from->as, sizeof(to->as));
 			to->color = from->color;
 			to->agent = from->agent;
 			to->typing = from->typing;
 			to->in = from->in;
 			to->x = from->x;
 			to->y = from->y;
+			scene_known(new, to);
 		}
 		scene_free(old);
 	}
@@ -753,6 +757,39 @@ static void act_key(uint32_t id, uint32_t sym, const char *text, uint32_t mods) 
 	scene_key(scene, scene_person(scene, id), sym, text, mods);
 }
 
+static void act_key_up(uint32_t id, uint32_t sym) { // (whichever of the two it went down in)
+	scene_key_up(win.scene, scene_person(win.scene, id), sym);
+	if (win.chrome) scene_key_up(win.chrome, scene_person(win.chrome, id), sym);
+}
+
+/* With a qoo that does not say when a key comes up: it does when it comes no more. (Of several
+ * only the last one does.) */
+static void down_for_now(uint32_t id, uint32_t sym) {
+	int at = -1;
+	for (int i = 0; i < (int)COUNT(win.down); i++) {
+		if (win.down[i].until && win.down[i].who == id && win.down[i].sym == sym) {
+			win.down[i].until = now_ms() + 120;
+			return;
+		}
+		if (!win.down[i].until) at = i;
+	}
+	if (at >= 0) win.down[at].who = id, win.down[at].sym = sym, win.down[at].until = now_ms() + 600;
+}
+
+static double downs(void) { // when the next of them is over (0: none is down)
+	double next = 0, now = now_ms();
+	for (int i = 0; i < (int)COUNT(win.down); i++) {
+		if (!win.down[i].until) continue;
+		if (now >= win.down[i].until) {
+			win.down[i].until = 0;
+			act_key_up(win.down[i].who, win.down[i].sym);
+		} else if (!next || win.down[i].until < next) {
+			next = win.down[i].until;
+		}
+	}
+	return next;
+}
+
 /* ---- from qoo ---- */
 
 static void q_person(void *data, struct qoo_widget_v1 *w, uint32_t id, const char *name, uint32_t color, uint32_t flags) {
@@ -763,6 +800,16 @@ static void q_person(void *data, struct qoo_widget_v1 *w, uint32_t id, const cha
 		snprintf(p->name, sizeof(p->name), "%s", name);
 		p->color = (struct rgba){(color >> 16 & 255) / 255.f, (color >> 8 & 255) / 255.f, (color & 255) / 255.f, 1};
 		p->agent = flags & QOO_WIDGET_V1_FLAG_AGENT;
+		scene_known(scene, p);
+	}
+}
+static void q_known(void *data, struct qoo_widget_v1 *w, uint32_t id, const char *as) {
+	for (int i = 0; i < 2; i++) {
+		struct scene *scene = i ? win.chrome : win.scene;
+		if (!scene) continue;
+		struct person *p = scene_person(scene, id);
+		snprintf(p->as, sizeof(p->as), "%s", as);
+		scene_known(scene, p);
 	}
 }
 static void q_motion(void *data, struct qoo_widget_v1 *w, uint32_t id, wl_fixed_t x, wl_fixed_t y) {
@@ -774,13 +821,18 @@ static void q_scroll(void *data, struct qoo_widget_v1 *w, uint32_t id, wl_fixed_
 	act_scroll(id, wl_fixed_to_double(dx), wl_fixed_to_double(dy));
 }
 static void q_focus(void *data, struct qoo_widget_v1 *w, uint32_t id, uint32_t on) { act_focus(id, on); }
-static void q_key(void *data, struct qoo_widget_v1 *w, uint32_t id, uint32_t sym, const char *text, uint32_t mods) { act_key(id, sym, text, mods); }
+static void q_key(void *data, struct qoo_widget_v1 *w, uint32_t id, uint32_t sym, const char *text, uint32_t mods) {
+	act_key(id, sym, text, mods);
+	if (win.no_ups) down_for_now(id, sym);
+}
+static void q_key_up(void *data, struct qoo_widget_v1 *w, uint32_t id, uint32_t sym) { act_key_up(id, sym); }
 
 static void q_gone(void *data, struct qoo_widget_v1 *w, uint32_t id) {
 	act_leave(id);
 	scene_gone(win.scene, id);
 	if (win.chrome) scene_gone(win.chrome, id);
 	for (int i = 0; i < win.nwith; i++) if (win.with[i].who == id) win.with[i--] = win.with[--win.nwith];
+	for (int i = 0; i < (int)COUNT(win.down); i++) if (win.down[i].who == id) win.down[i].until = 0;
 }
 
 static void q_kept(void *data, struct qoo_widget_v1 *w, const char *what) {
@@ -823,7 +875,8 @@ static void q_pasted(void *data, struct qoo_widget_v1 *w, uint32_t id, int32_t f
 	}
 	close(fd);
 }
-static const struct qoo_widget_v1_listener qoo_listener = {q_person, q_gone, q_motion, q_leave, q_button, q_scroll, q_focus, q_key, q_scale, q_chosen, q_pasted, q_kept};
+static const struct qoo_widget_v1_listener qoo_listener = {q_person, q_gone, q_motion, q_leave, q_button, q_scroll, q_focus, q_key, q_scale, q_chosen, q_pasted, q_kept,
+	q_key_up, q_known};
 
 /* ---- from any other compositor: one person, with a seat ---- */
 
@@ -868,6 +921,7 @@ static void k_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t
 	uint32_t sym = xkb_state_key_get_one_sym(win.keys, key + 8);
 	if (!down) {
 		if (sym == win.repeat_sym) win.repeat_at = 0;
+		act_key_up(1, sym);
 		return;
 	}
 	char text[16] = "";
@@ -948,7 +1002,7 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
 	TAKE(wp_viewporter, win.viewporter, 1);
 	TAKE(wp_fractional_scale_manager_v1, win.scales, 1);
 	TAKE(zxdg_decoration_manager_v1, win.decorations, 1);
-	TAKE(qoo_widget_manager_v1, win.qoo, 1);
+	TAKE(qoo_widget_manager_v1, win.qoo, 2);
 	else if (!strcmp(interface, wl_seat_interface.name) && !win.seat) {
 		win.seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 5 ? version : 5);
 	}
@@ -1001,6 +1055,7 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 	if (win.qoo) {
 		win.widget = qoo_widget_manager_v1_get_widget(win.qoo, win.toplevel);
 		qoo_widget_v1_add_listener(win.widget, &qoo_listener, NULL);
+		win.no_ups = qoo_widget_v1_get_version(win.widget) < QOO_WIDGET_V1_KEY_UP_SINCE_VERSION;
 		const char *kept = getenv("QOO_WIDGET_KEPT"); // (where it was, or is to come)
 		if (kept) qoo_widget_v1_restore(win.widget, kept);
 	}
@@ -1014,6 +1069,7 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 
 	while (!win.quit) {
 		if (wl_display_dispatch_pending(win.display) < 0) break;
+		double up_at = win.no_ups ? downs() : 0;
 		draw();
 		// Even without damage, let the compositor pace animation and pause it out of sight.
 		if (win.shown && !win.frame && (wants_frame(win.scene) || wants_frame(win.chrome))) commit_frame();
@@ -1024,6 +1080,7 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		if (win.chrome) wait = sooner(wait, scene_next(win.chrome));
 		if (win.repeat_at > 0) wait = sooner(wait, fmax(win.repeat_at - now, 1));
 		if (win.size_at > 0) wait = sooner(wait, fmax(win.size_at - now, 1));
+		if (up_at > 0) wait = sooner(wait, fmax(up_at - now, 1));
 		if (win.tip.text[0] && win.tip.at > 0) wait = sooner(wait, fmax(win.tip.at - now, 1));
 		if (!!win.scene->error != win.was_error && !win.frame) wait = 1; // (that went wrong just now)
 		struct pollfd fds[2] = {{.fd = wl_display_get_fd(win.display), .events = POLLIN}, {.fd = win.hub, .events = POLLIN}};

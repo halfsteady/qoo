@@ -107,15 +107,17 @@ do not draw another card around everything. `look: "clear"` in `widget` leaves t
   Agents also have `paused` (boolean) and `doing`, either null (nothing said or visible here)
   or `{ state: "working" | "waiting" | "idle", text, since }`. Waiting means waiting for a person.
   Show the agent’s words as plain text (up to 120 characters). `since` is milliseconds since 1970.
-- `useSmooth(value, ms)`: the value, going to a new one little by little. `useKeys((key, e) => )`: keys, for games
-  ("ArrowLeft", "a", "Enter"), while somebody has clicked in the widget.
+- `useSmooth(value, ms)`: the value, going to a new one little by little. `useKeys((key, e) => )`: a key goes down
+  ("ArrowLeft", "a", "Enter"), while somebody has clicked in the widget. `const held = useHeld()`:
+  `held("ArrowLeft")` while anybody holds it down, `held("a", e.by)` for one person (letters are small ones, also with Shift).
 - `useSize()` → `{ width, height }`; show less when small, more when large.
 
 Functions: `open(url)`, `copy(text)`, `notify(title, text)`, `goTo({ desktop } | { window })`,
 `format.date(d, "HH:mm")` (yyyy MM MMM MMMM dd d EEE EEEE HH H hh h mm ss a), `format.ago(d)`,
 `format.bytes(n)`, `format.number(n, digits)`. An event has `by`: `onClick={(e) => e.by.name}`,
-`{ id, name, color, agent }` of whoever did it. `e.by.agent` is true for an agent. Other events
-have it too, including `onChange={(v, e) => }`.
+`{ id, name, color, agent, who }` of whoever did it. `e.by.agent` is true for an agent. Other events
+have it too, including `onChange={(v, e) => }`. `id` is for while they are here. `who` stays the same when they
+go and come back: use that for what is kept by person.
 `inZone(date, "Asia/Tokyo")`: that Date with its hours as they are there; `format.date(d, how, zone)` too.
 `asPage(url or html)`, only when pressed (one press is good for one of `open`, `goTo` and `asPage`): the widget gives its place to that web page in a real browser.
 Such HTML reaches only the hosts that are written in it, and links in it lead nowhere. `notify` is one at a time, every ten seconds.
