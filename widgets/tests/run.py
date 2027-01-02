@@ -7338,23 +7338,23 @@ def test_game_ring():
       p.at.x += 260;
       for (let k = 0; k < 40; k++) on();
       r.rolls = fast(p);
-      press(g, p);
+      thrust(g, p);
       r.thrust = fast(p);
       for (let k = 0; k < 12; k++) on();
       const was = p.load;
-      press(g, p);
+      thrust(g, p);
       r.again = p.load === was;
       for (let k = 0; k < 90; k++) on();
       r.loaded = p.load;
       put([-90, 0], [0, 0]); // from behind, at somebody who stands still
       p.at.x = g.cx + 30;
-      press(g, p);
+      thrust(g, p);
       for (let k = 0; k < 20; k++) on();
       r.passed = [fast(o), fast(p), Math.round(o.x - g.cx)];
       put([g.full - 90, 0], [g.full - 30, 0], [0, -100]); // and one at the edge
       p.at.x = g.cx + g.full + 60;
       o.at.x = g.cx;
-      press(g, p);
+      thrust(g, p);
       r.edge = [];
       for (let k = 0; k < 120 && !o.fell; k++) { on(); p.at.x = p.x - 40; if (!o.fell && Math.hypot(o.x - g.cx, o.y - g.cy) > g.size) r.edge.push(Math.hypot(o.x - g.cx, o.y - g.cy) - g.size); }
       r.fell = !!o.fell;
@@ -7364,6 +7364,19 @@ def test_game_ring():
       g.falls = 0.5;
       for (let k = 0; k < 40; k++) on();
       r.less = size - g.size;
+      // A finger that is held, or slides, only steers; a tap does it when it is let go. Who points about without a press does it at once.
+      const by = { id: 1, who: "w0", name: "Ana", color: "#4299ff" }, e = g.$, finger = (phase, x, y, button = 0) => e.drag({ phase, by, x, y, dx: 0, dy: 0, button });
+      const wait = (n, each) => { for (let k = 0; k < n; k++) on((g, q) => { if (q === p) each?.(k); }); }, does = (fn) => { p.load = 0; fn(); return p.load > 0; };
+      put([0, 0], [0, 150]);
+      g.falls = 1e9;
+      finger("start", 300, 120);
+      finger("end", 300, 120);
+      wait(50);
+      r.finger = [does(() => { finger("start", 300, 120); wait(30); finger("end", 300, 120); }), does(() => { wait(12); finger("start", 100, 120); wait(3); finger("end", 200, 160); }),
+        does(() => { wait(12); finger("start", 300, 300); wait(1); p.held = p.load; wait(4); finger("end", 302, 300); }), p.held,
+        does(() => { wait(12); finger("start", 300, 300, 2); wait(4); finger("end", 300, 300, 2); })]; // (so a finger that has rested arrives)
+      r.mouse = does(() => { wait(20, (k) => { p.at.x = 200 + k * 3; }); finger("start", 240, 300); });
+      finger("end", 240, 300);
       return r;""", '{"others": 2, "rounds": 1}')
     # Who is out first of four or more does not watch for long: the floor goes soon, with the same sign. Of three it goes as ever.
     for people in (3, 4, 8):
@@ -7382,6 +7395,7 @@ def test_game_ring():
           return { watched: g.t - first, haste: g.haste, least };""".replace("PEOPLE", str(people)), '{"others": 2, "rounds": 1}')
         assert seen["haste"] == (people > 3) and (seen["watched"] < 10.6 if people > 3 else seen["watched"] > 14) and seen["least"] > 1.5, (people, seen)
     assert 120 < r["rolls"] < 170 and r["thrust"] > 300 and r["again"] and r["loaded"] == 0, r
+    assert r["finger"] == [False, False, True, 0, False] and r["mouse"], r
     assert r["passed"][0] > 2 * r["passed"][1] and r["passed"][2] > 30, r
     assert r["fell"] and r["points"] == [2, 0, 1] and r["less"] == 32, r
     for people, others in ((1, 2), (2, 2), (5, 2), (8, 2)):
@@ -7406,11 +7420,16 @@ def test_game_ring():
             g.press(one, 240, 303)
             time.sleep(0.2)
         g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
-        # A finger comes down: that is a thrust, and where it slides they go.
+        # A finger that is held only steers, and a tap is a thrust.
         q.cmd("move", kim.cursor, *g.spot(kim, 240, 303))
         q.cmd("button", kim.cursor, "left", "down")
-        g.until(lambda: g.board["load"]["Kim"], "a thrust")
+        time.sleep(0.6)
         q.cmd("button", kim.cursor, "left", "up")
+        time.sleep(0.3)
+        assert not g.board["load"]["Kim"], g.board
+        q.cmd("move", kim.cursor, *g.spot(kim, 250, 330))
+        q.cmd("button", kim.cursor, "left")
+        g.until(lambda: g.board["load"]["Kim"], "a thrust")
         # Robin comes in, in place of one of the computer's: that is for the next round.
         robin = q.s.new_cursor("Robin")
         time.sleep(2)
@@ -7464,14 +7483,14 @@ def test_game_trails():
       put(p, 120, 400, 0);
       p.load = 0;
       let pressed = 0;
-      run(2.6, () => { if (p.x > 368 && !pressed++) press(g, p); if (pressed && !(p.air > 0)) { press(g, p); r.twice ||= p.air > 0; } });
+      run(2.6, () => { if (p.x > 368 && !pressed++) hop(g, p); if (pressed && !(p.air > 0)) { hop(g, p); r.twice ||= p.air > 0; } });
       const mine = g.dots.flat().filter((d) => d.line === p.line).map((d) => d.x);
       r.hop = [!!p.fell, p.x > 415, mine.some((a) => a > 320 && a < 366), mine.some((a) => a > 376 && a < 424)];
       fresh(); // onto a line and along it: that is good for getting across, not for riding
       run(3.7);
       put(p, 400, 285, Math.PI / 2);
       p.load = 0;
-      press(g, p);
+      hop(g, p);
       let air = 0, high = 1;
       run(1.2, (t) => { if (p.air > 0 && !p.fell) { air += 1 / 60; if (t > 0.15) high = Math.min(high, p.high); } });
       r.along = [!!p.fell, air > 0.7 && air < 0.9, high > 0.8];
@@ -7502,12 +7521,27 @@ def test_game_trails():
       put(p, 300, 90, -Math.PI / 2);
       run(1.6);
       r.wall = [!!p.fell, Math.round(p.y), Math.abs(p.x - 300) > 60];
+      // A finger that is held, or slides, only steers; a tap does it when it is let go. Who points about without a press does it at once.
+      const by = { id: 1, who: "w0", name: "Ana", color: "#4299ff" }, e = g.$, finger = (phase, x, y, button = 0) => e.drag({ phase, by, x, y, dx: 0, dy: 0, button });
+      const wait = (n, each) => { for (let k = 0; k < n; k++) on((g, q) => { if (q === p) each?.(k); }); }, does = (fn) => { p.load = 0; fn(); return p.load > 0; };
+      fresh();
+      put(p, 100, 560, 0);
+      g.t = -99;
+      finger("start", 300, 120);
+      finger("end", 300, 120);
+      wait(50);
+      r.finger = [does(() => { finger("start", 300, 120); wait(30); finger("end", 300, 120); }), does(() => { wait(12); finger("start", 100, 120); wait(3); finger("end", 200, 160); }),
+        does(() => { wait(12); finger("start", 300, 300); wait(1); p.held = p.load; wait(4); finger("end", 302, 300); }), p.held,
+        does(() => { wait(12); finger("start", 300, 300, 2); wait(4); finger("end", 300, 300, 2); })]; // (so a finger that has rested arrives)
+      r.mouse = does(() => { wait(20, (k) => { p.at.x = 200 + k * 3; }); finger("start", 240, 300); });
+      finger("end", 240, 300);
       return r;""", '{"others": 2, "rounds": 1}')
     assert r["through"][:5] == [True, False, False, "0,2,1", True] and r["through"][5] < 410, r
     assert r["line"] == [True, False] and r["gap"] == [False, True], r
     assert r["wall"] == [False, 13, True], r
     assert not r["beside"] and r["on"], r
     assert r["hop"] == [False, True, True, False] and not r.get("twice"), r
+    assert r["finger"] == [False, False, True, 0, False] and r["mouse"], r
     assert r["along"] == [True] * 3, r
     assert r["own"] == [True, False, False, "0,1,1", True], r
     assert r["both"] == [True, True, False, "1,1,2"], r

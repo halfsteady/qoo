@@ -59,7 +59,7 @@ const aim = (g, p) => { // where they want to go: to the pointer, or as the arro
   const keys = p.way.x || p.way.y, dx = keys ? p.way.x : p.at.x - p.x, dy = keys ? p.way.y : p.at.y - p.y, d = Math.hypot(dx, dy);
   return d < 1 ? [Math.cos(p.dir), Math.sin(p.dir), 0] : [dx / d, dy / d, keys ? 1e9 : d];
 };
-function press(g, p) {
+function thrust(g, p) {
   if (p.fell || p.load > 0 || g.over) return;
   const [ax, ay] = aim(g, p);
   p.vx = p.vx * 0.4 + ax * THRUST;
@@ -67,6 +67,28 @@ function press(g, p) {
   p.load = LOAD;
   p.rush = 0.34;
   for (let i = 0; i < 6; i++) g.bits.push({ x: p.x - ax * R, y: p.y - ay * R, vx: -ax * (60 + Math.random() * 90) + (Math.random() - 0.5) * 90, vy: -ay * (60 + Math.random() * 90) + (Math.random() - 0.5) * 90, age: 0, life: 0.45, r: 3 + Math.random() * 4, color: "#ffffff" });
+}
+
+/* A finger has to press to steer, and a mouse has not. So it is a tap that counts, and not a press that is held or dragged.
+   Only who has been pointing about without a press, as no finger can, does not have to wait until they let go. */
+function glides(g) {
+  for (const p of g.players) {
+    const held = p.down || g.now - (p.let ?? 0) < 120; // (the last bit of a slide comes late)
+    if (held) p.free = 0;
+    else if (!p.free && p.rest && Math.hypot(p.at.x - p.rest[0], p.at.y - p.rest[1]) > 4) p.free = g.now;
+    if (held || p.free || !p.rest) p.rest = [p.at.x, p.at.y];
+  }
+}
+function press(g, p, x, y, e) {
+  p.tap = null;
+  if (e.button === 2) return; // (also a finger that rests for a second, from the page on a phone)
+  if (e.key || (p.free && g.now - p.free > 80)) thrust(g, p); else p.tap = { x, y, at: g.now }; // (a finger comes from nowhere)
+}
+function release(g, p, x, y, e) {
+  const { tap } = p;
+  p.tap = null;
+  p.let = g.now;
+  if (tap && !e.cancelled && g.now - tap.at < 220 && Math.hypot(x - tap.x, y - tap.y) < 12) thrust(g, p);
 }
 
 function bump(g, p, o) {
@@ -94,6 +116,7 @@ function fall(g, p) {
 }
 
 function step(g, dt) {
+  glides(g);
   for (const b of g.bits) { b.age += dt; if (!b.ring && !b.band) { b.x += b.vx * dt; b.y += b.vy * dt; } }
   g.bits = g.bits.filter((b) => b.age < b.life);
   const n = Math.ceil((dt * 700) / 10), h = dt / n;
@@ -160,7 +183,7 @@ function think(g, p, dt) {
   if (soon > safe - R * 1.1) { // back, and with a push if it is late for that
     p.at.x = g.cx;
     p.at.y = g.cy;
-    if (soon > safe - 4 && !p.load && Math.random() < 0.6) press(g, p);
+    if (soon > safe - 4 && !p.load && Math.random() < 0.6) thrust(g, p);
     return;
   }
   let best = null, most = -1e9;
@@ -175,7 +198,7 @@ function think(g, p, dt) {
   if (outward > 0.1 || Math.hypot(x - g.cx, y - g.cy) < 50) { // it pushes that one outwards from there
     p.at.x = x;
     p.at.y = y;
-    if (!p.load && d < 150 && Math.random() < 0.5) press(g, p);
+    if (!p.load && d < 150 && Math.random() < 0.5) thrust(g, p);
   } else { // it goes round to the inner side first
     p.at.x = x + (g.cx - x) * 0.45;
     p.at.y = y + (g.cy - y) * 0.45;
@@ -308,7 +331,8 @@ export default function Ring({ settings }) {
     join,
     step,
     press,
+    release,
     bot: think,
   });
-  return <Game of={game} how="Go to your pointer, press to thrust, and push the others over the edge." back={ground} draw={draw} />;
+  return <Game of={game} how="Point or drag to steer, and tap to thrust. Push the others over the edge." back={ground} draw={draw} />;
 }

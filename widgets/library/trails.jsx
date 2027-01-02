@@ -73,11 +73,33 @@ function join(g, p) { // (in the middle of a round: they are in for the next one
 }
 function leave(g, p) { if (p.line) p.line.gone ||= g.now; }
 
-function press(g, p) {
+function hop(g, p) {
   if (p.fell || p.load > 0 || g.over) return;
   p.air = HOP;
   p.more = MORE;
   p.load = LOAD;
+}
+
+/* A finger has to press to steer, and a mouse has not. So it is a tap that counts, and not a press that is held or dragged.
+   Only who has been pointing about without a press, as no finger can, does not have to wait until they let go. */
+function glides(g) {
+  for (const p of g.players) {
+    const held = p.down || g.now - (p.let ?? 0) < 120; // (the last bit of a slide comes late)
+    if (held) p.free = 0;
+    else if (!p.free && p.rest && Math.hypot(p.at.x - p.rest[0], p.at.y - p.rest[1]) > 4) p.free = g.now;
+    if (held || p.free || !p.rest) p.rest = [p.at.x, p.at.y];
+  }
+}
+function press(g, p, x, y, e) {
+  p.tap = null;
+  if (e.button === 2) return; // (also a finger that rests for a second, from the page on a phone)
+  if (e.key || (p.free && g.now - p.free > 80)) hop(g, p); else p.tap = { x, y, at: g.now }; // (a finger comes from nowhere)
+}
+function release(g, p, x, y, e) {
+  const { tap } = p;
+  p.tap = null;
+  p.let = g.now;
+  if (tap && !e.cancelled && g.now - tap.at < 220 && Math.hypot(x - tap.x, y - tap.y) < 12) hop(g, p);
 }
 
 /* Towards the pointer, but not round and round it: whoever has been there goes straight on until it moves again, and so
@@ -123,6 +145,7 @@ function fall(g, p, by) {
 }
 
 function step(g, dt) {
+  glides(g);
   if (g.over) { // a moment to see who it was
     if ((g.over -= dt) > 0) return;
     g.over = 0;
@@ -195,7 +218,7 @@ function think(g, p, dt) {
   p.met = null;
   p.at.x = p.x + Math.cos(to) * 120;
   p.at.y = p.y + Math.sin(to) * 120;
-  if (free < 45 && !p.load && Math.random() < 0.7) press(g, p);
+  if (free < 45 && !p.load && Math.random() < 0.7) hop(g, p);
 }
 
 /* ---- how it looks ---- */
@@ -329,6 +352,7 @@ export default function Trails({ settings }) {
     leave,
     step,
     press,
+    release,
     bot: think,
   });
   game.size = useSize();
