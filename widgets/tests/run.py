@@ -6317,7 +6317,7 @@ def test_game_out_for_a_while():
     """Somebody is out for some seconds: the line with everybody in it counts them, and still says that they lead."""
     from PIL import Image
     with Session("game-out") as q:
-        g = Played(q, WAITS, "(g) => ({board: {log: g.log, rest: g.players.map((p) => Math.ceil(p.rest))}})")
+        g = Played(q, WAITS, "(g) => ({board: {log: g.log, rest: g.players.map((p) => Math.ceil(p.backIn))}})")
         kim = q.s.new_cursor("Kim")
         g.press(1, 100, 300)
         g.press(kim, 100, 380)

@@ -54,7 +54,7 @@ function engine() {
 	const of = (by) => (by ? g.players.find((p) => p.id === by.id && !p.bot) ?? null : null);
 	const handOf = (p) => { let k = hand.get(p); if (!k) hand.set(p, (k = {})); return k; };
 
-	const player = (by, bot) => ({ who: by.who, id: bot ? 0 : by.id, name: by.name, color: by.color, ink: "#000000", seat: 0, points: 0, bot: !!bot, agent: !!by.agent, away: false, auto: false, out: false, rest: 0,
+	const player = (by, bot) => ({ who: by.who, id: bot ? 0 : by.id, name: by.name, color: by.color, ink: "#000000", seat: 0, points: 0, bot: !!bot, agent: !!by.agent, away: false, auto: false, out: false, backIn: 0,
 		at: { x: g.w / 2, y: g.h / 2 }, down: false, way: { x: 0, y: 0 } });
 
 	function paint(p, others) {
@@ -199,7 +199,7 @@ function engine() {
 	function settle() {
 		if (g.phase !== "play") return;
 		if (outs.length) {
-			const now = outs, left = g.players.filter((p) => !p.out || p.rest);
+			const now = outs, left = g.players.filter((p) => !p.out || p.backIn);
 			outs = [];
 			if (rules.together ? !left.length : left.length < Math.min(2, g.players.length)) return g.end(rules.together ? undefined : left[0] ?? (now.length > 1 ? now : undefined));
 			if (rules.turns && g.turn?.out) g.next();
@@ -372,7 +372,7 @@ function engine() {
 
 	function rested(dt) { // who was out for a while is in it again
 		for (const p of g.players) {
-			if (!p.rest || (p.rest = Math.max(0, p.rest - dt))) continue;
+			if (!p.backIn || (p.backIn = Math.max(0, p.backIn - dt))) continue;
 			p.out = false;
 			rules.join?.(g, p);
 			if (p.x !== undefined) g.burst(p.x, p.y, p.color, 12);
@@ -404,7 +404,7 @@ function engine() {
 	/* Only if the line with everybody in it says something else now. */
 	function tell() {
 		let now = `${g.phase} ${g.points} ${Math.ceil(g.time)} ${g.turn ? g.turn.seat : ""} `;
-		for (const p of g.players) now += `${p.seat}${p.name}${p.color}${p.points}${p.out}${Math.ceil(p.rest)}${p.away}${p.auto} `;
+		for (const p of g.players) now += `${p.seat}${p.name}${p.color}${p.points}${p.out}${Math.ceil(p.backIn)}${p.away}${p.auto} `;
 		if (now !== seen) { seen = now; native.dirty(); }
 	}
 
@@ -514,10 +514,10 @@ function engine() {
 			g.turn = p ?? Array.from({ length: n }, (_, i) => g.players[(at + 1 + i) % n]).find((q) => !q.out) ?? g.turn;
 			tell();
 		},
-		out(p, rest = 0) { // (`rest`: for so many seconds, and then they are in it again)
+		out(p, seconds = 0) { // (and then they are in it again)
 			if (p.out) return;
 			p.out = true;
-			p.rest = rest;
+			p.backIn = seconds;
 			outs.push(p);
 			tell();
 		},
@@ -772,7 +772,7 @@ function Mark({ p, size = 22, text }) {
 function Chip({ e, p, full, many, w, points, lead }) {
 	const turn = e.g.turn === p && e.g.phase === "play", mine = `leave ${p.seat}`, armed = e.armed(mine), seen = p.auto ? { ...p, bot: true } : p;
 	const leave = p.auto ? () => e.say(e.plays(p, "\n"), p.color) : p.bot || p.away ? undefined : (x) => { if (x.by.id === p.id) e.sure(mine, x.by, () => e.quit(p)); };
-	const rest = p.out && p.rest ? Math.ceil(p.rest) : 0; // (out for so many seconds)
+	const rest = p.out && p.backIn ? Math.ceil(p.backIn) : 0; // (out for so many seconds)
 	const tip = rest ? `${p.name} is out for a moment` : p.out ? `${p.name} is out` : p.bot ? `${p.name}, the computer` : p.auto ? e.plays(p) : p.away ? `${p.name} is away` : `${p.name}${p.agent ? ", an agent" : ""}. Press twice to leave`;
 	if (many) {
 		const high = many === "high", In = high ? Col : Row, small = many === "wide" ? 12 : 10.5;

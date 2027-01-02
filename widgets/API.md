@@ -186,7 +186,7 @@ export default function Stars() {
 - `open: true`: no rounds and no waiting, whoever presses takes part (a puzzle, a shared board).
 - With `turns` or `open` the round is kept, also when qoo starts anew: then everything you put on `g` and `p` must be plain data.
 
-**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `auto` (the computer plays for them until they are back), `out`, `rest` (seconds until they are in it again);
+**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `auto` (the computer plays for them until they are back), `out`, `backIn` (seconds until they are in it again);
 `p.at.x`, `p.at.y` where they point (the arrow keys move that, too), `p.down` (they press), `p.way.x`, `p.way.y` (arrows held). Put your own on it.
 
 **g** also has: `g.end(p)` they have won (`[p, q]`: both, nothing: a draw, a text: what to say instead); `g.out(p)` is out, and the last one left has won;
