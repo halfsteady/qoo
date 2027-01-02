@@ -28,7 +28,7 @@ import urllib.request
 from support import (
     ROOT, qooctl, script, wait_for, read, expect_file, answer, panel_item, sheet, sheet_row, person, click_row,
     qooers, chosen_of, Wire, lend, screen_name, Told, titled, Browser, Own, Desk, at_desk_visit,
-    tailscale, the_door, started_by, certificate,
+    tailscale, the_door, started_by, certificate, shot_image, Session,
 )
 
 
@@ -1224,6 +1224,136 @@ def test_whose_size_it_is(s):
     s.cmd("audience", s.cmd("audiences")["audiences"][0]["id"], "end")
     assert "closed at the main screen" in desk.reason() and desk.code == 1000
     s.alive()
+
+
+def test_sleeping_at_the_door(s):
+    """Only the viewers who put their own page away can let that screen sleep."""
+    _, port = the_door(s, "--stay", "30")
+    come = lambda more="": Browser(port, "screen=own&name=Alex&width=800&height=600" + more).viewer()
+    screen = lambda: s.cmd("audiences")["audiences"][0]
+
+    def state(watching, sleeping):
+        def right():
+            now = screen()
+            return now["watching"] == watching and now["sleeping"] is sleeping
+        wait_for(right, f"{watching} viewers, sleeping={sleeping}")
+
+    first, second = come(), come()
+    state(2, False)
+    first.s.send(1, b"here 1")
+    key = json.loads(first.s.message()[1])["key"]
+    first.s.send(1, b"away")
+    first.s.send(1, b"typing")  # processed in order, after away
+    assert json.loads(first.s.message()[1])["to"] == "typing"
+    state(2, False)
+    second.s.send(1, b"away")
+    state(2, True)
+
+    # A program using the audience socket directly has never said away.
+    name = "qoo-viewer-" + os.urandom(12).hex()
+    direct = Wire(screen()["socket"], name)
+    assert not s.q.cmd("audience", screen()["id"], "viewer", name, "away")["ok"]
+    state(3, False)
+    second.close()
+    state(2, False)
+    direct.line.close()
+    state(1, True)
+
+    # Replacing a dead line keeps the audience, but the new viewer starts awake.
+    previous = screen()["id"]
+    again = come("&again=" + key)
+    with contextlib.suppress(OSError):
+        first.s.send(1, b"away")
+    first.close()
+    state(1, False)
+    assert screen()["id"] == previous
+    again.s.send(1, b"away")
+    state(1, True)
+    again.s.send(1, b"size 800x600@1")
+    state(1, False)
+    again.close()
+    state(0, True)  # still there for a page that reloads
+    s.alive()
+
+
+def test_the_first_picture_back_at_the_door(s):
+    """A page comes back to the same sender, including after a lock while away."""
+    _, port = the_door(s, "--stay", "30")
+    line = Browser(port, "screen=own&name=Alex&width=800&height=600")
+    viewer = line.viewer()
+    screen = lambda: s.cmd("audiences")["audiences"][0]
+    audience, who = screen()["id"], screen()["person"]
+    s.cmd("person", who, "level", "all")
+    s.cmd("desktop", screen()["cursor"], 1)
+    app = Told(s, 1)
+    window = app.new("paper")
+    app.do("spot", "paper", 0, 0, 300, 200, "cc2222")
+    paper = next(w for w in s.cmd("audience", audience, "see")["windows"] if w["title"] == "paper")
+    spot = paper["x"] + 40, paper["y"] + 40
+    red, green = (0xcc, 0x22, 0x22), (0x22, 0xcc, 0x22)
+    wait_for(lambda: viewer.frame()[0](*spot) == red, "the red paper")
+
+    def away():
+        line.send(1, b"away")
+        wait_for(lambda: screen()["sleeping"], "the picture to sleep")
+
+    def front(number):
+        line.send(1, f"front {number}".encode())
+        while (reply := line.message())[0] == 9:
+            line.send(10, reply[1])
+        assert reply[0] == 1 and json.loads(reply[1]) == {"to": "front", "id": str(number), "ok": True}, reply
+        # Ask immediately, without another IPC round trip, resize or retry.
+        pixel, _ = viewer.frame()
+        assert not screen()["sleeping"]
+        line.send(1, b"size 800x600@1")
+        return pixel
+
+    away()
+    assert front(42)(*spot) == red  # no changes at all
+    away()
+    app.do("spot", "paper", 0, 0, 300, 200, "2222cc")
+    assert shot_image(s.cmd("shot", "audience", audience)).getpixel(spot) == (0x22, 0x22, 0xcc)
+    assert screen()["sleeping"]
+    app.do("spot", "paper", 0, 0, 300, 200, "22cc22")
+    assert front(43)(*spot) == green
+    away()
+    s.cmd("person", who, "window", window, "nothing")
+    assert front(44)(*spot) != green
+    away()
+    s.cmd("person", who, "window", window, "see")
+    assert front(45)(*spot) == green
+    away()
+    assert s.cmd("lock")["locked"]
+    locked = front(46)
+    assert locked(*spot) != green and max(locked(1, 1)) < 50, (locked(*spot), locked(1, 1))
+    viewer.close()
+    s.alive()
+
+
+test_the_first_picture_back_at_the_door.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_no_capture_on_return_at_the_door(s):
+    """If the new picture cannot be made, close the line without saying it is ready."""
+    from cases.lock import refusing_monitor
+    busy, lines, env = refusing_monitor(s.dir)
+    with contextlib.closing(Session("no-capture", env=env)) as q:
+        _, port = the_door(q, "--stay", "30")
+        line = Browser(port, "screen=own&name=Alex&width=800&height=600")
+        viewer = line.viewer()
+        viewer.frame()
+        line.send(1, b"away")
+        line.send(1, b"typing")
+        assert json.loads(line.message()[1])["to"] == "typing"
+        open(busy, "w").close()
+        line.settimeout(4)
+        line.send(1, b"front 1")
+        while (reply := line.message())[0] == 9:
+            line.send(10, reply[1])
+        assert reply[0] == 8 and struct.unpack(">H", reply[1][:2])[0] == 1012, reply
+        assert "refused" in lines()
+        viewer.close()
+        q.alive()
 
 
 def test_a_line_that_is_asked_about(s):

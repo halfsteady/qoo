@@ -2315,6 +2315,7 @@ void qoo_audience_settle(struct qoo_server *server, struct qoo_person *who, bool
 void qoo_audience_close(struct qoo_server *server, uint32_t id);
 void qoo_audience_leave(struct qoo_server *server, uint32_t id);
 void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
+void qoo_audience_captured(struct wl_client *client, struct wlr_output *output);
 void qoo_audience_repaint(struct qoo_server *server);
 void qoo_audience_wallpaper(struct qoo_audience *audience);
 void qoo_audience_renumber(struct qoo_output *output, int index, int by);
@@ -2663,6 +2664,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view);
 bool qoo_cursor_kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
+bool qoo_came_from(struct wl_client *client, const char *name);
 bool qoo_viewer_line(const struct wl_client *client);
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name);
 bool qoo_viewer_owner(struct qoo_server *server, const char *name);

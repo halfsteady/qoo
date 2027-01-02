@@ -1605,7 +1605,7 @@ static size_t abstract_name(struct wl_client *client, struct sockaddr_un *at) {
 	return size - before;
 }
 
-static bool came_from(struct wl_client *client, const char *name) {
+bool qoo_came_from(struct wl_client *client, const char *name) {
 	struct sockaddr_un at;
 	size_t len = abstract_name(client, &at);
 	return len && len == strlen(name) && !memcmp(at.sun_path + 1, name, len);
@@ -1633,7 +1633,7 @@ bool qoo_viewer_owner(struct qoo_server *server, const char *name) {
 static bool is_owners(struct qoo_server *server, struct wl_client *client) {
 	bool is = false;
 	for (int i = 0; i < 24; i++) {
-		is = is || (server->owners[i][0] && came_from(client, server->owners[i]));
+		is = is || (server->owners[i][0] && qoo_came_from(client, server->owners[i]));
 	}
 	return is;
 }
@@ -1644,7 +1644,7 @@ static bool is_owners(struct qoo_server *server, struct wl_client *client) {
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name) {
 	struct qoo_device *device, *of[] = {[QOO_DEVICE_POINTER] = NULL, [QOO_DEVICE_KEYBOARD] = NULL};
 	wl_list_for_each(device, &server->devices, link) {
-		if (device->by && !device->guest && !device->shut && came_from(device->by, name)) {
+		if (device->by && !device->guest && !device->shut && qoo_came_from(device->by, name)) {
 			of[device->kind] = device;
 		}
 	}

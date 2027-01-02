@@ -1504,8 +1504,9 @@ function watchSize(session, mount, openingSize) {
   // A hidden viewer drops out of the size queue. Only rejoin after both
   // wake checks succeed, even when the viewport is exactly as it was.
   session.away = () => {
-    if (last === null || session.socket.readyState !== WebSocket.OPEN) return;
+    if (session.sleep === 'away' || session.socket.readyState !== WebSocket.OPEN) return;
     session.socket.send('away');
+    session.sleep = 'away';
     last = null;
   };
   session.remeasure = () => {
@@ -1740,10 +1741,16 @@ function trackViewer(socket, mount, session) {
   // good in noVNC. Leave servers without the extension alone.
   const empty = new Uint8Array([150, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   let area, showing = true, first, clientInit, opening = true;
-  session.pictures = visible => {
-    if (showing === visible) return;
+  session.pictures = (visible, whole = false) => {
+    if (showing === visible && !whole) return;
     showing = visible;
-    if (area && socket.readyState === WebSocket.OPEN) send(visible ? area : empty);
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (whole) {
+      // Ask for a non-incremental update before lifting the empty subscription.
+      const { _fbWidth: w, _fbHeight: h } = session.rfb;
+      send(new Uint8Array([3, 0, 0, 0, 0, 0, w >> 8, w, h >> 8, h]));
+    }
+    if (area) send(visible ? area : empty);
   };
   socket.send = data => {
     // wayvnc offers continuous updates as soon as it gets the encodings.
@@ -2050,6 +2057,7 @@ function hereReply(session, reply) {
   if (!session.id || reply.id !== session.id || reply.ok !== true || reply.screen !== previous.screen) return;
   if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
   session.id = null;
+  session.fresh = reply.fresh === true;
   session.picture = reply.picture === true && typeof createImageBitmap === 'function';
   session.getPicture = reply.getPicture === true;
   if (panel) {
@@ -2080,6 +2088,42 @@ function hereReply(session, reply) {
   }
 }
 
+// WayVNC sends non-overlapping rectangles. Wait for one full update, then
+// for noVNC's queued JPEGs and final flip. A resize or a cursor isn't it.
+function firstPicture(session, reply) {
+  const check = session.check;
+  if (!check?.front || reply.id !== check.front || !reply.ok) return;
+  check.front = null;
+  const rfb = session.rfb;
+  const rect = rfb._handleRect, update = rfb._framebufferUpdate;
+  let pixels = 0;
+  function restore() {
+    rfb._handleRect = rect;
+    rfb._framebufferUpdate = update;
+  }
+  check.controller.signal.addEventListener('abort', restore, { once: true });
+  rfb._handleRect = function() {
+    const { encoding, width, height } = this._FBU;
+    if (!rect.call(this)) return false;
+    if (encoding >= 0) pixels += width * height;
+    return true;
+  };
+  rfb._framebufferUpdate = function() {
+    if (!update.call(this)) return false;
+    if (pixels && pixels === this._fbWidth * this._fbHeight) {
+      restore();
+      this._display.flush().then(() => {
+        if (session !== active || session.check !== check) return;
+        session.sleep = null;
+        verify(session);
+      });
+    }
+    pixels = 0;
+    return true;
+  };
+  session.pictures(true, true);
+}
+
 function verify(session) {
   const check = session.check;
   if (!check?.data) return;
@@ -2092,6 +2136,14 @@ function verify(session) {
   const changed = session.own && previous.visit && previous.visit !== check.answer.visit;
   if (changed && !check.replacement) return interrupted(session, check.data);
   if (session.own) previous.visit = check.answer.visit;
+  if (session.sleep && session.fresh) {
+    session.sleep = 'front';
+    check.front = check.answer.id;
+    session.socket.send('front ' + check.front);
+    return;
+  }
+  session.sleep = null;
+  session.pictures(true);
   cancelCheck(session);
   if (session.updateOnReturn && update && update.page === check.data.page &&
       update.reader === check.data.reader && !document.fullscreenElement && !hasDraft() && reloadPage(false)) return;
@@ -2122,9 +2174,9 @@ function wake(session, checkedAccess) {
   };
   check.timer = setTimeout(() => interrupted(session, check.data), 4500);
   askHere(session);
-  // Bring the picture up to date during the checks. Keep input covered
-  // and size control with the other viewers until both answers arrive.
-  session.pictures(true);
+  // A sender we put away may still have the old picture. Ask it
+  // for a new one only when both answers arrive.
+  if (!session.sleep || session.fresh === false) session.pictures(true);
   if (checkedAccess) return;
   access(check.controller.signal).then(data => {
     if (session.check !== check) return;
@@ -2414,6 +2466,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       let reply;
       try { reply = JSON.parse(event.data); } catch { return; }
       if (reply?.to === 'here') hereReply(session, reply);
+      else if (reply?.to === 'front') firstPicture(session, reply);
       else if (reply?.to === 'picture') pictureReply(reply);
       else if (reply?.to === 'get-picture') getPictureReply(reply);
       else if (reply && !session.paused) textReply(session, reply);

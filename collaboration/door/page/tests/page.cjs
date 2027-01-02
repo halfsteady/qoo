@@ -1329,6 +1329,54 @@ async function phoneBack(page, base) {
   await hidden('#cover');
   assert.deepEqual(other, ['away', size], 'Rejoin even at the same size');
   assert.equal(sockets.length, 1, 'Quiet screen stays connected');
+  // A current door can hold the viewer covered all the way to the new pixels.
+  const beforeSleep = other.length;
+  await page.evaluate(() => {
+    const v = window.view;
+    v._fbWidth = 390;
+    v._fbHeight = 750;
+    v._display = { flush: () => new Promise(done => { window.painted = done; }) };
+    v._handleRect = () => true;
+    v._framebufferUpdate = () => v._handleRect();
+    v.socket.send(new Uint8Array([150, 1, 0, 0, 0, 0, 1, 134, 2, 238]));
+  });
+  await seen(true);
+  await seen(false);
+  const tell = reply => sockets.at(-1).send(JSON.stringify({ id: probes.at(-1), ok: true, ...reply }));
+  const resume = async () => {
+    await tell({ to: 'here', screen: 'own', visit: 'first', key: 'line-one', fresh: true });
+    await page.waitForTimeout(100);
+    assert.equal(other.at(-1), 'front ' + probes.at(-1));
+    await visible('#cover');
+  };
+  await resume();
+  const stale = probes.at(-1);
+  await seen(true);
+  assert.equal(other.at(-1), 'away', 'Hide again while waiting for capture');
+  await seen(false);
+  await resume();
+  assert.equal(other.at(-2), 'away', 'No subscription until this capture is ready');
+  await tell({ to: 'front', id: stale });
+  await visible('#cover');
+  await tell({ to: 'front' });
+  await page.waitForTimeout(50);
+  assert.deepEqual([...other.at(-2)].slice(0, 2), [3, 0], 'Ask for everything before resuming updates');
+  assert.equal(other.at(-1)[0], 150);
+  const frame = width => page.evaluate(width => {
+    view._FBU = { encoding: 7, width, height: 750 };
+    view._framebufferUpdate();
+  }, width);
+  await frame(30);
+  assert(!await page.evaluate(() => !!window.painted));
+  await frame(390);
+  await visible('#cover');
+  await page.evaluate(() => window.painted());
+  await hidden('#cover');
+  assert.equal(other.at(-1), size);
+  await page.evaluate(() => view.socket.send(new Uint8Array([150, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+  await page.waitForTimeout(50);
+  other.splice(beforeSleep);
+
   assert(await page.evaluate(() => !view.viewOnly && !document.getElementById('display').inert));
   await page.click('#clipboard');
   await page.click('#by-hand summary');

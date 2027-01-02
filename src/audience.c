@@ -572,6 +572,54 @@ bool qoo_audience_present(struct qoo_audience *audience) {
 	return !audience->behind && audience->shown;
 }
 
+/* The keeper may speak for its own picture senders. Anybody else
+ * watching, including a new connection, still needs a picture. */
+static bool can_sleep(struct qoo_audience *audience) {
+	return audience->own && audience->keeper && !audience->visiting &&
+		audience->server->capture_global;
+}
+
+static bool sleeping(struct qoo_audience *audience) {
+	if (!can_sleep(audience)) return false;
+	struct watcher *watcher;
+	wl_list_for_each(watcher, &audience->watchers, link) {
+		if (!watcher->away) return false;
+	}
+	return true;
+}
+
+static const char *viewer(struct qoo_audience *audience, char *rest, FILE *out) {
+	if (!can_sleep(audience) || audience->keeper != audience->server->ipc_current) {
+		return "only the keeper of this screen can put it to sleep";
+	}
+	char *name = qoo_next_word(&rest), *what = qoo_next_word(&rest);
+	struct watcher *watcher;
+	wl_list_for_each(watcher, &audience->watchers, link) {
+		if (!qoo_came_from(watcher->client, name)) continue;
+		if (!strcmp(what, "away")) {
+			watcher->away = true;
+			watcher->waiting = false;
+		} else if (!strcmp(what, "front")) {
+			watcher->away = false;
+			watcher->waiting = true;
+			/* Even on a still desktop, get a whole new frame to this viewer. */
+			struct wlr_output *output = audience->wlr_output;
+			pixman_region32_t all;
+			pixman_region32_init_rect(&all, 0, 0, output->width, output->height);
+			struct wlr_output_event_damage event = {.output = output, .damage = &all};
+			wl_signal_emit_mutable(&output->events.damage, &event);
+			pixman_region32_fini(&all);
+			audience->dirty = true;
+			wlr_output_schedule_frame(output);
+		} else if (strcmp(what, "ready")) {
+			return "expected away, front or ready";
+		}
+		fprintf(out, "{\"ok\":true,\"ready\":%s}", watcher->waiting ? "false" : "true");
+		return NULL;
+	}
+	return "no such viewer";
+}
+
 static void audience_frame(struct wl_listener *listener, void *data) {
 	struct qoo_audience *audience = wl_container_of(listener, audience, frame);
 	qoo_shades_follow(audience->server);
@@ -581,7 +629,7 @@ static void audience_frame(struct wl_listener *listener, void *data) {
 	} else if (audience->moved) {
 		qoo_own_people(audience); // (that is all that is another)
 	}
-	if (audience->visit && qoo_visit_asleep(audience->visit)) {
+	if (sleeping(audience) || (audience->visit && qoo_visit_asleep(audience->visit))) {
 		/* As for a shadow, pace the apps without drawing a buffer.
 		 * Damage stays until somebody asks or the monitor wakes. */
 		if (audience->wlr_output->needs_frame) {
@@ -752,6 +800,13 @@ static void watcher_destroy(struct wl_listener *listener, void *data) {
 	free(watcher);
 }
 
+void qoo_audience_captured(struct wl_client *client, struct wlr_output *output) {
+	struct wl_listener *listener = wl_client_get_destroy_listener(client, watcher_destroy);
+	if (!listener) return;
+	struct watcher *watcher = wl_container_of(listener, watcher, destroy);
+	if (watcher->audience->wlr_output == output) watcher->waiting = false;
+}
+
 /* Is this what that client may find here? The answer for every program there
  * is, about everything qoo offers. */
 bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client,
@@ -810,7 +865,7 @@ static int door_open(int fd, uint32_t mask, void *data) {
 	/* The last frame may have been made for somebody typing. If a new
 	 * picture must wait for a buffer, leave the connection in the queue.
 	 * The next audience_look lets us try again, without a busy loop. */
-	if (audience->waiting_for_frame || (server->locked && audience->own)) {
+	if (audience->waiting_for_frame || sleeping(audience) || (server->locked && audience->own)) {
 		qoo_lock_forget_view(audience);
 		if (!qoo_audience_present(audience)) {
 			audience->waiting_for_frame = true;
@@ -1240,6 +1295,7 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 	} else {
 		fputs("null", out);
 	}
+	if (can_sleep(audience)) fprintf(out, ",\"sleeping\":%s", sleeping(audience) ? "true" : "false");
 	if (audience->coarse) fputs(",\"touch\":true", out);
 	fprintf(out, ",\"bound\":%s,\"strict\":%s,\"watching\":%d,\"width\":%d,"
 		"\"height\":%d,\"dense\":%d,\"others\":\"%s\",\"windows\":{",
@@ -1707,7 +1763,9 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		return which[0] ? "no such audience" : USAGE;
 	}
 	char *what = qoo_next_word(&rest);
-	if (!strcmp(what, "see")) {
+	if (!strcmp(what, "viewer")) {
+		return viewer(audience, rest, out);
+	} else if (!strcmp(what, "see")) {
 		write_seen(audience, out);
 		return NULL;
 	} else if (!strcmp(what, "end")) {

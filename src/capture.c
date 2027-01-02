@@ -104,8 +104,10 @@ static void capture_copy(struct wlr_ext_image_capture_source_v1 *source,
 	if (copy_part(frame->buffer, of->buffer, &frame->buffer_damage) ||
 			wlr_ext_image_copy_capture_frame_v1_copy_buffer(frame, of->buffer,
 				capture->output->renderer)) {
+		struct wl_client *client = wl_resource_get_client(frame->resource);
 		wlr_ext_image_copy_capture_frame_v1_ready(frame, capture->output->transform,
 			of->when);
+		qoo_audience_captured(client, capture->output);
 	}
 }
 

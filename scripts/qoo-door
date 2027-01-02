@@ -533,6 +533,7 @@ class Screen:
         self.id, self.socket = audience["id"], audience["socket"]
         self.visit = os.urandom(6).hex()  # (its number may be another's, later)
         self.size = Size(audience["width"], audience["height"], audience["dense"], audience.get("touch", False))
+        self.fresh = "sleeping" in audience  # a qoo that can wait for a new capture
         self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
         self.seen = False   # by anybody, yet
@@ -1752,9 +1753,12 @@ class Door:
                "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display}
         # At the main screen there are others, with cursors of their own: qoo knows
         # which is this one's by the name of the line that its server has to qoo.
-        with contextlib.nullcontext() if screen else self.line(env, name) as line:
+        fresh = screen and screen.ours and screen.fresh
+        with self.line(env, name) if not screen or fresh else contextlib.nullcontext() as line:
             if line:
-                whose, env["WAYLAND_SOCKET"] = "viewer=" + name, str(line.fileno())
+                env["WAYLAND_SOCKET"] = str(line.fileno())
+                if not screen:
+                    whose = "viewer=" + name
                 if owner:  # (an admin there, whatever was said of others who had that number)
                     await self.soon(web, self.qoo.cmd("person", "viewer", name))
             # -R: how big a screen is is not for a viewer to say to it.
@@ -1780,6 +1784,8 @@ class Door:
             if screen:
                 web.at = {"screen": "own", "visit": screen.visit, "key": web.key, "touchSizes": True, **web.personal}
             web.at["picture"] = web.at["getPicture"] = True
+            if fresh:
+                web.at["fresh"] = True
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             if web.quick:
@@ -1788,7 +1794,7 @@ class Door:
                 except asyncio.IncompleteReadError:
                     return
             tasks += [asyncio.ensure_future(one) for one in (
-                self.do(web, said, writer, screen, whose), self.to_browser(web, reader, screen))]
+                self.do(web, said, writer, screen, whose, name if fresh else None), self.to_browser(web, reader, screen))]
             # (It may be there, and send nothing: that is no picture either.)
             done, _ = await asyncio.wait(tasks, timeout=max(0, until - time.monotonic()),
                                          return_when=asyncio.FIRST_COMPLETED)
@@ -1859,9 +1865,22 @@ class Door:
             told["session"] = session
         await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told, **web.at}).encode())
 
-    async def do(self, web, said, writer, screen, whose):
+    async def front(self, web, screen, name, number):
+        """The capture goes to this sender before the page asks it for a full picture."""
+        words = "audience", screen.id, "viewer", name
+        told = await self.qoo.cmd(*words, "front")
+        while told.get("ok") and not told.get("ready"):
+            await asyncio.sleep(.01)
+            told = await self.qoo.cmd(*words, "ready")
+        if not told.get("ok"):
+            return False
+        await web.send(Web.TEXT, json.dumps({"to": "front", "ok": True, "id": number}).encode())
+        return True
+
+    async def do(self, web, said, writer, screen, whose, viewer):
         """All of that, in the order it came."""
         copying, turn = None, screen.words if screen else asyncio.Lock()
+        away = False
         picture = Picture(self.qoo, whose)
         getting = GetPicture(self.qoo, web, whose)
         try:
@@ -1888,13 +1907,28 @@ class Door:
                 # What is not for the VNC server is in words.
                 what, _, words = data.decode("utf-8", "replace").partition(" ")
                 size = words[:60].split("x")
-                if what in ("size", "away") and not screen:
+                if screen and web not in screen.pages:
+                    return  # already replaced
+                if what == "front" and viewer and re.fullmatch(r"[A-Za-z0-9]{1,32}", words):
+                    try:
+                        if not await asyncio.wait_for(self.front(web, screen, viewer, words), 1):
+                            return
+                    except asyncio.TimeoutError:
+                        return
+                    away = False
+                elif what in ("size", "away") and not screen:
                     continue  # (the main one is as big as it is)
                 elif what == "size" and len(size) == 2:  # their window is another one now
                     height, _, scale = size[1].removesuffix("+touch").partition("@")
                     screen.wishes[web] = self.size(size[0], height, scale, size[1].endswith("+touch"))
                     await asyncio.shield(self.fit(screen))
+                    if away:  # An older page only sends its size on return.
+                        await self.qoo.cmd("audience", screen.id, "viewer", viewer, "front")
+                        away = False
                 elif what == "away" and not words:
+                    if viewer and not away:
+                        await self.qoo.cmd("audience", screen.id, "viewer", viewer, "away")
+                        away = True
                     screen.wishes.pop(web, None)
                     if screen.wishes:
                         await asyncio.shield(self.fit(screen))
