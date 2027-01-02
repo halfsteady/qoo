@@ -872,6 +872,37 @@ def test_fit_the_whole_window(s):
 test_fit_the_whole_window.env = {"QOO_HEADLESS_SIZE": "1920x1080"}
 
 
+def test_fit_a_whole_widget(s):
+    """Nobody can play with half of a board: on its side, too, a phone shows all of it,
+    and pressing at its edge moves nothing. A document of that size is made larger."""
+    phone = Own(s, "Pip", "844x390", home=True, touch=True)
+    app = Told(s, phone.cursor)
+    board, letter = app.new("board", "size=360x480"), app.new("letter", "size=360x480")
+    s.cmd("widget", board, "on")
+    bar = phone.cmd("panel")["height"]
+
+    def fitted(name, window):
+        phone.cmd("view", "near", window)
+        return in_picture(phone, name)
+
+    x, y, w, h = fitted("letter", letter)
+    assert w > 720 and y + h > 390 * 2, (x, y, w, h)  # (twice its size is the most)
+    for width, height in ((844, 390), (390, 750)):
+        s.cmd("audience", phone.id, "size", f"{width}x{height}+touch")
+        x, y, w, h = before = fitted("board", board)
+        assert y >= bar and y + h <= height + 1 and x >= 0 and x + w <= width, before
+        assert abs(2 * x + w - width) <= 2, before  # in the middle
+        for part in (0.04, 0.96):
+            phone.cmd("click", round(x + w / 2), round(y + h * part))
+            time.sleep(0.5)  # (it would move a moment after they let go)
+            assert in_picture(phone, "board") == before, part
+    # One that would be too small to read that way is made larger, as before.
+    tall = app.new("tall", "size=300x900")
+    s.cmd("widget", tall, "on")
+    s.cmd("audience", phone.id, "size", "844x390+touch")
+    assert fitted("tall", tall)[2] >= 600, in_picture(phone, "tall")
+
+
 def test_phone_back_home(s):
     """A fitted Home window comes back with them unless they chose a different zoom or lost it."""
     phone = Own(s, "Pip", "390x844", home=True)

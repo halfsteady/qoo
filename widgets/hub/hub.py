@@ -158,6 +158,7 @@ class Runner:
         self.notice = self.noticed = None
         self.odd = 0 # how often it asked for what is not for it to ask
         self.writing = {} # who is giving it a name, and since when that is certain
+        self.show_to = None # the cursor of who wants to see it now: at a phone it comes up close, once
 
     async def start(self):
         self.to, self.going, self.odd = None, False, 0
@@ -171,7 +172,8 @@ class Runner:
         env = dict(self.env)
         if "--check" not in self.args:
             self.raised = self.is_above() # (as it is told; that can change while it starts)
-            door, ticket = await self.hub.door((env.get("QOO_WIDGET_KEPT") or "near=1\n") + ("above=1\n" if self.raised else ""))
+            show, self.show_to = self.show_to, None
+            door, ticket = await self.hub.door((env.get("QOO_WIDGET_KEPT") or "near=1\n") + ("above=1\n" if self.raised else "") + (f"show={show}\n" if show else ""))
             if not door and "home" in where(env.get("QOO_WIDGET_KEPT")): # (see `fits`: without that it would be an ordinary window, for everybody)
                 raise Away
             if door: # (whose it is and who may use it is between qoo and us)
@@ -521,6 +523,7 @@ class Widget(Runner):
         self.saving = None
         self.asks_for = {} # what it wants to be allowed: name → what there is to say of that
         self.question = None
+        self.asker = None # who had it added or changed last
         self.failing = False
         self.resting = None # why it is not run any more, until it is another
         self.gone = self.looking = self.shown = False
@@ -913,6 +916,7 @@ class Widget(Runner):
     touch = False
 
     def requested_by(self, who):
+        self.asker = who.get("id") or self.asker
         self.for_admin = who.get("admin", False)
         self.touch = who.get("touch", False)
 
@@ -1096,7 +1100,7 @@ class Widget(Runner):
             self.kept.save()
             await self.restart()
         elif op == "duplicate":
-            copy = await self.hub.duplicate(self)
+            copy = await self.hub.duplicate(self, by)
             copy.requested_by(await self.hub.requester(by))
             copy.show({"state": "copy", "name": copy.kept.name, "below": 52, "wide": 320})
         elif op == "remove":
@@ -1264,6 +1268,7 @@ class Question(Runner):
             if w:
                 self.beside = self.env["QOO_WIDGET_KEPT"] = self.place(w)
             self.asked, self.height = None, 0
+            self.show_to = await self.hub.cursor_of(self.widget.asker)
             self.put() # (to nobody yet: how high it has to be)
             await self.start()
             self.put()
@@ -1363,6 +1368,7 @@ class Page:
     def __init__(self, hub, kept):
         self.hub, self.kept, self.id, self.about = hub, kept, kept.id, kept.about
         self.window, self.gone, self.listens = None, False, frozenset()
+        self.show_to = None
 
     def __str__(self):
         return f"{self.id} (page {self.about['page'].get('url') or 'pasted'})"
@@ -1408,7 +1414,7 @@ class Page:
         async with self.hub.browsing: # (which window is whose can only be told one at a time)
             before, kept = await self.windows(), (self.about.get("kept") or f"width={size[0]}\nheight={size[1]}").strip() + f"\npage={self.id}\n"
             # (qoo knows of it before it comes, and lays it there, for whom it is, before anybody sees it.)
-            r = await self.hub.qoo.cmd("widget-page", text=kept)
+            r = await self.hub.qoo.cmd("widget-page", text=kept + (f"show={self.show_to}\n" if self.show_to else ""))
             if "home" in where(kept) and not r.get("home"): # (that has gone since it was asked for)
                 return False
             mark = r.get("mark", "")
@@ -2403,6 +2409,10 @@ class Hub:
         """Whose cursor that is. (The number of a cursor is the next one's when somebody has left.)"""
         return next((p["id"] for p in await self.people() if by and p.get("cursor") == by), None)
 
+    async def cursor_of(self, person):
+        """The one they have by now, if they are here."""
+        return next((p.get("cursor") for p in await self.people() if p["id"] == person), None) if person else None
+
     async def requester(self, by):
         """(By nobody: that is from the control socket.)"""
         if not by:
@@ -2470,8 +2480,9 @@ class Hub:
 
     # widgets coming and going
 
-    def run(self, kept):
+    def run(self, kept, show_to=None):
         w = self.widgets[kept.id] = (Page if kept.about.get("page") else Widget)(self, kept)
+        w.show_to = show_to
         self.soon(w.run())
         return w
 
@@ -2493,7 +2504,7 @@ class Hub:
         """A page by itself, for which there never was a widget."""
         self.room()
         name = net.host_of(url).removeprefix("www.")
-        w = self.run(library.Kept.new({"name": name, "kept": await self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
+        w = self.run(library.Kept.new({"name": name, "kept": await self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}), by)
         self.note("added", by, id=w.id, name=name, text="a page")
 
     async def ask(self, text, by, place=None):
@@ -2501,7 +2512,7 @@ class Hub:
         kept = library.Kept.new({"name": "New widget", "kept": await self.at(place, by), "trial": {"base": None}})
         who = await self.requester(by)
         name = await self.name_of(by) if by else None
-        w = self.run(kept)
+        w = self.run(kept, by)
         w.requested_by(who)
         self.soon(w.make(text, name))
         return w
@@ -2542,7 +2553,7 @@ class Hub:
         if self.held.pop(id, None):
             kept.save()
             self.note("back", by, id=id, name=kept.about.get("name"))
-            self.run(kept)
+            self.run(kept, by)
 
     async def add(self, id, place=None, settings=None, by=None, **more):
         for w in library.library(self.built_in):
@@ -2566,15 +2577,16 @@ class Hub:
             kept.taken_over(like)
         # No await between scheduling the window and setting trial chrome. The
         # first frame needs the requester's button sizes and the above flag.
-        who = await self.requester(by) if trial else None
-        w = self.run(kept)
+        who = await self.requester(by)
+        w = self.run(kept, None if kept.about.get("agent") else by) # (what an agent adds is not put before anybody)
+        w.asker = who.get("id")
         self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "by an agent" if kept.about.get("agent") else "to try" if trial else None)
         if trial:
             w.requested_by(who)
             w.trial()
         return w
 
-    async def duplicate(self, w):
+    async def duplicate(self, w, show_to=None):
         self.room()
         at = {**where(w.about.get("kept")), "near": 1}
         about = {k: v for k, v in json.loads(json.dumps(w.about)).items() if k not in ("asks", "version", "trial", "made", "picture")}
@@ -2587,7 +2599,7 @@ class Hub:
         kept.add_version(w.kept.source())
         if (w.kept.picture() or {}).get("kind") in ("own", "asked"): # (how the other one looked at some time is not how this one does)
             kept.taken_over(w.kept)
-        return self.run(kept)
+        return self.run(kept, show_to)
 
     async def take(self, w, by, where_it_was=None):
         """Somebody takes it away. (It can come back for a week. `where_it_was`: "removed" or "dismissed"
@@ -2606,7 +2618,7 @@ class Hub:
         await self.remove(w, key)
         if window and window.get("kept"):
             undone = Undone(self, w, window, library.plain(name))
-            undone.touch = bool(who.get("touch"))
+            undone.touch, undone.show_to = bool(who.get("touch")), by
             self.undone.add(undone)
             self.soon(undone.run())
 
@@ -2620,7 +2632,7 @@ class Hub:
             if undone.id == id:
                 undone.send("Q")
         self.note("back", by, id=id, name=kept.about.get("name"))
-        w = self.run(kept)
+        w = self.run(kept, by)
         if kept.about.get("trial"):
             w.trial()
         return w

@@ -769,7 +769,7 @@ void qoo_widgets_obey(struct qoo_server *server) {
 struct kept {
 	char output[32], owner[64], *limits, *shared, *page, *home;
 	int desktop, x, y, width, height;
-	uint32_t by;
+	uint32_t by, show; // (`show`: who wants to see it, and has it up close at a phone)
 	bool place, near, every, top, above, window, boxed, unsaid;
 };
 
@@ -809,6 +809,8 @@ static struct kept kept_read(char *words) {
 			kept.window = !strcmp(value, "window");
 		} else if (!strcmp(line, "by")) {
 			kept.by = (uint32_t)strtoul(value, NULL, 10);
+		} else if (!strcmp(line, "show")) {
+			kept.show = (uint32_t)strtoul(value, NULL, 10);
 		} else if (!strcmp(line, "owner")) {
 			snprintf(kept.owner, sizeof(kept.owner), "%s", value);
 		} else if (!strcmp(line, "limits")) {
@@ -1228,6 +1230,10 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 	qoo_arrange_changed(server, NULL);
 	qoo_widget_moved(toplevel);
 	qoo_widgets_look(server);
+	struct qoo_cursor *show = kept.show ? qoo_cursor_by_id(server, kept.show) : NULL;
+	if (show) {
+		qoo_own_shown(show, toplevel);
+	}
 	free(words);
 	return !by;
 }
@@ -1394,6 +1400,7 @@ static void show_to(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 		qoo_toplevel_set_on_top(toplevel, true);
 	}
 	qoo_effect_open(toplevel);
+	qoo_own_shown(by, toplevel);
 }
 
 /* They have gone to where it is. */

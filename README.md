@@ -282,8 +282,9 @@ up to 64 people, including named accounts, and reserves room for the owner.
   opens its menu. The nine dots open *Apps*. Rotating the phone keeps
   menus open and preserves what you’ve typed.
 - In your own view, opening an app from the whole desktop brings its
-  window close. *Fit* does this for the current window. Press near the
-  top or bottom of a tall window to see more. *Undo fit*, in the same
+  window close. So does adding a widget or going to one. *Fit* does this for the current window. Press near the
+  top or bottom of a tall window to see more. Of a widget it shows all,
+  also with the phone on its side. *Undo fit*, in the same
   place, restores your view. On a wider screen use *Fit to my screen* and
   *Restore previous view* in the window menu.
 - Personal views have no overview or map. In the desktop list, choose

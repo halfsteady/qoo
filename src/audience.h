@@ -44,6 +44,7 @@ struct fitted_window { // one that filled their phone, and where in it they were
 struct near {
 	uint32_t id;     // 0: none
 	uint32_t parent; // where to go on when it is closed, or 0
+	uint32_t about;  // the widget that a question is about, if that is what it is, or 0
 	uint32_t then;   // the one that is next, when it need not stay any more; 0: as it is
 	double top;      // how far down in it the picture begins, if it is higher
 	double at;       // and where in it they pressed last: that stays in sight
