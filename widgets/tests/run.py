@@ -6277,8 +6277,8 @@ def test_game_out_for_a_while():
 def test_game_ranks():
     """All of them are in the ranking, also in a small widget; the line with everybody in it ends where the widget does; and
     nobody begins where somebody points."""
-    from PIL import Image
-    for w, h in ((480, 420), (300, 346), (234, 300)):
+    from PIL import Image, ImageChops
+    for w, h in ((480, 420), (360, 480), (300, 346), (234, 300)):
         with Session(f"game-ranks-{w}") as q:
             g = Played(q, WAITS.replace("[480, 420]", f"[{w}, {h}]").replace("join(g, p) { ", "join(g, p) { g.at = pointers().map((q) => [q.x / WIDE, (q.y - 46) / HIGH]); ").replace("WIDE", str(w)).replace("HIGH", str(h - 46)),
                        "(g) => ({board: g.players.map((p) => [p.x / g.w, p.y / g.h])})")
@@ -6298,6 +6298,16 @@ def test_game_ranks():
                 return [sum(n for n, p in seen if max(abs(a - int(c[i:i + 2], 16)) for a, i in zip(p, (1, 3, 5))) < 20) for c in colors]
             there = dots(f"game-ranks-{w}-line", (0, 0, w - 8, 43))
             assert min(there) > 0.7 * max(there) > 50, ("somebody is not in the line, or only half", there)
+            # (All have the same points: so it is the first letter that makes one look different from the next.)
+            x, y = (round(v) for v in q.at(g.w, 0, 0))
+            picture, marks = Image.open(f"{OUT}/game-ranks-{w}-line.png").convert("RGB").crop((x, y, x + w, y + 43)), []
+            for c in colors:
+                like = picture.convert("RGB").point([255 if abs(v - int(c[i:i + 2], 16)) < 40 else 0 for i in (1, 3, 5) for v in range(256)]).convert("L").point(lambda v: 255 if v > 250 else 0)
+                marks.append(like.crop(like.getbbox()))
+            letters = [p["name"][0] for p in g.players]
+            differ = lambda a, b: a.size != b.size or sum(n for n, v in ImageChops.difference(a, b).getcolors() if v) > 5
+            for i, k in ((i, k) for i in range(8) for k in range(i)):
+                assert letters[i] == letters[k] or differ(marks[i], marks[k]), ("no letter to tell them apart by", w, letters[i], letters[k])
             for i, who in enumerate(people): # (each has other points)
                 for _ in range(i % 3 + 1):
                     g.press(who, w * 0.3, h * 0.5)
@@ -6390,7 +6400,7 @@ export default function Turns() {
                 time.sleep(0.2)
             g.until(lambda: g.phase == "play" and g.turn == "Bea", "to begin with who came first")
         draws = lambda: [open(q.log).read().count(f"{name} draws") for name in ("Three", "Two")]
-        button = lambda: two.press(ana, 280, 375)
+        button = lambda: two.press(ana, 300, 22) # (in the line above the field)
         q.cmd("cursor-remove", bea)
         gone = time.time()
         time.sleep(0.3)
@@ -6479,6 +6489,68 @@ export default function Clip() {
         few = lambda: [s for s in sizes() if s[0] < 130 and s[1] < 56] # (from the last place of it to the first is the most)
         wait_for(lambda: len(few()) > 15, lambda: f"only a little of it to be painted: {sizes()}")
         wait_for(lambda: len([s for s in sizes() if s[0] > 200 and s[1] > 100]) > 8, lambda: f"what is beside the clip, too: {sizes()}")
+
+
+def test_game_field_is_free():
+    """What there is to say while they play is above the field and never on it: who is back, what to do, that somebody is away;
+    and it is gone after a moment."""
+    from PIL import Image, ImageChops
+    source = lambda name, how: """
+export const widget = {name: "NAME", size: [360, 420]};
+export default function Free() {
+  const game = useGame({HOW, start() {}, press() {}});
+  return <Game of={game} how="Do what there is to do." draw={(c, g) => { c.fillStyle = "#203040"; c.fillRect(0, 0, g.w, g.h); }} />;
+}
+""".replace("NAME", name).replace("HOW", how)
+    with Session("game-free") as q:
+        def look(g, name):
+            """The line above, and the lower part of the field (above that there is the colour of whose turn it is)."""
+            q.shot(f"game-free-{name}")
+            x, y = (round(v) for v in q.at(g.w, 0, 0))
+            picture = Image.open(f"{OUT}/game-free-{name}.png").convert("RGB")
+            return picture.crop((x + 2, y + 2, x + 300, y + 42)), picture.crop((x + 16, y + 160, x + 344, y + 404))
+        plain = lambda field: len(field.getcolors(1 << 20)) == 1
+        same = lambda a, b: ImageChops.difference(a, b).getbbox() is None
+        # A puzzle for all: what to do, as long as nobody is at it.
+        g = Played(q, source("Puzzle", "players: [1, 8], open: true"))
+        g.until(lambda: g.phase == "play", "it to be there")
+        q.cmd("move", 1, 5, 5)
+        time.sleep(0.5)
+        how, field = look(g, "how")
+        assert plain(field), "what to do lies over the field"
+        g.press(1, 180, 300)
+        g.until(lambda: g.names() == ["1"], "1 to be in it")
+        q.cmd("move", 1, 5, 5)
+        time.sleep(0.5)
+        line, field = look(g, "one")
+        assert plain(field) and not same(how, line), "the line says the same"
+        q.run("remove", g.id)
+        # With turns: back again, and away.
+        g = Played(q, source("Turns", "players: [3, 3], turns: true, bot() {}"))
+        people = {n: q.s.new_cursor(n) for n in ("Ana", "Kim", "Robin")}
+        for who in people.values():
+            g.press(who, 180, 100)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "to begin")
+        for who in people.values():
+            q.cmd("move", who, 5, 5)
+        time.sleep(0.5)
+        before, field = look(g, "before")
+        assert plain(field)
+        q.cmd("cursor-remove", people["Kim"])
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = q.s.new_cursor("Kim")
+        g.move(kim, 180, 60)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        back, field = look(g, "back")
+        assert plain(field) and not same(before, back), "that Kim is back"
+        q.cmd("move", kim, 5, 5)
+        wait_for(lambda: same(before, look(g, "after")[0]), "everybody in the line again", timeout=5)
+        q.cmd("cursor-remove", people["Ana"])
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        time.sleep(0.5)
+        away, field = look(g, "away")
+        assert plain(field) and not same(before, away), "that Ana is away"
 
 
 def test_game_turns():

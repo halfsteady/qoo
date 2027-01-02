@@ -196,7 +196,7 @@ export default function Stars() {
 To look at: `g.name(c, p, x, y)` their name in their colour (draw it with each one's piece: then it is not written beside their pointer as well, which would cover the field), `g.burst(x, y, color)`, `g.float(x, y, "+5", color)`,
 `g.icon(c, "crown", x, y, size, color)` any Lucide icon (a last `true` fills it), `g.repaint()` draws `back` again.
 
-**`<Game of={game} how="…" back={(c, g) => } draw={(c, g) => } />`**: `how` is one short sentence: what to do to win. `back` is what stays
+**`<Game of={game} how="…" back={(c, g) => } draw={(c, g) => } />`**: `how` is one short sentence: what to do to win. What there is to say while they play is in the line above: the whole field is yours. `back` is what stays
 the same during a round (drawn once: put the ground and the grid there), `draw` all that changes. Elements between `<Game>` and `</Game>` lie over the field, for a board
 made of boxes or a line to type in: `onClick={(e) => { const p = game.by(e); if (p) … }}`. For the picture in the list:
 `sample: { players: [{ name: "Ana", color: "#4299ff", points: 7 }, …], run: 8 }` plays 8 seconds with `bot`.
