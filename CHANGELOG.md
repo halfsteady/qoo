@@ -122,6 +122,7 @@
 - If personal desktops can’t be read, or can’t be saved for a minute, qoo says so. It keeps trying to save them by itself.
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.
+- A photo from a phone stands upright in a widget. It lay on its side if the phone had been turned.
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
 - When an address sends a widget on to another one, only widgets that may use both get what is there. Before, one could receive what another had just read.
 - Several large pictures or texts can be pasted at the same time without one being cut short.
