@@ -5534,7 +5534,7 @@ def test_off_the_list():
         w = gallery_of(q)
         def press(x, y):
             q.cmd("click", 1, w["x"] + x, w["y"] + y)
-        press(504, 264) # Yours
+        press(437, 264) # Yours
         time.sleep(1)
         q.shot("yours")
         # What was the bin there opens its page, and takes nothing away.
