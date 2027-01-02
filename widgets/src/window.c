@@ -627,7 +627,20 @@ static int lost(void) {
 	const struct wl_interface *what = NULL;
 	uint32_t id = 0;
 	wl_display_dispatch_pending(win.display); // (that may be the last that came)
-	if (wl_display_get_error(win.display) == EPROTO) {
+	/* (If nothing could be sent any more, what qoo said before that has not been read yet.) */
+	while (!wl_display_get_error(win.display) && wl_display_prepare_read(win.display) == 0) {
+		struct pollfd there = {.fd = wl_display_get_fd(win.display), .events = POLLIN};
+		if (poll(&there, 1, 0) <= 0 || !(there.revents & POLLIN)) {
+			wl_display_cancel_read(win.display);
+			break;
+		}
+		if (wl_display_read_events(win.display) < 0) break;
+		wl_display_dispatch_pending(win.display);
+	}
+	int error = wl_display_get_error(win.display);
+	if (error != EPROTO) {
+		fprintf(stderr, "widget: its line to qoo is gone: %s\n", strerror(error ? error : EPIPE));
+	} else {
 		uint32_t code = wl_display_get_protocol_error(win.display, &what, &id);
 		fprintf(stderr, "widget: qoo has shown it out: %s#%u, error %u\n", what ? what->name : "something", id, code);
 	}

@@ -167,6 +167,7 @@
 - On a screen of your own, a notification says *Open* when a tap on it opens something. On a phone, the hint about *Type* goes with the first key or tap and no longer covers the next menu.
 - In full screen your name goes with the pointer when an app hides it, as a film does. Move the mouse and both are back. Others still see where you are on their own screens, and an agent’s name always stays.
 - A widget that never comes to an end with what it is doing is stopped on a very busy computer too. One that is only slow there is left alone.
+- A widget or game no longer starts again by itself while a browser on the same machine is busy. Whoever had just sat down in a game lost their place by that.
 - The button in the bar for all desktops lights up as soon as they are shown, not with the next change in the bar.
 - Initials stay readable on every colour that a person can have.
 - If the settings file contains a zero byte, qoo warns you and leaves the file untouched. New arrivals have no access to shared desktops until you repair the file and restart qoo.

@@ -302,6 +302,27 @@ def test_carried():
         assert q.s.cursors()[1]["focus"] != again["id"], "one that comes back asks for nobody's attention"
 
 
+def test_while_others_send_files():
+    """Files on their way from one program to another count for all that somebody runs. With a few hundred of those,
+    from a browser say, a widget still comes, and stays. (As root nothing of that counts.)"""
+    with Session("files") as q, open("/dev/null") as one:
+        pairs = [socket.socketpair() for _ in range(3)]
+        try:
+            for a, _ in pairs:
+                socket.send_fds(a, [b"x"], [one.fileno()] * 100)
+            ids = [q.call(op="add", id=kind, by=1)["id"] for kind in ("note", "clock")]
+            for id in ids:
+                q.window(id)
+            time.sleep(1)
+        finally:
+            for pair in pairs:
+                for end in pair:
+                    end.close()
+        with open(q.log) as log:
+            said = log.read()
+        assert "by itself" not in said and "its line to qoo" not in said, said
+
+
 def test_last_move():
     """Taking a widget away before the usual save must keep its final position."""
     with Session("last_move") as q:

@@ -115,10 +115,13 @@ const char *__asan_default_options(void) { return "detect_leaks=0"; }
 
 bool sandbox(const char *assets) {
 	/* (These are for each by itself, and do not count everything: a file in memory that is not
-	 * mapped, say. The lid on all of it is one that the hub puts there, where systemd is.) */
-	__attribute__((unused)) struct rlimit none = {0, 0}, few = {64, 64}, much = {320u << 20, 320u << 20}, all = {1ull << 30, 1ull << 30}, file = {64u << 20, 64u << 20};
+	 * mapped, say. The lid on all of it is one that the hub puts there, where systemd is.)
+	 * As many files as any other program, for all that it needs so few: nobody may send one over
+	 * a socket while more than that are on their way for the same user, whoever sent those. With
+	 * 64 a browser that was busy was enough, and a widget lost its line to qoo (ETOOMANYREFS). */
+	__attribute__((unused)) struct rlimit none = {0, 0}, some = {1024, 1024}, much = {320u << 20, 320u << 20}, all = {1ull << 30, 1ull << 30}, file = {64u << 20, 64u << 20};
 	setrlimit(RLIMIT_CORE, &none);
-	setrlimit(RLIMIT_NOFILE, &few);
+	setrlimit(RLIMIT_NOFILE, &some);
 #ifndef __SANITIZE_ADDRESS__ // (that takes much more, for itself)
 	setrlimit(RLIMIT_DATA, &much);
 	setrlimit(RLIMIT_AS, &all); // (with what is shared, which that does not count)
