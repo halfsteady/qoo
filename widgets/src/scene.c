@@ -1521,6 +1521,7 @@ bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char
 		{XKB_KEY_BackSpace, "Backspace"}, {XKB_KEY_Delete, "Delete"}, {XKB_KEY_Tab, "Tab"}, {XKB_KEY_Home, "Home"}, {XKB_KEY_End, "End"},
 		{XKB_KEY_Page_Up, "PageUp"}, {XKB_KEY_Page_Down, "PageDown"}};
 	for (size_t i = 0; i < COUNT(keys); i++) if (keys[i].sym == sym) snprintf(name, sizeof(name), "%s", keys[i].name);
+	if (!name[0] && (mods & MOD_CTRL) && sym > ' ' && sym < 127) snprintf(name, sizeof(name), "%c", (char)sym); // (its text is none that can be read)
 	if (!name[0] && text) snprintf(name, sizeof(name), "%s", text);
 	if (!name[0]) return false;
 	JSContext *ctx = scene->ctx;

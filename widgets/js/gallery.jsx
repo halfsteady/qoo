@@ -268,16 +268,20 @@ function useDone(what, done) {
 
 function Yours({ now, one, width, tap, narrow, done }) {
   const [text, setText] = useState(""), many = now.pictures, cols = width < 360 ? 2 : 3, w = Math.floor((width - (cols - 1) * 8) / cols);
-  const take = () => text.trim() && hub({ op: "own-picture", id: one.id, from: text.trim() });
+  const use = (from) => from && !now.taking && hub({ op: "own-picture", id: one.id, from }), take = () => use(text.trim());
   useDone(now.took, done);
+  useKeys((key, e) => { if (e.ctrl && key === "v" && now.copied !== null) use("copied"); }); // (in the field, that pastes an address)
   return (
     <Col flex={1} gap={12}>
       <Title {...{ tap, narrow, done }}>Your own picture</Title>
-      <Field h={tap ? 46 : 40} icon="link" value={text} onChange={setText} onSubmit={take} placeholder="Paste the address of a picture"><Button size="sm" h={tap ? 36 : 28} mr={-4} kind="primary" disabled={!text.trim()} onClick={take}>Use it</Button></Field>
+      {now.copied && <Button h={tap ? 46 : 40} kind="primary" icon="clipboard-paste" disabled={now.taking} onClick={() => use("copied")}>Use what you copied</Button>}
+      {now.copied === false && <Row minH={tap ? 46 : 40} align="center"><Text size="sm" color="dim" lines={3} flex={1}>{"Copy a picture in an app, and you can use it here. From a phone: Clipboard\u00a0→\u00a0Send\u00a0a\u00a0picture… in the strip below the screen."}</Text></Row>}
+      <Field h={tap ? 46 : 40} icon="link" value={text} onChange={setText} onSubmit={take} placeholder="Paste the address of a picture"><Button size="sm" h={tap ? 36 : 28} mr={-4} kind="primary" disabled={!text.trim() || now.taking} onClick={take}>Use it</Button></Field>
+      {now.taking && <Text size="sm" color="dim">Taking it…</Text>}
       {now.trouble && now.of === "own" && <Text size="sm" color="warn" lines={3}>{now.trouble}</Text>}
       {many && <Scroll flex={1} pb={20} gap={10}>
         <Text size="sm" color="dim" lines={2}>{many.length ? "Or one of the newest in Pictures and Downloads:" : "There are no pictures in Pictures or Downloads."}</Text>
-        <Row wrap gap={8}>{many.map((p) => <Box key={p.url} w={w} h={Math.round(w * 0.64)} radius={10} bg="text/7" clip tip={p.name} align="center" justify="center" onClick={() => hub({ op: "own-picture", id: one.id, from: p.url })}>
+        <Row wrap gap={8}>{many.map((p) => <Box key={p.url} w={w} h={Math.round(w * 0.64)} radius={10} bg="text/7" clip tip={p.name} align="center" justify="center" onClick={() => use(p.url)}>
           <Image src={p.url} w={w} h={Math.round(w * 0.64)} radius={10} fit="cover" /></Box>)}</Row>
       </Scroll>}
     </Col>
