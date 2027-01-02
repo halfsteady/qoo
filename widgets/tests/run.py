@@ -7580,6 +7580,125 @@ def test_game_wordsearch():
             assert sum(r["each"]) == len(r["words"]) and r["text"].startswith("All"), r
 
 
+def test_game_jigsaw():
+    """A jigsaw: a piece clicks into the frame and to another one and then moves with it, several are held at once but none by two, what is
+    right stays, what is wrong does not click, going, a restart, the last piece; and the pieces of every cut fill the picture."""
+    more = """(g) => ({board: {fx: g.fx, fy: g.fy, cols: g.cols, rows: g.rows, picture: g.picture, fixed: g.fixed, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, w: g.w, h: g.h,
+      held: Object.fromEntries(g.players.filter((p) => p.hold && p.down).map((p) => [p.name, p.hold.id])),
+      loose: g.loose.map((b) => ({...b, grab: b.pieces.flatMap((i) => [[0.5, 0.5], [0.3, 0.4], [0.7, 0.4], [0.3, 0.7], [0.7, 0.7]].map(([u, v]) => [b.x + (i % g.cols + u) * W / g.cols, b.y + (Math.floor(i / g.cols) + v) * H / g.rows])).find(([x, y]) => x > 4 && y > 4 && x < g.w - 4 && y < g.h - 4 && under(g, x, y) === b)}))}})"""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"').replace("g.later(5000", "g.later(700")
+    around = "{ const k = spots.length; best = k < 10 ? [0, k % 2 ? 712 : 60, 45 + (k >> 1) * 114] : [0, 160 + ((k - 10) % 7) * 75, k < 17 ? 45 : 503]; } spots.push("
+    assert source.count("spots.push(") == 1
+    source = source.replace("spots.push(", around) # (all of them around the frame, and it is not left to chance what lies where)
+    with Session("game-jigsaw") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24, "the pieces")
+        def move(who, x, y):
+            b = g.board
+            g.move(who, b["x"] + x * b["k"], b["y"] + y * b["k"])
+        button = lambda who, which: q.cmd("button", getattr(who, "cursor", who), "left", which)
+        of = lambda i: next((b for b in g.board["loose"] if i in b["pieces"]), None)
+        name = lambda who: "Kim" if who is kim else "1"
+        def take(who, i):
+            b = of(i)
+            move(who, *b["grab"])
+            button(who, "down")
+            g.until(lambda: g.board["held"].get(name(who)) == b["id"], f"{i} to be held")
+            return b
+        def bring(who, i, x, y): # so that the corner of the whole picture would be there
+            b = take(who, i)
+            move(who, b["grab"][0] + x - b["x"], b["grab"][1] + y - b["y"])
+            time.sleep(0.05)
+            button(who, "up")
+            g.until(lambda: name(who) not in g.board["held"], "it to be put down")
+        fx, fy, cols, w, h = g.board["fx"], g.board["fy"], g.board["cols"], 480 / g.board["cols"], 360 / g.board["rows"]
+        free = lambda: [i for b in g.board["loose"] if b.get("grab") for i in b["pieces"]] # (that nothing lies over)
+        beside = lambda i, k: (abs(i - k) == 1 and i // cols == k // cols) or abs(i - k) == cols
+        # Into the frame, not quite where it belongs: it clicks, and nobody takes it out again.
+        a = free()[0]
+        bring(1, a, fx + 6, fy - 5)
+        g.until(lambda: g.board["fixed"] == [a] and g.one("1")["points"] == 1, "the first piece")
+        move(1, fx + (a % cols + 0.5) * w, fy + (a // cols + 0.5) * h)
+        over = [b for b in g.board["loose"] if abs(b["x"] - fx) < 60 and abs(b["y"] - fy) < 60]
+        button(1, "down")
+        time.sleep(0.3)
+        assert over or not g.board["held"], g.board["held"]
+        button(1, "up")
+        # Two at the same time, and nobody takes what another one holds.
+        b, c = [i for i in free() if not beside(i, a)][:2]
+        at = take(1, b)
+        take(kim, c)
+        assert g.board["held"] == {"1": b, "Kim": c}, g.board["held"]
+        button(kim, "up")
+        g.until(lambda: list(g.board["held"]) == ["1"], "Kim's to be put down")
+        move(kim, *at["grab"])
+        button(kim, "down")
+        time.sleep(0.2)
+        button(1, "up")
+        time.sleep(0.1)
+        move(kim, at["grab"][0] + (90 if at["grab"][0] < 390 else -90), at["grab"][1])
+        time.sleep(0.1)
+        button(kim, "up")
+        take(kim, c) # (what is told from now on is newer than that)
+        assert g.board["held"] == {"Kim": c} and (of(b)["x"], of(b)["y"]) == (at["x"], at["y"]), ("two had the same one", of(b), at)
+        button(kim, "up")
+        g.until(lambda: not g.board["held"] and g.one("Kim")["points"] == 0, "both of them free")
+        # Where it does not belong it stays, and does not click.
+        n, points = len(g.board["fixed"]), g.one("1")["points"]
+        bring(1, b, fx + w, fy)
+        g.until(lambda: abs(of(b)["x"] - fx - w) < 2, "it to lie there")
+        assert len(g.board["fixed"]) == n and g.one("1")["points"] == points and of(b)["pieces"] == [b], g.board
+        # And one that does not touch it stays by itself, though it lies as far from it as it should.
+        o = next(i for i in free() if i not in (a, b) and not beside(i, b))
+        bring(1, o, fx + w + 3, fy + 2)
+        g.until(lambda: abs(of(o)["x"] - fx - w - 3) < 2, "the other one to lie there")
+        assert of(o)["pieces"] == [o] and of(b)["pieces"] == [b] and g.one("1")["points"] == points, g.board
+        # Two that belong together, but not where they belong: from then on they move as one.
+        d = next(i for i in free() if of(i)["pieces"] == [i] and i not in (b, o) and any(beside(i, k) and i < k and k not in (b, o) for k in free()))
+        e = next(k for k in free() if beside(d, k) and d < k and k not in (b, o))
+        bring(kim, d, fx + (0.5 - d % cols) * w, fy + (0.5 - d // cols) * h)
+        was = of(d)
+        bring(kim, e, was["x"] + 5, was["y"] + 5)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and g.one("Kim")["points"] == 1, "the two to click")
+        assert (of(d)["x"], of(d)["y"]) == (was["x"], was["y"]), (of(d), was)
+        bring(1, e, was["x"] + 150, was["y"] + 100)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and abs(of(d)["x"] - was["x"] - 150) < 2 and abs(of(d)["y"] - was["y"] - 100) < 2, "both of them to move")
+        # Somebody goes with one in the hand: it is put down. And all of it is still there when qoo starts anew.
+        f = next(i for i in free() if len(of(i)["pieces"]) == 1)
+        take(kim, f)
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"] and not g.board["held"], "it to be put down")
+        before = g.board
+        time.sleep(0.5)
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        move(kim, 10, 10)
+        g.until(lambda: (k := g.one("Kim")) and not k["away"] and k["points"] == 1, "Kim to be back")
+        assert all(g.board[k] == before[k] for k in ("picture", "fixed", "loose")), (g.board, before)
+        # All the others.
+        for turn in range(30):
+            if not free() or g.phase != "play":
+                break
+            n, i = len(g.board["fixed"]), free()[0]
+            bring((1, kim)[turn % 2], i, fx, fy)
+            g.until(lambda: len(g.board["fixed"]) > n or g.phase != "play", "the next one")
+        g.until(lambda: g.phase == "lobby" and len(g.board["fixed"]) == 24, "the end")
+        time.sleep(2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24 and g.board["picture"] != before["picture"], "another picture")
+    # By itself, all sizes: it is done in the end, and the pieces leave no gap and do not lie on each other.
+    tell = """(g) => { const c = cutIs(g), all = Array.from({length: c.n}, (_, i) => i), s = c.shape(all), two = c.shape([0, 1, c.cols]);
+      const area = (i) => Math.abs(c.polygon(i).reduce((sum, [x, y], k, p) => { const [u, v] = p[(k + 1) % p.length]; return sum + (x * v - u * y) / 2; }, 0));
+      return {n: c.n, fixed: g.fixed.length, area: all.reduce((sum, i) => sum + area(i), 0), loops: s.loops.length, around: s.loops[0].length, inner: s.inner.length, box: s.box, few: [two.loops.length, two.loops[0].length, two.inner.length], picture: g.picture}; }"""
+    for n, (cols, rows) in ((24, (6, 4)), (48, (8, 6)), (96, (12, 8))):
+        for r in by_itself("jigsaw", rounds=20 if n == 48 else 6, tell=tell, settings={"pieces": str(n)}, changes=[("open: true,", "bots: 3,")]):
+            assert r["n"] == r["fixed"] == n and r["text"].startswith(f"{n} pieces") and min(r["each"]) > 0, r
+            assert abs(r["area"] - 480 * 360) < 60 and r["loops"] == 1 and r["around"] == 2 * (cols + rows) and r["inner"] == cols * (rows - 1) + rows * (cols - 1) and r["box"] == [0, 0, 480, 360], r
+            assert r["few"] == [1, 8, 2], r
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
