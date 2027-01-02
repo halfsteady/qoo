@@ -179,7 +179,7 @@ struct scene {
 	JSValue api; // what prelude.js hands back
 	struct node *root;
 	float w, h;
-	bool dirty, redraw, clear, trusted, recolored;
+	bool dirty, redraw, clear, trusted, recolored, gamed;
 	struct rgba accent;
 	char *error;
 	cairo_region_t *damage, *under; // in points (the second: not what a live canvas alone has changed)
@@ -253,6 +253,7 @@ void scene_damage(struct scene *scene, float x, float y, float w, float h);
 bool sandbox(const char *assets); // from here on: no files but typefaces, no network, no programs
 
 /* main.c */
+extern char *game_js; // js/game.jsx: for a widget that is a game
 void theme_set(struct scene *scene, const char *accent, bool light);
 bool meta_read(struct scene *scene, float *w, float *h, bool *clear);
 int hub_take(struct str *in, struct scene *scene);

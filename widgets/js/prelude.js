@@ -768,5 +768,7 @@ return {
 		if (around.delete(id)) for (const ear of ears) ear.gone(id);
 	},
 	canvas(fn, c, w, h, x, y) { fn(c, { w, h, width: w, height: h, x, y }); },
+	/* What game.jsx is made with. */
+	inside: { native, hook, part, around, ears, holding, later: setTimeout, never: clearTimeout, meta: () => meta, sample: () => (sample ? meta.sample ?? {} : null), still: () => still },
 };
 }

@@ -61,6 +61,10 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
   *History* there, for admins. (With an account the cost is what it would be with a key.)
 - **Any window** can lie on the desktop like a widget, such as a terminal with a log:
   `qooctl widget WINDOW on`. *A window again* in its menu undoes that.
+- **A game** is for several people at once, each with their own pointer: who takes part, colours and
+  names, turns, points and the result are the same in all of them, and come with the widgets
+  ([`js/game.jsx`](js/game.jsx)). Whoever writes one, a person or a model, only writes its rules and
+  its field: see *Games* in [`API.md`](API.md).
 
 `qoo-widgets help` lists what a terminal or a script can do. Agents write widgets by
 [`API.md`](API.md), and see what theirs looks like with `qoo-widgets check FILE PICTURE.png`.
@@ -81,7 +85,7 @@ Each is one file in [`library/`](library), and a good place to start your own fr
     protocol/qoo-widget-v1.xml   what qoo and a widget say to each other
     src/widget.c                 qoo's side: where they lie, who may do what, the door
     widgets/src/                 qoo-widget: runs one widget, and draws it
-    widgets/js/                  what a widget is written with; its frame; the place to add one
+    widgets/js/                  what a widget is written with; what games have in common; its frame; the place to add one
     widgets/hub/                 qoo-widgets: the library, what is saved, the network, the model
     widgets/library/             those that come with it
     widgets/tests/run.py         tests, from asking for one to two people in it at once

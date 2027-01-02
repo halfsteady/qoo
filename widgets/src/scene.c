@@ -1750,6 +1750,22 @@ bool scene_load(struct scene *scene, const char *source, const char *name) {
 		scene->error = error.s;
 		return false;
 	}
+	if (game_js && !scene->gamed && strstr(source, "<Game")) { // (few are one, and the others start sooner without)
+		scene->gamed = true;
+		char *kit = jsx_compile(game_js, &error);
+		JSValue make = kit ? JS_Eval(ctx, kit, strlen(kit), "game.jsx", JS_EVAL_TYPE_GLOBAL) : JS_ThrowInternalError(ctx, "game.jsx: %s", error.s);
+		JSValue inside = JS_GetPropertyStr(ctx, scene->api, "inside"), made = JS_IsException(make) ? JS_EXCEPTION : JS_Call(ctx, make, JS_UNDEFINED, 1, &inside);
+		bool well = !JS_IsException(made);
+		if (!well) fail(scene);
+		JS_FreeValue(ctx, made);
+		JS_FreeValue(ctx, inside);
+		JS_FreeValue(ctx, make);
+		free(kit);
+		if (!well) {
+			free(code);
+			return false;
+		}
+	}
 	slice(scene, true);
 	JSValue module = JS_Eval(ctx, code, strlen(code), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
 	free(code);

@@ -133,6 +133,75 @@ Free sources without a key: open-meteo.com (weather, air, geocoding), hn.algolia
 hacker-news.firebaseio.com, api.github.com, en.wikipedia.org/api/rest_v1, api.frankfurter.dev (exchange
 rates), api.coingecko.com, any RSS or Atom feed.
 
+## Games
+
+For anything that is played, use `useGame` and `<Game>`. They see to who plays, in which colour and with what name,
+joining by a press, people who leave and come back, the countdown, turns, time, points, the result, playing again
+and who has won how often tonight. Do not build any of that yourself, and do not draw a list of players, points or a
+start button: you write only the rules and the field. Everybody has a pointer of their own, all at once.
+
+```jsx
+export const widget = { name: "Stars", kind: "Games", about: "Who catches most of them?", icon: "star", size: [480, 560], accent: "#ffd23f" };
+
+export default function Stars() {
+  const game = useGame({
+    players: [1, 6],              // fewest and most
+    bots: 3,                      // the computer plays too until there are three
+    time: 90,                     // seconds. Then whoever has most points has won
+    start(g) { g.stars = Array.from({ length: 8 }, () => [Math.random() * g.w, Math.random() * g.h]); },
+    join(g, p) { p.x = g.w / 2; p.y = g.h / 2; },                      // each one, also in the middle of it
+    step(g, dt) {
+      for (const p of g.players) {
+        g.follow(p, 260 * dt);                                         // p.x, p.y go to where they point
+        for (const s of g.stars) if (Math.hypot(s[0] - p.x, s[1] - p.y) < 22) {
+          p.points++; g.burst(s[0], s[1], p.color); s[0] = Math.random() * g.w; s[1] = Math.random() * g.h;
+        }
+      }
+    },
+    bot(g, p) { [p.at.x, p.at.y] = g.stars[p.seat % 8]; },             // points for the computer, as a hand would
+  });
+  return <Game of={game} how="Move over the stars before the others do."
+    draw={(c, g) => {
+      c.fillStyle = "#ffd23f"; for (const [x, y] of g.stars) { c.beginPath(); c.arc(x, y, 8, 0, 7); c.fill(); }
+      for (const p of g.players) { c.fillStyle = p.color; c.beginPath(); c.arc(p.x, p.y, 15, 0, 7); c.fill(); g.name(c, p, p.x, p.y - 26); }
+    }} />;
+}
+```
+
+**useGame({ … })**, all optional:
+- `players: [min, max]`, `bots: n` (or true: up to the fewest) with `bot(g, p, dt)`, `time`, `fps` (30, or 60).
+- `field`: `[w, h]` for a board of a fixed shape. Otherwise it has the shape of the widget and is about
+  480 × 480 large (`field: 700`: about 700 × 700; or `(w, h) => w > h ? [600, 400] : [400, 600]`). All places are in these units and it is made to fit: never use the
+  size of the widget. `g.w`, `g.h`.
+- `start(g)` a round begins: put all that it needs on `g`, and on each `p` of `g.players`. `join(g, p)` after that for
+  each player; with it people can come in during a round, and `leave(g, p)` is called for who goes. `step(g, dt)` moves everything.
+- `press(g, p, x, y, e)`, `release(g, p, x, y, e)`: somebody who plays presses on the field and lets go of it (`e.button` 2: the right
+  button; the space bar does it, too). A finger covers what it is on and has no hovering: where the place matters, show it while `p.down` and take it at
+  `release`, unless `e.cancelled`. `way(g, p, x, y)`: they pressed an arrow or WASD, or, in a game without `release`, slid a finger: x, y are −1, 0 or 1.
+- `turns: true`: one after the other. `g.turn` is whose turn it is, `press` comes only from them, `g.next()` goes on to the
+  next one (`g.next(p)`: to p). `bot` is called once when it is the computer's turn. No `step` is needed.
+- `together: true`: all of them against the game. Count in `g.points`. The best result is remembered.
+- `open: true`: no rounds and no waiting, whoever presses takes part (a puzzle, a shared board).
+- With `turns` or `open` the round is kept, also when qoo starts anew: then everything you put on `g` and `p` must be plain data.
+
+**A player p**: `name`, `color` (no two look alike), `ink` (readable on it), `seat` (0, 1, …), `points`, `bot`, `agent`, `away`, `out`;
+`p.at.x`, `p.at.y` where they point (the arrow keys move that, too), `p.down` (they press), `p.way.x`, `p.way.y` (arrows held). Put your own on it.
+
+**g** also has: `g.end(p)` they have won (`[p, q]`: both, nothing: a draw, a text: what to say instead); `g.out(p)` is out, and the last one left has won;
+`g.ready()` 3, 2, 1 again, after a goal; `g.later(ms, fn)` in this round (with turns nobody can press until then);
+`g.animate(ms)` draws for so long, for a piece that moves in a game without `step`: take the time from `g.now` (ms);
+`g.by(e)` the player of an event, or null if it is not for them now (they do not play, or it is not their turn); `g.follow(p, most)`; `g.time` left, `g.clock` gone, in seconds; `g.round`.
+To look at: `g.name(c, p, x, y)` their name in their colour, `g.burst(x, y, color)`, `g.float(x, y, "+5", color)`,
+`g.icon(c, "crown", x, y, size, color)` any Lucide icon (a last `true` fills it), `g.repaint()` draws `back` again.
+
+**`<Game of={game} how="…" back={(c, g) => } draw={(c, g) => } />`**: `how` is one short sentence: what to do to win. `back` is what stays
+the same during a round (drawn once: put the ground and the grid there), `draw` all that changes. Elements between `<Game>` and `</Game>` lie over the field, for a board
+made of boxes or a line to type in: `onClick={(e) => { const p = game.by(e); if (p) … }}`. For the picture in the list:
+`sample: { players: [{ name: "Ana", color: "#4299ff", points: 7 }, …], run: 8 }` plays 8 seconds with `bot`.
+
+Good games here: understood in one sentence; the pointer alone is enough (a phone has no keys); nobody waits long; it is
+plain at a glance who is who, from a metre away; something nice happens at every success.
+
 ## For agents
 
 Show a status, a short list or one question with buttons. Keep the answer and who pressed
