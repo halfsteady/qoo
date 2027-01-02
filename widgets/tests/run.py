@@ -6,6 +6,7 @@
 They use the session of qoo's own tests (tests/run.py). What is made on request is made by
 fake-maker, which gives the answers a test has put ready.
 """
+import codecs
 import json
 import os
 import re
@@ -5252,6 +5253,101 @@ export default function"""
     won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
     assert won(first) >= 0.5 and won(fifth) <= 0.4, (first, fifth)
     assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
+
+
+def test_game_pairs():
+    """Pairs: two that match are theirs and they go on, two that do not are turned back and it is the next one's turn; a finger that
+    slides; a game that goes on when qoo starts anew; the end; boards for few and for many; the computer does not know it all."""
+    more = """(g) => ({board: {cards: g.cards, open: g.open.map((o) => o.i), cols: g.cols,
+      spots: g.cards.map((_, i) => place(g, i).map((v, k) => Math.round(v * g.$.view.k + (k ? g.$.view.y + 46 : g.$.view.x))))}})"""
+    with Session("game-pairs") as q:
+        g = Played(q, library_source("pairs"), more)
+        kim = Own(q.s, "Kim", "1000x800")
+        who = {"1": 1, "Kim": kim}
+        g.press(1)
+        time.sleep(0.2)
+        g.press(kim)
+        time.sleep(0.2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.names() == ["1", "Kim"] and g.turn == "1", "the two of them")
+        assert len(g.board["cards"]) == 20 and sorted(c["what"] for c in g.board["cards"])[::2] == sorted({c["what"] for c in g.board["cards"]}), g.board
+        left = lambda: [i for i, c in enumerate(g.board["cards"]) if c["by"] < 0]
+        same = lambda i: next(k for k in left() if k != i and g.board["cards"][k]["what"] == g.board["cards"][i]["what"])
+        def turn(name, i):
+            g.press(who[name], *g.board["spots"][i])
+            g.until(lambda: i in g.board["open"] or g.board["cards"][i]["by"] >= 0, f"card {i} to be turned over")
+        # Two that do not match: they are turned back after a while, and it is Kim's turn.
+        a = left()[0]
+        b = next(i for i in left() if i not in (a, same(a)))
+        turn("1", a)
+        g.press(1, *g.board["spots"][a])
+        g.press(kim, *g.board["spots"][b]) # (neither the same again nor somebody else is the second one)
+        time.sleep(0.5)
+        assert g.board["open"] == [a] and g.turn == "1", g.board["open"]
+        turn("1", b)
+        time.sleep(0.8)
+        assert g.board["open"] == [a, b] and g.turn == "1", "there was no time to look at them"
+        g.until(lambda: g.turn == "Kim" and g.board["open"] == [], "them to be turned back")
+        # Two that match: a point, and it is still Kim's turn.
+        turn("Kim", a)
+        turn("Kim", same(a))
+        g.until(lambda: g.one("Kim")["points"] == 1 and g.board["open"] == [], "a pair")
+        assert g.turn == "Kim" and [c["by"] for c in g.board["cards"]].count(1) == 2 and len(left()) == 18, g.board
+        # A finger comes down on one and slides to another.
+        c, d = left()[:2]
+        x, y = kim.spot(g.title, *g.board["spots"][c])
+        kim.cmd("move", x, y)
+        kim.cmd("button", "left", "down")
+        kim.cmd("move", *kim.spot(g.title, *g.board["spots"][d]))
+        time.sleep(0.2)
+        assert g.board["open"] == [], g.board["open"]
+        kim.cmd("button", "left", "up")
+        g.until(lambda: g.board["open"] == [d], "the one where it was let go")
+        # It goes on when qoo starts anew, and Kim has the place again.
+        time.sleep(0.5)
+        before = g.board["cards"]
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.board["cards"] == before and g.board["open"] == [d] and g.turn == "Kim", "the same game")
+        kim = who["Kim"] = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 200, 300)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        e = next(i for i in left() if i not in (d, same(d)))
+        turn("Kim", e)
+        g.until(lambda: g.turn == "1", "the next turn")
+        # And all the others, one after the other.
+        while len(left()) > 2:
+            i = left()[0]
+            k, n = same(i), len(left())
+            turn("1", i)
+            turn("1", k)
+            g.until(lambda: len(left()) == n - 2 and g.board["open"] == [], "a pair")
+            assert g.turn == "1"
+        i, k = left()
+        turn("1", i)
+        turn("1", k)
+        g.until(lambda: g.phase == "lobby", "the end")
+        assert {x["name"]: x["won"] for x in wait_for(lambda: q.data(g.id).get("standings"), "who has won")["by"].values()} == {"1": 1, "Kim": 0}
+    with Session("game-pairs-2") as q: # (one alone plays with the computer)
+        g = Played(q, library_source("pairs"), more)
+        g.press(1)
+        time.sleep(0.4)
+        g.press(1)
+        bot = g.until(lambda: g.phase == "play" and g.names(bot=True), "the computer")[0]
+        cards = g.board["cards"]
+        a = 0
+        b = next(i for i in range(1, 20) if cards[i]["what"] != cards[a]["what"])
+        for i in (a, b):
+            g.press(1, *g.board["spots"][i])
+            time.sleep(0.4)
+        g.until(lambda: g.turn == bot and len(g.board["open"]) == 1, "the computer's first")
+        g.until(lambda: g.turn == "1" or g.one(bot)["points"], "its second")
+    # By itself: each of them wins some, and it does not find them all at once.
+    for n, cards in ((2, 20), (4, 30), (6, 42)):
+        rounds = by_itself("pairs", tell="(g) => ({cards: g.cards.length, seats: [...new Set(g.cards.map((c) => c.by))].length})", changes=[("bots: settings.computer ? 2 : 0", f"bots: {n}")])
+        assert all(r["cards"] == cards and sum(r["each"]) == cards / 2 and r["won"] is not None for r in rounds), rounds[:3]
+        assert len({s for r in rounds for s in r["won"]}) >= min(n, 4), [r["won"] for r in rounds]
+        assert all(max(r["each"]) < cards / 2 for r in rounds), [r["each"] for r in rounds]
 
 
 def main():

@@ -76,7 +76,7 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 | Every day | clock, weather, calendar, countdown, focus timer, habits, world clocks, picture, moon |
 | Together | to-do, drawing, note, text pad, shapes and callouts, poll, board, score, who is here |
 | To read | news and feeds, Hacker News, on this day, links, a page of HTML |
-| Games | night watch |
+| Games | night watch, pairs |
 | Numbers | this computer, currencies, coins, a repository |
 
 Each is one file in [`library/`](library), and a good place to start your own from.
