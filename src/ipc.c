@@ -1877,7 +1877,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "widgets")) {
-		/* widgets CURSOR: those that one can find, and where they are.
+		/* widgets CURSOR: those that one can find, and where they are; and what the desktops
+		 * are called that one may know.
 		 * widgets CURSOR visit|bring WINDOW: they go to it, or it comes to them. */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;

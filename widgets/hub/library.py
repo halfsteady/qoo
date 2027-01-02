@@ -241,10 +241,11 @@ class Kept(Named):
         self.save()
         return n
 
-    def remove(self, by=None):
-        """(`by`: the key of whoever took it away. So it is theirs to put back, whatever ends meanwhile.)"""
-        if by and os.path.isdir(self.dir):
-            self.about["took"] = by
+    def remove(self, by=None, name=None):
+        """(`by`: the key of whoever took it away. So it is theirs to put back, whatever ends meanwhile. And
+        what they are called, for the list of these.)"""
+        if (by or name) and os.path.isdir(self.dir):
+            self.about.update({k: v for k, v in (("took", by), ("taker", name)) if v})
             self.save()
         gone = os.path.join(home(), "gone")
         os.makedirs(gone, exist_ok=True)
@@ -262,7 +263,7 @@ class Kept(Named):
         os.makedirs(os.path.join(home(), "on"), exist_ok=True)
         os.replace(gone, os.path.join(home(), "on", id))
         kept = cls(id)
-        if kept.about.pop("took", None):
+        if [kept.about.pop(k) for k in ("took", "taker") if k in kept.about]:
             kept.save()
         return kept
 
@@ -308,7 +309,8 @@ class Removed:
             about = read_json(about_file(os.path.join(folder, id)), None)
             if about and (about.get("version") or about.get("page")):
                 found.append({"id": id, "name": about.get("name", "Widget"),
-                              "icon": about.get("icon", "square"), "at": times[id] // 10**9})
+                              "icon": about.get("icon", "square"), "at": times[id] // 10**9,
+                              **{k: about.get(k) for k in ("kept", "took", "taker")}})
                 if len(found) == 12:
                     break
             elif not about or about.get("version") != 0:
@@ -418,10 +420,10 @@ class Saved(Named):
         return {"id": self.id, "mine": True, "file": os.path.join(self.dir, "widget.jsx"), "settings": about.get("settings", {}), "hosts": about.get("hosts", []), "home": about.get("home", []),
                 "agreed": about.get("agreed", []), "qoo": about.get("qoo"), "shared": bool(about.get("shared")), "told": bool(about.get("told")), **{k: about[k] for k in ("own", "last") if about.get(k)}, **self.called()}
 
-    def off(self, key, why=None):
-        """Off the list; it can be put back for a week."""
+    def off(self, key, why=None, name=None):
+        """Off the list; it can be put back for a week. (`key` and `name`: of whoever does that.)"""
         to = os.path.join(home(), "off", f"{self.slug}-{secrets.token_hex(4)}")
-        self.about["off"] = {k: v for k, v in (("was", self.slug), ("key", key), ("why", why)) if v}
+        self.about["off"] = {k: v for k, v in (("was", self.slug), ("key", key), ("name", name), ("why", why)) if v}
         self.save()
         os.makedirs(os.path.dirname(to), exist_ok=True)
         os.replace(self.dir, to)
@@ -454,16 +456,16 @@ def saved(folder="mine"):
     return [w for w in (Saved(name, folder) for name in (sorted(os.listdir(path)) if os.path.isdir(path) else ())) if w.source()]
 
 
-def save_mine(kept, name=None, by=None, over=None, key=None):
+def save_mine(kept, name=None, by=None, over=None, key=None, saver=None):
     """(what it is among those now, what the one is under that it took the place of: see `off`). `by`: whose
-    it is, and `key` of whoever saves it. `over`: the one it takes the place of."""
+    it is; `key` of whoever saves it, and what they are called. `over`: the one it takes the place of."""
     source, about, off = kept.source(), kept.about, None
     new = Saved(over.slug if over else place(name or kept.name))
     called = {**given(about), **({"name": plain(name)} if name else {})}
     if over and over.source() == source: # (it is that one: what was said of it there stays)
         called = {**given(over.about), **called}
     elif over:
-        off, new.about = over.off(key, "replaced"), {}
+        off, new.about = over.off(key, "replaced", saver), {}
     new.about = {**{k: about[k] for k in ("settings", "hosts", "home", "agreed", "qoo", "shared", "told", "link") if about.get(k)}, "saved": int(time.time()),
                  **{k: new.about[k] for k in ("picture", "last") if new.about.get(k)}, **({"own": called} if called else {}), **({"by": by} if by else {})}
     if not own(kept.id) and last_asked(about): # (what was asked for on a desktop of somebody's own is for nobody else)
