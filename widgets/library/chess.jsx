@@ -312,7 +312,8 @@ const SHOWN = [["e2", "e4"], ["e7", "e5"], ["g1", "f3"], ["b8", "c6"], ["f1", "c
 
 /* ---- a game ---- */
 
-const CELL = 60, TOP = 44, WIDE = CELL * 8, TALL = WIDE + 2 * TOP;
+/* (Below the board is more room: what is pressed there has to be large enough on a phone held sideways, which shows all of it at six tenths.) */
+const CELL = 60, TOP = 44, LOW = 70, WIDE = CELL * 8, TALL = TOP + WIDE + LOW, MID = TOP + WIDE / 2;
 const now = (g) => g.past[g.past.length - 1];
 /* What can be done now, worked out once for each position. */
 let seen = { text: "" };
@@ -341,16 +342,26 @@ function play(g, p, m, from) {
   g.past.push(write(pos));
   g.list.push({ from: FROM(m), to: TO(m), taken, text });
   g.pick = -1;
-  g.choice = g.ask = null;
+  g.choice = null;
+  if (g.ask && g.ask.seat !== p.seat) refuse(g, p); // (who just goes on has said no)
+  if (g.ask?.what === "back") g.ask = null;
   const rook = m & CASTLING ? (TO(m) > FROM(m) ? [TO(m) + 1, TO(m) - 1] : [TO(m) - 2, TO(m) + 1]) : null;
   g.moving = { to: TO(m), at: from ?? spot(g, FROM(m)), rook, taken, on: m & PASSING ? TO(m) + (side ? 16 : -16) : TO(m), since: g.now, ms: from ? 90 : p.bot ? 300 : 200 };
   g.animate(700);
   if (taken) { const [x, y] = spot(g, g.moving.on); g.burst(x, y, g.players.find((o) => o !== p).color, 9); }
   const end = over(pos, g.past);
   if (!end) return g.next(playing(g, pos.side));
-  g.over = { mate: end === "mate" ? pos.side : -1, since: g.now + 350 };
+  g.over = { mate: end === "mate" ? pos.side : -1, since: g.now + 350, text: end === "mate" ? "Checkmate" : "" };
   g.animate(1600);
   g.later(1400, () => g.end(end === "mate" ? p : end));
+}
+
+/* A no is told to who asked, for a moment. (`said` is not kept: it is no part of the game.) */
+let said = null;
+function refuse(g, p) {
+  const text = g.ask.what === "draw" ? "would rather play on" : "would rather leave it as it is";
+  if (!p.bot && !p.away) said = { text: `${p.name} ${text}`, color: p.color };
+  g.ask = null;
 }
 
 const mine = (g, p, s) => { const v = s < 0 ? 0 : state(g).pos.b[s]; return v && (v & BLACK) === sideOf(g, p) && state(g).pos.side === sideOf(g, p); };
@@ -360,7 +371,7 @@ const ways = (g, from, to) => state(g).list.filter((m) => FROM(m) === from && (t
 const CHOICES = [Q, R, B, N];
 function choice(x, y) {
   const i = Math.floor((x - WIDE / 2 + 208) / 104);
-  return Math.abs(y - TALL / 2) < 66 && i >= 0 && i < 4 ? i : -1;
+  return Math.abs(y - MID) < 66 && i >= 0 && i < 4 ? i : -1;
 }
 
 function press(g, p, x, y) {
@@ -391,7 +402,7 @@ function release(g, p, x, y, e) {
 /* By the keys: from square to square, and the space bar presses. */
 function way(g, p, x, y) {
   const at = (v) => Math.max(0, Math.min(7, v));
-  if (g.choice) { p.at.x = WIDE / 2 - 156 + 104 * Math.max(0, Math.min(3, Math.max(0, choice(p.at.x, TALL / 2)) + x)); p.at.y = TALL / 2; return; }
+  if (g.choice) { p.at.x = WIDE / 2 - 156 + 104 * Math.max(0, Math.min(3, Math.max(0, choice(p.at.x, MID)) + x)); p.at.y = MID; return; }
   p.at.x = (at(Math.floor(p.at.x / CELL) + x) + 0.5) * CELL;
   p.at.y = TOP + (at(Math.floor((p.at.y - TOP) / CELL) + y) + 0.5) * CELL;
 }
@@ -475,7 +486,7 @@ function piece(c, v, x, y, size, color, tilt = 0) {
 }
 
 function plate(c, g, p, y, text, lead) { // who sits there, and what they have taken
-  const bottom = p.seat === 0, mid = y + TOP / 2 + (bottom ? 2 : -2), theirs = sideOf(g, p) ^ BLACK;
+  const mid = y + (p.seat ? TOP / 2 - 2 : LOW / 2), theirs = sideOf(g, p) ^ BLACK;
   c.font = "600 15px sans"; c.textAlign = "left"; c.textBaseline = "middle";
   const wide = c.measureText(p.name).width;
   c.fillStyle = p.color; c.beginPath(); c.roundRect(2, mid - 13, wide + 22, 26, 13); c.fill();
@@ -492,7 +503,7 @@ function draw(c, g) {
   // Who sits where, and what each has taken.
   const count = (side) => g.list.filter((m) => m.taken && (m.taken & BLACK) !== side).map((m) => m.taken & 7).sort((a, b) => b - a), points = [0, 1, 3, 3, 5, 9, 0];
   const sum = SQUARES.reduce((a, s) => a + (pos.b[s] & BLACK ? -1 : 1) * points[pos.b[s] & 7], 0);
-  for (const p of g.players) plate(c, g, p, p.seat ? 0 : TALL - TOP, count(sideOf(g, p)), sideOf(g, p) ? -sum : sum);
+  for (const p of g.players) plate(c, g, p, p.seat ? 0 : TOP + WIDE, count(sideOf(g, p)), sideOf(g, p) ? -sum : sum);
   if (last) { tint(last.from, mover.color + "/50"); tint(last.to, mover.color + "/70"); }
   if (g.pick >= 0 && turn) tint(g.pick, turn.color + "/75");
   if (check) {
@@ -532,14 +543,23 @@ function draw(c, g) {
   }
   if (g.choice && turn) {
     c.fillStyle = "#0b0e15/55"; c.fillRect(0, TOP, WIDE, WIDE);
-    c.fillStyle = "#eef2fa"; c.beginPath(); c.roundRect(WIDE / 2 - 214, TALL / 2 - 72, 428, 144, 20); c.fill();
+    c.fillStyle = "#eef2fa"; c.beginPath(); c.roundRect(WIDE / 2 - 214, MID - 72, 428, 144, 20); c.fill();
     const at = choice(turn.at.x, turn.at.y);
     CHOICES.forEach((kind, i) => {
       const x = WIDE / 2 - 156 + i * 104;
-      if (i === at) { c.fillStyle = turn.color + "/50"; c.beginPath(); c.roundRect(x - 50, TALL / 2 - 64, 100, 128, 14); c.fill(); }
-      piece(c, kind | pos.side, x, TALL / 2, 88, turn.color);
+      if (i === at) { c.fillStyle = turn.color + "/50"; c.beginPath(); c.roundRect(x - 50, MID - 64, 100, 128, 14); c.fill(); }
+      piece(c, kind | pos.side, x, MID, 88, turn.color);
     });
   }
+}
+
+/* A few words on a dark ground, as a drawing: what is under it can still be pressed. */
+function pill(c, x, y, text, color, size) {
+  c.font = `700 ${size}px sans`; c.textAlign = "center"; c.textBaseline = "middle";
+  const half = c.measureText(text).width / 2 + size, high = size * 1.05;
+  c.fillStyle = "#12151e/94"; c.beginPath(); c.roundRect(x - half, y - high, 2 * half, 2 * high, high); c.fill();
+  c.strokeStyle = color; c.lineWidth = 2; c.stroke();
+  c.fillStyle = "#ffffff"; c.fillText(text, x, y + 0.5);
 }
 
 export default function Chess({ settings, width, height }) {
@@ -553,6 +573,7 @@ export default function Chess({ settings, width, height }) {
       const again = g.players.find((p) => !p.bot && p.who === first.current); // (who had white the last time has black now)
       g.white = again ? 1 - again.seat : 0;
       g.turn = g.players.find((p) => p.seat === g.white);
+      said = null;
       Object.assign(g, { past: [START], list: [], pick: -1, choice: null, ask: null, moving: null, over: null });
     },
     press,
@@ -561,53 +582,82 @@ export default function Chess({ settings, width, height }) {
     bot: (g, p) => ponder(g, p, settings.level),
   });
   if (game.phase === "play" && game.list.length) first.current = playing(game, 0).who;
+  return <Box><Board game={game} width={width} height={height} /><Ending g={game} /></Box>;
+}
+function Board({ game, width, height }) {
   return <Game of={game} how="Take turns, and leave the other king no way out. Press a piece to see where it can go." back={ground} draw={draw}>
     {game.phase === "play" && !game.over && <Around g={game} width={width} height={height - 46} />}
   </Game>;
 }
 
-/* What is no move: taking one back, a draw, giving up. It is there for both, at any time. */
+/* How it came to the end, in the middle of the board and then above who has won. (A draw says that itself.) */
+function Ending({ g }) {
+  const { text, mate } = g.over ?? {}, done = g.phase === "lobby", [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!done) { setLate(false); return; }
+    const id = setTimeout(() => setLate(true), 1500);
+    return () => clearTimeout(id);
+  }, [done]);
+  if (!text) return null;
+  const color = playing(g, mate ^ BLACK)?.color ?? "#ffffff";
+  return <Canvas draw={(c, { w, h }) => pill(c, w / 2, 46 + (h - 46) / 2 - (!late ? 0 : h < 476 ? 122 : 144), text, color, late ? 18 : 26)} />;
+}
+
+/* What is no move: taking one back, a draw, giving up. It is there for both, at any time: in words where there is room beside the board. */
 function Around({ g, width, height }) {
-  const [menu, setMenu] = useState(null), k = Math.min((width - 24) / WIDE, (height - 24) / TALL), left = (width - WIDE * k) / 2, top = (height - TALL * k) / 2;
+  const [menu, setMenu] = useState(null), [sure, setSure] = useState(null), [, again] = useState(0);
+  const k = Math.min((width - 24) / WIDE, (height - 24) / TALL), left = (width - WIDE * k) / 2, top = (height - TALL * k) / 2, right = left + WIDE * k, low = top + (TOP + WIDE) * k;
+  const high = Math.round(Math.max(44, Math.min((height + 46) * 0.118, 84))); // (on a phone held sideways 40 or more, whatever size this has)
   const who = (e) => g.players.find((p) => !p.bot && p.id === e.by.id), other = (p) => g.players.find((o) => o !== p), asks = g.ask && g.players.find((p) => p.seat === g.ask.seat && !p.bot);
-  const moved = (p) => g.list.length > (sideOf(g, p) ? 1 : 0), mine = menu && g.players.find((p) => p.seat === menu.seat && !p.bot);
+  const moved = (p) => g.list.length > (sideOf(g, p) ? 1 : 0), mine = menu && g.players.find((p) => p.seat === menu.seat && !p.bot), alone = g.players.some((p) => p.bot);
+  useEffect(() => { // (what was said is there for three seconds, and so is the question whether they are sure)
+    if (!said && sure === null) return;
+    const now = said, id = setTimeout(() => { if (said === now) said = null; setSure(null); again((n) => n + 1); }, 3000);
+    return () => clearTimeout(id);
+  }, [said, sure]);
   const agreed = (what, p) => g.later(0, () => { if (what === "back") back(g, p); else { g.ask = null; g.end("A draw, as both wanted"); } });
-  const ask = (what) => (e) => { // (the computer does not mind)
-    const p = who(e);
-    if (p !== mine) return;
+  const ask = (what, p) => { // (the computer does not mind)
     setMenu(null);
-    if (other(p).bot) agreed(what, p); else g.later(0, () => { g.ask = { what, seat: p.seat }; });
+    if (what === "back" && !moved(p)) return;
+    if (other(p).bot) agreed(what, p); else g.later(0, () => { said = null; g.ask = { what, seat: p.seat }; });
   };
-  const give = (e) => {
-    const p = who(e);
-    if (p !== mine) return;
+  const give = (p) => {
     setMenu(null);
     g.later(0, () => {
-      Object.assign(g, { over: { mate: sideOf(g, p), since: g.now }, pick: -1, choice: null, ask: null });
+      Object.assign(g, { over: { mate: sideOf(g, p), since: g.now, text: `${p.name} gave up` }, pick: -1, choice: null, ask: null });
       g.animate(900);
       g.later(900, () => g.end(other(p)));
     });
   };
-  const answer = (yes) => (e) => { const p = who(e); if (p && (!yes || p !== asks)) { if (yes) agreed(g.ask.what, asks); else g.later(0, () => { g.ask = null; }); } };
-  const side = left - 30, rows = Math.floor((WIDE * k - 16) / 25), lines = [];
+  const by = (fn) => (e) => { const p = who(e); if (p && (!menu || p === mine)) fn(p); };
+  const answer = (yes) => (e) => { const p = who(e); if (p && (!yes || p !== asks)) { if (yes) agreed(g.ask.what, asks); else g.later(0, () => { if (p !== asks) refuse(g, p); g.ask = null; }); } };
+  const side = Math.min(left - 30, 190), beside = side > 120, rows = Math.floor((WIDE * k - (alone ? 2 : 3) * (high + 8) - 8) / 25), lines = [];
   for (let i = 0; i < g.list.length; i += 2) lines.push([i / 2 + 1, g.list[i].text, g.list[i + 1]?.text ?? ""]);
+  const strip = Math.min(height - low - 4, 84), wide = Math.min(Math.max(WIDE * k + 24, 440), width - 8); // (what is asked and said is below the board: who wants to can just go on)
+  const words = { size: "lg", h: high, px: 8 };
   return <Box>
-    {side > 130 && <Col left={left + WIDE * k + 18} top={top + TOP * k} w={Math.min(side, 190)} gap={5}>
-      {lines.slice(-rows).map(([n, a, b]) => <Row key={n} h={20} align="center"><Text w={30} size={12.5} color="faint" tabular>{n}</Text><Text flex={1} size={13.5} color={b ? "dim" : "text"}>{a}</Text><Text flex={1} size={13.5} color={n === lines.length ? "text" : "dim"}>{b}</Text></Row>)}
+    {beside && <Col left={right + 18} top={top + TOP * k} w={side} h={WIDE * k} gap={8}>
+      <Col flex={1} gap={5}>
+        {lines.slice(-rows).map(([n, a, b]) => <Row key={n} h={20} align="center"><Text w={30} size={12.5} color="faint" tabular>{n}</Text><Text flex={1} size={13.5} color={b ? "dim" : "text"}>{a}</Text><Text flex={1} size={13.5} color={n === lines.length ? "text" : "dim"}>{b}</Text></Row>)}
+      </Col>
+      <Button {...words} icon="undo-2" disabled={!g.list.length} onClick={by((p) => ask("back", p))}>Take back</Button>
+      {!alone && <Button {...words} icon="handshake" onClick={by((p) => ask("draw", p))}>Draw</Button>}
+      <Button {...words} kind="danger" icon="flag" onClick={by((p) => (sure === p.seat ? give(p) : setSure(p.seat)))}>{sure === null ? "Give up" : "Sure?"}</Button>
     </Col>}
-    <Row left={left + WIDE * k - 44} top={top + (TALL - TOP) * k + 1} w={44} h={Math.max(TOP * k, 38)} align="center" justify="center" radius={10} tip="Take a move back, or give up" onClick={(e) => { const p = who(e); if (p) setMenu(menu ? null : { seat: p.seat }); }}><Icon name="ellipsis" size={20} color="dim" /></Row>
+    {!beside && <Row left={right - 84} top={low} w={84 + Math.min(left, 12)} h={Math.min(height - low, 84)} align="center" justify="center" tip="Take a move back, or give up" onClick={by((p) => setMenu(menu ? null : { seat: p.seat }))}>
+      <Row w={66} h={Math.max(40, Math.min(height - low - 14, 56))} radius={14} bg="#ffffff/16" align="center" justify="center">{[0, 1, 2].map((i) => <Box key={i} w={8} h={8} m={3} radius={4} bg="white/90" />)}</Row></Row>}
     {mine && <Box bg="#0b0e15/45" align="center" justify="center" quiet onClick={() => setMenu(null)}>
-      <Col w={Math.min(270, width - 40)} p={12} gap={8} radius={16} bg="#1d212c" border={mine.color} shadow={12} quiet onClick={() => {}}>
-        <Button size="lg" h={44} icon="undo-2" disabled={!moved(mine)} onClick={ask("back")}>Take my move back</Button>
-        {!other(mine).bot && <Button size="lg" h={44} icon="handshake" onClick={ask("draw")}>Offer a draw</Button>}
-        <Button size="lg" h={44} kind="danger" icon="flag" onClick={give}>Give up</Button>
+      <Col w={Math.min(290, width - 40)} p={12} gap={8} radius={16} bg="#1d212c" border={mine.color} shadow={12} quiet onClick={() => {}}>
+        <Button size="lg" h={high} icon="undo-2" disabled={!moved(mine)} onClick={by((p) => ask("back", p))}>Take my move back</Button>
+        {!alone && <Button size="lg" h={high} icon="handshake" onClick={by((p) => ask("draw", p))}>Offer a draw</Button>}
+        <Button size="lg" h={high} kind="danger" icon="flag" onClick={by(give)}>Give up</Button>
       </Col>
     </Box>}
-    {asks && !mine && <Box align="center" justify="center">
-      <Col w={Math.min(300, width - 40)} p={14} gap={12} radius={16} bg="#1d212c" border={asks.color} shadow={12}>
-        <Text size={14.5} weight="medium" color="white" align="center">{g.ask.what === "back" ? `${asks.name} would like to take a move back` : `${asks.name} offers a draw`}</Text>
-        <Row gap={8}><Button flex={1} size="lg" h={44} onClick={answer(false)}>No</Button><Button flex={1} size="lg" h={44} kind="primary" color={other(asks).color} onClick={answer(true)}>{g.ask.what === "back" ? "Let them" : "Agree"}</Button></Row>
-      </Col>
-    </Box>}
+    {asks && !mine && <Row left={(width - wide) / 2} top={low + 2} w={wide} h={strip} pl={14} pr={4} gap={6} align="center" radius={14} bg="#1d212c" border={asks.color}>
+      <Text flex={1} size={15} weight="semibold" color="white" lines={2}>{g.ask.what === "back" ? `${asks.name} would like to take a move back` : `${asks.name} offers a draw`}</Text>
+      <Button {...words} w={80} h={strip - 4} onClick={answer(false)}>No</Button>
+      <Button {...words} w={96} h={strip - 4} kind="primary" color={other(asks).color} onClick={answer(true)}>{g.ask.what === "back" ? "Let them" : "Agree"}</Button>
+    </Row>}
+    {said && !asks && !mine && <Canvas draw={(c, { w }) => pill(c, w / 2, low + 2 + strip / 2, said.text, said.color, Math.max(14, Math.min(height * 0.032, 24)))} />}
   </Box>;
 }

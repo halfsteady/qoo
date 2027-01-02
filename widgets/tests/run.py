@@ -6467,10 +6467,10 @@ def test_game_chess():
     start = "6k1/P1p2ppp/8/6P1/4B3/8/8/3QK2R w K - 0 1" # (all of it can come up in a few moves)
     with Session("game-chess") as q:
         source = re.sub(r'START = "[^"]*"', f'START = "{start}"', library_source("chess"))
-        g = Heard(q, source, "(g) => ({board: {now: g.past[g.past.length - 1], moves: g.list.map((m) => m.text), choice: !!g.choice, ask: g.ask?.what ?? null, white: g.players[g.white]?.name}})")
-        k, turned = min((470 - 24) / 480, (590 - 70) / 568), False
+        g = Heard(q, source, "(g) => ({board: {now: g.past[g.past.length - 1], moves: g.list.map((m) => m.text), choice: !!g.choice, ask: g.ask?.what ?? null, white: g.players[g.white]?.name, said: said?.text ?? null, over: g.over?.text ?? null}})")
+        k, turned = min((470 - 24) / 480, (590 - 70) / 594), False
         def at(x, y):
-            return 235 + (x - 240) * k, 46 + 272 + (y - 284) * k
+            return 235 + (x - 240) * k, 46 + 272 + (y - 297) * k
         def square(name):
             c, r = "abcdefgh".index(name[0]), 8 - int(name[1])
             return at(((7 - c if turned else c) + 0.5) * 60, 44 + ((7 - r if turned else r) + 0.5) * 60)
@@ -6480,7 +6480,9 @@ def test_game_chess():
                 time.sleep(0.1)
         def said(*moves):
             g.until(lambda: g.board["moves"] == list(moves), f"{moves}")
-        menu, back, yes, no = at(458, 546), (235, 46 + 272 - 52), (300, 46 + 272 + 22), (160, 46 + 272 + 22)
+        menu, back, yes, no = (410, 553), (235, 318 - 78), (403, 553), (307, 553)
+        def white(y): # (how much there is to read there, over the middle)
+            return sum(min(dot) > 225 for dot in g.picture().crop((165, y - 10, 305, y + 10)).getdata())
         ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
         for one in (ana, kim):
             g.press(one)
@@ -6525,9 +6527,15 @@ def test_game_chess():
         time.sleep(0.3)
         g.press(ana, *back)
         g.until(lambda: g.board["ask"] == "back", "the question")
+        assert g.board["said"] is None, g.board
         g.press(kim, *no)
-        g.until(lambda: g.board["ask"] is None, "a no")
-        assert len(g.board["moves"]) == 4 and g.turn == "Ana", g.board
+        # She is told, for three seconds. It is in nobody's way.
+        g.until(lambda: g.board["ask"] is None and g.board["said"] == "Kim would rather leave it as it is", "a no", timeout=2)
+        since = time.monotonic()
+        assert len(g.board["moves"]) == 4 and g.turn == "Ana" and white(553) > 100, (g.board, white(553))
+        q.shot("game-chess-no")
+        g.until(lambda: g.board["said"] is None, "that to go again", timeout=5)
+        assert 2 < time.monotonic() - since < 4.5, time.monotonic() - since
         # A pawn on the last row: it is asked what it becomes. Somewhere else: nothing, and it is asked again.
         tap(ana, "a7", "a8")
         g.until(lambda: g.board["choice"], "the choice")
@@ -6554,8 +6562,12 @@ def test_game_chess():
         said("O-O", "h5", "gxh6", "Kh8", "a8=N", "c6", "Qd8#")
         g.until(lambda: g.phase == "lobby", "the end")
         g.won(Ana=1, Kim=0)
+        # What it was can be read above who has won.
+        assert g.board["over"] == "Checkmate", g.board
+        time.sleep(3.2) # (what rains down is gone)
+        assert white(174) > 100, white(174)
+        q.shot("game-chess-mate")
         # The next time Kim has white. Ana is at the bottom again: the board is turned.
-        time.sleep(2.2)
         for one in (ana, kim):
             g.press(one)
             time.sleep(0.2)
@@ -6567,8 +6579,8 @@ def test_game_chess():
         # Ana gives up.
         g.press(ana, *menu)
         time.sleep(0.3)
-        g.press(ana, 235, 46 + 272 + 52)
-        g.until(lambda: g.phase == "lobby", "the end")
+        g.press(ana, 235, 318 + 78)
+        g.until(lambda: g.phase == "lobby" and g.board["over"] == "Ana gave up", "the end")
         g.won(Ana=1, Kim=1)
         # Alone, against the computer: it answers soon, and does not mind if a move is taken back.
         time.sleep(1.6)
@@ -6581,8 +6593,69 @@ def test_game_chess():
         g.until(lambda: len(g.board["moves"]) == 2 and g.turn == "Ana", "its answer", timeout=3)
         g.press(ana, *menu)
         time.sleep(0.3)
-        g.press(ana, 235, 46 + 272 - 26) # (there is no draw to offer)
+        g.press(ana, 235, 318 - 39) # (there is no draw to offer)
         g.until(lambda: g.board["moves"] == [] and g.turn == "Ana", "hers and its own to be taken back")
+
+
+def test_game_chess_phone():
+    """What is no move is large enough on a phone held sideways. Beside the board, if there is room, it is there in words; to give up
+    takes two presses. A draw: who asks is told no, also if the other one just goes on; it stays while who asks moves."""
+    more = "(g) => ({board: {moves: g.list.map((m) => m.text), ask: g.ask?.what ?? null, said: said?.text ?? null, over: g.over?.text ?? null}})"
+    source = library_source("chess")
+    with Session("game-chess-phone") as q:
+        known = source.replace("by((p) => setMenu(", "by((p) => (console.log('menu'), setMenu)(")
+        assert known != source
+        g = Heard(q, known, more)
+        ana, kim = Own(q.s, "Ana", "844x390", touch=True), Own(q.s, "Kim", "390x844", touch=True)
+        for one in (ana, kim):
+            one.cmd("view", "near", g.w["id"]) # (Fit to my screen)
+            time.sleep(0.3)
+            g.press(one)
+        g.until(lambda: g.phase == "play", "it to begin")
+        assert ana.see()["zoom"] < 0.6, ana.see()
+        x, y = g.spot(ana, 410, 553)
+        menus = lambda: open(q.log).read().count("widget: menu\n")
+        for n, (dx, dy) in enumerate(((-19, -19), (19, -19), (-19, 19), (19, 19))):
+            q.cmd("click", ana.cursor, x + dx, y + dy)
+            wait_for(lambda: menus() == n + 1, lambda: f"a press {dx}, {dy} beside the middle of it")
+            time.sleep(0.2)
+            q.cmd("click", ana.cursor, x + dx, y + dy) # (away with it)
+            time.sleep(0.2)
+    with Session("game-chess-beside") as q:
+        g = Heard(q, re.sub(r"size: \[\d+, \d+\]", "size: [900, 500]", source, count=1), more)
+        k = (500 - 70) / 594
+        square = lambda name: (450 + (("abcdefgh".index(name[0]) + 0.5) * 60 - 240) * k, 46 + 227 + (44 + (8.5 - int(name[1])) * 60 - 297) * k)
+        bottom = 46 + 227 + (44 + 480 - 297) * k
+        back, draw, give = ((740, bottom - 29 - 67 * i) for i in (2, 1, 0))
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin")
+        def go(who, a, b, n):
+            for name in (a, b):
+                g.press(who, *square(name))
+                time.sleep(0.1)
+            g.until(lambda: len(g.board["moves"]) == n, f"{a} {b}")
+        g.press(ana, *draw)
+        g.until(lambda: g.board["ask"] == "draw", "the offer")
+        go(ana, "e2", "e4", 1)
+        assert g.board["ask"] == "draw" and g.board["said"] is None, g.board
+        q.shot("game-chess-beside")
+        go(kim, "a7", "a6", 2)
+        g.until(lambda: g.board["ask"] is None and g.board["said"] == "Kim would rather play on", "Kim to have said no", timeout=1)
+        g.press(kim, *back)
+        g.until(lambda: g.board["ask"] == "back", "the question")
+        go(ana, "d2", "d4", 3)
+        g.until(lambda: g.board["ask"] is None and g.board["said"] == "Ana would rather leave it as it is", "Ana to have said no", timeout=1)
+        # Once is not enough, and neither is once each.
+        g.press(ana, *give)
+        time.sleep(0.2)
+        g.press(kim, *give)
+        g.stays("nobody has given up yet")
+        g.press(kim, *give)
+        g.until(lambda: g.phase == "lobby" and g.board["over"] == "Kim gave up", "the end")
+        g.won(Ana=1, Kim=0)
 
 
 def test_game_chess_rules():
