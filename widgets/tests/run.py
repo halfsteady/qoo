@@ -7553,7 +7553,7 @@ def test_game_minefield():
 def test_game_wordsearch():
     """Word search: lines at the same time, backwards, a little too short, and with two presses; what is no word and what somebody has;
     a letter lights up after a while; going and coming back, a restart, the end; and no word in it that is not kind."""
-    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject,
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject, said: Object.fromEntries(g.players.filter((p) => p.down && p.from >= 0).map((p) => [p.name, said(g, line(g, p.from, p.at.x, p.at.y))])),
       cell: CELL * g.$.view.k, x: g.$.view.x + PAD * g.$.view.k, y: g.$.view.y + 46 + PAD * g.$.view.k}})"""
     source = library_source("wordsearch")
     with Session("game-wordsearch") as q:
@@ -7573,10 +7573,25 @@ def test_game_wordsearch():
                 button(who, "up")
         word = lambda text: next(w for w in g.board["words"] if w["text"] == text)
         left = lambda: [w for w in g.board["words"] if not w["by"]]
+        # The words of the list are large (a phone shows all of it at little more than half the size), and end above what is said at the bottom.
+        def listed():
+            image, rows, n = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), [], 0
+            for y in range(round(g.board["y"] + g.board["rows"] * g.board["cell"]), g.w["height"]):
+                ink = any(image.getpixel((x, y))[:3] == (0x4a, 0x46, 0x58) for x in range(20, g.w["width"] - 20))
+                if ink and not n:
+                    rows.append([y, y])
+                n = ink
+                if ink:
+                    rows[-1][1] = y
+            return [(a, b) for a, b in rows if b - a > 5]
+        rows = wait_for(listed, "the list")
+        assert len(rows) in (2, 3) and all(b - a >= 13 for a, b in rows), rows
+        assert rows[-1][1] < g.w["height"] - 14 - 33, rows
         a, b, c, d = left()[:4]
         # Two at the same time, one of them from the last letter to the first.
         line(1, a["from"], a["to"], hold=True)
         line(kim, b["to"], b["from"], hold=True)
+        g.until(lambda: g.board["said"] == {"1": a["text"], "Kim": b["text"]}, "both of them the right way round")
         button(1, "up")
         button(kim, "up")
         g.until(lambda: word(a["text"])["by"] == "1" and word(b["text"])["by"] == "Kim", "a word each")

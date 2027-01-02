@@ -30,7 +30,8 @@ const WORDS = {
 const NOT = "nff gvg snt phz frk shx shp spx jgs xxx phag qvpx pbpx fuvg fyhg jube cvff nefr gheq gjng jnax nahf nany cbea encr anmv ubzb qlxr fcvp xvxr pbba penc qnza chxr xvyy qrnq ungr htyl qhzo cbbc oybj fhpx obbo sneg cvzc oyrrq onfgneq ergneq fghcvq vqvbg zbeba tha".split(" ")
   .map((w) => w.replace(/[a-z]/g, (l) => String.fromCharCode(((l.charCodeAt(0) - 97 + 13) % 26) + 65)));
 
-const CELL = 40, PAD = 12, SIDE = 178, UNDER = 112, ROW = 24, INK = "#2c2a3c";   // (the list is beside the letters or under them)
+const CELL = 40, PAD = 12, SIDE = 178, UNDER = 132, INK = "#2c2a3c";   // (the list is beside the letters or under them)
+const BIG = 23, ROW = 30, LINES = 3;   // the words under the letters: large, as they are also read on a phone, where all of it is a lot smaller
 const HELP = 50000; // ms without a word, until a letter lights up
 const WAYS = { "Across and down": [[1, 0], [0, 1]], "Aslant, too": [[1, 0], [0, 1], [1, 1], [1, -1]] };
 const ALL = [[1, 0], [0, 1], [1, 1], [1, -1], [-1, 0], [0, -1], [-1, -1], [-1, 1]];
@@ -47,19 +48,31 @@ function start(g, about, ways) {
   g.wide = (g.w - 2 * PAD) % CELL !== 0;
   g.cols = Math.floor((g.w - 2 * PAD - (g.wide ? SIDE : 0)) / CELL);
   g.rows = Math.floor((g.h - 2 * PAD - (g.wide ? 0 : UNDER)) / CELL);
-  const subjects = Object.keys(WORDS), most = Math.min(Math.round((g.cols * g.rows) / 7.5), g.wide ? Math.floor((g.rows * CELL - 30) / ROW) : 3 * across(g));
+  const subjects = Object.keys(WORDS), most = Math.min(Math.round((g.cols * g.rows) / 7.5), g.wide ? Math.floor((g.rows * CELL - 30) / 27) : 99);
   g.subject = WORDS[about] ? about : subjects[(Math.floor(Date.now() / 864e5) * 4 + g.round) % subjects.length];
   for (let t = 0; t < 80; t++) if (lay(g, Math.max(4, most - Math.floor(t / 8)), WAYS[ways] ?? ALL) && fill(g)) break; // (and if so many do not fit, fewer)
-  g.words.sort((a, b) => (a.text < b.text ? -1 : 1));
+  g.words.sort(az);
   g.hint = -1;
 }
-const across = (g) => Math.max(2, Math.floor((g.cols * CELL) / 106)); // how many words of the list are beside each other
+/* The words of the list one after the other, in as many lines as they need. */
+function flow(g, wide) {
+  const room = g.cols * CELL - 6, lines = [];
+  for (const w of g.words) {
+    const last = lines[lines.length - 1], own = wide(w.text);
+    if (last && last.long + 16 + own <= room) { last.long += 16 + own; last.all.push([w, own]); } else lines.push({ long: own, all: [[w, own]] });
+  }
+  for (const l of lines) l.gap = Math.min(34, 16 + (room - l.long) / Math.max(l.all.length - 1, 1));
+  return lines;
+}
+const length = (text) => [...text].reduce((sum, l) => sum + (l === "I" ? 0.32 : l === "M" || l === "W" ? 0.96 : 0.71), 0) * BIG; // how wide it will be
+const az = (a, b) => (a.text < b.text ? -1 : 1);
 function lay(g, most, ways) {
   const { cols, rows } = g, grid = Array(cols * rows).fill(""), words = [];
   for (const text of shuffled(WORDS[g.subject].split(" ")).filter((w) => w.length <= Math.max(cols, rows))) {
     if (words.length === most) break;
     if (words.some((w) => w.text.includes(text) || text.includes(w.text) || w.text.includes(turned(text)) || text.includes(turned(w.text)))) continue;
     words.push({ text, by: null });
+    if (!g.wide && flow({ cols, words: [...words].sort(az) }, length).length > LINES) words.pop();
   }
   words.sort((a, b) => b.text.length - a.text.length);
   for (const w of words) {
@@ -221,28 +234,30 @@ function paper(c, g) {
   if (g.hint >= 0) { const [x, y] = middle(g, g.hint); c.strokeStyle = "#d99a00"; c.lineWidth = 2.5; c.setLineDash([4, 4]); c.beginPath(); c.arc(x, y, 16, 0, 7); c.stroke(); c.setLineDash([]); }
   c.fillStyle = INK; c.font = "600 20px sans"; c.textAlign = "center"; c.textBaseline = "middle";
   g.letters.forEach((l, i) => { const [x, y] = middle(g, i); c.fillText(l, x, y + 0.5); });
-  // The list: what is found has the colour and the letter of who found it.
-  const x0 = g.wide ? g.w - SIDE + 16 : PAD + 6, y0 = (g.wide ? PAD + 12 : g.h - UNDER + 18), n = g.wide ? 1 : across(g), step = (g.cols * CELL - 6) / n, left = g.words.filter((w) => !w.by).length;
-  c.textAlign = "left"; c.font = "700 14px sans"; c.fillStyle = INK;
+  // The list. What it is about stands below the words: a notice of the game can lie there for a moment.
+  const left = g.words.filter((w) => !w.by).length, x0 = g.wide ? g.w - SIDE + 16 : PAD + 3, y0 = g.wide ? PAD + 13 : g.h - 17;
+  c.textAlign = "left"; c.font = "700 16px sans"; c.fillStyle = INK;
   c.fillText(g.subject, x0, y0);
-  c.textAlign = "right"; c.fillStyle = "#8a8168"; c.font = "600 13px sans";
-  c.fillText(left ? `${left} left` : "All found", g.wide ? g.w - 14 : g.w - PAD - 6, y0);
-  c.textAlign = "left";
-  const deep = Math.ceil(g.words.length / n);
-  g.words.forEach((w, i) => {
-    const x = x0 + Math.floor(i / deep) * step, y = y0 + 26 + (i % deep) * ROW;
-    c.font = "600 13px sans";
-    if (w.by) {
-      const wide = c.measureText(w.text).width;
-      c.fillStyle = w.by.color; c.beginPath(); c.roundRect(x - 4, y - 9.5, wide + 24, 19, 9.5); c.fill();
-      c.fillStyle = w.by.ink; c.fillText(w.text, x + 15, y + 0.5);
-      c.font = "700 10px sans"; c.textAlign = "center";
-      c.fillStyle = w.by.ink; c.beginPath(); c.arc(x + 5, y, 6.6, 0, 7); c.fill();
-      c.fillStyle = w.by.color; c.fillText(w.by.name.slice(0, 1).toUpperCase(), x + 5, y + 0.5);
-      c.textAlign = "left";
-    } else { c.fillStyle = "#4a4658"; c.fillText(w.text, x, y + 0.5); }
-  });
+  c.textAlign = "right"; c.fillStyle = "#7d7459"; c.font = "600 16px sans";
+  c.fillText(left ? `${left} left` : "All found", g.wide ? g.w - 14 : g.w - PAD - 3, y0);
+  if (g.wide) return g.words.forEach((w, i) => entry(c, w, x0, y0 + 28 + i * 27, 17));
+  let size = BIG, lines;
+  do { c.font = `600 ${size}px sans`; lines = flow(g, (text) => c.measureText(text).width); } while (lines.length > LINES && size-- > 12);
+  lines.forEach((l, k) => { let x = x0; for (const [w, wide] of l.all) { entry(c, w, x, g.h - UNDER + 23 + k * ROW, size); x += wide + l.gap; } });
 }
+function entry(c, w, x, y, size) { // what is found gets smaller, and has the colour and the letter of who found it
+  c.textAlign = "left";
+  if (!w.by) { c.font = `600 ${size}px sans`; c.fillStyle = "#4a4658"; c.fillText(w.text, x, y + 0.5); return; }
+  const small = Math.max(13, Math.round(size * 0.68)), r = small * 0.52;
+  c.font = `600 ${small}px sans`;
+  const wide = c.measureText(w.text).width;
+  c.fillStyle = w.by.color; c.beginPath(); c.roundRect(x - 3, y - small * 0.75, wide + 2 * r + 13, small * 1.5, small * 0.75); c.fill();
+  c.fillStyle = w.by.ink; c.fillText(w.text, x + 2 * r + 4, y + 0.5);
+  c.beginPath(); c.arc(x + r, y, r, 0, 7); c.fill();
+  c.font = `700 ${Math.round(small * 0.75)}px sans`; c.textAlign = "center";
+  c.fillStyle = w.by.color; c.fillText(w.by.name.slice(0, 1).toUpperCase(), x + r, y + 0.5);
+}
+const said = (g, l) => { const text = spelled(g, l), back = turned(text); return g.words.some((w) => w.text === back) ? back : text; }; // (a word from its end: the right way round)
 function draw(c, g) {
   for (const w of g.words) { // one that has just been found
     const k = (g.now - w.at) / 400;
@@ -261,7 +276,7 @@ function draw(c, g) {
     for (let k = 0; k <= l.n; k++) { const i = l.from + k * l.step, [a, b] = middle(g, i); c.fillText(g.letters[i], a, b + 0.5); } // (not under the marker)
     if (!l.n) continue;
     // What they have so far, over the hand: a finger covers it.
-    const text = spelled(g, l), [bx, by] = middle(g, l.to);
+    const text = said(g, l), [bx, by] = middle(g, l.to);
     c.font = "700 16px sans";
     const wide = c.measureText(text).width + 22, tx = clamp(bx, wide / 2 + 4, g.w - wide / 2 - 4), ty = by < 64 ? by + 50 : by - 44;
     c.fillStyle = p.color; c.beginPath(); c.roundRect(tx - wide / 2, ty - 14, wide, 28, 14); c.fill();
