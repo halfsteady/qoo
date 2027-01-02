@@ -123,6 +123,7 @@
 - Changing how fast a key repeats no longer turns Caps Lock off. Turning the sound down to zero and up again keeps the balance between left and right.
 - Resizing a browser window is smoother with a photo as the background.
 - A photo from a phone stands upright in a widget. It lay on its side if the phone had been turned.
+- The small question beside a widget, about what that may read, is no longer listed as a widget itself.
 - Widgets try again when a picture fails to load, waiting longer between attempts. A broken entry or field in a JSON feed no longer hides the rest of the feed.
 - When an address sends a widget on to another one, only widgets that may use both get what is there. Before, one could receive what another had just read.
 - Several large pictures or texts can be pasted at the same time without one being cut short.

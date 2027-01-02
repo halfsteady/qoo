@@ -1441,7 +1441,7 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 	struct qoo_toplevel *toplevel;
 	bool first = true;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (!toplevel->widget || !qoo_may_find(by, toplevel)) {
+		if (!toplevel->widget || qoo_widget_asks(toplevel) || !qoo_may_find(by, toplevel)) {
 			continue;
 		}
 		/* The gallery groups by this label. Two screens can both
@@ -1742,7 +1742,8 @@ bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool 
 	return false;
 }
 
-/* Is that the question whether one of them may have something? It goes with that one. (Only
+/* Is that the question whether one of them may have something, or whether one that was taken away
+ * is to come back? It goes with that one, and is in no list. (Only
  * what comes with a ticket can be: no other program is hidden by such a name.) */
 bool qoo_widget_asks(struct qoo_toplevel *toplevel) {
 	const char *id = toplevel->xdg_toplevel->app_id;
