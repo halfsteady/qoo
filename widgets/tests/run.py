@@ -7499,7 +7499,8 @@ def test_game_airhockey():
             time.sleep(0.2)
         g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
         g.move(ana, 30, 320)
-        g.until(lambda: g.phase == "lobby", "the end", timeout=150) # (up to 17 of them, as luck will have it)
+        # (Up to 17 of them, as luck will have it; and after a minute in which nobody moves it would wait for them.)
+        g.until(lambda: g.move(ana, 30, 320 + int(time.time()) % 3) or g.phase == "lobby", "the end", timeout=150)
         most = max(p["points"] for p in g.players)
         assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
 
