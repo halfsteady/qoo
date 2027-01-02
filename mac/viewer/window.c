@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fractional-scale-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
 #include "viewer.h"
 #include "viewporter-client.h"
@@ -118,24 +119,57 @@ static int whole(double v) {
 	return v < 1 ? 1 : (int)lround(v);
 }
 
+/* Pixels for each point. Nobody has said how many: then a picture has as many as the screen. */
+static double sharpness(const struct window *window) {
+	const struct viewer *viewer = window->instance->viewer;
+	return viewer->scale > 0 ? viewer->scale : window->scale > 0 ? window->scale :
+		viewer->first_scale;
+}
+
 static void ask_size(struct window *window, int width, int height) {
 	struct link *link = line(window);
+	double scale = sharpness(window);
 	/* (A larger window than there can be on the Mac has its picture in the
 	 * middle, like any that cannot be filled.) */
 	width = width < WIRE_SIDE_MAX ? width : WIRE_SIDE_MAX;
 	height = height < WIRE_SIDE_MAX ? height : WIRE_SIDE_MAX;
-	if (!link || (window->asked_width == width && window->asked_height == height)) {
+	if (!link || (window->asked_width == width && window->asked_height == height &&
+			window->asked_scale == scale)) {
 		return;
 	}
 	window->asked_width = width;
 	window->asked_height = height;
+	window->asked_scale = scale;
 	struct wire_out *out = link_begin(link, WIRE_V_SIZE, window->id);
 	wire_put_u32(out, ++window->serial);
 	wire_put_f32(out, (float)width);
 	wire_put_f32(out, (float)height);
-	wire_put_f32(out, (float)window->instance->viewer->scale);
+	wire_put_f32(out, (float)scale);
 	link_send(link);
 }
+
+/* It is on another screen now, or that has another scale: as large as it was, and as sharp as
+ * that is. (The host takes what it was told to begin with for a window it heard nothing of.) */
+static void ask_sharp(struct window *window) {
+	double asked = window->asked_width ? window->asked_scale : window->instance->viewer->first_scale;
+	if (asked == sharpness(window)) {
+		return;
+	} else if (window->told_width) {
+		ask_size(window, window->told_width, window->told_height);
+	} else {
+		ask_size(window, whole(window->width), whole(window->height));
+	}
+}
+
+static void preferred_scale(void *data, struct wp_fractional_scale_v1 *sharp, uint32_t scale) {
+	struct window *window = data;
+	window->scale = fmin(fmax(scale / 120.0, 0.5), 4); // (what the wire has)
+	ask_sharp(window);
+}
+
+static const struct wp_fractional_scale_v1_listener sharp_listener = {
+	.preferred_scale = preferred_scale,
+};
 
 /* How large the rectangle is to be, and where the picture lies on it. */
 static void window_fit(struct window *window) {
@@ -603,6 +637,11 @@ static void window_open(struct window *window) {
 		window->picture, window->surface);
 	window->surface_view = wp_viewporter_get_viewport(instance->viewporter, window->surface);
 	window->picture_view = wp_viewporter_get_viewport(instance->viewporter, window->picture);
+	if (instance->scales) { // (of the picture: nobody sees what lies under it)
+		window->sharp = wp_fractional_scale_manager_v1_get_fractional_scale(instance->scales,
+			window->picture);
+		wp_fractional_scale_v1_add_listener(window->sharp, &sharp_listener, window);
+	}
 	/* The pointer is always in the rectangle, never in the picture. */
 	struct wl_region *none = wl_compositor_create_region(instance->compositor);
 	wl_surface_set_input_region(window->picture, none);
@@ -736,6 +775,7 @@ static void window_catch_up(struct window *window) {
 	if (window->told_width) {
 		ask_size(window, window->told_width, window->told_height);
 	}
+	ask_sharp(window);
 	if (window->resting) {
 		tell_live(window, false);
 	}
@@ -872,6 +912,9 @@ void window_destroy(struct window *window) {
 	caret_destroy(window);
 	wp_viewport_destroy(window->picture_view);
 	wp_viewport_destroy(window->surface_view);
+	if (window->sharp) {
+		wp_fractional_scale_v1_destroy(window->sharp);
+	}
 	wl_subsurface_destroy(window->sub);
 	wl_surface_destroy(window->picture);
 	wl_surface_destroy(window->surface);

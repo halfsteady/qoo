@@ -2,6 +2,9 @@
  * A Mac's shortcuts, for whoever has them in their hands: Command does in an app what
  * Ctrl does here, also in a terminal, and qoo's own are where macOS has them.
  *
+ * A program that says it knows what to do with a Mac's keys gets them as they are, but for
+ * qoo's own: the windows of apps on a Mac (mac/viewer), for one.
+ *
  * It is each person's own choice, and a matter of their keyboard. What a program types as
  * its cursor (the control socket) means what it says, whatever its person has chosen.
  *
@@ -40,11 +43,17 @@ bool qoo_mac_keyboard(const struct qoo_device *device) {
 		qoo_person_mac(device->server, device->cursor ? device->cursor->who : NULL);
 }
 
-/* Is that key Command, there? No app hears of it (but of Ctrl's: qoo_command_as). */
+/* Is that key Command, there? No app hears of it (but of Ctrl's: qoo_command_as), or next to
+ * none (qoo_mac_as_it_is). */
 bool qoo_mac_command(const struct qoo_device *device, uint32_t keycode) {
 	xkb_keysym_t sym = qoo_mac_keyboard(device) ? qoo_key_sym(device->keyboard, keycode) :
 		XKB_KEY_NoSymbol;
 	return sym == XKB_KEY_Super_L || sym == XKB_KEY_Super_R;
+}
+
+/* Are they in an app that is to have all keys as they are (hands.c)? */
+bool qoo_mac_as_it_is(struct qoo_cursor *cursor) {
+	return qoo_hands_mac(qoo_cursor_typing_target(cursor, NULL));
 }
 
 /* In what is written for them to read. (NULL: on the main screen, for all who are there. If
@@ -154,8 +163,8 @@ static const struct {
 static enum app app_of(struct qoo_cursor *cursor) {
 	const char *id = cursor->focus && !cursor->layer_focus && !cursor->focus->widget ?
 		cursor->focus->xdg_toplevel->app_id : NULL;
-	if (!id || !id[0]) {
-		return APP_ANY;
+	if (!id || !id[0] || qoo_mac_as_it_is(cursor)) {
+		return APP_ANY; // (a browser on a Mac is none of these)
 	}
 	const char *more = getenv("QOO_TERMINALS");
 	size_t length = strlen(id);
@@ -300,6 +309,10 @@ struct qoo_app_key qoo_mac_key(struct qoo_cursor *cursor, struct wlr_keyboard *k
 	xkb_keysym_t sym = qoo_key_sym(kb, keycode);
 	struct qoo_app_key key = {keycode, held_for_app(held), .modifier = modifier(sym)};
 	bool option = held & ALT;
+	if (qoo_mac_as_it_is(cursor)) {
+		key.mods = held;
+		return key;
+	}
 	if (key.modifier || (held & CTRL) || !(held & (ALT | CMD))) {
 		return key;
 	}
@@ -367,7 +380,7 @@ uint32_t qoo_command_as(struct qoo_cursor *cursor) {
 	const struct qoo_device *device = cursor->last_keyboard;
 	struct wlr_keyboard *kb = qoo_cursor_keyboard(cursor);
 	uint32_t held = wlr_keyboard_get_modifiers(kb) & ALL;
-	if (!(held & CMD) || (held & CTRL) || !qoo_mac_keyboard(device) ||
+	if (!(held & CMD) || (held & CTRL) || !qoo_mac_keyboard(device) || qoo_mac_as_it_is(cursor) ||
 			!(held_there(cursor, device, held) & CTRL) || qoo_widget_typing(cursor)) {
 		return 0;
 	}
@@ -393,7 +406,7 @@ void qoo_app_mods(struct qoo_cursor *cursor, struct wlr_keyboard_modifiers *mods
 	if (wlr_keyboard_get_modifiers(kb) & (CTRL | CMD)) {
 		mods->group = qoo_key_group(kb); // (keys.c)
 	}
-	if (!device || !qoo_mac_keyboard(device)) {
+	if (!device || !qoo_mac_keyboard(device) || qoo_mac_as_it_is(cursor)) {
 		return;
 	}
 	uint32_t held = wlr_keyboard_get_modifiers(kb) & ALL, as = held_there(cursor, device, held);

@@ -6,6 +6,7 @@
 #include <strings.h>
 
 #include "cursor-shape-v1-client.h"
+#include "fractional-scale-v1-client.h"
 #include "qoo-hands-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
 #include "viewer.h"
@@ -296,9 +297,10 @@ static void registry_global(void *data, struct wl_registry *registry,
 		{ &wl_seat_interface, 8, (void **)&instance->seat },
 		{ &wl_data_device_manager_interface, 3, (void **)&instance->clipboards },
 		{ &wp_viewporter_interface, 1, (void **)&instance->viewporter },
+		{ &wp_fractional_scale_manager_v1_interface, 1, (void **)&instance->scales },
 		{ &wp_single_pixel_buffer_manager_v1_interface, 1, (void **)&instance->pixels },
 		{ &wp_cursor_shape_manager_v1_interface, 1, (void **)&instance->shapes },
-		{ &qoo_hands_manager_v1_interface, 1, (void **)&instance->hands },
+		{ &qoo_hands_manager_v1_interface, 2, (void **)&instance->hands },
 		{ &xdg_wm_base_interface, 3, (void **)&instance->wm },
 		{ &xdg_activation_v1_interface, 1, (void **)&instance->activation },
 		{ &xdg_toplevel_tag_manager_v1_interface, 1, (void **)&instance->tags },
@@ -353,6 +355,7 @@ static void instance_disconnect(struct instance *instance) {
 	DROP(hands, qoo_hands_manager_v1_destroy)
 	DROP(pixels, wp_single_pixel_buffer_manager_v1_destroy)
 	DROP(viewporter, wp_viewporter_destroy)
+	DROP(scales, wp_fractional_scale_manager_v1_destroy)
 	DROP(wm, xdg_wm_base_destroy)
 	DROP(shm, wl_shm_destroy)
 	DROP(subcompositor, wl_subcompositor_destroy)
@@ -388,6 +391,55 @@ bool instance_connect(struct instance *instance) {
 	instance->source = wl_event_loop_add_fd(instance->viewer->loop,
 		wl_display_get_fd(instance->display), WL_EVENT_READABLE, instance_readable, instance);
 	return true;
+}
+
+/* ---- how sharp the screens are ------------------------------------------------------ */
+
+static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
+		int32_t width, int32_t height, int32_t subpixel, const char *make,
+		const char *model, int32_t transform) {
+}
+
+static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width,
+		int32_t height, int32_t refresh) {
+}
+
+static void output_done(void *data, struct wl_output *output) {
+}
+
+static void output_scale(void *data, struct wl_output *output, int32_t scale) {
+	int *most = data;
+	*most = scale > *most ? scale : *most;
+}
+
+static const struct wl_output_listener output_listener = {
+	.geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale,
+};
+
+static void outputs_global(void *data, struct wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	if (!strcmp(interface, wl_output_interface.name) && version >= 2) {
+		wl_output_add_listener(wl_registry_bind(registry, name, &wl_output_interface, 2),
+			&output_listener, data);
+	}
+}
+
+static const struct wl_registry_listener outputs_listener = {
+	.global = outputs_global,
+	.global_remove = registry_gone,
+};
+
+double screens_scale(void) {
+	int most = 1;
+	struct wl_display *display = wl_display_connect(NULL);
+	if (display) {
+		wl_registry_add_listener(wl_display_get_registry(display), &outputs_listener, &most);
+		if (wl_display_roundtrip(display) >= 0) {
+			wl_display_roundtrip(display);
+		}
+		wl_display_disconnect(display); // (and all that came of it)
+	}
+	return most < 4 ? most : 4;
 }
 
 void instance_tend(struct instance *instance) {

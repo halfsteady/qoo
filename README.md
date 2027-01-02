@@ -1128,6 +1128,9 @@ id (foot, Ghostty, kitty, Alacritty, WezTerm, GNOME Terminal, Console, Ptyxis,
 Konsole, Xfce's and more); `terminals =` in the config file adds others, with
 spaces between them.
 
+**In the windows of [a Mac's own apps](mac/README.md)** all keys are what they are on a
+Mac, `Cmd` too, so none of the above is needed there.
+
 **qoo's own** are where macOS has them, and else on `Ctrl+Cmd`:
 
 | | |

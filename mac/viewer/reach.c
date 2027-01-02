@@ -54,7 +54,8 @@ static void say_hello(struct viewer *viewer) {
 	wire_put_str(out, "qoo-mac " QOO_VERSION);
 	wire_put_f32(out, 0); // (the size of the screen: not known yet)
 	wire_put_f32(out, 0);
-	wire_put_f32(out, (float)viewer->scale);
+	viewer->first_scale = viewer->scale > 0 ? viewer->scale : viewer->quiet ? 1 : screens_scale();
+	wire_put_f32(out, (float)viewer->first_scale);
 	wire_put_u8(out, 1);
 	wire_put_u8(out, WIRE_H264);
 	link_send(viewer->link);
