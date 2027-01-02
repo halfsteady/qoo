@@ -6883,7 +6883,8 @@ def kit_alone(source, script, settings="{}"):
     with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
         f.write(whole)
         f.flush()
-        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{FROM}/qoo-widget"), "--check", "--settings", settings, f.name], capture_output=True, text=True,
+        own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        r = subprocess.run([own, "--check", "--settings", settings, f.name], capture_output=True, text=True,
                            env={**os.environ, "QOO_WIDGET_LOG": "1", "QOO_WIDGETS_JS": f"{HERE}/../js"}, timeout=120)
     said = re.search("ALONE (.*)", r.stderr)
     assert r.returncode == 0 and said, (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
