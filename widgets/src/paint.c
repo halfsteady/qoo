@@ -89,10 +89,19 @@ static cairo_pattern_t *gradient(struct reader *r) {
 	return p;
 }
 
+/* What it draws with is one colour, which can be as see-through as the whole is to be: that
+ * costs nothing. (With a gradient it is drawn apart and laid on.) */
+static bool thin(cairo_t *cr, cairo_pattern_t *with, float alpha) {
+	double r, g, b, a;
+	if (alpha >= 0.999f || cairo_pattern_get_rgba(with, &r, &g, &b, &a)) return false;
+	cairo_set_source_rgba(cr, r, g, b, a * alpha);
+	return true;
+}
+
 static void draw_with(cairo_t *cr, struct pen *pen, bool stroke, bool keep, bool odd) {
 	cairo_set_source(cr, stroke ? pen->stroke : pen->fill);
 	cairo_set_fill_rule(cr, odd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
-	if (pen->alpha >= 0.999f) {
+	if (pen->alpha >= 0.999f || thin(cr, stroke ? pen->stroke : pen->fill, pen->alpha)) {
 		if (stroke) keep ? cairo_stroke_preserve(cr) : cairo_stroke(cr);
 		else keep ? cairo_fill_preserve(cr) : cairo_fill(cr);
 		return;
@@ -129,7 +138,7 @@ static void draw_text(cairo_t *cr, struct pen *pen, const char *text, float x, f
 		draw_with(cr, pen, true, false, false);
 	} else {
 		cairo_set_source(cr, pen->fill);
-		if (pen->alpha < 0.999f) {
+		if (pen->alpha < 0.999f && !thin(cr, pen->fill, pen->alpha)) {
 			cairo_push_group(cr);
 			cairo_set_source(cr, pen->fill);
 			pango_cairo_show_layout(cr, layout);
@@ -325,7 +334,7 @@ void paint_ops(cairo_t *cr, const uint8_t *ops, size_t size) {
 
 /* How much of a canvas those from `from` on can have touched, at most. */
 void ops_extents(const uint8_t *all, size_t size, size_t from, float *x1, float *y1, float *x2, float *y2) {
-	struct { cairo_matrix_t m; float width, font; } s = {.width = 1, .font = 10}, saved[24];
+	struct { cairo_matrix_t m; float width, font, clip[4]; } s = {.width = 1, .font = 10, .clip = {-1e9f, -1e9f, 1e9f, 1e9f}}, saved[24];
 	int depth = 0;
 	struct reader r = {all, all + size};
 	cairo_matrix_init_identity(&s.m);
@@ -335,7 +344,9 @@ void ops_extents(const uint8_t *all, size_t size, size_t from, float *x1, float 
 	k *= sqrt(fabs(s.m.xx * s.m.yy - s.m.xy * s.m.yx)) * 1.5; \
 	l = fminf(l, px - k); t = fminf(t, py - k); rr = fmaxf(rr, px + k); bb = fmaxf(bb, py + k); } while (0)
 #define PATH(a, b, more) REACH(a, b, more, p1, q1, p2, q2)
-#define DRAWN(a, b, more) REACH(a, b, more, *x1, *y1, *x2, *y2)
+#define DRAWN(l, t, rr, bb) do { /* (no more of it than the clip lets through) */ \
+	float dl = fmaxf(l, s.clip[0]), dt = fmaxf(t, s.clip[1]), dr = fminf(rr, s.clip[2]), db = fminf(bb, s.clip[3]); \
+	if (dl < dr && dt < db) *x1 = fminf(*x1, dl), *y1 = fminf(*y1, dt), *x2 = fmaxf(*x2, dr), *y2 = fmaxf(*y2, db); } while (0)
 	while (r.p < r.end) {
 		bool counts = (size_t)(r.p - all) >= from;
 		int op = *r.p++;
@@ -356,19 +367,29 @@ void ops_extents(const uint8_t *all, size_t size, size_t from, float *x1, float 
 		case OP_FILL: case OP_FILL_ODD: case OP_STROKE:
 			if (counts && p1 <= p2) {
 				float k = op == OP_STROKE ? s.width * 1.5f * sqrt(fabs(s.m.xx * s.m.yy - s.m.xy * s.m.yx)) + 1 : 1;
-				*x1 = fminf(*x1, p1 - k), *y1 = fminf(*y1, q1 - k), *x2 = fmaxf(*x2, p2 + k), *y2 = fmaxf(*y2, q2 + k);
+				DRAWN(p1 - k, q1 - k, p2 + k, q2 + k);
 			}
 			break;
-		case OP_FILLRECT: case OP_STROKERECT:
-			if (!counts) break;
-			for (int i = 0; i < 4; i++) DRAWN(v[0] + (i & 1 ? v[2] : 0), v[1] + (i & 2 ? v[3] : 0), s.width);
+		case OP_CLIP:
+			s.clip[0] = fmaxf(s.clip[0], p1 - 1), s.clip[1] = fmaxf(s.clip[1], q1 - 1);
+			s.clip[2] = fminf(s.clip[2], p2 + 1), s.clip[3] = fminf(s.clip[3], q2 + 1);
 			break;
+		case OP_FILLRECT: case OP_STROKERECT: {
+			if (!counts) break;
+			float d[] = {1e9f, 1e9f, -1e9f, -1e9f};
+			for (int i = 0; i < 4; i++) REACH(v[0] + (i & 1 ? v[2] : 0), v[1] + (i & 2 ? v[3] : 0), s.width, d[0], d[1], d[2], d[3]);
+			DRAWN(d[0], d[1], d[2], d[3]);
+			break;
+		}
 		case OP_TEXT: case OP_STROKETEXT: {
 			for (int i = 0; i < 3; i++) v[i] = num(&r);
 			char *text = words(&r);
 			float reach = strlen(text) * s.font * 1.1f;
 			free(text);
-			if (counts) for (int i = 0; i < 4; i++) DRAWN(v[0] + (i & 1 ? reach : -reach), v[1] + (i & 2 ? s.font : -s.font) * 1.4f, 0);
+			if (!counts) break;
+			float d[] = {1e9f, 1e9f, -1e9f, -1e9f};
+			for (int i = 0; i < 4; i++) REACH(v[0] + (i & 1 ? reach : -reach), v[1] + (i & 2 ? s.font : -s.font) * 1.4f, 0, d[0], d[1], d[2], d[3]);
+			DRAWN(d[0], d[1], d[2], d[3]);
 			break;
 		}
 		case OP_SAVE: if (depth < (int)COUNT(saved)) memcpy(&saved[depth++], &s, sizeof(s)); break;
@@ -468,12 +489,26 @@ static bool touches(const cairo_rectangle_int_t *only, float x, float y, float w
 	return x - more < only->x + only->width && y - more < only->y + only->height && x + w + more > only->x && y + h + more > only->y;
 }
 
-static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only) {
+static enum part part;    // of it all: what is under the first live canvas, or the rest
+static struct node *live;
+static bool reached;      // that one has been come to
+
+static bool holds(struct node *n, struct node *what) { // (nothing is in nothing)
+	while (what && what != n) what = what->parent;
+	return what;
+}
+
+static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only);
+
+static void paint_one(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only) {
+	reached = reached || n == live;
+	bool around = part == PART_OVER && !reached; // (what it is in was painted with what is under it)
+	if (part == PART_UNDER ? reached : around && !holds(n, live)) return;
 	if (n->opacity <= 0.001f || n->clip_w <= 0 || n->clip_h <= 0) return;
 	if (!touches(only, n->clip_x, n->clip_y, n->clip_w, n->clip_h, 0)) return;
 	bool group = n->opacity < 0.999f;
 	if (group) cairo_push_group(cr);
-	if (touches(only, n->x, n->y, n->w, n->h, n->shadow * 2 + 2)) {
+	if (!around && touches(only, n->x, n->y, n->w, n->h, n->shadow * 2 + 2)) {
 		if (n->shadow > 0) shadow(cr, n);
 		if (n->nbg) {
 			rounded(cr, n->x, n->y, n->w, n->h, n->radius);
@@ -523,6 +558,10 @@ static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only
 				cairo_rectangle(cr, n->x, n->y, n->w, n->h);
 				cairo_clip(cr);
 				cairo_translate(cr, n->x, n->y);
+				/* (Where a point has many pixels, nobody sees the difference in what moves.) */
+				cairo_matrix_t m;
+				cairo_get_matrix(cr, &m);
+				if (n->live && m.xx >= 1.75) cairo_set_antialias(cr, CAIRO_ANTIALIAS_FAST);
 				paint_ops(cr, n->ops, n->nops);
 				cairo_restore(cr);
 			}
@@ -561,6 +600,14 @@ static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only
 	}
 }
 
-void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only) {
+static void paint(cairo_t *cr, struct node *n, const cairo_rectangle_int_t *only) {
+	paint_one(cr, n, only);
+	reached = reached || holds(n, live); // (also if all of that was left out)
+}
+
+void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only, enum part which, struct node *from) {
+	part = which;
+	live = from;
+	reached = false;
 	paint(cr, root, only);
 }

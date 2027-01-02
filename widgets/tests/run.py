@@ -6,7 +6,9 @@
 They use the session of qoo's own tests (tests/run.py). What is made on request is made by
 fake-maker, which gives the answers a test has put ready.
 """
+import codecs
 import json
+import math
 import os
 import re
 import socket
@@ -1867,7 +1869,8 @@ def gallery_shows(q, w, what, ready):
 def library_shown(q, w):
     # The coloured margin of the first card appears with the list, before its thumbnail arrives.
     x = 22 if w["width"] < 600 else 32
-    gallery_shows(q, w, "the first library card", lambda image: image.getpixel((x, 355))[2] > 75)
+    y = 395 if w["width"] < 600 else 355 # (there the kinds take two lines)
+    gallery_shows(q, w, "the first library card", lambda image: image.getpixel((x, y))[2] > 75)
 
 
 def gallery_of(q, cursor=1):
@@ -2352,10 +2355,10 @@ def test_gallery_phone():
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
         library_shown(q, w)
-        press(337, 285)  # Numbers
-        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((309, 285))[2] > 75)
+        press(49, 326)  # Numbers, in a second row
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((22, 326))[2] > 75)
         q.shot("gallery-phone-numbers")
-        press(230, 405)
+        press(230, 434)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
         assert added["name"] == "This computer", added
 
@@ -3364,6 +3367,11 @@ def test_board_drag():
             q.cmd("move", who, *q.at(w, end, 74))
             q.cmd("button", who, "left", "up")
             in_column(col)
+        # The cross on it is not taken for the card.
+        q.cmd("move", 1, *q.at(w, 60, 74))
+        time.sleep(0.2)
+        q.cmd("click", 1, *q.at(w, 169, 74))
+        wait_for(lambda: q.data(id).get("cards") == [], lambda: q.data(id))
 
 
 def test_textpad_remove():
@@ -4816,6 +4824,11 @@ export default function A() { const [d, set] = useStore("d", null); useEffect(()
         wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 400000, "that to be kept")
         r = q.call(op="try", id=id, source=much + "// again")
         assert r["ok"], r
+        # The name of an icon that is no text at all: it is said where that is.
+        r = q.call(op="try", id=id, source=head % "Icon" + """
+export default function A() { return <Game of={useGame({open: true})} back={(c, g) => g.icon(c, Symbol("x"), 50, 50, 20, "white")} />; }
+""")
+        assert not r["ok"] and "symbol" in r["error"] and "widget.jsx:3" in r["error"], r
         # A picture that would take minutes; a script that never ends where nobody looks for it.
         slow = head % "Slow" + """
 export default function A() {
@@ -5072,7 +5085,7 @@ def test_named_by_touch():
         library_shown(q, w)
         click(75, 280) # Yours
         time.sleep(2)
-        click(343 + 14, 502 - 16)
+        click(343 + 14, 538 - 16)
         wait_for(lambda: picture().crop((52, 425, 112, 443)).getextrema()[1] > 200, "the page") # ("Your own...": its picture comes later)
         time.sleep(0.6)
         q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
@@ -5616,7 +5629,7 @@ def test_off_the_list():
         w = gallery_of(q)
         def press(x, y):
             q.cmd("click", 1, w["x"] + x, w["y"] + y)
-        press(504, 264) # Yours
+        press(437, 264) # Yours
         time.sleep(1)
         q.shot("yours")
         # What was the bin there opens its page, and takes nothing away.
@@ -5738,6 +5751,2999 @@ def test_named_at_home():
         assert "last" not in new.about and "Kim" not in json.dumps(new.about), new.about
 
 
+HELD = """
+export const widget = {name: "Held", size: [300, 200]};
+const KEYS = ["a", "d", "x", " ", "ArrowLeft", "ArrowUp"];
+export default function Held() {
+  const [now, setNow] = useStore("now", {});
+  const [who, setWho] = useStore("who", []);
+  const [all, setAll] = useState({});
+  const held = useHeld();
+  useKeys((key, e) => { if (!all[e.by.id]) setAll((was) => ({...was, [e.by.id]: e.by})); });
+  const is = Object.fromEntries(Object.values(all).map((by) => [by.name, KEYS.filter((k) => held(k, by)).join("+")]));
+  const any = KEYS.filter((k) => held(k)).join("+"), text = JSON.stringify([is, any]);
+  useEffect(() => setNow({...is, any}), [text]);
+  return <Col p={16} gap={8}><Box h={60} bg="fill" onClick={(e) => setWho((was) => [...was, [e.by.name, e.by.id, e.by.who]])}><Text>{text}</Text></Box><Input placeholder="Type" /></Col>;
+}
+"""
+
+
+def test_keys_held():
+    """What each of them holds down, and that none of it stays so when they cannot hold it any more."""
+    with Session("held", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        id = q.source(HELD)
+        w = q.kept(id)
+        one, two = qoo_tests.Typist(q.s, *q.at(w, 40, 40)), qoo_tests.Typist(q.s, *q.at(w, 60, 40))
+        name = {t: q.s.cursors()[t.cursor]["name"] for t in (one, two)}
+        says = lambda **kw: wait_for(lambda: all(q.data(id).get("now", {}).get(k) == v for k, v in kw.items()), lambda: f"{kw}: {q.data(id)}")
+        is_ = lambda t, keys: says(**{name[t]: keys})
+        for t in (one, two):
+            q.cmd("button", t.cursor, "left")
+        # Two at a time, and another person's at the same time; they come up in any order.
+        one.down("a")
+        is_(one, "a")
+        one.down("left")
+        two.down("d")
+        is_(one, "a+ArrowLeft")
+        is_(two, "d")
+        says(any="a+d+ArrowLeft")
+        time.sleep(0.8) # (and stay so, whatever is repeated meanwhile)
+        is_(one, "a+ArrowLeft")
+        one.up("a")
+        is_(one, "ArrowLeft")
+        one.up("left")
+        two.up("d")
+        is_(one, "")
+        says(any="")
+        # The same key, whether Shift is down or not, when it goes down or when it comes up.
+        one.down("shift", "a")
+        is_(one, "a")
+        one.up("shift")
+        is_(one, "a")
+        one.up("a")
+        is_(one, "")
+        # What they type goes elsewhere now.
+        one.down("a")
+        is_(one, "a")
+        q.cmd("focus", one.cursor, "none")
+        is_(one, "")
+        one.up("a")
+        q.cmd("click", one.cursor, *q.at(w, 40, 40))
+        one.down("a")
+        is_(one, "a")
+        q.cmd("launcher", one.cursor, "open") # (Apps: that is where their keys go now, also with the finger still on this one)
+        is_(one, "")
+        one.up("a")
+        q.cmd("launcher", one.cursor, "close")
+        q.cmd("click", one.cursor, *q.at(w, 40, 40))
+        # The screen is locked; who may not use it any more; the keyboard is pulled out; they are gone.
+        one.down("a", "left")
+        is_(one, "a+ArrowLeft")
+        q.cmd("lock")
+        is_(one, "")
+        one.up("a", "left")
+        q.cmd("type", 1, text="open sesame")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: not q.cmd("locked")["locked"], "it to be open")
+        for t in (one, two):
+            q.cmd("click", t.cursor, *q.at(w, 40, 40))
+        one.down("a")
+        is_(one, "a")
+        one.line.close()
+        is_(one, "")
+        two.down("d", "up")
+        is_(two, "d+ArrowUp")
+        q.cmd("cursor-remove", two.cursor)
+        says(any="")
+
+
+def test_who_comes_back():
+    """Somebody who goes and comes back is the same, whatever number they have then, and nobody else is."""
+    with Session("back") as q:
+        id = q.source(HELD)
+        w = q.kept(id)
+        def press(one):
+            n = len(q.data(id).get("who", []))
+            one.cmd("click", *one.spot("Held", 40, 40)) if isinstance(one, qoo_tests.Own) else q.cmd("click", one, *q.at(w, 40, 40))
+            return wait_for(lambda: q.data(id).get("who", [])[n:], "a press")[0]
+        ana = qoo_tests.Own(q.s, "Ana", "900x700")
+        kim = qoo_tests.Own(q.s, "Kim", "900x700")
+        first, other, desk = press(ana), press(kim), press(1)
+        assert len({first[2], other[2], desk[2]}) == 3 and all(re.fullmatch("[0-9a-f]{16}", x[2]) for x in (first, other, desk)), (first, other, desk)
+        q.cmd("audience", ana.id, "end")
+        wait_for(lambda: not ana.now(), "them to be gone")
+        robin = press(qoo_tests.Own(q.s, "Robin", "900x700")) # (who may get the number that is free now)
+        again = press(qoo_tests.Own(q.s, "Ana", "900x700"))
+        assert again[2] == first[2] and robin[2] not in (first[2], other[2], desk[2]), (first, again, robin)
+        # And the one at the machine, when qoo starts anew.
+        q.again()
+        w = q.window(id)
+        assert press(1)[2] == desk[2], q.data(id)
+
+
+LAYERS = """
+export const widget = {name: "Layers", size: [300, 260]};
+export default function Layers() {
+  const at = useRef({n: 0, to: null}), [done, setDone] = useStore("done", 0), [more, setMore] = useState(false);
+  useFrame(done ? null : (dt) => { at.current.n++; at.current.to = pointers().map((p) => [p.by.name, Math.round(p.x), Math.round(p.y), p.down]); if (at.current.n === 40) setDone(at.current.to); }, 60);
+  return <Box>
+    <Box bg={["#224466", "#663355"]} />
+    <Col p={14} gap={8}><Text weight="bold">Under it</Text><Box w={120} h={30} radius={8} bg="accent/40" onClick={() => setMore(!more)}><Text>{more ? "More" : "Less"}</Text></Box></Col>
+    <Canvas LIVE draw={(c, {w, h, x, y}) => { const k = at.current.n * 4; c.fillStyle = "#ffcc33/80"; c.beginPath(); c.arc(20 + k, 60 + k, 30, 0, 7); c.fill(); c.fillStyle = "white"; c.fillRect(w - 40, h - 40, 40, 40); c.fillText(x + " " + y, 200, 30); }} />
+    <Row left={60} top={150} w={160} h={60} radius={12} bg="surface" opacity={0.7} align="center" justify="center"><Text>Over it</Text></Row>
+    <Canvas LIVE draw={(c) => { c.strokeStyle = "good"; c.lineWidth = 3; c.beginPath(); c.moveTo(10, 250); c.lineTo(10 + at.current.n * 5, 170); c.stroke(); }} />
+  </Box>;
+}
+"""
+
+
+def test_live_layers():
+    """What is drawn by itself over a picture of the rest looks as if all of it was drawn: at the corners, over it and under it,
+    and when what is under it changes."""
+    from PIL import Image, ImageChops
+    looks = {}
+    for live in ("live", ""):
+        with Session("layers" + live, env={"QOO_HEADLESS_SIZE": "800x600"}) as q:
+            source = LAYERS.replace("LIVE", live)
+            if not live: # (as it is in the end: otherwise each picture would need a new state)
+                source = source.replace("useRef({n: 0", "useRef({n: 40").replace('useStore("done", 0)', 'useStore("done", 1)')
+            id = q.source(source)
+            w = q.kept(id)
+            q.cmd("place", w["id"], 200, 180)
+            w = wait_for(lambda: (w := q.window(id)) and (w["content"]["width"], w["content"]["height"]) == (300, 260) and w, "it to have opened")
+            if live:
+                q.cmd("move", 1, *q.at(w, 70, 60))
+                assert wait_for(lambda: q.data(id).get("done"), "forty pictures") == [["1", 70, 60, False]], q.data(id)
+            shots = []
+            for step in ("there", "over", "pressed"):
+                q.cmd("move", 1, *((5, 5) if step == "there" else q.at(w, 70, 60)))
+                if step == "pressed":
+                    q.cmd("button", 1, "left")
+                    q.cmd("move", 1, 5, 5)
+                time.sleep(0.4)
+                q.shot(f"layers-{live or 'all'}-{step}")
+                c = w["content"]
+                shots.append(Image.open(f"{OUT}/layers-{live or 'all'}-{step}.png").convert("RGB").crop((c["x"] - 4, c["y"] - 4, c["x"] + c["width"] + 4, c["y"] + c["height"] + 4)))
+            looks[live] = shots
+    for a, b in zip(looks["live"], looks[""]):
+        most = max(x[1] for x in ImageChops.difference(a, b).getextrema())
+        assert a.size == b.size and most <= 2, most
+    assert ImageChops.difference(looks["live"][0], looks["live"][2]).getbbox(), "a press changed nothing"
+
+
+def library_source(name):
+    with open(f"{HERE}/../library/{name}.jsx") as f:
+        return f.read()
+
+
+class Played:
+    """A game with several people at it, which says what it knows."""
+
+    TOLD = """
+function useTold(g, more) {
+  const [, set] = useStore("told", null);
+  const now = {phase: g.phase, round: g.round, time: Math.ceil(g.time), turn: g.turn?.name ?? null, points: g.points, ...more?.(g),
+    players: g.players.map((p) => ({name: p.name, color: p.color, seat: p.seat, points: p.points, bot: p.bot, agent: p.agent, away: p.away, out: p.out}))};
+  const text = JSON.stringify(now);
+  useEffect(() => set(JSON.parse(text)), [text]);
+}
+"""
+
+    def __init__(self, q, source, more="null", often=False):
+        """(`often`: also while nothing is to be seen but what moves by itself.)"""
+        assert source.count("return <Game") == 1
+        again = "const [, again] = useState(0); useInterval(() => again((n) => n + 1), 150); " if often else ""
+        self.q, self.id = q, q.source(source.replace("return <Game", f"{again}useTold(game, {more}); return <Game") + self.TOLD)
+        q.kept(self.id)
+        size = [int(x) for x in re.search(r"size: \[(\d+), (\d+)\]", source).groups()]
+        self.w = wait_for(lambda: (w := q.window(self.id)) and [w["content"]["width"], w["content"]["height"]] == size and w, lambda: q.window(self.id)) # (it opens)
+        self.title = self.w["title"]
+
+    def __getattr__(self, key):
+        now = self.q.data(self.id).get("told") or {}
+        if key not in ("phase", "round", "time", "turn", "points", "players", "board"):
+            raise AttributeError(key)
+        return now.get(key)
+
+    def names(self, **which):
+        return [p["name"] for p in self.players or [] if all(p[k] == v for k, v in which.items())]
+
+    def one(self, name):
+        return next((p for p in self.players or [] if p["name"] == name), None)
+
+    def spot(self, who, x, y):
+        return who.spot(self.title, x, y) if isinstance(who, Own) else self.q.at(self.w, x, y)
+
+    def move(self, who, x, y):
+        self.q.cmd("move", getattr(who, "cursor", who), *self.spot(who, x, y))
+
+    def press(self, who, x=150, y=300):
+        self.move(who, x, y)
+        self.q.cmd("button", getattr(who, "cursor", who), "left")
+
+    def alone(self, who):
+        """They come in, wait for nobody and press the button: they play the computer."""
+        cursor, size = getattr(who, "cursor", who), self.w["content"]
+        self.press(who)
+        time.sleep(1) # (a press right after the first is none)
+        def button():
+            for y in range(size["height"] - 20, size["height"] // 2, -14):
+                self.move(who, size["width"] // 2, y)
+                time.sleep(0.06)
+                if self.q.s.cursors()[cursor]["shape"] == "pointer":
+                    return True
+        wait_for(button, "a button to play the computer")
+        self.q.cmd("button", cursor, "left")
+
+    def until(self, what, why, timeout=12):
+        return wait_for(what, lambda: f"{why}: {self.q.data(self.id)}", timeout=timeout)
+
+    def picture(self):
+        """It alone, without the pointers, in its own points."""
+        size = self.w["content"]
+        return qoo_tests.shot_image(self.q.cmd("shot", "window", self.w["id"])).resize((size["width"], size["height"]))
+
+
+class Heard(Played):
+    """The same, heard at once: what is kept is written down a second later, which is too late to say that nothing has happened."""
+
+    TOLD = """
+function useTold(g, more) {
+  const now = {phase: g.phase, round: g.round, turn: g.turn?.name ?? null, points: g.points, ...more?.(g),
+    players: g.players.map((p) => ({name: p.name, seat: p.seat, points: p.points, bot: p.bot, away: p.away}))};
+  const text = JSON.stringify(now);
+  useEffect(() => console.log("heard " + text), [text]);
+}
+"""
+
+    def now(self):
+        with open(self.q.log) as f:
+            lines = [x for x in f.read().split("\n")[:-1] if x.startswith("widget: heard ")]
+        return json.loads(lines[-1].split("heard ", 1)[1]) if lines else {}
+
+    def __getattr__(self, key):
+        if key not in ("phase", "round", "turn", "points", "players", "board"):
+            raise AttributeError(key)
+        return self.now().get(key)
+
+    def until(self, what, why, timeout=12):
+        return wait_for(what, lambda: f"{why}: {self.now()}", timeout=timeout)
+
+    def stays(self, why):
+        """Nothing comes of what was done just now."""
+        was = self.now()
+        time.sleep(0.5)
+        now = self.now()
+        assert now == was, (why, was, now)
+
+    def won(self, **by):
+        """So often, each of them. (That is written down.)"""
+        got = lambda: {x["name"]: x["won"] for x in self.q.data(self.id).get("standings", {"by": {}})["by"].values()}
+        wait_for(lambda: got() == by, lambda: f"{by} to have won: {got()}")
+
+
+def api_game():
+    """The one that API.md shows."""
+    with open(f"{HERE}/../API.md") as f:
+        text = f.read()
+    return re.search(r"## Games.*?```jsx\n(.*?)```", text, re.S).group(1)
+
+
+def test_game():
+    """The game in API.md: coming in with a press, the computer's, points, somebody in the middle of it, going and
+    coming back, the end, and who has won how often."""
+    with Session("game") as q:
+        stars = api_game()
+        g = Played(q, stars.replace("time: 90", "time: 24").replace("- p.y) < 22", "- p.y) < (p.bot ? 22 : 60)")) # (and it is not left to chance)
+        g.until(lambda: g.phase == "lobby" and len(g.players) == 3, "before anybody is in")
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        g.press(ana)
+        time.sleep(0.4)
+        assert g.phase == "lobby", "it began at the first press"
+        g.press(kim)
+        time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play", "the second press begins it", timeout=6)
+        assert g.names(bot=False) == ["Ana", "Kim"] and len(g.names(bot=True)) == 1 and g.round == 1, g.players
+        g.until(lambda: max(p["points"] for p in g.players if p["bot"]) > 0, "a point for the computer")
+        # Who points at them gets some.
+        def about():
+            for i in range(6):
+                g.move(ana, 60 + (i * 97) % 380, 100 + (i * 161) % 400)
+                time.sleep(0.4)
+            return g.one("Ana")["points"] > 0
+        g.until(about, "points for Ana")
+        # A third one comes in, where the computer was.
+        g.press(1, 200, 200)
+        g.until(lambda: len(g.players) == 3 and not g.names(bot=True), "a third one")
+        assert len({p["color"] for p in g.players}) == 3, g.players
+        # One goes, and comes back with another number: it is theirs again.
+        had = g.one("Ana")["points"]
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        ana = Own(q.s, "Ana", "1000x800")
+        g.move(ana, 200, 300)
+        g.until(lambda: not g.one("Ana")["away"] and g.one("Ana")["points"] >= had, "Ana to be back")
+        assert len(g.players) == 3
+        # The time is over.
+        g.until(lambda: g.phase == "lobby", "the end", timeout=30)
+        most = max(p["points"] for p in g.players)
+        best = [p["name"] for p in g.players if p["points"] == most]
+        by = {x["name"]: (x["won"], x["played"]) for x in q.data(g.id)["standings"]["by"].values()}
+        assert by == {p["name"]: (int(p["name"] in best), 1) for p in g.players}, (by, g.players)
+        time.sleep(1.6)
+        g.press(kim)
+        time.sleep(0.2)
+        g.press(kim)
+        g.until(lambda: g.phase == "play" and g.round == 2, "the next round")
+        assert g.names(bot=False) == ["Kim"] and all(p["points"] < 5 for p in g.players), g.players
+
+
+def frames(q, id):
+    """How much of a processor a widget takes, in seconds so far."""
+    with open(f"/proc/{q.window(id)['pid']}/stat") as f:
+        v = f.read().rpartition(")")[2].split()
+    return (int(v[11]) + int(v[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def test_game_rests():
+    """It costs nothing while nobody plays, nobody can see it or nobody is there any more."""
+    with Session("game-rests") as q:
+        g = Played(q, api_game().replace("step(g, dt) {", "step(g, dt) { console.log('step');"))
+        steps = lambda: open(q.log).read().count("widget: step")
+        g.until(lambda: g.phase == "lobby", "before anybody is in")
+        time.sleep(0.3)
+        was = frames(q, g.id)
+        time.sleep(1.5)
+        assert steps() == 0 and frames(q, g.id) - was < 0.03, (steps(), frames(q, g.id) - was)
+        kim = q.s.new_cursor("Kim")
+        g.press(kim)
+        g.press(kim)
+        g.until(lambda: g.phase == "play", "it to begin")
+        g.until(lambda: steps() > 20, "it to move")
+        q.cmd("desktop", 1, 2)
+        q.cmd("desktop", kim, 2)
+        time.sleep(0.4)
+        was = steps()
+        time.sleep(0.8)
+        assert steps() <= was + 1, "it goes on where nobody sees it"
+        q.cmd("desktop", 1, 1)
+        q.cmd("desktop", kim, 1)
+        g.until(lambda: steps() > was + 20, "it to go on")
+        q.cmd("cursor-remove", kim)
+        g.until(lambda: g.names(away=True) == ["Kim"], "Kim to be away")
+        time.sleep(5)
+        was = steps()
+        time.sleep(0.8)
+        assert steps() == was, "it goes on with nobody there"
+        g.press(1)
+        g.until(lambda: steps() > was + 20, "a press to wake it")
+
+
+SHARED = """
+export const widget = {name: "Shared", size: [480, 420]};
+export default function Shared() {
+  const game = useGame({players: [1, 8], open: true, together: true, start(g) { g.found = []; }});
+  const find = (i) => (e) => { const p = game.by(e); if (!p || game.found.includes(i)) return; game.found.push(i); p.points++; game.points += 10; if (game.found.length === 4) game.end("All found"); };
+  return <Game of={game} how="Find all four."><Row p={20} gap={10}>{[0, 1, 2, 3].map((i) => <Box w={60} h={60} bg={game.found.includes(i) ? "good" : "raised"} onClick={find(i)}><Text>{i}</Text></Box>)}</Row></Game>;
+}
+"""
+
+
+def test_game_together():
+    """Something that all do together, made of elements: whoever presses takes part, nobody waits, it is kept, and the best is remembered."""
+    with Session("game-together") as q:
+        g = Played(q, SHARED, "(g) => ({board: g.found})")
+        at = lambda i: (20 + 70 * i + 30, 46 + 50)
+        g.until(lambda: g.phase == "play" and g.players == [], "it to be open")
+        kim = q.s.new_cursor("Kim")
+        g.press(1, *at(0))
+        g.press(kim, *at(2))
+        g.until(lambda: g.board == [0, 2] and g.names() == ["1", "Kim"] and g.points == 20, "one of each")
+        time.sleep(1)
+        q.again()
+        g.w = q.window(g.id)
+        g.press(1, *at(1))
+        g.until(lambda: g.board == [0, 2, 1] and g.names(away=True) == ["Kim"] and len(g.players) == 2, "it to go on")
+        g.press(1, *at(3))
+        g.until(lambda: g.phase == "lobby", "the end")
+        best = wait_for(lambda: q.data(g.id).get("best"), "the best")
+        assert best == {"points": 40, "names": ["1", "Kim"]}, best
+        time.sleep(1.7)
+        g.press(1, 240, 300)
+        g.until(lambda: g.phase == "play" and g.board == [] and g.names() == ["1"], "it to be there anew")
+
+
+SEATS = """
+export const widget = {name: "Seats", size: [480, 420]};
+export default function Seats({settings}) {
+  const game = useGame({players: [2, 3], start(g) { g.log = []; }, step(g, dt) {
+      for (const p of g.players) if (p.way.x || p.way.y) { const s = p.name + " " + p.way.x + " " + p.way.y; if (!g.log.includes(s)) { g.log.push(s); p.points++; } }
+    },
+    press(g, p, x, y, e) { g.log.push(`${p.name} ${Math.round(x / g.w * 100)} ${Math.round(y / g.h * 100)} ${e.button}`); if (e.button === 2) g.out(p); },
+    way(g, p, x, y) { g.log.push(`${p.name} goes ${x} ${y}`); } });
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w / 2, 60 + p.seat * 40))} />;
+}
+"""
+
+
+def test_game_seats():
+    """Who is in and in what colour; all places taken; what each of them does with a finger and with keys; the last one left."""
+    with Session("game-seats") as q:
+        g = Played(q, SEATS, "(g) => ({board: g.log})")
+        people = {n: q.s.new_cursor(n) for n in ("Ana", "Robin", "Sam")}
+        color = lambda c: q.s.cursors()[c]["color"]
+        while "Kim" not in people: # (the colours begin again after some: one has Ana's)
+            c = q.s.new_cursor("Kim")
+            if color(c) == color(people["Ana"]):
+                people["Kim"] = c
+            else:
+                q.cmd("move", c, 5, 5)
+        g.press(people["Ana"])
+        time.sleep(0.2)
+        g.press(people["Ana"]) # (alone it does not begin)
+        time.sleep(1)
+        assert g.phase == "lobby", "one person alone"
+        g.press(people["Kim"])
+        g.press(people["Robin"]) # (now all places are taken: it begins)
+        g.until(lambda: g.phase in ("ready", "play"), "it to begin", timeout=4)
+        g.press(people["Sam"])
+        g.until(lambda: g.phase == "play", "it to begin")
+        assert g.names() == ["Ana", "Kim", "Robin"] and g.names(bot=True) == [], g.players
+        colors = [g.one(n)["color"] for n in ("Ana", "Kim", "Robin")]
+        assert colors[0] == color(people["Ana"]) and colors[2] == color(people["Robin"]) and len(set(colors)) == 3, colors
+        # A press on the field is theirs alone, wherever it is (the line with the names is 46 high).
+        w, h = 480, 420 - 46
+        g.press(people["Kim"], 120, 46 + h * 0.5)
+        g.until(lambda: "Kim 25 50 0" in g.board, "a press")
+        assert not any(x.startswith("Sam") for x in g.board), g.board
+        # A finger that slides is a way to go, and keys are, too; the arrows are seen for as long as they are held.
+        me = qoo_tests.Typist(q.s, *q.at(g.w, 240, 200))
+        q.cmd("drag", people["Ana"], *q.at(g.w, 100, 200), *q.at(g.w, 160, 204))
+        g.until(lambda: "Ana goes 1 0" in g.board and "Ana goes 0 1" not in g.board, "a slide")
+        q.cmd("key", people["Robin"], "Up", "down")
+        g.until(lambda: "Robin goes 0 -1" in g.board and "Robin 0 -1" in g.board, "an arrow")
+        q.cmd("key", people["Robin"], "Up", "up")
+        # Two are out: the last one has won.
+        for n in ("Ana", "Robin"):
+            g.move(people[n], 200, 200)
+            q.cmd("button", people[n], "right")
+        g.until(lambda: g.phase == "lobby", "the end")
+        by = {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()}
+        assert by == {"Ana": 0, "Kim": 1, "Robin": 0}, by
+        assert me
+
+
+NAMED = """
+export const widget = {name: "Named", size: [480, 420]};
+export default function Named() {
+  const game = useGame({players: [2, 4], start() {}, step() {}, press(g, p, x, y, e) {
+      if (e.button === 2) { if (x < g.w / 2) g.end(p); else setBroken(true); } } });
+  const [broken, setBroken] = useState(false);
+  if (broken) throw new Error("that was it");
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w * 0.8, 20 + p.seat * 30))} />;
+}
+"""
+
+
+def test_game_names():
+    """Whose name stands in the field does not have it beside their pointer as well: not for an agent, for who only watches or
+    has another colour there, nor anywhere else or after the round."""
+    from PIL import Image
+    with Session("game-names") as q:
+        g = Played(q, NAMED)
+        share, _, _, raw = an_agent(q, "windows=all", "Finch")
+        color = lambda c: q.s.cursors()[c]["color"]
+        ana = q.s.new_cursor("Ana")
+        kim = None
+        while kim is None: # (the colours begin again after some: one has Ana's)
+            c = q.s.new_cursor("Kim")
+            kim = c if color(c) == color(ana) else None
+            q.cmd("move", c, 5, 5)
+        sam, own = q.s.new_cursor("Sam"), Own(q.s, "Robin", "1000x800")
+        at = {}
+        def put(who, x, y):
+            at[who] = (x, y)
+            if who == share["cursor"]:
+                x, y = q.at(g.w, x, y)
+                assert raw(f"move {who} {round(x)} {round(y)}")["ok"]
+            else:
+                g.move(who, x, y)
+        def tag(who, where=None):
+            """Is their name there, in their colour, below and to the right of where they point?"""
+            if where:
+                picture, (x, y) = where.picture(), where.spot(g.title, *at[who])
+            else:
+                q.shot("game-names")
+                picture = Image.open(f"{OUT}/game-names.png").convert("RGB")
+                x, y = (q.s.cursors()[who][k] for k in "xy")
+            want = [int(color(who)[i:i + 2], 16) for i in (1, 3, 5)]
+            return max(abs(a - b) for a, b in zip(picture.getpixel((round(x) + 17, round(y) + 36)), want)) < 16
+        tags = lambda where=None: "".join("FAKS"[i] if tag(who, where) else "-" for i, who in enumerate((share["cursor"], ana, kim, sam)))
+        for who, x, y in ((share["cursor"], 40, 80), (ana, 40, 160), (kim, 40, 240), (sam, 40, 320)):
+            put(who, x, y)
+        g.until(lambda: tags() == "FAKS", "a name beside each pointer before it begins")
+        x, y = q.at(g.w, 40, 80)
+        assert raw(f"click {share['cursor']} {round(x)} {round(y)}")["ok"]
+        for who in (ana, kim):
+            g.press(who, *at[who])
+            time.sleep(0.2)
+        g.press(ana, *at[ana])
+        g.until(lambda: g.phase == "play" and g.names() == ["Finch", "Ana", "Kim"], "the three of them to play")
+        assert g.one("Ana")["color"] == color(ana) and g.one("Kim")["color"] != color(kim), g.players
+        g.until(lambda: tags() == "F-KS", "only Ana's to be gone")
+        assert wait_for(lambda: tags(own) == "F-KS", lambda: tags(own)), "on the screen of somebody else"
+        # Beside the widget it is there, and back in it it is gone again.
+        put(ana, -60, 160)
+        g.until(lambda: tag(ana), "Ana's name outside of it")
+        put(ana, 60, 160)
+        g.until(lambda: not tag(ana), "it to be gone again")
+        # After the round.
+        q.cmd("button", ana, "right")
+        g.until(lambda: g.phase == "lobby", "the end")
+        g.until(lambda: tag(ana) and tag(ana, own), "Ana's name after the round")
+        # If the widget goes wrong, or ends.
+        def again():
+            time.sleep(1.6)
+            for who in (ana, kim):
+                g.press(who, *at[who])
+                time.sleep(0.2)
+            g.press(ana, *at[ana])
+            g.until(lambda: g.phase == "play" and not tag(ana), "the next round")
+        again()
+        put(ana, 300, 160)
+        g.until(lambda: not tag(ana), "it to be gone there, too")
+        q.cmd("button", ana, "right")
+        g.until(lambda: tag(ana), "Ana's name over what went wrong")
+        g = Played(q, NAMED)
+        put(ana, 40, 160)
+        put(kim, 40, 240)
+        again()
+        q.run("remove", g.id)
+        g.until(lambda: tag(ana), "Ana's name where the widget was")
+
+
+WAITS = """
+export const widget = {name: "Waits", size: [480, 420]};
+export default function Waits() {
+  const game = useGame({players: [2, 8], start(g) { g.log = []; }, step() {}, join(g, p) { [p.x, p.y] = g.free(); g.log.push(p.name); },
+    press(g, p, x, y, e) { if (e.button === 2) g.end(g.players[0]); else { p.points += 7; if (x > g.w / 2) g.out(p, 3); } } });
+  return <Game of={game} how="Press." />;
+}
+"""
+
+
+def test_game_out_for_a_while():
+    """Somebody is out for some seconds: the line with everybody in it counts them, and still says that they lead."""
+    from PIL import Image
+    with Session("game-out") as q:
+        g = Played(q, WAITS, "(g) => ({board: {log: g.log, rest: g.players.map((p) => Math.ceil(p.backIn))}})")
+        kim = q.s.new_cursor("Kim")
+        g.press(1, 100, 300)
+        g.press(kim, 100, 380)
+        g.press(1, 100, 300)
+        g.until(lambda: g.phase == "play", "it to begin")
+        def line(name):
+            """How much of their colour is in that line, and of the crown's."""
+            q.shot(f"game-out-{name}")
+            (x, y), want = q.at(g.w, 0, 0), [int(g.one("1")["color"][i:i + 2], 16) for i in (1, 3, 5)]
+            picture = Image.open(f"{OUT}/game-out-{name}.png").convert("RGB").crop((round(x), round(y), round(x) + 480, round(y) + 43))
+            like = lambda want: sum(n for n, p in picture.getcolors(1 << 20) if max(abs(a - b) for a, b in zip(p, want)) < 24)
+            return like(want), like([255, 210, 63])
+        full, crown = line("in")
+        assert full > 150 and not crown, (full, crown)
+        g.press(1, 400, 300)
+        g.until(lambda: g.one("1")["out"] and g.board["rest"] == [3, 0], "1 to be out")
+        empty, crown = line("out")
+        assert empty < full / 3 and crown > 25, (full, empty, crown)
+        assert g.phase == "play", "it ended, with one of two out for a moment"
+        g.press(1, 100, 300) # (nothing)
+        g.until(lambda: g.board["rest"] == [1, 0], "the seconds")
+        g.until(lambda: not g.one("1")["out"] and g.board["log"] == ["1", "Kim", "1"], "1 to come in anew")
+        assert g.one("1")["points"] == 7 and line("back")[0] > 150, (g.players, line("back"))
+
+
+def test_game_ranks():
+    """All of them are in the ranking, also in a small widget; the line with everybody in it ends where the widget does; and
+    nobody begins where somebody points."""
+    from PIL import Image, ImageChops
+    for w, h in ((480, 420), (360, 480), (300, 346), (234, 300)):
+        with Session(f"game-ranks-{w}") as q:
+            g = Played(q, WAITS.replace("[480, 420]", f"[{w}, {h}]").replace("join(g, p) { ", "join(g, p) { g.at = pointers().map((q) => [q.x / WIDE, (q.y - 46) / HIGH]); ").replace("WIDE", str(w)).replace("HIGH", str(h - 46)),
+                       "(g) => ({board: g.players.map((p) => [p.x / g.w, p.y / g.h])})")
+            people = [1] + [q.s.new_cursor(n) for n in ("Ana", "Kim", "Robin", "Alex", "Sam", "Bea", "Kai")]
+            for who in people:
+                g.press(who, w * 0.45, h * 0.55)
+            g.until(lambda: g.phase == "play" and len(g.players) == 8, "all of them to play")
+            near = min(math.hypot((x - 0.45) * w, (y - (h * 0.55 - 46) / (h - 46)) * (h - 46)) for x, y in g.board)
+            assert near > 0.16 * w, (near, g.board)
+            colors = [p["color"] for p in g.players]
+            def dots(name, box):
+                """How much of each one's colour is to be seen there."""
+                q.shot(name)
+                x, y = q.at(g.w, 0, 0)
+                picture = Image.open(f"{OUT}/{name}.png").convert("RGB").crop((round(x) + box[0], round(y) + box[1], round(x) + box[2], round(y) + box[3]))
+                seen = picture.getcolors(1 << 20)
+                return [sum(n for n, p in seen if max(abs(a - int(c[i:i + 2], 16)) for a, i in zip(p, (1, 3, 5))) < 20) for c in colors]
+            there = dots(f"game-ranks-{w}-line", (0, 0, w - 8, 43))
+            assert min(there) > 0.7 * max(there) > 50, ("somebody is not in the line, or only half", there)
+            # (All have the same points: so it is the first letter that makes one look different from the next.)
+            x, y = (round(v) for v in q.at(g.w, 0, 0))
+            picture, marks = Image.open(f"{OUT}/game-ranks-{w}-line.png").convert("RGB").crop((x, y, x + w, y + 43)), []
+            for c in colors:
+                like = picture.convert("RGB").point([255 if abs(v - int(c[i:i + 2], 16)) < 40 else 0 for i in (1, 3, 5) for v in range(256)]).convert("L").point(lambda v: 255 if v > 250 else 0)
+                marks.append(like.crop(like.getbbox()))
+            letters = [p["name"][0] for p in g.players]
+            differ = lambda a, b: a.size != b.size or sum(n for n, v in ImageChops.difference(a, b).getcolors() if v) > 5
+            for i, k in ((i, k) for i in range(8) for k in range(i)):
+                assert letters[i] == letters[k] or differ(marks[i], marks[k]), ("no letter to tell them apart by", w, letters[i], letters[k])
+            for i, who in enumerate(people): # (each has other points)
+                for _ in range(i % 3 + 1):
+                    g.press(who, w * 0.3, h * 0.5)
+            for who in people:
+                q.cmd("move", who, 5, 5)
+            time.sleep(0.2)
+            g.move(1, w * 0.3, h * 0.97)
+            q.cmd("button", 1, "right")
+            g.until(lambda: g.phase == "lobby", "the end")
+            time.sleep(4.5) # (and nothing flies any more)
+            there = dots(f"game-ranks-{w}-end", (0, 47, w, h))
+            assert min(there) >= 24, ("somebody is not in the ranking", there)
+
+
+def test_game_hold():
+    """Somebody who keeps their finger where it is for a while: what they do then begins when they let go."""
+    source = """
+export const widget = {name: "Hold", size: [480, 420]};
+export default function Hold() {
+  const game = useGame({players: [1, 2], turns: true, start(g) { g.log = []; }, press(g) { g.since = g.now; }, release(g) { g.log.push(g.now - g.since); } });
+  return <Game of={game} how="Press." draw={(c, g) => g.name(c, g.turn, g.w / 2, 60)} />;
+}
+"""
+    with Session("game-hold") as q:
+        g = Played(q, source, "(g) => ({board: g.log})")
+        g.press(1)
+        g.press(1)
+        g.until(lambda: g.phase == "play", "it to begin")
+        g.move(1, 150, 300)
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.8)
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: g.board and g.board[0] >= 750, "the time it was held")
+
+
+def test_game_away():
+    """Turns with somebody away: nobody goes on for them at once, and once they are back the computer does not wait either."""
+    source = """
+export const widget = {name: "Turns", size: [480, 420]};
+export default function Turns() {
+  const go = (g, p) => { g.log.push(p.name); g.next(); };
+  const game = useGame({players: [3, 3], bots: true, turns: true, start(g) { g.log = []; }, press: go, bot: go});
+  return <Game of={game} how="Press." draw={(c, g) => g.name(c, g.turn, g.w / 2, 60)} />;
+}
+"""
+    with Session("game-away") as q:
+        g = Played(q, source, "(g) => ({board: g.log})")
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play", "it to begin")
+        bot = g.names(bot=True)[0]
+        time.sleep(0.5)
+        g.press(ana)
+        g.until(lambda: g.board == ["Ana"] and g.turn == "Kim", "Ana's")
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        time.sleep(2)
+        assert g.board == ["Ana"], g.board
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 200, 300)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.press(kim)
+        g.until(lambda: g.board == ["Ana", "Kim", bot] and g.turn == "Ana", "the computer's", timeout=4)
+
+
+def test_game_waits_for_somebody():
+    """Whose turn it is can have gone. Two who wait for that see how long it takes until the computer goes on for them; one
+    alone is asked. So it stays until they are back, also when qoo starts anew."""
+    source = lambda name, n: """
+export const widget = {name: "NAME", size: [440, 420]};
+export default function Turns() {
+  const go = (g, p) => { g.log.push(p.name); g.next(); };
+  const game = useGame({players: [N, N], bots: true, turns: true, start(g) { g.log = []; }, press: go, bot: go});
+  return <Game of={game} how="Press." draw={(c, g) => { console.log("NAME draws"); g.name(c, g.turn, g.w / 2, 60); }} />;
+}
+""".replace("NAME", name).replace("N, N", f"{n}, {n}")
+    # (What is told draws it anew, too: so the seconds in fives.)
+    told = "(g) => ({board: {log: g.log, auto: g.players.filter((p) => p.auto).map((p) => p.name), gap: g.$.gap && [g.$.gap.p.name, Math.ceil(g.$.gap.left / 5) * 5, g.$.gap.ask]}})"
+    with Session("game-waits") as q:
+        three, two = (Played(q, source(name, n), told) for name, n in (("Three", 3), ("Two", 2)))
+        q.cmd("place", two.w["id"], 30, 60)
+        q.cmd("place", three.w["id"], 1000, 60) # (nobody is in the middle of the screen, where a pointer begins)
+        bea, ana, kim = (q.s.new_cursor(n) for n in ("Bea", "Ana", "Kim"))
+        for g, people in ((three, (bea, ana, kim)), (two, (bea, ana))):
+            for who in people:
+                g.press(who, 200, 300)
+                time.sleep(0.2)
+            g.until(lambda: g.phase == "play" and g.turn == "Bea", "to begin with who came first")
+        draws = lambda: [open(q.log).read().count(f"{name} draws") for name in ("Three", "Two")]
+        button = lambda: two.press(ana, 300, 22) # (in the line above the field)
+        q.cmd("cursor-remove", bea)
+        gone = time.time()
+        time.sleep(0.3)
+        button() # (that was for the field)
+        two.until(lambda: two.board["gap"] == ["Bea", 0, True], "to be asked")
+        three.until(lambda: three.board["gap"] == ["Bea", 25, False], "its seconds")
+        # Only these are drawn, and nothing where nobody sees it.
+        time.sleep(1.5)
+        was, since = draws(), time.time()
+        time.sleep(4)
+        now = draws()
+        assert now[1] == was[1] and 2 <= now[0] - was[0] <= time.time() - since + 2, (was, now)
+        for who in (1, ana, kim):
+            q.cmd("desktop", who, 2)
+        time.sleep(1.2)
+        was = draws()
+        time.sleep(3)
+        assert sum(draws()) - sum(was) == 0, (was, draws())
+        for who in (1, ana, kim):
+            q.cmd("desktop", who, 1)
+        three.until(lambda: three.board["auto"] == ["Bea"], "the computer to go on for Bea", timeout=30)
+        assert time.time() - gone > 23, time.time() - gone
+        three.until(lambda: three.board["log"] == ["Bea"] and three.turn == "Ana", "what it does")
+        time.sleep(3)
+        assert two.board == {"log": [], "auto": [], "gap": ["Bea", 0, True]} and two.turn == "Bea", two.board
+        # Somebody wants it to, and it stays so.
+        button()
+        two.until(lambda: two.board["log"] == ["Bea"] and two.board["auto"] == ["Bea"] and two.turn == "Ana", "the computer to go on")
+        two.press(ana, 200, 200)
+        two.until(lambda: two.board["log"] == ["Bea", "Ana", "Bea"] and two.turn == "Ana", "it to go on with that", timeout=4)
+        # With three of them the next one goes: now only one is left, who is asked as well.
+        three.press(ana, 200, 200)
+        three.until(lambda: three.turn == "Kim", "Ana's turn to be over")
+        q.cmd("cursor-remove", kim)
+        three.until(lambda: three.board["gap"] == ["Kim", 0, True] and three.board["auto"] == ["Bea"], "to be asked about Kim")
+        # qoo starts anew: both are as they were.
+        q.again()
+        for g in (three, two):
+            g.w = q.window(g.id)
+        bea, ana = q.s.new_cursor("Bea"), q.s.new_cursor("Ana") # (Bea points at neither for now)
+        two.press(ana, 200, 200) # (that is hers)
+        two.until(lambda: two.board["auto"] == ["Bea"] and two.board["log"] == ["Bea", "Ana", "Bea", "Ana", "Bea"], "the computer still to play for Bea")
+        three.move(ana, 200, 200)
+        three.until(lambda: three.board["gap"] == ["Kim", 0, True] and three.board["auto"] == ["Bea"], "to be asked about Kim again")
+        # Who is back goes on from there.
+        two.move(bea, 200, 200)
+        two.until(lambda: two.board["auto"] == [] and not two.one("Bea")["away"], "Bea to be back")
+        two.press(ana, 200, 200)
+        two.until(lambda: two.turn == "Bea", "Ana's turn to be over")
+        time.sleep(2)
+        assert two.board["log"][5:] == ["Ana"] and two.board["gap"] is None, "the computer goes on for who is there"
+        two.press(bea, 200, 200)
+        two.until(lambda: two.board["log"][5:] == ["Ana", "Bea"], "Bea's own")
+
+
+def test_within_the_clip():
+    """What moves behind a clip is painted again only as far as the clip lets it through; what comes after the clip, all of it."""
+    source = """
+export const widget = {name: "Clip", size: [400, 300]};
+export default function Clip() {
+  const n = useRef(0);
+  const draw = useCallback((c) => {
+    const x = 20 + (n.current++ % 20) * 4;
+    c.save(); c.beginPath(); c.rect(x, 100, 40, 40); c.clip();
+    c.fillStyle = "#3366ff"; c.fillRect(0, 0, 400, 300);
+    c.fillStyle = "#ff8800"; c.fill("M0 0L400 0L400 120L0 120Z");
+    c.fillStyle = "white"; c.fillText("Something long that goes on and on and on", 0, 110);
+    c.restore();
+    if (n.current > 30 && n.current % 2) c.fillRect(350, 250, 10, 10);
+  }, []);
+  useFrame(() => {}, 10);
+  return <Canvas live draw={draw} />;
+}
+"""
+    with Session("within_the_clip") as q:
+        own = q.env.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        said = os.path.join(q.dir, "said")
+        with open(f"{q.dir}/aloud", "w") as f:
+            f.write(f'#!/bin/sh\nexec env WAYLAND_DEBUG=client "{own}" "$@" 2>"{said}-$QOO_WIDGET_ID"\n')
+        os.chmod(f"{q.dir}/aloud", 0o755)
+        q.stop()
+        q.env["QOO_WIDGET_BIN"] = f"{q.dir}/aloud"
+        q.serve()
+        id = q.source(source)
+        sizes = lambda: [(int(w), int(h)) for w, h in re.findall(r"damage_buffer\(-?\d+, -?\d+, (\d+), (\d+)\)", open(f"{said}-{id}").read())]
+        few = lambda: [s for s in sizes() if s[0] < 130 and s[1] < 56] # (from the last place of it to the first is the most)
+        wait_for(lambda: len(few()) > 15, lambda: f"only a little of it to be painted: {sizes()}")
+        wait_for(lambda: len([s for s in sizes() if s[0] > 200 and s[1] > 100]) > 8, lambda: f"what is beside the clip, too: {sizes()}")
+
+
+def test_game_field_is_free():
+    """What there is to say while they play is above the field and never on it: who is back, what to do, that somebody is away;
+    and it is gone after a moment."""
+    from PIL import Image, ImageChops
+    source = lambda name, how: """
+export const widget = {name: "NAME", size: [360, 420]};
+export default function Free() {
+  const game = useGame({HOW, start() {}, press() {}});
+  return <Game of={game} how="Do what there is to do." draw={(c, g) => { c.fillStyle = "#203040"; c.fillRect(0, 0, g.w, g.h); }} />;
+}
+""".replace("NAME", name).replace("HOW", how)
+    with Session("game-free") as q:
+        def look(g, name):
+            """The line above, and the lower part of the field (above that there is the colour of whose turn it is)."""
+            q.shot(f"game-free-{name}")
+            x, y = (round(v) for v in q.at(g.w, 0, 0))
+            picture = Image.open(f"{OUT}/game-free-{name}.png").convert("RGB")
+            return picture.crop((x + 2, y + 2, x + 300, y + 42)), picture.crop((x + 16, y + 160, x + 344, y + 404))
+        plain = lambda field: len(field.getcolors(1 << 20)) == 1
+        same = lambda a, b: ImageChops.difference(a, b).getbbox() is None
+        # A puzzle for all: what to do, as long as nobody is at it.
+        g = Played(q, source("Puzzle", "players: [1, 8], open: true"))
+        g.until(lambda: g.phase == "play", "it to be there")
+        q.cmd("move", 1, 5, 5)
+        time.sleep(0.5)
+        how, field = look(g, "how")
+        assert plain(field), "what to do lies over the field"
+        g.press(1, 180, 300)
+        g.until(lambda: g.names() == ["1"], "1 to be in it")
+        q.cmd("move", 1, 5, 5)
+        time.sleep(0.5)
+        line, field = look(g, "one")
+        assert plain(field) and not same(how, line), "the line says the same"
+        q.run("remove", g.id)
+        # With turns: back again, and away.
+        g = Played(q, source("Turns", "players: [3, 3], turns: true, bot() {}"))
+        people = {n: q.s.new_cursor(n) for n in ("Ana", "Kim", "Robin")}
+        for who in people.values():
+            g.press(who, 180, 100)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "to begin")
+        for who in people.values():
+            q.cmd("move", who, 5, 5)
+        time.sleep(0.5)
+        before, field = look(g, "before")
+        assert plain(field)
+        q.cmd("cursor-remove", people["Kim"])
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = q.s.new_cursor("Kim")
+        g.move(kim, 180, 60)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        back, field = look(g, "back")
+        assert plain(field) and not same(before, back), "that Kim is back"
+        q.cmd("move", kim, 5, 5)
+        wait_for(lambda: same(before, look(g, "after")[0]), "everybody in the line again", timeout=5)
+        q.cmd("cursor-remove", people["Ana"])
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        time.sleep(0.5)
+        away, field = look(g, "away")
+        assert plain(field) and not same(before, away), "that Ana is away"
+
+
+def test_game_turns():
+    """Four in a row: turns, the computer, somebody who takes its place, a game that goes on when qoo starts anew."""
+    with Session("game-turns") as q:
+        g = Played(q, library_source("fourinarow"), "(g) => ({board: g.board})")
+        k = (460 - 24) / 460
+        col = lambda c: 12 + (13 + (c + 0.5) * 62) * k
+        count = lambda: sum(v >= 0 for v in g.board or [])
+        def drop(who, c):
+            n = count()
+            g.press(who, col(c), 300)
+            g.until(lambda: count() > n, f"a piece in {c}")
+            time.sleep(0.9)
+        def after(board, c, who):
+            r = next((r for r in range(5, -1, -1) if board[r * 7 + c] < 0), None)
+            return None if r is None else board[:r * 7 + c] + [who] + board[r * 7 + c + 1:]
+        def four(b, who):
+            return any(all(0 <= r + i * dr < 6 and 0 <= c + i * dc < 7 and b[(r + i * dr) * 7 + c + i * dc] == who for i in range(4))
+                       for r in range(6) for c in range(7) for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)))
+        # One alone: it waits for a second one, also if the same one presses again. For the computer there is a button.
+        g.press(1)
+        time.sleep(1)
+        g.press(1)
+        g.press(1, 230, 380)
+        time.sleep(1)
+        assert g.phase == "lobby", "it does not wait for a second one"
+        g.press(1, 230, 421)
+        # That one does not let three become four.
+        g.until(lambda: g.phase == "play" and g.turn == "1", "to begin with the one who came first")
+        bot = g.names(bot=True)[0]
+        for n in range(1, 4):
+            drop(1, 0 if g.board[14] < 0 else 1)
+            g.until(lambda: count() == 2 * n and g.turn == "1", "its answer")
+            time.sleep(0.6)
+            assert not any(b and four(b, 0) for b in (after(g.board, c, 0) for c in range(7))), g.board
+        # Kim sits down where the computer was. What is not their turn does nothing.
+        kim = q.s.new_cursor("Kim")
+        g.press(kim, col(3), 300)
+        g.until(lambda: g.names() == ["1", "Kim"] and not g.names(bot=True), f"Kim in place of {bot}")
+        g.press(kim, col(3), 300)
+        time.sleep(0.8)
+        assert count() == 6 and g.turn == "1", (count(), g.turn)
+        # (A finger comes down on one column and slides to another: that is the one.)
+        q.cmd("move", 1, *q.at(g.w, col(1), 300))
+        q.cmd("button", 1, "left", "down")
+        q.cmd("move", 1, *q.at(g.w, col(5), 300))
+        time.sleep(0.3)
+        assert count() == 6, g.board
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: count() == 7 and g.board[35 + 5] == 0 or g.board[28 + 5] == 0, "a piece where it was let go")
+        time.sleep(0.9)
+        assert g.turn == "Kim"
+        # qoo starts anew: it goes on, and each has their own place again.
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.board == before and g.turn == "Kim", "the same game")
+        g.press(1, col(5), 300) # (not theirs)
+        g.until(lambda: not g.one("1")["away"] and g.one("Kim")["away"], "the one at the machine to be back")
+        assert q.s.new_cursor("Kim") == kim
+        drop(kim, 5)
+        assert g.turn == "1" and len(g.players) == 2, g.players
+        # By the keys as well.
+        drop(1, 5)
+        g.move(kim, col(6), 300)
+        q.cmd("button", kim, "right")
+        n = count()
+        for key in ("Left", "Left", "Down"):
+            q.cmd("key", kim, key)
+        g.until(lambda: count() == n + 1 and g.turn == "1", "a piece by the keys")
+        # On to four of them, by the shortest way there is from here.
+        def way(b, who, left):
+            for c in range(7) if left else ():
+                b2 = after(b, c, who)
+                if b2 and four(b2, who):
+                    if who == 0:
+                        return [c]
+                elif b2 and (rest := way(b2, 1 - who, left - 1)) is not None:
+                    return [c, *rest]
+        moves = next(m for m in (way(g.board, 0, n) for n in (1, 3, 5, 7)) if m)
+        for i, c in enumerate(moves[:-1]):
+            drop((1, kim)[i % 2], c)
+        g.press(1, col(moves[-1]), 300)
+        g.until(lambda: g.phase == "lobby", "the end")
+        data = q.data(g.id)
+        assert data.get("game") is None and {x["name"]: x["won"] for x in data["standings"]["by"].values()} == {"1": 1, "Kim": 0}, data
+
+
+def test_game_agent():
+    """An agent sits down like everybody else, is shown as one, and plays in its turn."""
+    with Session("game-agent") as q:
+        g = Played(q, library_source("fourinarow"), "(g) => ({board: g.board})")
+        k = (460 - 24) / 460
+        col = lambda c: 12 + (13 + (c + 0.5) * 62) * k
+        count = lambda: sum(v >= 0 for v in g.board or [])
+        share, _, _, raw = an_agent(q, "windows=all", "Finch")
+        def click(c):
+            x, y = q.at(g.w, col(c), 300)
+            return raw(f"click {share['cursor']} {round(x)} {round(y)}")
+        g.press(1)
+        time.sleep(0.2)
+        r = click(4)
+        assert r["ok"], r
+        g.until(lambda: g.phase == "play" and g.turn == "1", "it to begin with the two of them")
+        finch = g.players[1]
+        assert finch["name"] == "Finch" and finch["agent"] and not finch["bot"] and not g.one("1")["agent"], g.players
+        click(4) # (not its turn)
+        time.sleep(0.8)
+        assert count() == 0, g.board
+        g.press(1, col(3), 300)
+        g.until(lambda: count() == 1 and g.turn == "Finch", "a piece")
+        time.sleep(0.9)
+        click(4)
+        g.until(lambda: count() == 2 and g.board[35 + 4] == 1 and g.turn == "1", "the agent's")
+        time.sleep(0.9)
+        q.shot("game-agent")
+
+
+def test_game_snakes():
+    """Snakes, in a small widget, with four people: each one's goes where they point, with a finger and with keys; one runs into
+    another and is there again; somebody in the middle of it and somebody who goes away and comes back; who has won is kept."""
+    with Session("game-snakes") as q:
+        source = library_source("snakes").replace("size: [480, 560]", "size: [360, 480]").replace("value: 2 }", "value: 0.8 }").replace("value: 5 }", "value: 3 }")
+        source = source.replace("  const game = useGame({", "  const [, again] = useState(0);\n  useInterval(() => again((n) => n + 1), 100);\n  const game = useGame({")
+        g = Played(q, source, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, p.out, p.body?.length ?? 0, p.points]]))})")
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        place = lambda x, y: (360 * x, 46 + 434 * y) # (a part of the field; the line with the names is 46 high)
+        def near(name, x, y):
+            at = (g.board or {}).get(name)
+            return at and not at[2] and math.hypot((at[0] - x) * 360, (at[1] - y) * 434) < 60
+        for one in (ana, kim):
+            g.press(one, *place(0.5, 0.5))
+            time.sleep(0.2)
+        g.press(ana, *place(0.1, 0.1))
+        g.until(lambda: g.phase == "play" and len(g.players) == 3, "it to begin with one of the computer's")
+        bot = g.names(bot=True)[0]
+        g.until(lambda: g.one(bot)["points"] > 0, "the computer's to eat")
+        # A third one in the middle of it: the computer's goes (and is in nobody's way from here on).
+        g.press(1, *place(0.5, 0.2))
+        g.until(lambda: len(g.players) == 3 and not g.names(bot=True), "a third one in place of the computer")
+        # To where they point: Ana with a mouse, Kim with a finger that stays down.
+        g.move(kim, *place(0.9, 0.9))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: near("Ana", 0.1, 0.1), "Ana's in one corner")
+        g.until(lambda: near("Kim", 0.9, 0.9), "Kim's in another")
+        g.move(ana, *place(0.1, 0.9))
+        g.move(kim, *place(0.9, 0.1))
+        g.until(lambda: near("Ana", 0.1, 0.9), "Ana's in the next one")
+        g.until(lambda: near("Kim", 0.9, 0.1), "Kim's in the next one")
+        q.cmd("button", kim.cursor, "left", "up")
+        # And a fourth one.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, *place(0.5, 0.5))
+        g.until(lambda: sorted(g.names()) == ["1", "Ana", "Kim", "Robin"], "a fourth one")
+        assert len({p["color"] for p in g.players}) == 4, g.players
+        # With the keys, for as long as they are held (half way up, where nobody else is).
+        g.until(lambda: near("Robin", 0.5, 0.5), "Robin's to be there")
+        q.cmd("key", robin, "Left", "down")
+        g.until(lambda: g.board["Robin"][0] < 0.06, "Robin's at the left")
+        q.cmd("key", robin, "Left", "up")
+        g.move(robin, *place(0.9, 0.5)) # (and straight up, wherever the pointer is)
+        q.cmd("key", robin, "Up", "down")
+        g.until(lambda: g.board["Robin"][1] < 0.1, "Robin's at the top")
+        assert g.board["Robin"][0] < 0.35, g.board
+        q.cmd("key", robin, "Up", "up")
+        # All to one place: one of them runs into another, who gets ten for it.
+        for who in (ana.cursor, kim.cursor, 1, robin):
+            g.move(ana if who == ana.cursor else kim if who == kim.cursor else who, *place(0.5, 0.5))
+        was = {}
+        def crash():
+            now = g.board
+            fell = [n for n in now if now[n][2] and n in was and not was[n][2]]
+            got = [n for n in now if n in was and now[n][4] >= was[n][4] + 10]
+            was.update(now)
+            return next((one for one in fell if set(got) - {one}), None)
+        fell = g.until(crash, "one to run into another, who gets ten for it")
+        g.until(lambda: not g.board[fell][2] and g.board[fell][3] > 0, f"{fell} to be there again", timeout=4)
+        # One goes away: theirs creeps on, and is theirs again.
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        had = g.one("Ana")["points"]
+        time.sleep(1.5)
+        at = g.board["Ana"]
+        time.sleep(0.5)
+        assert g.board["Ana"][:2] != at[:2] or at[2], "it lies there"
+        ana = Own(q.s, "Ana", "1000x800")
+        g.move(ana, *place(0.1, 0.5))
+        g.until(lambda: not g.one("Ana")["away"] and g.one("Ana")["points"] >= had, "Ana to be back")
+        g.until(lambda: near("Ana", 0.1, 0.5), "Ana's to go where Ana points again")
+        # The time is over; and who has won is still known when qoo has started anew.
+        g.until(lambda: g.phase == "lobby", "the end", timeout=50)
+        most = max(p["points"] for p in g.players)
+        best = {p["name"]: int(p["points"] == most) for p in g.players}
+        won = lambda: {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()}
+        assert won() == best and len(best) == 4, (won(), g.players)
+        time.sleep(1)
+        q.again()
+        assert won() == best, won()
+
+
+def test_game_dots():
+    """Dots and boxes: the nearest free line is taken when the finger is lifted; who closes a box goes on; somebody who is away and comes back; the end."""
+    n, field = 3, 3 * 80 + 2 * 38
+    ends = [(c, r, c + 1, r) for r in range(n + 1) for c in range(n)] + [(c, r, c, r + 1) for r in range(n) for c in range(n + 1)]
+    down = len(ends) // 2
+    sides = [(r * n + c, (r + 1) * n + c, down + r * (n + 1) + c, down + r * (n + 1) + c + 1) for r in range(n) for c in range(n)]
+    with Session("game-dots") as q:
+        source = library_source("dots").replace("value: 5", f"value: {n}").replace("function draw(c, g) {", "function draw(c, g) { console.log('offer ' + JSON.stringify(shown(g)));")
+        assert "'offer '" in source
+        g = Heard(q, source, "(g) => ({board: {lines: g.lines, boxes: g.boxes, color: g.turn?.color}})")
+        k = min((460 - 24) / field, (530 - 46 - 24) / field)
+        def at(e, dx=0, dy=0): # (the middle of a line, in the widget)
+            a, b, c, d = ends[e]
+            return 230 + ((a + c) * 40 + 38 + dx - field / 2) * k, 46 + (530 - 46) / 2 + ((b + d) * 40 + 38 + dy - field / 2) * k
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim, ana):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names() == ["Ana", "Kim"], "it to begin with the one who came first")
+        lines, boxes, points, turn = [-1] * len(ends), [-1] * len(sides), [0, 0], 0
+        def same():
+            return g.board["lines"] == lines and g.board["boxes"] == boxes and [p["points"] for p in g.players] == points
+        def take(who, e, by): # (the rules, once more)
+            nonlocal turn
+            g.press(who, *at(e, *by))
+            lines[e] = turn
+            closed = [b for b, s in enumerate(sides) if e in s and all(lines[i] >= 0 for i in s)]
+            for b in closed:
+                boxes[b] = turn
+                points[turn] += 1
+            turn = turn if closed else 1 - turn
+            if -1 in boxes:
+                g.until(lambda: same() and g.turn == ("Ana", "Kim")[turn], f"line {e}: {lines} {boxes} {points} {turn}")
+        def offered(held=None):
+            with open(q.log) as f:
+                now = json.loads([x for x in f.read().split("\n")[:-1] if x.startswith("widget: offer ")][-1][14:])
+            return now if held is None else now == {"e": held[0], "held": held[1]}
+        def drawn(e): # (how much of a line across is in the colour of whose turn it is, and not only dashed)
+            image, y, color = g.picture(), round(at(e)[1]), [int(g.board["color"][i:i + 2], 16) for i in (1, 3, 5)]
+            dots = [image.getpixel((round(at(e, dx)[0]), y)) for dx in range(-26, 27)]
+            return sum(sum(abs(a - b) for a, b in zip(dot, color)) < 120 for dot in dots) / len(dots)
+        # Before somebody has pointed at it nothing is shown to them, not even where they pressed to begin.
+        time.sleep(0.3)
+        assert offered() is None, offered()
+        # Then the nearest free line is there, dashed: it is an offer. Under a finger it is as it would be.
+        g.move(ana, *at(0, 0, 14))
+        wait_for(lambda: offered((0, False)), offered)
+        assert 0.15 < drawn(0) < 0.8, drawn(0)
+        q.cmd("button", ana.cursor, "left", "down")
+        wait_for(lambda: offered((0, True)), offered)
+        wait_for(lambda: drawn(0) > 0.95, lambda: drawn(0))
+        # It slides on, and what it is at when it is lifted is taken; not before.
+        g.move(ana, *at(4, -9, 12))
+        g.stays("it is taken before the finger is lifted")
+        q.cmd("button", ana.cursor, "left", "up")
+        lines[4], turn = 0, 1
+        g.until(lambda: same() and g.turn == "Kim", "the line where it was lifted")
+        time.sleep(0.3)
+        assert offered() is None, ("Kim has not pointed at it", offered())
+        # Not hers any more, and what is taken is not taken again: the nearest free one is.
+        g.press(ana, *at(8))
+        g.stays("it is not her turn")
+        g.press(kim, *at(4, 20, 3))
+        g.until(lambda: sum(v == 1 for v in g.board["lines"]) == 1, "the nearest free line")
+        e = g.board["lines"].index(1)
+        a, b, c, d = ends[e]
+        assert e in (down + 5, down + 6, down + 9, down + 10, 1, 7), ends[e]
+        lines[e], turn = 1, 0
+        # Ana goes and comes back: the lines are there, and it is still her turn.
+        q.cmd("audience", ana.id, "end")
+        g.until(lambda: g.one("Ana")["away"], "Ana to be away")
+        ana = Own(q.s, "Ana", "1000x800", touch=True)
+        g.move(ana, 200, 300)
+        g.until(lambda: not g.one("Ana")["away"] and same() and g.turn == "Ana", "Ana to be back")
+        # On to the end: Kim takes what there is, Ana gives it away.
+        q.shot("game-dots")
+        while -1 in boxes:
+            sizes = lambda e: [sum(lines[i] >= 0 for i in s) for s in sides if e in s]
+            left = [e for e, v in enumerate(lines) if v < 0]
+            e = sorted(left, key=lambda e: (-max(sizes(e)) if turn else max(sizes(e)) == 3, max(sizes(e)) != 2, e))[0]
+            take((ana, kim)[turn], e, (11, -9))
+        g.until(lambda: g.phase == "lobby", "the end")
+        assert points[1] > points[0], points
+        g.won(Ana=0, Kim=1)
+        assert [p["points"] for p in g.players] == points, g.players
+        # The same one alone, against the computer: it takes what is given to it, all of it and at once.
+        time.sleep(1.7)
+        g.alone(ana)
+        g.until(lambda: g.phase == "play" and len(g.names(bot=True)) == 1, "the computer")
+        while sum(p["points"] for p in g.players) < 2:
+            g.until(lambda: g.turn == "Ana" or sum(p["points"] for p in g.players) > 1, "its turn to be over", timeout=6)
+            now = g.board["lines"]
+            count = [sum(now[i] >= 0 for i in s) for s in sides]
+            e = sorted((e for e, v in enumerate(now) if v < 0), key=lambda e: -max(count[b] if count[b] < 3 else -1 for b, s in enumerate(sides) if e in s))[0]
+            g.press(ana, *at(e))
+            g.until(lambda: g.board["lines"] != now, "her line")
+        assert g.one(g.names(bot=True)[0])["points"] > 0, g.players
+    told = alone(library_source("dots"))
+    assert all(sum(x["points"]) == 25 for x in told) and {x["count"] for x in told} == {2, 3, 4}, told
+    for seat in (0, 1):
+        assert 2 <= sum(seat in x["won"] for x in told) < 18, (seat, told)
+    # It knows about chains: against one that only takes what is there, it wins more often than not.
+    plain = library_source("dots").replace("line(g, p, choose(g));", "g.sly = !p.seat; line(g, p, choose(g));")
+    told = alone(plain, 30, people=2)
+    assert sum(0 in x["won"] for x in told) >= 19, [x["won"] for x in told]
+
+
+def test_game_chess():
+    """Chess: two people, by finger and by pressing twice; castling, in passing, a knight for a pawn, a move taken back, qoo that
+    starts anew, somebody who is away, mate, and the other colour the next time."""
+    start = "6k1/P1p2ppp/8/6P1/4B3/8/8/3QK2R w K - 0 1" # (all of it can come up in a few moves)
+    with Session("game-chess") as q:
+        source = re.sub(r'START = "[^"]*"', f'START = "{start}"', library_source("chess"))
+        g = Heard(q, source, "(g) => ({board: {now: g.past[g.past.length - 1], moves: g.list.map((m) => m.text), choice: !!g.choice, ask: g.ask?.what ?? null, white: g.players[g.white]?.name, said: said?.text ?? null, over: g.over?.text ?? null}})")
+        k, turned = min((470 - 24) / 480, (590 - 70) / 594), False
+        def at(x, y):
+            return 235 + (x - 240) * k, 46 + 272 + (y - 297) * k
+        def square(name):
+            c, r = "abcdefgh".index(name[0]), 8 - int(name[1])
+            return at(((7 - c if turned else c) + 0.5) * 60, 44 + ((7 - r if turned else r) + 0.5) * 60)
+        def tap(who, *names):
+            for name in names:
+                g.press(who, *square(name))
+                time.sleep(0.1)
+        def said(*moves):
+            g.until(lambda: g.board["moves"] == list(moves), f"{moves}")
+        menu, back, yes, no = (410, 553), (235, 318 - 78), (403, 553), (307, 553)
+        def white(y): # (how much there is to read there, over the middle)
+            return sum(min(dot) > 225 for dot in g.picture().crop((165, y - 10, 305, y + 10)).getdata())
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin: all places are taken")
+        # A finger carries the king to where it cannot go, and it is back; then two squares, and the rook comes, too.
+        for to in ("e3", "g1"):
+            g.move(ana, *square("e1"))
+            q.cmd("button", ana.cursor, "left", "down")
+            g.move(ana, *square(to))
+            g.stays("it is still in her hand")
+            q.cmd("button", ana.cursor, "left", "up")
+            if to == "e3":
+                g.stays("the king cannot go there")
+        said("O-O")
+        assert g.board["now"] == "6k1/P1p2ppp/8/6P1/4B3/8/8/3Q1RK1 b - - 1 1", g.board
+        # Not hers any more. Kim's pawn goes two, and is taken in passing.
+        tap(ana, "d1", "d7")
+        g.stays("it is not her turn")
+        tap(kim, "h7", "h5")
+        said("O-O", "h5")
+        assert " w - h6 " in g.board["now"], g.board
+        tap(ana, "g5", "h6")
+        said("O-O", "h5", "gxh6")
+        assert g.board["now"].startswith("6k1/P1p2pp1/7P/8/"), g.board
+        tap(kim, "g8", "h8")
+        said("O-O", "h5", "gxh6", "Kh8")
+        # Kim would like that back: nobody but Ana can say so. It is as it was, and Kim does it again.
+        g.press(kim, *menu)
+        time.sleep(0.3)
+        g.press(kim, *back)
+        g.until(lambda: g.board["ask"] == "back", "the question")
+        q.shot("game-chess-ask")
+        g.press(kim, *yes)
+        g.stays("the one who asks cannot say yes")
+        g.press(ana, *yes)
+        g.until(lambda: g.board["moves"] == ["O-O", "h5", "gxh6"] and g.turn == "Kim" and g.board["ask"] is None, "it to be taken back")
+        tap(kim, "g8", "h8")
+        said("O-O", "h5", "gxh6", "Kh8")
+        # Ana asks for hers, and Kim does not want that.
+        g.press(ana, *menu)
+        time.sleep(0.3)
+        g.press(ana, *back)
+        g.until(lambda: g.board["ask"] == "back", "the question")
+        assert g.board["said"] is None, g.board
+        g.press(kim, *no)
+        # She is told, for three seconds. It is in nobody's way.
+        g.until(lambda: g.board["ask"] is None and g.board["said"] == "Kim would rather leave it as it is", "a no", timeout=2)
+        since = time.monotonic()
+        assert len(g.board["moves"]) == 4 and g.turn == "Ana" and white(553) > 100, (g.board, white(553))
+        q.shot("game-chess-no")
+        g.until(lambda: g.board["said"] is None, "that to go again", timeout=5)
+        assert 2 < time.monotonic() - since < 4.5, time.monotonic() - since
+        # A pawn on the last row: it is asked what it becomes. Somewhere else: nothing, and it is asked again.
+        tap(ana, "a7", "a8")
+        g.until(lambda: g.board["choice"], "the choice")
+        q.shot("game-chess-choice")
+        g.press(ana, *at(240, 500))
+        g.until(lambda: not g.board["choice"], "no choice")
+        assert len(g.board["moves"]) == 4, g.board
+        tap(ana, "a7", "a8")
+        g.until(lambda: g.board["choice"], "the choice")
+        # qoo starts anew in the middle of that, and each of them comes back.
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.board["choice"], "the same game")
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.move(one, 200, 60)
+        g.until(lambda: g.names(away=False) == ["Ana", "Kim"], "both to be back")
+        g.press(ana, *at(240 + 156, 284))
+        said("O-O", "h5", "gxh6", "Kh8", "a8=N")
+        assert g.board["now"].startswith("N6k/2p2pp1/7P/"), g.board
+        tap(kim, "c7", "c6")
+        g.until(lambda: g.turn == "Ana", "Kim's")
+        tap(ana, "d1", "d8")
+        said("O-O", "h5", "gxh6", "Kh8", "a8=N", "c6", "Qd8#")
+        g.until(lambda: g.phase == "lobby", "the end")
+        g.won(Ana=1, Kim=0)
+        # What it was can be read above who has won.
+        assert g.board["over"] == "Checkmate", g.board
+        time.sleep(3.2) # (what rains down is gone)
+        assert white(174) > 100, white(174)
+        q.shot("game-chess-mate")
+        # The next time Kim has white. Ana is at the bottom again: the board is turned.
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Kim" and g.board["white"] == "Kim", "the other colour")
+        turned = True
+        tap(kim, "e1", "g1")
+        said("O-O")
+        q.shot("game-chess-turned")
+        # Ana gives up.
+        g.press(ana, *menu)
+        time.sleep(0.3)
+        g.press(ana, 235, 318 + 78)
+        g.until(lambda: g.phase == "lobby" and g.board["over"] == "Ana gave up", "the end")
+        g.won(Ana=1, Kim=1)
+        # Alone, against the computer: it answers soon, and does not mind if a move is taken back.
+        time.sleep(1.6)
+        turned = False
+        g.alone(ana)
+        g.until(lambda: g.phase == "play" and g.names(bot=True), "the computer")
+        tap(ana, "e1", "g1")
+        g.until(lambda: len(g.board["moves"]) == 2 and g.turn == "Ana", "its answer", timeout=3)
+        g.press(ana, *menu)
+        time.sleep(0.3)
+        g.press(ana, 235, 318 - 39) # (there is no draw to offer)
+        g.until(lambda: g.board["moves"] == [] and g.turn == "Ana", "hers and its own to be taken back")
+
+
+def test_game_chess_phone():
+    """What is no move is large enough on a phone held sideways. Beside the board, if there is room, it is there in words; to give up
+    takes two presses. A draw: who asks is told no, also if the other one just goes on; it stays while who asks moves."""
+    more = "(g) => ({board: {moves: g.list.map((m) => m.text), ask: g.ask?.what ?? null, said: said?.text ?? null, over: g.over?.text ?? null}})"
+    source = library_source("chess")
+    with Session("game-chess-phone") as q:
+        known = source.replace("by((p) => setMenu(", "by((p) => (console.log('menu'), setMenu)(")
+        assert known != source
+        g = Heard(q, known, more)
+        ana, kim = Own(q.s, "Ana", "844x390", touch=True), Own(q.s, "Kim", "390x844", touch=True)
+        for one in (ana, kim):
+            one.cmd("view", "near", g.w["id"]) # (Fit to my screen)
+            time.sleep(0.3)
+            g.press(one)
+        g.until(lambda: g.phase == "play", "it to begin")
+        assert ana.see()["zoom"] < 0.6, ana.see()
+        x, y = g.spot(ana, 410, 553)
+        menus = lambda: open(q.log).read().count("widget: menu\n")
+        for n, (dx, dy) in enumerate(((-19, -19), (19, -19), (-19, 19), (19, 19))):
+            q.cmd("click", ana.cursor, x + dx, y + dy)
+            wait_for(lambda: menus() == n + 1, lambda: f"a press {dx}, {dy} beside the middle of it")
+            time.sleep(0.2)
+            q.cmd("click", ana.cursor, x + dx, y + dy) # (away with it)
+            time.sleep(0.2)
+    with Session("game-chess-beside") as q:
+        g = Heard(q, re.sub(r"size: \[\d+, \d+\]", "size: [900, 500]", source, count=1), more)
+        k = (500 - 70) / 594
+        square = lambda name: (450 + (("abcdefgh".index(name[0]) + 0.5) * 60 - 240) * k, 46 + 227 + (44 + (8.5 - int(name[1])) * 60 - 297) * k)
+        bottom = 46 + 227 + (44 + 480 - 297) * k
+        back, draw, give = ((740, bottom - 29 - 67 * i) for i in (2, 1, 0))
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin")
+        def go(who, a, b, n):
+            for name in (a, b):
+                g.press(who, *square(name))
+                time.sleep(0.1)
+            g.until(lambda: len(g.board["moves"]) == n, f"{a} {b}")
+        g.press(ana, *draw)
+        g.until(lambda: g.board["ask"] == "draw", "the offer")
+        go(ana, "e2", "e4", 1)
+        assert g.board["ask"] == "draw" and g.board["said"] is None, g.board
+        q.shot("game-chess-beside")
+        go(kim, "a7", "a6", 2)
+        g.until(lambda: g.board["ask"] is None and g.board["said"] == "Kim would rather play on", "Kim to have said no", timeout=1)
+        g.press(kim, *back)
+        g.until(lambda: g.board["ask"] == "back", "the question")
+        go(ana, "d2", "d4", 3)
+        g.until(lambda: g.board["ask"] is None and g.board["said"] == "Ana would rather leave it as it is", "Ana to have said no", timeout=1)
+        # Once is not enough, and neither is once each.
+        g.press(ana, *give)
+        time.sleep(0.2)
+        g.press(kim, *give)
+        g.stays("nobody has given up yet")
+        g.press(kim, *give)
+        g.until(lambda: g.phase == "lobby" and g.board["over"] == "Kim gave up", "the end")
+        g.won(Ana=1, Kim=0)
+
+
+def test_game_chess_rules():
+    """All moves there are, counted; how they are written; each of the ways to end; the computer against itself, and what it sees."""
+    source = library_source("chess").replace("export default function Chess(", "function Chess(")
+    counts = [["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 4, 197281], ["r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 3, 97862],
+              ["8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 4, 43238], ["r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 3, 9467],
+              ["rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 3, 62379],
+              ["r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", 3, 13744]]
+    told = told_by(source, """
+const COUNTS = %s, sums = COUNTS.map(() => 0);
+const jobs = COUNTS.flatMap(([text, deep], i) => legal(read(text)).map((m) => ({ i, m, deep })));
+function count(pos, deep) { let n = 0; for (const m of moves(pos)) { if (make(pos, m)) n += deep > 1 ? count(pos, deep - 1) : 1; undo(pos); } return n; }
+export default function Counted() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    for (const since = Date.now(); jobs.length && Date.now() - since < 600;) {
+      const j = jobs.shift(), pos = read(COUNTS[j.i][0]), was = JSON.stringify(pos);
+      make(pos, j.m); sums[j.i] += count(pos, j.deep - 1); undo(pos);
+      if (JSON.stringify(pos) !== was) tell("not as it was");
+    }
+    if (jobs.length) setN(n + 1); else tell(sums);
+  }, [n]);
+  return null;
+}""" % json.dumps(counts))
+    assert told == [[n for _, _, n in counts]], told
+    told = told_by(source, """
+const move = (pos, name) => legal(pos).find((m) => called(pos, m) === name);
+const played = (text, names) => { const pos = read(text), past = [write(pos)]; for (const name of names) { const m = move(pos, name); if (m === undefined) return "no " + name; make(pos, m); past.push(write(pos)); } return [over(pos, past), past[past.length - 1]]; };
+const knights = ["Nf3", "Nf6", "Ng1", "Ng8"];
+function best(text, seed) { Math.random = () => (seed = (seed * 16807) %% 2147483647) / 2147483647; const pos = read(text), steps = think(read(text), [text], LEVELS.Well()); let at, most = 0; do { const was = looked; at = steps.next(); most = Math.max(most, looked - was); } while (!at.done); return [called(pos, at.value), most]; }
+export default function Ends() {
+  useEffect(() => {
+    tell(played(%s, ["f3", "e5", "g4", "Qh4#"])[0]);
+    tell(played("7k/5Q2/8/6K1/8/8/8/8 w - - 0 1", ["Kg6"])[0]);
+    tell(played(%s, [...knights, ...knights])[0]);
+    tell(played(%s, [...knights, "Nf3", "Nf6"])[0]);
+    tell(played("7k/8/8/8/8/8/R7/K7 w - - 98 90", ["Ra3", "Kg7"])[0]);
+    tell(played("7k/8/8/8/8/8/R7/K7 w - - 98 90", ["Ra3"])[0]);
+    tell(played("7k/8/8/8/8/2n5/1P6/K7 w - - 0 1", ["bxc3"])[0]);
+    tell(played("7k/8/8/8/8/2n5/1N6/K7 b - - 0 1", ["Na4", "Nxa4"])[0]);
+    tell(played("7k/8/5b2/8/8/2p5/1P6/K1B5 w - - 0 1", ["bxc3", "Bxc3+"])[0]);
+    tell(played("7k/8/8/3b4/8/8/8/K1B5 w - - 0 1", ["Bb2+"])[0]);
+    const names = (text, which) => legal(read(text)).map((m) => called(read(text), m)).filter((n) => which.test(n)).sort();
+    tell(["r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "4k3/8/8/8/8/8/3p4/R3K2R w KQ - 0 1", "4k3/8/8/8/8/8/6p1/R3K2R w KQ - 0 1", "1r2k3/8/8/8/8/8/8/R3K2R w Q - 0 1"].map((t) => names(t, /^O/)));
+    tell([names("6k1/8/8/8/8/8/1R3R2/4K3 w - - 0 1", /^R.?d2/), names("6k1/8/8/8/R7/8/8/R3K3 w - - 0 1", /^R.?a2/)]);
+    tell([best("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", 3), best("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", 5), best("rnb1kbnr/pppp1ppp/8/4p3/4P2q/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3", 7)]);
+  }, []);
+  return null;
+}""" % ((json.dumps(counts[0][0]),) * 3))
+    less, same = "A draw: too little is left to win", "A draw: the same position three times"
+    assert told[:10] == ["mate", "A draw: no move is left", same, None, "A draw: fifty moves with nothing taken", None, None, less, less, None], told
+    assert told[10:12] == [[["O-O", "O-O-O"], [], ["O-O-O"], ["O-O-O"]], [["Rbd2", "Rfd2"], ["R1a2", "R4a2"]]], told[10:12]
+    assert [m for m, _ in told[12]] == ["Ra8#", "Qxf7#", "Nxh4"] and max(n for _, n in told[12]) < 4000, told[12]
+    told = alone(library_source("chess"), 20, people=2, more="(g) => ({moves: g.list.length, how: g.won_[0], mate: g.over.mate})")
+    for seat in (0, 1):
+        assert sum(x["won"] == [seat] for x in told) >= 3, (seat, told)
+    assert all(x["moves"] > 8 and (x["mate"] >= 0 or x["how"].startswith("A draw: ")) for x in told), told
+
+
+def test_game_fireflies():
+    """A race with a die: what goes by itself, what one chooses by finger, caught and not caught, a six, somebody who is away,
+    qoo that starts anew, all home; and the computer, quick, and against itself."""
+    source = library_source("fireflies")
+    with Session("game-fireflies") as q:
+        known = (source.replace("1 + Math.floor(Math.random() * 6)", "(DICE.shift() ?? 1 + Math.floor(Math.random() * 6))")
+                 .replace("p.lights = [1, ...Array(LIGHTS - 1).fill(0)];", "{ p.lights = g.round > 1 ? [1, ...Array(LIGHTS - 1).fill(0)] : [[0, 10, 25, 25], [0, 2, 25, 25]][p.seat]; p.points = p.lights.filter((n) => n === HOME).length; }")
+                 + "\nconst DICE = [4, 6, 4, 2, 1, 6, 5, 1, 6, 6, 6, 6, 1, 1];\n")
+        assert known.count("DICE.shift()") == 1 and "[0, 10, 25, 25]" in known
+        known = known.replace("function draw(c, g) {", "function draw(c, g) { console.log('says ' + (sign(g)?.text ?? ''));")
+        g = Heard(q, known, """(g) => ({board: {step: g.step, die: g.die?.n, lights: g.players.map((p) => p.lights), flower: LEAVES[15], sign: [lantern(1)[1] + 37, SIGN - 14, SIGN + 14, DIE - 30],
+            can: choices(g, g.turn).map((c) => [c.n, ...(c.n ? spot(g, g.turn, c.i, c.n) : grass(corner(g, g.turn)))])}})""")
+        k = min((460 - 24) / 480, (560 - 70) / 550)
+        at = lambda x, y: (230 + (x - 240) * k, 46 + 257 + (y - 275) * k)
+        where = lambda n: at(*next(c[1:] for c in g.board["can"] if c[0] == n))
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        def throw(who, n, *can):
+            g.press(who, *at(240, 275))
+            g.until(lambda: g.board["step"] != "roll" and g.board["die"] == n, f"a {n}", timeout=2)
+            if can:
+                g.until(lambda: sorted(c[0] for c in g.board["can"]) == list(can), f"{can} to choose from")
+                time.sleep(0.65) # (it comes to rest)
+        def now(turn, *lights):
+            g.until(lambda: g.turn == turn and g.board["step"] == "roll" and g.board["lights"] == list(lights), f"{turn}: {lights}", timeout=4)
+        def says(text, timeout=1):
+            told = lambda: [x for x in open(q.log).read().split("\n")[:-1] if x.startswith("widget: says ")][-1][13:]
+            wait_for(lambda: told() == text, lambda: f"{text}: {told()}", timeout=timeout)
+        def ring(): # (a light on that flower is in a ring of gold)
+            red, green, blue = g.picture().getpixel(tuple(round(v) for v in at(g.board["flower"][0], g.board["flower"][1] - 29)))
+            return red > 210 and green > 170 and blue < 160
+        for one in (ana, kim, ana):
+            g.press(one)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin")
+        g.press(kim, *at(240, 275))
+        g.stays("it is not their turn")
+        says("Press to throw")
+        assert sorted(g.board["sign"]) == g.board["sign"], ("what is said goes across the lanterns, or the die", g.board["sign"])
+        throw(ana, 4, 0, 10)
+        g.press(ana, *at(240, 275))
+        g.stays("nobody is there")
+        says("Tap a light")
+        assert not ring()
+        q.shot("game-fireflies")
+        g.press(ana, *where(10))
+        now("Kim", [0, 14, 25, 25], [0, 0, 25, 25]) # (Kim’s was there: caught)
+        says("Ana caught Kim")
+        says("Press to throw", timeout=3)
+        # With nothing to choose it goes by itself. After a six it is theirs again.
+        throw(kim, 6)
+        now("Kim", [0, 14, 25, 25], [0, 6, 25, 25])
+        says("Six: once more")
+        throw(kim, 4, 0, 6)
+        # Kim goes and comes back, puts a finger on one of them, and thinks better of it.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *at(240, 275))
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.move(kim, *where(6))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.move(kim, *where(0))
+        g.stays("the finger is still down")
+        q.cmd("button", kim.cursor, "left", "up")
+        now("Ana", [0, 14, 25, 25], [4, 6, 25, 25])
+        # On a flower nobody is caught, and one can see that. (Kim’s is on it now.)
+        time.sleep(0.2)
+        assert ring()
+        throw(ana, 2, 0, 14)
+        g.press(ana, *where(14))
+        now("Kim", [0, 16, 25, 25], [4, 6, 25, 25])
+        says("Flowers are safe")
+        # qoo starts anew while Kim chooses: the die lies as it lay.
+        throw(kim, 1, 4, 6)
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.turn == "Kim" and g.board["die"] == 1 and len(g.board["can"]) == 2 and g.one("Kim")["away"], "the same game")
+        ana, kim = Own(q.s, "Ana", "1000x800", touch=True), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.move(one, *at(240, 275))
+        g.until(lambda: not g.names(away=True), "both to be back")
+        g.press(kim, *where(6))
+        now("Ana", [0, 16, 25, 25], [4, 7, 25, 25])
+        # On to the end. (The same numbers again, since it has begun anew.) Who comes past the last leaf is home, whatever is left of it.
+        for who, n, can, take, lights in ((ana, 4, (0, 16), 16, ([0, 20, 25, 25], [4, 7, 25, 25])), (kim, 6, (4, 7), 7, ([0, 20, 25, 25], [4, 13, 25, 25])),
+                                          (kim, 4, (4, 13), 13, ([0, 20, 25, 25], [4, 17, 25, 25])), (ana, 2, (0, 20), 20, ([0, 22, 25, 25], [4, 17, 25, 25])),
+                                          (kim, 1, (4, 17), 4, ([0, 22, 25, 25], [5, 17, 25, 25])), (ana, 6, (0, 22), 22, ([0, 25, 25, 25], [5, 17, 25, 25])),
+                                          (ana, 5, (), None, ([5, 25, 25, 25], [5, 0, 25, 25])), (kim, 1, (0, 5), 5, ([5, 25, 25, 25], [6, 0, 25, 25])),
+                                          (ana, 6, (), None, ([11, 25, 25, 25], [6, 0, 25, 25])), (ana, 6, (), None, ([17, 25, 25, 25], [6, 0, 25, 25])),
+                                          (ana, 6, (), None, ([23, 25, 25, 25], [6, 0, 25, 25]))):
+            throw(who, n, *can)
+            if can:
+                g.press(who, *where(take))
+            now("Ana" if (who is ana) == (n == 6) else "Kim", *lights)
+        assert g.one("Ana")["points"] == 3 and g.one("Kim")["points"] == 2, g.players
+        throw(ana, 6)
+        g.until(lambda: g.phase == "lobby", "all home")
+        g.won(Ana=1, Kim=0)
+        # The same one against the computer: that is done in a moment.
+        time.sleep(1.6)
+        g.alone(ana)
+        g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names(bot=True), "the computer")
+        # (It begins this time, and has had its one.) One of each is out already, so there is something to choose at once: also with
+        # a one, that brings another one to the same leaf.
+        assert g.board["lights"][0] == [1, 0, 0, 0] and sum(g.board["lights"][1]) == 2, g.board
+        throw(ana, 1, 0, 1)
+        g.press(ana, *where(0))
+        g.until(lambda: sorted(g.board["lights"][0]) == [0, 0, 1, 1], "two on one leaf")
+        g.until(lambda: g.turn == "Ana" and sum(g.board["lights"][1]) > 2, "its turn to be over", timeout=6)
+    more = "(g) => ({lights: g.players.map((p) => p.lights), throws: g.throws})"
+    counted = source.replace("  g.step = \"go\";\n", "  g.step = \"go\"; g.throws = (g.throws ?? 0) + 1;\n")
+    assert counted != source
+    # (Every flight that there is to choose goes ahead, and there is always one.)
+    counted, was = counted.replace("function pick(g, p, all) {", "function pick(g, p, all) { if (!all.length || all.some((c) => !(c.n < HOME && c.to > c.n && c.to <= HOME))) throw new Error('nothing comes of it');"), counted
+    assert counted != was
+    told = alone(counted, 30, more=more)
+    for x in told:
+        assert x["points"][x["won"][0]] == 4 and sorted(x["points"])[-2] < 4 and all(0 <= n <= 25 for l in x["lights"] for n in l), x
+    for n, most in ((2, 110), (3, 180), (4, 250)): # (nobody should sit at it for ever)
+        long = [x["throws"] for x in told if x["count"] == n]
+        assert len(long) == 10 and sum(long) / 10 < most, (n, long)
+    told = alone(counted, 30, people=2, more=more)
+    assert all(8 <= sum(x["won"] == [seat] for x in told) <= 22 for seat in (0, 1)), told
+    # It does not play by chance: against one that does it wins nearly always.
+    told = alone(source.replace("go(g, p, pick(g, p, all))", "go(g, p, p.seat ? all[Math.floor(Math.random() * all.length)] : pick(g, p, all))"), 30, people=2)
+    assert sum(x["won"] == [0] for x in told) >= 22, [x["won"] for x in told]
+
+
+def told_by(source, js):
+    """What a widget without a window says (`tell(…)`), once it has done what `js` says."""
+    path = os.path.join(tempfile.mkdtemp(), "alone.jsx")
+    with open(path, "w") as f:
+        f.write(source + "\nconst tell = (what) => console.log(`told ${JSON.stringify(what)}`);\n" + js)
+    own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+    js = {"QOO_WIDGETS_JS": f"{FROM}/js"} if os.path.isdir(f"{FROM}/js") else {}
+    r = subprocess.run([own, "--check", path], capture_output=True, text=True, env={**os.environ, "QOO_WIDGET_LOG": "1", **js})
+    assert r.returncode == 0, (r.stdout[-600:], r.stderr[-600:])
+    return [json.loads(x.split("told ", 1)[1]) for x in r.stderr.splitlines() if x.startswith("widget: told ")]
+
+
+ALONE = """
+/* The computer against itself: the rules as they are, without a window and with a clock of its own. */
+function useGame(rules) {
+  const [n, setN] = useState(0), all = useRef(null);
+  all.current ??= itsRounds(rules);
+  useEffect(() => { const since = Date.now(); let step; do step = all.current.next(); while (!step.done && Date.now() - since < 900); if (!step.done) setN(n + 1); }, [n]);
+  return {};
+}
+let its = null;
+const setTimeout = (fn, ms) => its.later(ms, fn);
+function* itsRounds(rules) { for (let n = 1; n <= ROUNDS; n++) yield* itsRound(rules, n); }
+function* itsRound(rules, n) {
+  let seed = n * 7919 + FROM;
+  Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const waits = [], [w, h] = typeof rules.field === "function" ? rules.field(460, 480) : rules.field, count = PEOPLE ?? 2 + (n % (rules.players[1] - 1));
+  const g = (its = { phase: "play", w, h, round: n, now: 1000, clock: 0, time: 0, points: 0, turn: null, animate() {}, repaint() {}, burst() {}, float() {},
+    later(ms, fn) { waits.push({ at: g.now + ms, fn }); },
+    next(p) { const all = g.players.length, at = g.players.indexOf(g.turn); g.turn = p ?? Array.from({ length: all }, (_, i) => g.players[(at + 1 + i) % all]).find((q) => !q.out) ?? g.turn; },
+    end(won) { g.phase = "over"; g.won_ = [].concat(won ?? []).map((p) => p.seat ?? p); } });
+  g.players = Array.from({ length: count }, (_, i) => ({ id: 0, who: "", name: "ABCD"[i], color: "#4299ff", ink: "#000000", seat: i, points: 0, bot: true, agent: false, away: false, out: false, at: { x: w / 2, y: h / 2 }, down: false, way: { x: 0, y: 0 } }));
+  const ours = [...Object.keys(g), "won_"];
+  rules.start(g);
+  g.turn ??= g.players[(n - 1) % count];
+  let steps = 0;
+  for (; g.phase === "play"; steps++) {
+    if (steps > 6000) throw new Error(`round ${n} does not end`);
+    /* (What is on it has to be plain: that is how it is kept until tomorrow.) */
+    if (steps % 16 === 0) { const own = Object.fromEntries(Object.entries(g).filter(([k, v]) => !ours.includes(k) && v !== undefined)), plain = JSON.stringify(own); if (!alike(own, JSON.parse(plain))) throw new Error("not plain: " + plain.slice(0, 300)); }
+    if (waits.length) { const next = waits.reduce((a, b) => (b.at < a.at ? b : a)); waits.splice(waits.indexOf(next), 1); g.now = Math.max(g.now, next.at); next.fn(); } else { g.now += 650; rules.bot(g, g.turn, 0); }
+    yield;
+  }
+  tell({ n, count, won: g.won_, points: g.players.map((p) => p.points), steps, seconds: Math.round(g.now / 1000), ...(MORE)(g) });
+}
+const alike = (a, b) => (typeof a !== "object" || a === null ? Object.is(a, b) : typeof b === "object" && b !== null && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => alike(a[k], b[k])));
+function Game() { return null; }
+"""
+
+
+def alone(source, rounds=20, people=None, more="() => ({})", seed=0):
+    """What came of so many rounds that the computer plays against itself, each from a seed of its own."""
+    told = told_by(source, ALONE.replace("ROUNDS", str(rounds)).replace("PEOPLE", str(people or "null")).replace("FROM", str(seed)).replace("MORE", more))
+    assert len(told) == rounds, told[-3:]
+    return told
+
+
+def test_game_quits():
+    """Somebody does not want to go on where others can come in at any time: nobody is left without anyone to play with."""
+    source = """
+export const widget = {name: "Quits", size: [480, 420]};
+export default function Quits() {
+  const game = useGame({players: [2, 4], BOT join(g, p) { p.joined = true; }, step(g, dt) {}});
+  return <Game of={game} how="Press." draw={(c, g) => g.players.forEach((p) => g.name(c, p, g.w / 2, 60 + p.seat * 40))} />;
+}
+"""
+    for bot in ("bots: true, bot(g, p) {}, ", ""):
+        with Session("game-quits") as q:
+            g = Played(q, source.replace("BOT ", bot), "(g) => ({board: g.players.filter((p) => p.joined).length})")
+            ana, kim = q.s.new_cursor("Ana"), q.s.new_cursor("Kim")
+            for one in (ana, kim, ana):
+                g.press(one)
+                time.sleep(0.2)
+            g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"], "both to play")
+            for _ in range(2): # (twice: that is meant)
+                g.press(kim, 110, 22)
+                time.sleep(0.2)
+            if bot:
+                g.until(lambda: g.names(bot=False) == ["Ana"] and len(g.names(bot=True)) == 1 and g.board == 2, "the computer in Kim's place")
+                assert g.phase == "play"
+            else:
+                g.until(lambda: g.phase == "lobby", "the end")
+                assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {"Ana": 1, "Kim": 0}, q.data(g.id)
+
+
+def test_game_letters():
+    """Where a letter says whose something is, two who begin with the same one have the first that differs as well."""
+    r = kit_alone(library_source("ring"), """sit(g, 4);
+      const all = (...names) => { names.forEach((n, i) => { g.players[i].name = n; }); return g.players.map(g.sign); };
+      return [all("Alex", "Kim", " ana", "Émile"), all("Alex", "Alexa", "Ana", "Kim"), all("Jo", "Jo", "J", "jan"), all("Kim", "Kim Lee", "", "Ana")];""", '{"others": 2}')
+    assert r == [["Al", "K", "An", "É"], ["Al", "Aa", "An", "K"], ["Jo", "Jo", "J", "Ja"], ["Ki", "Kl", "?", "A"]], r
+
+
+KIT_ALONE = """
+const ALONE = (() => {
+  let t = 1000, ids = 0, timers = [], one = null;
+  const around = new Map(), parts = {};
+  return { around,
+    inside: { around, ears: new Set(), holding: new Map(), hook: (make) => (one ??= make()), meta: () => widget, sample: () => null, still: () => false,
+      native: { now: () => t, dirty() {}, redraw() {}, pointers: () => [], icon: () => "" },
+      part: (key, first) => (parts[key] ??= { value: first, set(v) { this.value = v; } }),
+      later(fn, ms = 0) { timers.push({ id: ++ids, fn, at: t + ms }); return ids; },
+      never(id) { timers = timers.filter((x) => x.id !== id); } },
+    on(ms) { t += ms; for (const x of timers.filter((x) => x.at <= t)) { timers = timers.filter((y) => y !== x); x.fn(); } } };
+})();
+(KIT)(ALONE.inside);
+/* So many people sit down and it begins. on(hands) is one picture further: where hands(g, p, dt) puts p.at, they point.
+   (on(hands, 0.05): where pictures come slowly.) */
+function sit(g, people = 1, seed = 1) {
+  Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const e = g.$, every = 1 / (e.rules.fps ?? 30), { around } = ALONE, press = (by) => e.drag({ phase: "start", by, x: 200, y: 200, dx: 0, dy: 0, button: 0 });
+  around.clear();
+  for (let i = 0; i < people; i++) around.set(i + 1, { id: i + 1, who: "w" + i, name: ["Ana", "Kim", "Robin", "Alex", "Sam", "Jo", "Mika", "Noa"][i], color: "#4299ff" });
+  ALONE.on(2000);
+  for (const by of around.values()) press(by);
+  if (g.phase === "lobby") press(around.get(1));
+  const on = (hands, dt = every) => {
+    ALONE.on(dt * 1000);
+    if (e.paused) press(around.get(1)); // (their real pointers never move)
+    if (g.phase === "play" && hands) for (const p of g.players) if (!p.bot && !p.out) hands(g, p, dt);
+    e.frame(dt);
+  };
+  while (g.phase !== "play") on();
+  return { e, dt: every, on };
+}
+/* A whole round, in which the computer plays for them if `hands` do not. */
+function* round(g, { people, seed, hands = g.$.rules.bot, watch, longest = 400 }) {
+  const { e, dt, on } = sit(g, people, seed);
+  for (let n = 1; n * dt < longest; n++) {
+    on(hands);
+    watch?.(g, n * dt);
+    if (g.phase === "lobby") return { won: e.outcome.won.map((p) => p.seat), seconds: Math.round(n * dt), points: g.players.map((p) => p.points) };
+    if (n % 100 === 0) yield;
+  }
+  throw new Error("it does not end: " + JSON.stringify(g.players.map((p) => [p.name, p.points, p.x, p.y])));
+}
+function Alone({ g }) {
+  const all = useRef(null), [n, go] = useState(0);
+  all.current ??= (function* () { SCRIPT })();
+  useEffect(() => { // (a little at a time: what takes long is taken for stuck)
+    for (const until = Date.now() + 700; Date.now() < until;) { const r = all.current.next(); if (r.done) return console.log("ALONE " + JSON.stringify(r.value)); }
+    go(n + 1);
+  }, [n]);
+  return <Text>{n}</Text>;
+}
+"""
+
+
+def kit_alone(source, script, settings="{}"):
+    """A game without a window, in the kit that all of them have but with a clock of its own, so that an
+    evening takes a second. `script` is what happens (`g`: what its rules know), and what it returns comes back."""
+    with open(f"{HERE}/../js/game.jsx") as f:
+        kit = f.read().strip()
+    assert source.count("return <Game") == 1
+    whole = source.replace("return <Game", "return <Alone g={game} />; <Game") + KIT_ALONE.replace("(KIT)", f"({kit})").replace("SCRIPT", script)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+        f.write(whole)
+        f.flush()
+        own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        r = subprocess.run([own, "--check", "--settings", settings, f.name], capture_output=True, text=True,
+                           env={**os.environ, "QOO_WIDGET_LOG": "1", "QOO_WIDGETS_JS": f"{HERE}/../js"}, timeout=120)
+    said = re.search("ALONE (.*)", r.stderr)
+    assert r.returncode == 0 and said, (r.returncode, r.stdout[-1500:], r.stderr[-1500:])
+    return json.loads(said[1])
+
+
+def test_game_airhockey():
+    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner, no puck gets
+    into a hand or jumps, also between two that hold it; each side can win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
+    source = library_source("airhockey")
+    # How near the pucks have come to a hand (1: they touch), and how much further than they can fly and were pushed they got in a picture.
+    watch = """const last = new Map(), seen = { near: 9, jump: -9 }, check = (g, dt = 1 / 60) => {
+        for (const b of g.pucks) {
+          const was = g.table === last.table && last.get(b);
+          let push = 0;
+          for (const p of g.players) {
+            const d = Math.hypot(b.x - p.x, b.y - p.y) / BOTH;
+            seen.near = Math.min(seen.near, d);
+            if (d < 1.9) push = Math.max(push, Math.hypot(p.mx ?? 0, p.my ?? 0));
+          }
+          if (was) seen.jump = Math.max(seen.jump, Math.hypot(b.x - was[0], b.y - was[1]) - FASTEST * dt - push);
+          last.set(b, [b.x, b.y]);
+        }
+        last.table = g.table;
+      };
+      """
+    r = kit_alone(source, """
+      const { on } = sit(g, 2), p = g.players[0], t = g.table, x0 = t.cx, y0 = t.cy + t.hh * 0.5, r = { through: 0, missed: 0, held: 0, hard: [], over: 0 };
+      const put = (x, y, hx, hy, vx = 0, vy = 0) => {
+        for (const o of g.players) o.points = 0;
+        g.pucks = [];
+        g.calm = 0;
+        serve(g);
+        Object.assign(p, { x: hx, y: hy, vx: 0, vy: 0 });
+        return Object.assign(g.pucks[0], { x, y, vx, vy, wait: 0 });
+      };
+      const go = (x, y, dt) => on((g, q) => { q.at = q === p ? { x, y } : { x: t.cx, y: 0 }; }, dt);
+      for (let i = 0; i < 300; i++) { // as fast as can be, from everywhere, while it lies there or flies
+        const a = Math.random() * 7, c = Math.cos(a), s = Math.sin(a), far = 60 + Math.random() * 90, off = (Math.random() - 0.5) * 60, v = i % 2 ? 1400 : 0;
+        const b = put(x0, y0, x0 - c * far - s * off, y0 - s * far + c * off, (Math.random() - 0.5) * v, (Math.random() - 0.5) * v);
+        let least = 1e9;
+        for (let k = 0; k < 16 && g.pucks.includes(b); k++) { go(x0 + c * 300, y0 + s * 300, i % 3 ? 0.05 : undefined); least = Math.min(least, Math.hypot(b.x - p.x, b.y - p.y)); }
+        if (least < BOTH - 3) r.through++;
+        if (!v && !b.by) r.missed++;
+      }
+      yield;
+      for (const [dx, dy] of [[1, 1], [-1, 1], [0.6, 1], [1, 0.5], [-1, 0.3]]) { // held against the edge
+        const x = x0 + dx * (t.hw - 30), y = t.cy + dy * (t.hh - 30), b = put(x, y, x - dx * 80, y - dy * 80);
+        let n = 0;
+        while (n < 600 && g.pucks.includes(b) && Math.hypot(b.x - x, b.y - y) < 90) { n++; go(x + dx * 60, y + dy * 60); }
+        r.held = Math.max(r.held, n / 60);
+      }
+      for (const fast of [100, 400, 1400]) {
+        const b = put(x0, y0, x0, y0 + 90);
+        let most = 0;
+        for (let k = 0, y = y0 + 90; k < 90 && b.y > t.cy; k++) { y = Math.max(y - fast / 60, y0 - 60); go(x0, y); most = Math.max(most, Math.hypot(b.vx, b.vy)); }
+        r.hard.push(Math.round(most));
+      }
+      for (let k = 0; k < 60; k++) go(x0, 0);
+      r.over = t.cy - p.y;
+      const far = put(x0, t.cy, x0, t.cy + 200); // (where nobody moves it)
+      for (let k = 0; k < 200; k++) go(x0, t.cy + 200);
+      r.moved = Math.hypot(far.x - x0, far.y - t.cy);
+      return r;""")
+    assert r["through"] == 0 and r["missed"] == 0 and r["held"] < 1, r
+    assert 100 < r["hard"][0] < 260 and 350 < r["hard"][1] < 650 and r["hard"][1] + 60 < r["hard"][2] <= 760, r
+    assert r["over"] < -30 and r["moved"] > 20, r
+    for people, where in ((2, "[i % 2 ? 1 : -1, 0]"), (4, "[i % 2 ? 1 : -1, i % 4 > 1 ? 1 : -1]")): # two of them hold it: with two at a long side, with four in a corner
+        r = kit_alone(source, watch + """const { on } = sit(g, PEOPLE), t = g.table, two = t.two, held = [];
+          for (let i = 0; i < 60; i++) {
+            const [a, b] = WHERE, x = t.cx + a * (two ? t.hw - PUCK : t.hw * 0.75), y = t.cy + b * t.hh * 0.75, dt = i % 3 ? 1 / 60 : 0.05;
+            g.pucks = [];
+            g.calm = 0;
+            serve(g);
+            const one = Object.assign(g.pucks[0], { x: x - a * 20, y: y - b * 20, vx: 0, vy: 0, wait: 0 });
+            for (const p of g.players) { p.points = 0; [p.x, p.y] = home(place(g, p), 60); }
+            const away = (p) => Math.hypot(place(g, p).x - x, place(g, p).y - y), both = [...g.players].sort((p, q) => away(p) - away(q)).slice(0, 2);
+            const to = both.map(() => [(Math.random() - 0.5) * 50, (Math.random() - 0.5) * 50]);
+            let n = 0;
+            for (let k = 0; k * dt < 3; k++) {
+              on((g, p) => { const j = both.indexOf(p), [hx, hy] = home(place(g, p)); p.at = j < 0 ? { x: hx, y: hy } : i % 4 > 2 ? { x: one.x + to[j][0], y: one.y + to[j][1] } : { x: x + to[j][0], y: y + to[j][1] }; }, dt);
+              check(g, dt);
+              if (g.pucks.includes(one) && Math.hypot(one.x - x, one.y - y) < 90) n++;
+            }
+            held.push(n * dt);
+            if (i % 10 === 0) yield;
+          }
+          return { ...seen, mean: held.reduce((a, v) => a + v, 0) / held.length };""".replace("PEOPLE", str(people)).replace("WHERE", where))
+        assert r["near"] > 0.8 and r["jump"] < 1 and r["mean"] < 2, (people, r)
+    r = kit_alone(source, """const { on } = sit(g, 2), { cx, cy } = g.table; // a new one while both hands, and their pointers, are in the middle
+      for (let k = 0; k < 90; k++) on((g, p) => { p.at = { x: cx, y: cy }; g.pucks = []; });
+      serve(g);
+      const [b] = g.pucks, was = [b.x, b.y], free = Math.min(...g.players.map((p) => Math.hypot(p.x - b.x, p.y - b.y))) - BOTH;
+      for (let k = 0; k < 40; k++) on((g, p) => { p.at = { x: b.x, y: b.y }; }); // (and nobody gets into it while it waits)
+      return { free, off: Math.hypot(b.x - cx, b.y - cy), still: b.x === was[0] && b.y === was[1], near: Math.min(...g.players.map((p) => Math.hypot(p.x - b.x, p.y - b.y))) / BOTH };""")
+    assert r["free"] > 5 and r["off"] < 170 and r["still"] and r["near"] > 0.99, r
+    for people in (2, 3, 4):
+        rounds = kit_alone(source, watch + """const all = [];
+          for (let i = 0; i < 20; i++) {
+            let calm = 0, longest = 0, out = 0;
+            Object.assign(seen, { near: 9, jump: -9 });
+            last.clear();
+            all.push({...yield* round(g, { people: PEOPLE, seed: 50 + i, watch(g) {
+              const { cx, cy, hw, hh } = g.table;
+              check(g);
+              if (g.pucks.some((b) => Math.abs(b.x - cx) > hw + 30 || Math.abs(b.y - cy) > hh + 30)) out++;
+              calm = g.pucks.some((b) => b.wait > 0 || Math.hypot(b.vx, b.vy) > 60) ? 0 : calm + 1 / 60;
+              longest = Math.max(longest, calm);
+            } }), ...seen, longest, out, table: g.table.two });
+          }
+          return all;""".replace("PEOPLE", str(people)))
+        assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
+        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and x["near"] > 0.8 and x["jump"] < 1 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
+
+    # They play for a while, and then nobody does anything any more: what is on its way then does not roll about, but goes into a goal.
+    for people in (2, 4):
+        r = kit_alone(source, """let longest = 0, goals = 0;
+          for (let i = 0; i < 16; i++) {
+            const { on } = sit(g, PEOPLE, 100 + i * 37), since = new Map();
+            for (let k = 0; k < 200 + i * 40; k++) { for (const p of g.players) p.points = 0; on(think); }
+            for (let k = 0; k < 60 * 20; k++) {
+              for (const p of g.players) p.points = 0;
+              const were = g.pucks;
+              on((g, p) => { [p.at.x, p.at.y] = home(place(g, p), 200); p.at.x += place(g, p).tx * 200; p.at.y += place(g, p).ty * 200; }); // (out of the way)
+              goals += were.filter((b) => !g.pucks.includes(b)).length;
+              for (const b of g.pucks) {
+                const met = b.wait > 0 || g.players.some((p) => Math.hypot(p.x - b.x, p.y - b.y) < BOTH + 1);
+                since.set(b, met ? 0 : (since.get(b) ?? 0) + 1 / 60);
+                longest = Math.max(longest, since.get(b));
+              }
+              if (k % 300 === 0) yield;
+            }
+          }
+          return { longest, goals };""".replace("PEOPLE", str(people)))
+        assert r["longest"] < 5 and r["goals"] > 16 * 4, (people, r)
+    straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
+    with Session("game-airhockey") as q:
+        g = Played(q, straight, "(g) => ({board: {two: g.table.two, clock: Math.round(g.clock), at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two")
+        g.move(kim, 240, 110) # (both stand in their goals)
+        g.move(ana, 240, 500)
+        near = lambda who, x, y: who in g.board["at"] and abs(g.board["at"][who][0] - x) <= 1 and abs(g.board["at"][who][1] - y) <= 1
+        g.until(lambda: near("Ana", 10, 17) and near("Kim", 10, 3), "the hands to go where they point")
+        g.move(ana, 100, 90)
+        g.until(lambda: g.board["at"]["Ana"][1] == 11, "a hand to stay in its part")
+        g.move(ana, 240, 500)
+        # A finger: it comes down, slides and goes.
+        for what, x in (("down", 100), (None, 300), ("up", 300)):
+            q.cmd("move", kim.cursor, *g.spot(kim, x, 130))
+            if what:
+                q.cmd("button", kim.cursor, "left", what)
+        g.until(lambda: near("Kim", 12, 4), "a hand to be where the finger was")
+        # Somebody else comes in: now each has a side.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, 60, 300)
+        g.until(lambda: not g.board["two"] and g.names() == ["Ana", "Kim", "Robin"], "a table with a place for Robin")
+        # One goes: the computer's hand, and their points, until they are back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        had = g.one("Kim")["points"]
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["at"]["Kim"])) or len(seen) > 2, "the computer to go on for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 90)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] >= had, "Kim to be back")
+        # Robin has had enough, and Ana and Kim let everything in: every puck is a point, and nine of them are enough.
+        for _ in range(2):
+            g.press(robin, 205, 22)
+            time.sleep(0.2)
+        g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
+        g.move(ana, 30, 320)
+        began = g.board["clock"] # (theirs: where pictures come slowly it is slower than ours)
+        # (A hand moves a little: after a minute in which nobody does, a game waits for them, and so does its clock.)
+        g.until(lambda: g.move(ana, 30, 320 + int(time.time()) % 3) or g.phase == "lobby" or g.board["clock"] - began > 45, "the end", timeout=300)
+        assert g.phase == "lobby", (began, g.board, g.points, g.players)
+        most = max(p["points"] for p in g.players)
+        assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
+
+
+def test_game_paint():
+    """Painting the floor: what one walks around is filled, unless there is a gap or somebody is in it; another colour is
+    harder to get over; what lies about is good for a while. Then people who come, go, come back and win."""
+    source = library_source("paint")
+    r = kit_alone(source, """
+      const { on } = sit(g, 2), [p, o] = g.players, r = {}, tile = (g.w / g.cols) * (g.h / g.rows);
+      const has = (q) => Math.round(g.floor.reduce((a, v) => a + (v === q.seat), 0) * tile);
+      const clean = (x, y, all = FREE) => {
+        g.floor.fill(all);
+        g.stale.fill(1);
+        g.finds = [];
+        g.next = 1e9;
+        g.time = 60;
+        for (const [q, a, b] of [[p, 300, 300], [o, x, y]]) { q.x = q.at.x = a; q.y = q.at.y = b; q.dir = q.vx = q.vy = q.wide = q.fast = 0; }
+      };
+      const walk = (...way) => { // straight from corner to corner: says how long that took
+        let n = 0;
+        for (const [x, y] of way) while (Math.hypot(p.x - x, p.y - y) > 9 && n++ < 900) on((g, q) => { if (q === p) q.at = { x, y }; });
+        for (let k = 0; k < 15; k++) on();
+        return n / 60;
+      };
+      const ring = [[420, 300], [420, 420], [300, 420], [300, 290]];
+      clean(40, 40);
+      walk(...ring.slice(0, 3), [300, 360]);
+      r.open = has(p);
+      walk(ring[3]);
+      r.closed = has(p);
+      clean(360, 360); // (the other one stands in the middle of it)
+      walk(...ring);
+      r.guarded = has(p);
+      clean(40, 40, o.seat);
+      r.slow = walk([500, 300]);
+      r.over = has(p);
+      walk([500, 420], [300, 420], [300, 300]);
+      r.taken = has(p);
+      clean(40, 40, p.seat);
+      r.quick = walk([500, 300]);
+      clean(40, 40);
+      r.bare = walk([500, 300]);
+      r.line = has(p);
+      for (const what of Object.keys(FINDS)) {
+        clean(40, 40);
+        g.finds = [{ x: 330, y: 300, what, since: 0 }];
+        r[what] = [walk([500, 300]), has(p)];
+        r[what].push(g.finds.length);
+      }
+      count(g);
+      r.points = [p.points, Math.round(has(p) / (g.w * g.h) * 100)];
+      return r;""", '{"others": 1}')
+    assert r["closed"] > r["open"] + 5000 and r["guarded"] < r["closed"] - 5000, r
+    assert r["over"] < r["line"] * 0.8 and r["taken"] > 24000, r
+    assert r["quick"] < r["bare"] * 0.95 < r["slow"] * 0.85, r
+    assert r["wide"][1] > r["line"] * 1.5 and r["fast"][0] < r["bare"] * 0.8 and r["splash"][1] > r["line"] + 8000 and not any(r[k][2] for k in ("wide", "fast", "splash")), r
+    assert r["points"][0] == r["points"][1], r
+    for people, others in ((1, 4), (2, 1), (5, 1), (8, 1)):
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < ROUNDS; i++) {
+            let least = 1e9;
+            const r = yield* round(g, { people: PEOPLE, seed: 31 + i, watch: (g) => { for (const p of g.players) least = Math.min(least, p.x, p.y, g.w - p.x, g.h - p.y); } });
+            all.push({ ...r, least, sum: r.points.reduce((a, v) => a + v, 0) });
+          }
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(12 + 4 * max(people, others))), json.dumps({"others": others}))
+        assert {w for x in rounds for w in x["won"]} == set(range(max(people, others))), (people, [x["won"] for x in rounds])
+        assert all(74 <= x["seconds"] <= 77 and min(x["points"]) > 0 and 60 < x["sum"] <= 104 and x["least"] >= 12 for x in rounds), rounds
+
+    short = re.sub(r"(seconds: .*?value: )75", r"\g<1>32", source)
+    with Session("game-paint") as q:
+        g = Played(q, short, "(g) => ({board: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))})", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 300)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        near = lambda who, x, y: abs(g.board[who][0] - x) <= 1 and abs(g.board[who][1] - y) <= 1
+        # With a finger only: where it is when it has come down, and where it slides to.
+        q.cmd("move", kim.cursor, *g.spot(kim, 60, 90))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: near("Kim", 2, 2), "Kim to walk to the finger")
+        q.cmd("move", kim.cursor, *g.spot(kim, 420, 90))
+        g.until(lambda: near("Kim", 17, 2), "Kim to follow it")
+        q.cmd("button", kim.cursor, "left", "up")
+        # Somebody comes in where the computer was, with what that one had.
+        robin, had = q.s.new_cursor("Robin"), {p["seat"]: p["points"] for p in g.players if p["bot"]}
+        g.press(robin, 240, 300)
+        g.until(lambda: "Robin" in g.names(bot=False) and len(g.players) == 4, "Robin to come in")
+        assert g.one("Robin")["points"] >= had[g.one("Robin")["seat"]] - 4 > 0, (had, g.players)
+        # Kim goes: the computer walks for them, and what is theirs stays theirs.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["Kim"])) or len(seen) > 4, "the computer to walk for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 500)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] > 0 and near("Kim", 17, 18), "Kim to be back")
+        g.until(lambda: g.phase == "lobby", "the end", timeout=40)
+        most = max(p["points"] for p in g.players)
+        assert {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
+
+
+def test_game_ring():
+    """Out of the ring: a press thrusts towards the pointer and has to load again; whoever is hit flies, and is out past the
+    edge; those who are still in get a point, and who did it one more; the floor falls. Then people who come, go and win."""
+    source = library_source("ring")
+    r = kit_alone(source, """
+      const { on } = sit(g, 3), [p, o, x] = g.players, r = {};
+      const put = (...at) => {
+        g.size = g.full;
+        g.falls = 1e9;
+        g.over = 0;
+        g.players.forEach((q, i) => { const [a, b] = at[i] ?? [0, 0]; stand(g, q, 0); q.fell = at[i] ? 0 : 1e9; q.x = q.at.x = g.cx + a; q.y = q.at.y = g.cy + b; q.points = 0; });
+      };
+      const fast = (q) => Math.round(Math.hypot(q.vx, q.vy));
+      put([-150, 0], [100, 200]);
+      p.at.x += 260;
+      for (let k = 0; k < 40; k++) on();
+      r.rolls = fast(p);
+      thrust(g, p);
+      r.thrust = fast(p);
+      for (let k = 0; k < 12; k++) on();
+      const was = p.load;
+      thrust(g, p);
+      r.again = p.load === was;
+      for (let k = 0; k < 90; k++) on();
+      r.loaded = p.load;
+      put([-90, 0], [0, 0]); // from behind, at somebody who stands still
+      p.at.x = g.cx + 30;
+      thrust(g, p);
+      for (let k = 0; k < 20; k++) on();
+      r.passed = [fast(o), fast(p), Math.round(o.x - g.cx)];
+      put([g.full - 90, 0], [g.full - 30, 0], [0, -100]); // and one at the edge
+      p.at.x = g.cx + g.full + 60;
+      o.at.x = g.cx;
+      thrust(g, p);
+      r.edge = [];
+      for (let k = 0; k < 120 && !o.fell; k++) { on(); p.at.x = p.x - 40; if (!o.fell && Math.hypot(o.x - g.cx, o.y - g.cy) > g.size) r.edge.push(Math.hypot(o.x - g.cx, o.y - g.cy) - g.size); }
+      r.fell = !!o.fell;
+      r.points = g.players.map((q) => q.points);
+      put([0, 0], [0, 100]);
+      const size = g.size;
+      g.falls = 0.5;
+      for (let k = 0; k < 40; k++) on();
+      r.less = size - g.size;
+      // A finger that is held, or slides, only steers; a tap does it when it is let go. Who points about without a press does it at once.
+      const by = { id: 1, who: "w0", name: "Ana", color: "#4299ff" }, e = g.$, finger = (phase, x, y, button = 0) => e.drag({ phase, by, x, y, dx: 0, dy: 0, button });
+      const wait = (n, each) => { for (let k = 0; k < n; k++) on((g, q) => { if (q === p) each?.(k); }); }, does = (fn) => { p.load = 0; fn(); return p.load > 0; };
+      put([0, 0], [0, 150]);
+      g.falls = 1e9;
+      finger("start", 300, 120);
+      finger("end", 300, 120);
+      wait(50);
+      r.finger = [does(() => { finger("start", 300, 120); wait(30); finger("end", 300, 120); }), does(() => { wait(12); finger("start", 100, 120); wait(3); finger("end", 200, 160); }),
+        does(() => { wait(12); finger("start", 300, 300); wait(1); p.held = p.load; wait(4); finger("end", 302, 300); }), p.held,
+        does(() => { wait(12); finger("start", 300, 300, 2); wait(4); finger("end", 300, 300, 2); })]; // (so a finger that has rested arrives)
+      r.mouse = does(() => { wait(20, (k) => { p.at.x = 200 + k * 3; }); finger("start", 240, 300); });
+      finger("end", 240, 300);
+      return r;""", '{"others": 2, "rounds": 1}')
+    # Who is out first of four or more does not watch for long: the floor goes soon, with the same sign. Of three it goes as ever.
+    for people in (3, 4, 8):
+        seen = kit_alone(source, """const { on } = sit(g, PEOPLE), [p] = g.players, far = (i) => (i / (PEOPLE - 1)) * 6.283;
+          const still = (g, q) => { const i = g.players.indexOf(q); q.at = i ? { x: g.cx + Math.cos(far(i)) * 78, y: g.cy + Math.sin(far(i)) * 78 } : { x: g.cx, y: -900 }; }; // (one walks off, and the others do nothing)
+          g.players.forEach((q, i) => { if (i) { q.x = g.cx + Math.cos(far(i)) * 78; q.y = g.cy + Math.sin(far(i)) * 78; } });
+          let first = 0, least = 9, was = [], told = 0;
+          while (!g.over && g.t < 90) {
+            on(still);
+            if (p.fell && !first) first = g.t;
+            if (was[0] > g.size) least = Math.min(least, told); // (for how long one saw that just this would fall)
+            if (was[0] !== g.size || was[1] !== g.band) told = 0;
+            if (g.falls < WARN) told += 1 / 60;
+            was = [g.size, g.band];
+          }
+          return { watched: g.t - first, haste: g.haste, least };""".replace("PEOPLE", str(people)), '{"others": 2, "rounds": 1}')
+        assert seen["haste"] == (people > 3) and (seen["watched"] < 10.6 if people > 3 else seen["watched"] > 14) and seen["least"] > 1.5, (people, seen)
+    assert 120 < r["rolls"] < 170 and r["thrust"] > 300 and r["again"] and r["loaded"] == 0, r
+    assert r["finger"] == [False, False, True, 0, False] and r["mouse"], r
+    assert r["passed"][0] > 2 * r["passed"][1] and r["passed"][2] > 30, r
+    assert r["fell"] and r["points"] == [2, 0, 1] and r["less"] == 32, r
+    for people, others in ((1, 2), (2, 2), (5, 2), (8, 2)):
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < ROUNDS; i++) {
+            let longest = 0;
+            all.push({ ...yield* round(g, { people: PEOPLE, seed: 90 + i, watch: (g) => { longest = Math.max(longest, g.t); } }), longest, game: g.game });
+          }
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(10 + 5 * max(people, others))), json.dumps({"others": others}))
+        many = max(people, others)
+        assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
+        # (In each of five rounds all but one fall. For the first there is a point for everybody else, and so on.)
+        most = 5 * (many * (many - 1) // 2 + many - 1)
+        assert all(x["seconds"] < 220 and x["longest"] < 50 and x["game"] == 5 and most * 0.7 < sum(x["points"]) <= most for x in rounds), rounds
+
+    with Session("game-ring") as q:
+        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", source), """(g) => ({board: {game: g.game, size: Math.round(g.size), on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load > 0])),
+            at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})""", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 303)
+            time.sleep(0.2)
+        g.until(lambda: g.phase == "play" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        # A finger that is held only steers, and a tap is a thrust.
+        q.cmd("move", kim.cursor, *g.spot(kim, 240, 303))
+        q.cmd("button", kim.cursor, "left", "down")
+        time.sleep(0.6)
+        q.cmd("button", kim.cursor, "left", "up")
+        time.sleep(0.3)
+        assert not g.board["load"]["Kim"], g.board
+        q.cmd("move", kim.cursor, *g.spot(kim, 250, 330))
+        q.cmd("button", kim.cursor, "left")
+        g.until(lambda: g.board["load"]["Kim"], "a thrust")
+        # Robin comes in, in place of one of the computer's: that is for the next round.
+        robin = q.s.new_cursor("Robin")
+        time.sleep(2)
+        g.press(robin, 240, 303)
+        g.until(lambda: "Robin" in g.names() and len(g.players) == 4, "Robin to be in")
+        assert g.board["game"] > 1 or "Robin" not in g.board["on"], g.board
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 240, 303)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.board["game"] == 2 and g.phase == "play" and set(g.names()) == set(g.board["on"]), "the second round, with all of them", timeout=60)
+        # Ana walks off by herself: nobody else has to do anything for that.
+        g.move(ana, 20, 540)
+        g.until(lambda: "Ana" not in g.board["on"], "Ana to be out")
+        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        most = max(p["points"] for p in g.players)
+        assert most > 0 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
+
+
+def test_game_trails():
+    """Light trails: whoever touches a line is out and the line goes with them; a gap lets one through, a hop gets one over;
+    a pointer that rests makes nobody go round in circles, and the walls do no harm. Then people who come, go and win."""
+    source = library_source("trails")
+    r = kit_alone(source, """
+      const { on } = sit(g, 3), [p, o, x] = g.players, r = {};
+      const put = (q, a, b, dir) => { stand(g, q, 0); Object.assign(q, { x: a, y: b, dir }); q.at.x = a + Math.cos(dir) * 900; q.at.y = b + Math.sin(dir) * 900; };
+      const fresh = () => { lay(g); g.lines = []; for (const q of g.players) q.points = 0; put(x, 30, 20, 0); put(o, 400, 100, Math.PI / 2); put(p, 100, 20, 0); };
+      const run = (seconds, each) => { for (let t = 0; t < seconds; t += 1 / 60) { on(); each?.(t); } };
+      const state = () => [!!p.fell, !!o.fell, !!x.fell, g.players.map((q) => q.points).join()];
+      fresh(); // right through the line of another one
+      put(p, 100, 300, 0);
+      run(2.6);
+      r.through = [...state(), !!p.line.gone, Math.round(p.x)];
+      fresh(); // (that one goes down: a line from 270 to 520, then a gap to 578)
+      put(p, 30, 60, 0);
+      run(3.7);
+      r.line = [!!touches(g, x, 400, 400, 7), !!touches(g, x, 400, 549, 7)];
+      put(p, 200, 549, 0);
+      run(1.8);
+      r.gap = [!!p.fell, p.x > 415];
+      for (const [name, off] of [["beside", 10], ["on", 4]]) {
+        fresh();
+        run(3.7);
+        put(p, 400 - off, 285, Math.PI / 2);
+        run(1.2);
+        r[name] = !!p.fell;
+      }
+      fresh(); // over it, which leaves a gap in one's own, and has to load again
+      run(3.7);
+      put(p, 120, 400, 0);
+      p.load = 0;
+      let pressed = 0;
+      run(2.6, () => { if (p.x > 368 && !pressed++) hop(g, p); if (pressed && !(p.air > 0)) { hop(g, p); r.twice ||= p.air > 0; } });
+      const mine = g.dots.flat().filter((d) => d.line === p.line).map((d) => d.x);
+      r.hop = [!!p.fell, p.x > 415, mine.some((a) => a > 320 && a < 366), mine.some((a) => a > 376 && a < 424)];
+      fresh(); // onto a line and along it: that is good for getting across, not for riding
+      run(3.7);
+      put(p, 400, 285, Math.PI / 2);
+      p.load = 0;
+      hop(g, p);
+      let air = 0, high = 1;
+      run(1.2, (t) => { if (p.air > 0 && !p.fell) { air += 1 / 60; if (t > 0.15) high = Math.min(high, p.high); } });
+      r.along = [!!p.fell, air > 0.7 && air < 0.9, high > 0.8];
+      fresh(); // one's own is a line like any other
+      put(p, 200, 300, 0);
+      p.far = 170;
+      const way = [[330, 300], [330, 420], [240, 420], [240, 200]];
+      run(4.5, () => { if (Math.hypot(way[0][0] - p.x, way[0][1] - p.y) < 24 && way.length > 1) way.shift(); [p.at.x, p.at.y] = way[0]; });
+      r.own = [...state(), Math.abs(p.y - 300) < 30];
+      fresh(); // both at once
+      put(p, 40, 300, 0);
+      put(o, g.w - 40, 300, Math.PI);
+      run(2.2);
+      r.both = state();
+      fresh(); // a pointer that rests: there, and then straight on
+      put(p, 120, 200, 0);
+      Object.assign(p.at, { x: 240, y: 260 });
+      let near = 1e9, turned = 0, was = null, tight = 0, last = p.dir;
+      run(2.4, () => { near = Math.min(near, Math.hypot(p.x - 240, p.y - 260)); tight = Math.max(tight, Math.abs(turn(p.dir - last)) * 60); last = p.dir; if (p.met) { was ??= p.dir; turned = Math.max(turned, Math.abs(turn(p.dir - was))); } });
+      r.rests = [near < 21, was !== null, turned < 0.01, tight < SPEED / BEND + 0.01];
+      fresh();
+      put(p, 200, 300, 0);
+      let round = 0;
+      last = 0;
+      run(1.6, () => { Object.assign(p.at, { x: p.x - Math.sin(p.dir) * 32, y: p.y + Math.cos(p.dir) * 32 }); round += Math.abs(turn(p.dir - last)); last = p.dir; }); // (and one that is too near to get at)
+      r.round = round < 1;
+      fresh(); // straight at the wall: along it
+      put(p, 300, 90, -Math.PI / 2);
+      run(1.6);
+      r.wall = [!!p.fell, Math.round(p.y), Math.abs(p.x - 300) > 60];
+      // A finger that is held, or slides, only steers; a tap does it when it is let go. Who points about without a press does it at once.
+      const by = { id: 1, who: "w0", name: "Ana", color: "#4299ff" }, e = g.$, finger = (phase, x, y, button = 0) => e.drag({ phase, by, x, y, dx: 0, dy: 0, button });
+      const wait = (n, each) => { for (let k = 0; k < n; k++) on((g, q) => { if (q === p) each?.(k); }); }, does = (fn) => { p.load = 0; fn(); return p.load > 0; };
+      fresh();
+      put(p, 100, 560, 0);
+      g.t = -99;
+      finger("start", 300, 120);
+      finger("end", 300, 120);
+      wait(50);
+      r.finger = [does(() => { finger("start", 300, 120); wait(30); finger("end", 300, 120); }), does(() => { wait(12); finger("start", 100, 120); wait(3); finger("end", 200, 160); }),
+        does(() => { wait(12); finger("start", 300, 300); wait(1); p.held = p.load; wait(4); finger("end", 302, 300); }), p.held,
+        does(() => { wait(12); finger("start", 300, 300, 2); wait(4); finger("end", 300, 300, 2); })]; // (so a finger that has rested arrives)
+      r.mouse = does(() => { wait(20, (k) => { p.at.x = 200 + k * 3; }); finger("start", 240, 300); });
+      finger("end", 240, 300);
+      return r;""", '{"others": 2, "rounds": 1}')
+    assert r["through"][:5] == [True, False, False, "0,2,1", True] and r["through"][5] < 410, r
+    assert r["line"] == [True, False] and r["gap"] == [False, True], r
+    assert r["wall"] == [False, 13, True], r
+    assert not r["beside"] and r["on"], r
+    assert r["hop"] == [False, True, True, False] and not r.get("twice"), r
+    assert r["finger"] == [False, False, True, 0, False] and r["mouse"], r
+    assert r["along"] == [True] * 3, r
+    assert r["own"] == [True, False, False, "0,1,1", True], r
+    assert r["both"] == [True, True, False, "1,1,2"], r
+    assert r["rests"] == [True] * 4 and r["round"], r
+    for people, others in ((1, 2), (2, 2), (4, 2), (6, 2)):
+        many = max(people, others)
+        rounds = kit_alone(source, """const all = [];
+          for (let i = 0; i < ROUNDS; i++) {
+            let longest = 0, out = 0, air = 0;
+            all.push({ ...yield* round(g, { people: PEOPLE, seed: 50 + i, watch: (g) => { longest = Math.max(longest, g.t); for (const p of g.players) { p.flown = p.air > 0 && !p.fell && !g.over ? (p.flown ?? 0) + 1 / 60 : 0; air = Math.max(air, p.flown); } for (const p of g.players) if (!p.fell && !(p.x > 9 && p.y > 9 && p.x < g.w - 9 && p.y < g.h - 9)) out++; } }), longest, out, air, game: g.game });
+          }
+          return all;""".replace("PEOPLE", str(people)).replace("ROUNDS", str(10 + 4 * many)), json.dumps({"others": others}))
+        assert {w for x in rounds for w in x["won"]} == set(range(many)), (people, [x["won"] for x in rounds])
+        assert all(x["seconds"] < 240 and x["longest"] < 60 and 0.45 < x["air"] < 0.9 and not x["out"] and x["game"] == 5 and sum(x["points"]) > 0 for x in rounds), rounds
+
+    says = "function aims(c, g) {\n"
+    assert source.count(says) == 1
+    tells = source.replace(says, says + '  if (g.phase === "ready") for (const p of riding(g)) console.log(`aims ${p.name} ${Math.round((aimed(g, p).x / g.w) * 480)} ${Math.round(46 + (aimed(g, p).y / g.h) * 514)}`);\n')
+    with Session("game-trails") as q:
+        g = Played(q, re.sub(r"(rounds: .*?value: )5", r"\g<1>2", tells), """(g) => ({board: {game: g.game, on: g.players.filter((p) => !p.fell).map((p) => p.name), load: Object.fromEntries(g.players.map((p) => [p.name, p.load])), 
+            at: Object.fromEntries(g.players.map((p) => [p.name, [p.x / g.w, p.y / g.h, Math.cos(p.dir), Math.sin(p.dir)]]))}})""", often=True)
+        kim = Own(q.s, "Kim", "1000x800")
+        ana = q.s.new_cursor("Ana")
+        for one in (ana, kim, ana):
+            g.press(one, 240, 303)
+            time.sleep(0.2)
+        g.until(lambda: g.phase != "lobby" and g.names(bot=False) == ["Ana", "Kim"] and len(g.players) == 4, "two of them and two of the computer's")
+        # In the countdown a dotted line goes to where each of them points, at once and not with the next number.
+        def drawn():
+            with open(q.log) as f:
+                return [(int(x), int(y)) for x, y in re.findall(r"widget: aims Kim (-?\d+) (-?\d+)", f.read())]
+        wait_for(drawn, "the countdown")
+        time.sleep(0.5) # (until nothing else has it drawn)
+        before = len(drawn())
+        for i in range(21):
+            g.move(kim, 100 + i * 10, 200)
+            time.sleep(0.05)
+        went = set(drawn()[before:])
+        went = [x for x, y in went if 98 < x < 302 and abs(y - 200) < 3]
+        assert len(went) > 12, went
+        g.until(lambda: g.phase == "play", "it to begin")
+        # A tap is a hop. A finger that is held only steers: they turn to where it is.
+        q.cmd("move", kim.cursor, *g.spot(kim, 40, 70))
+        q.cmd("button", kim.cursor, "left")
+        g.until(lambda: g.board["load"]["Kim"] > 2, "a hop")
+        q.cmd("move", kim.cursor, *g.spot(kim, 20, 60))
+        q.cmd("button", kim.cursor, "left", "down")
+        g.until(lambda: "Kim" not in g.board["on"] or g.board["at"]["Kim"][0] < 0.35 or g.board["at"]["Kim"][2] < -0.3, "Kim to turn to the finger")
+        q.cmd("button", kim.cursor, "left", "up")
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, 240, 303)
+        g.until(lambda: "Robin" in g.names() and len(g.players) == 4, "Robin to be in")
+        assert g.board["game"] > 1 or "Robin" not in g.board["on"], g.board
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 240, 303)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.board["game"] == 2 and g.phase == "play" and set(g.names()) == set(g.board["on"]), "the second round, with all of them", timeout=60)
+        g.until(lambda: g.phase == "lobby", "the end", timeout=80)
+        most = max(p["points"] for p in g.players)
+        assert most > 0 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == most) for p in g.players if not p["bot"]}, g.players
+
+
+def test_game_picture():
+    """The picture of a game in the library is that of one in the middle of it, also where something happens only after a while."""
+    source = """
+export const widget = {name: "Later", size: [300, 300], sample: {players: [{name: "Ana"}, {name: "Kim"}], run: 5}};
+export default function Later() {
+  const game = useGame({players: [2, 2], bots: true, turns: true, start(g) { g.log = []; }, bot(g, p) { g.later(900, () => { g.log.push(p.name); g.next(); }); }});
+  return <Game of={game} how="Wait." draw={(c, g) => console.log(g.log.join("+"))} />;
+}
+"""
+    with tempfile.TemporaryDirectory() as dir:
+        with open(f"{dir}/later.jsx", "w") as f:
+            f.write(source)
+        r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--sample", f"{dir}/later.jsx"],
+                           env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, capture_output=True, text=True, timeout=30)
+    assert "widget: Ana+Kim+Ana+Kim+Ana" in r.stderr and not json.loads(r.stdout)["error"], (r.stdout, r.stderr)
+
+
+BY_ITSELF = """
+function useByItself(g, seed, most, tell) {
+  const [n, set] = useState(0), e = g.$, { rules } = e;
+  if (!n) {
+    let k = seed * 7919 + 17;
+    Math.random = () => { k = (k * 48271) % 2147483647; return k / 2147483647; };
+    for (let i = 0; i < 5; i++) Math.random();
+    g.later = (ms, fn) => { g.now += ms; fn(); };
+    g.round = seed;
+    e.stop();
+    g.phase = "play";
+  }
+  let steps = n;
+  for (; steps < n + 600 && g.phase === "play"; steps++) {
+    g.now += 1000 / 30;
+    if (rules.turns) rules.bot(g, g.turn, 0);
+    else for (const p of g.players) if (!p.out) rules.bot(g, p, 1 / 30);
+    rules.step?.(g, 1 / 30);
+  }
+  const over = g.phase !== "play" || steps >= most * 30;
+  useEffect(() => { if (over) console.log("by itself " + JSON.stringify({over: g.phase !== "play", seconds: Math.round(steps / 30), points: g.points, text: e.outcome?.text, won: (e.outcome?.won ?? []).map((p) => p.seat), each: g.players.map((p) => p.points), ...tell?.(g)})); else set(steps); }, [steps]);
+}
+"""
+
+
+def by_itself(name, rounds=20, most=900, tell="null", settings={}, changes=()):
+    """The computer plays a game with itself, without a window and as quickly as it goes, always the
+    same way for the same number. Any mistake in it, and one that does not end, is said by name."""
+    source = library_source(name)
+    for a, b in changes:
+        assert a in source, a
+        source = source.replace(a, b)
+    assert source.count("return <Game") == 1
+    said, running = [], []
+    with tempfile.TemporaryDirectory() as dir:
+        for seed in range(1, rounds + 1):
+            with open(f"{dir}/{seed}.jsx", "w") as f:
+                f.write(source.replace("return <Game", f"useByItself(game, {seed}, {most}, {tell}); return <Game") + BY_ITSELF)
+        for seed in range(1, rounds + 1):
+            running.append(subprocess.Popen([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--settings", json.dumps(settings), f"{dir}/{seed}.jsx"],
+                                            env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            if len(running) == 3 or seed == rounds: # (a few at a time)
+                for one in running:
+                    out, err = one.communicate(timeout=60)
+                    found = re.search(r"by itself (.*)", err)
+                    assert found and not json.loads(out)["error"], f"round {len(said) + 1}: {out[:600]} {err[-600:]}"
+                    said.append(json.loads(found.group(1)))
+                    assert said[-1]["over"], f"round {len(said)} does not end: {said[-1]}"
+                running = []
+    return said
+
+
+def test_game_nightwatch():
+    """Night watch: who shoots what, lights that go out, who is out comes back after the wave, what is caught helps all,
+    the computer flies for who goes away, the end of a night and the next one, and how hard it is."""
+    waves = """WAVES.splice(0, 8,
+      ["one", (g) => { g.players[1] && (g.players[1].safe = 5); come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300}); }],
+      ["through", (g) => come(g, 0, "beetle", {from: 0.5, hp: 1, in: 400})],
+      ["out", (g) => { g.players[1].shield = 1; come(g, 0, "beetle", {from: 0.8, hp: 90, in: 300}); }],
+      ["gift", (g) => { g.out(g.players[1]); g.players[0].shield = 1; come(g, 0, "beetle", {from: 0.5, hp: 90, in: 300}); g.gifts.push({kind: "shield", x: g.w * 0.8, y: 200, t: 0}); }],
+      LAST);
+export default function"""
+    both = """["all out", (g) => { for (const p of g.players) { p.shield = 1; come(g, 3, "beetle", {from: 0.2 + 0.6 * p.seat, hp: 90, in: 300}); } }]"""
+    more = "(g) => ({board: {wave: g.wave, lit: g.lit.filter((on) => on).length, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 480), Math.round(p.y / g.h * 534), p.shield, p.out]]))}})"
+    source = library_source("nightwatch").replace("fps: 60", "fps: 30")
+    with Session("game-nightwatch") as q:
+        g = Played(q, source.replace("export default function", waves.replace("LAST", both)), more)
+        kim = Own(q.s, "Kim", "1000x800")
+        g.press(1)
+        time.sleep(0.2)
+        g.press(kim)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.names() == ["1", "Kim"], "the two of them")
+        # A ship is a little over the pointer, where a finger does not cover it.
+        g.press(1, 96, 500)
+        g.press(kim, 384, 500)
+        def named(): # (who it is stands over the ship, as long as nothing can touch it)
+            image, (x, y, *_) = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), g.board["at"]["Kim"]
+            return sum(image.getpixel((round(x + dx), round(y + 46 - 37)))[:3] == image.getpixel((round(x), round(y + 46 - 11)))[:3] for dx in (-14, 14))
+        wait_for(lambda: named() == 2, "the name over the ship")
+        time.sleep(1)
+        g.press(1, 96, 500)
+        x, y, *_ = g.until(lambda: g.board["at"]["1"][0] < 130 and g.board["at"]["1"], "the ship to be there")
+        assert abs(x - 96) < 8 and 30 < 500 - 46 - y < 80, (x, y)
+        wait_for(lambda: named() == 0, "nothing over the ship, when one has to look there")
+        g.until(lambda: g.one("1")["points"] == 40, "what has come over the first one's ship")
+        assert g.one("Kim")["points"] == 0 and g.board["lit"] == 10, g.board
+        # Nobody is where the next one comes: a light goes out.
+        g.until(lambda: g.board["lit"] == 9 and g.board["wave"] == 2, "a light to go out")
+        # Kim is hit, and is there again once the others are through with it.
+        g.until(lambda: g.one("Kim")["out"] and g.board["wave"] == 3, "Kim to be out")
+        g.until(lambda: not g.one("Kim")["out"], "Kim to be back")
+        assert g.board["at"]["Kim"][2] == 2, g.board
+        # Out again, but still able to catch something for both of them.
+        g.until(lambda: g.one("Kim")["out"] and g.board["wave"] == 4, "Kim to be out again")
+        g.until(lambda: g.one("Kim")["out"] and g.one("Kim")["points"] == 25 and g.board["at"]["1"][2] == 2, "a shield for the other one")
+        # One goes: the computer flies on with that ship. And is back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 384, 480)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.phase == "lobby", "the end, with all of them out", timeout=25)
+        data = wait_for(lambda: (d := q.data(g.id)).get("best") and d.get("nights") and d, "the best")
+        assert data["best"]["points"] == g.points and set(data["best"]["names"]) == {"1", "Kim"} and data["nights"]["night"] == 1, data
+    with Session("game-nightwatch-2") as q: # (one alone, with the computer's, makes it to the morning)
+        g = Played(q, source.replace("export default function", waves[:waves.index('["through"')] + ");\nexport default function"), more)
+        g.press(1)
+        time.sleep(0.2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.names(bot=True)) == 1, "the computer's ship")
+        g.until(lambda: g.phase == "lobby", "the morning", timeout=25)
+        assert g.points >= 40 + 100 + 500, g.points
+        assert wait_for(lambda: q.data(g.id).get("nights"), "the next night")["night"] == 2
+    # And all of the night, by the computer: two make it mostly in the first, and not any more in the fifth.
+    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length, lost: g.losses ?? 0})"
+    lost = [("  g.lit[best] = false;\n", "  g.lit[best] = false;\n  g.losses = (g.losses ?? 0) + 1;\n")]
+    first = by_itself("nightwatch", tell=tell, changes=lost)
+    second = by_itself("nightwatch", tell=tell, changes=[*lost, ("nights.night : 1", "nights.night : 2")])
+    fifth = by_itself("nightwatch", tell=tell, rounds=12, changes=[("nights.night : 1", "nights.night : 5")])
+    won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
+    assert won(first) >= 0.7 and won(second) <= won(first) - 0.15 and won(fifth) <= 0.4, (first, second, fifth)
+    assert sum(r["lost"] for r in first) >= 1.2 * len(first), f"the lights are in no danger: {first}"
+    assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
+
+
+def test_game_pairs():
+    """Pairs: two that match are theirs and they go on, two that do not are turned back and it is the next one's turn; a finger that
+    slides; a game that goes on when qoo starts anew; the end; boards for few and for many; the computer does not know it all."""
+    more = """(g) => ({board: {cards: g.cards, open: g.open.map((o) => o.i), cols: g.cols,
+      spots: g.cards.map((_, i) => place(g, i).map((v, k) => Math.round(v * g.$.view.k + (k ? g.$.view.y + 46 : g.$.view.x))))}})"""
+    with Session("game-pairs") as q:
+        g = Played(q, library_source("pairs"), more)
+        kim = Own(q.s, "Kim", "1000x800")
+        who = {"1": 1, "Kim": kim}
+        g.press(1)
+        time.sleep(0.2)
+        g.press(kim)
+        time.sleep(0.2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.names() == ["1", "Kim"] and g.turn == "1", "the two of them")
+        assert len(g.board["cards"]) == 20 and sorted(c["what"] for c in g.board["cards"])[::2] == sorted({c["what"] for c in g.board["cards"]}), g.board
+        left = lambda: [i for i, c in enumerate(g.board["cards"]) if c["by"] < 0]
+        same = lambda i: next(k for k in left() if k != i and g.board["cards"][k]["what"] == g.board["cards"][i]["what"])
+        def turn(name, i):
+            g.press(who[name], *g.board["spots"][i])
+            g.until(lambda: i in g.board["open"] or g.board["cards"][i]["by"] >= 0, f"card {i} to be turned over")
+        # Two that do not match: they are turned back after a while, and it is Kim's turn.
+        a = left()[0]
+        b = next(i for i in left() if i not in (a, same(a)))
+        turn("1", a)
+        g.press(1, *g.board["spots"][a])
+        g.press(kim, *g.board["spots"][b]) # (neither the same again nor somebody else is the second one)
+        time.sleep(0.5)
+        assert g.board["open"] == [a] and g.turn == "1", g.board["open"]
+        turn("1", b)
+        time.sleep(0.8)
+        assert g.board["open"] == [a, b] and g.turn == "1", "there was no time to look at them"
+        g.until(lambda: g.turn == "Kim" and g.board["open"] == [], "them to be turned back")
+        # Two that match: a point, and it is still Kim's turn.
+        turn("Kim", a)
+        turn("Kim", same(a))
+        g.until(lambda: g.one("Kim")["points"] == 1 and g.board["open"] == [], "a pair")
+        assert g.turn == "Kim" and [c["by"] for c in g.board["cards"]].count(1) == 2 and len(left()) == 18, g.board
+        # A finger comes down on one and slides to another.
+        c, d = left()[:2]
+        x, y = kim.spot(g.title, *g.board["spots"][c])
+        kim.cmd("move", x, y)
+        kim.cmd("button", "left", "down")
+        kim.cmd("move", *kim.spot(g.title, *g.board["spots"][d]))
+        time.sleep(0.2)
+        assert g.board["open"] == [], g.board["open"]
+        kim.cmd("button", "left", "up")
+        g.until(lambda: g.board["open"] == [d], "the one where it was let go")
+        # It goes on when qoo starts anew, and Kim has the place again.
+        time.sleep(0.5)
+        before = g.board["cards"]
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.phase == "play" and g.board["cards"] == before and g.board["open"] == [d] and g.turn == "Kim", "the same game")
+        kim = who["Kim"] = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 200, 300)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        e = next(i for i in left() if i not in (d, same(d)))
+        turn("Kim", e)
+        g.until(lambda: g.turn == "1", "the next turn")
+        # And all the others, one after the other.
+        while len(left()) > 2:
+            i = left()[0]
+            k, n = same(i), len(left())
+            turn("1", i)
+            turn("1", k)
+            g.until(lambda: len(left()) == n - 2 and g.board["open"] == [], "a pair")
+            assert g.turn == "1"
+        i, k = left()
+        turn("1", i)
+        turn("1", k)
+        g.until(lambda: g.phase == "lobby", "the end")
+        assert {x["name"]: x["won"] for x in wait_for(lambda: q.data(g.id).get("standings"), "who has won")["by"].values()} == {"1": 1, "Kim": 0}
+    with Session("game-pairs-2") as q: # (one alone plays with the computer)
+        g = Played(q, library_source("pairs"), more)
+        g.alone(1)
+        bot = g.until(lambda: g.phase == "play" and g.names(bot=True), "the computer")[0]
+        cards = g.board["cards"]
+        a = 0
+        b = next(i for i in range(1, 20) if cards[i]["what"] != cards[a]["what"])
+        for i in (a, b):
+            g.press(1, *g.board["spots"][i])
+            time.sleep(0.4)
+        g.until(lambda: g.turn == bot and len(g.board["open"]) == 1, "the computer's first")
+        g.until(lambda: g.turn == "1" or g.one(bot)["points"], "its second")
+    # By itself: each of them wins some, and it does not find them all at once.
+    for n, cards in ((2, 20), (4, 30), (6, 42)):
+        rounds = by_itself("pairs", tell="(g) => ({cards: g.cards.length, seats: [...new Set(g.cards.map((c) => c.by))].length})", changes=[("bots: settings.computer ? 2 : 0", f"bots: {n}")])
+        assert all(r["cards"] == cards and sum(r["each"]) == cards / 2 and r["won"] is not None for r in rounds), rounds[:3]
+        assert len({s for r in rounds for s in r["won"]}) >= min(n, 4), [r["won"] for r in rounds]
+        assert all(max(r["each"]) < cards / 2 for r in rounds), [r["each"] for r in rounds]
+
+
+def test_game_minefield():
+    """Minefield: the first press is no mine and opens some, flags of who set them, with a finger that stays and with the switch, opening
+    around a number, who hits a mine sits out for a while and the others go on, going and coming back, a restart, and the end."""
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, open: g.open, near: g.near, mine: g.mine, flag: g.flag.map((f) => f?.letter ?? null), boom: g.boom.map((f) => f?.letter ?? null),
+      left: g.left, hits: g.hits, many: g.many, fair: g.fair, cell: CELL * g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, w: g.$.view.k * g.w, flagging: g.players.filter((p) => p.flagging).map((p) => p.name)}})"""
+    source = library_source("minefield").replace("DIZZY = 6000", "DIZZY = 3000")
+    with Session("game-minefield") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["left"] > 0, "a field")
+        def spot(i):
+            b = g.board
+            return b["x"] + (i % b["cols"] + 0.5) * b["cell"], b["y"] + (i // b["cols"] + 0.5) * b["cell"]
+        def near(i):
+            n, x, y = g.board["cols"], i % g.board["cols"], i // g.board["cols"]
+            return [b * n + a for b in range(y - 1, y + 2) for a in range(x - 1, x + 2) if (a, b) != (x, y) and 0 <= a < n and 0 <= b < g.board["rows"]]
+        cells = lambda what: [i for i in range(len(g.board["open"])) if what(i)]
+        shut = lambda i: not g.board["open"][i] and not g.board["flag"][i] and not g.board["boom"][i]
+        def hold(who, i, seconds=0.6):
+            g.move(who, *spot(i))
+            who.cmd("button", "left", "down")
+            time.sleep(seconds)
+            who.cmd("button", "left", "up")
+        g.press(1, *spot(30))
+        g.until(lambda: g.names() == ["1"] and g.board["open"][30], "the first press")
+        b = g.board
+        assert b["near"][30] == 0 and sum(b["mine"]) == b["many"] and all(b["open"][i] for i in near(30)) and not b["hits"], b
+        assert all(b["near"][i] == sum(b["mine"][k] for k in near(i)) for i in cells(lambda i: True))
+        # Flags: with the right button, and with a finger that stays. What has one does not open.
+        edge = cells(lambda i: b["mine"][i] and any(b["open"][k] for k in near(i)))
+        first, second = edge[0], edge[-1]
+        g.move(1, *spot(first))
+        g.move(kim, *spot(first))
+        q.cmd("button", 1, "right")
+        q.cmd("button", kim.cursor, "right") # (at the same moment: it does not take the other one's away)
+        g.until(lambda: g.board["flag"][first] == "1", "a flag")
+        time.sleep(0.5)
+        assert g.board["flag"][first] == "1", "two at once took it away"
+        hold(kim, second)
+        g.until(lambda: g.board["flag"][second] == "K", "Kim's flag")
+        g.press(kim, *spot(first))
+        time.sleep(0.3)
+        assert g.board["flag"][first] == "1" and not g.board["boom"][first] and g.board["left"] == b["left"], "what has a flag has been opened"
+        # The switch is each one's own.
+        g.press(kim, b["x"] + b["w"] - 31 * b["cell"] / 40, spot(0)[1] + (b["rows"] - 0.5) * b["cell"] + 24 * b["cell"] / 40)
+        g.until(lambda: g.board["flagging"] == ["Kim"], "Kim's switch")
+        third = next(i for i in cells(lambda i: b["mine"][i]) if shut(i))
+        g.press(kim, *spot(third))
+        g.until(lambda: g.board["flag"][third] == "K", "a flag with a short press")
+        safe = next(i for i in cells(lambda i: not b["mine"][i]) if shut(i))
+        g.press(1, *spot(safe))
+        g.until(lambda: g.board["open"][safe], "the other one still opens")
+        g.press(kim, b["x"] + b["w"] - 93 * b["cell"] / 40, spot(0)[1] + (b["rows"] - 0.5) * b["cell"] + 24 * b["cell"] / 40)
+        g.until(lambda: g.board["flagging"] == [], "Kim's switch back")
+        # Around a number: only when all of its flags are there.
+        mines_of = lambda i: [k for k in near(i) if g.board["mine"][k]]
+        number = next(i for i in cells(lambda i: g.board["open"][i] and g.board["near"][i]) if any(shut(k) and not g.board["mine"][k] for k in near(i)) and any(shut(k) for k in mines_of(i)))
+        g.press(1, *spot(number))
+        time.sleep(0.3)
+        rest = [k for k in near(number) if shut(k) and not g.board["mine"][k]]
+        assert rest, "it opened without the flags"
+        for k in mines_of(number):
+            if shut(k):
+                g.move(1, *spot(k))
+                q.cmd("button", 1, "right")
+                g.until(lambda: g.board["flag"][k] == "1", "a flag there")
+        g.press(1, *spot(number))
+        g.until(lambda: all(g.board["open"][k] for k in rest), "what is around the number")
+        assert not g.board["hits"]
+        # Kim hits one: out for a while, and the others are not.
+        bad = next(i for i in cells(lambda i: g.board["mine"][i]) if shut(i))
+        g.press(kim, *spot(bad))
+        g.until(lambda: g.board["boom"][bad] == "K" and g.board["hits"] == 1, "a mine")
+        at = time.monotonic()
+        one, other = [i for i in cells(lambda i: not g.board["mine"][i] and g.board["near"][i]) if shut(i)][:2] # (each opens only itself)
+        hold(kim, one)
+        g.press(kim, *spot(one))
+        g.press(1, *spot(other))
+        g.until(lambda: g.board["open"][other], "the other one goes on")
+        assert not g.board["flag"][one] and not g.board["open"][one] and g.phase == "play", "Kim was not out"
+        time.sleep(max(0, at + 3.2 - time.monotonic()))
+        one = next(i for i in cells(lambda i: not g.board["mine"][i]) if shut(i))
+        g.press(kim, *spot(one))
+        g.until(lambda: g.board["open"][one], "Kim is back at it")
+        # Kim goes and comes back, with what they had. And all of it is still there when qoo starts anew.
+        had = g.one("Kim")["points"]
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *spot(30))
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] == had, "Kim to be back")
+        assert all(g.board[k] == before[k] for k in ("open", "flag", "boom", "mine", "left", "hits")), g.board
+        # And the rest of it.
+        for _ in range(200):
+            todo = [i for i in cells(lambda i: not g.board["mine"][i]) if shut(i)]
+            if not todo or g.phase != "play":
+                break
+            left = g.board["left"]
+            g.press((1, kim)[_ % 2], *spot(todo[0]))
+            g.until(lambda: g.board["left"] < left, "the next one")
+        g.until(lambda: g.phase == "lobby", "the end")
+        # A press begins a new one, and the same press does not open any.
+        time.sleep(2)
+        g.press(1, *spot(30))
+        g.until(lambda: g.phase == "play" and g.board["hits"] == 0 and not any(g.board["boom"]), "a new field")
+    # Slips, and two who are at the same one, where it is known what lies where: a mine in every third cell of every third row.
+    laid = """function lay(g, first) {
+  g.mine = g.open.map((_, i) => +(i % g.cols % 3 === 1 && Math.floor(i / g.cols) % 3 === 1));
+  g.near = g.mine.map((_, i) => touching(g)[i].reduce((a, k) => a + g.mine[k], 0));
+  return;"""
+    with Session("game-minefield-2") as q:
+        g = Played(q, source.replace("function lay(g, first) {", laid).replace("HOLD = 380", "HOLD = 900"), more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["left"] > 0, "a field")
+        at = lambda x, y: y * g.board["cols"] + x
+        def spot(x, y, dx=0):
+            b = g.board
+            return b["x"] + (x + 0.5) * b["cell"] + dx, b["y"] + (y + 0.5) * b["cell"]
+        def slip(x, y, dx, to, wait=0.0):
+            g.move(kim, *spot(x, y, dx))
+            kim.cmd("button", "left", "down")
+            time.sleep(0.06)
+            g.move(kim, *spot(x, y, to))
+            time.sleep(0.06 + wait)
+            kim.cmd("button", "left", "up")
+        half = g.board["cell"] / 2
+        g.press(1, *spot(0, 0))
+        g.press(kim, *spot(11, 0))
+        g.until(lambda: g.board["open"][at(0, 0)] and g.board["open"][at(11, 0)] and sum(g.board["open"]) == 2, "one each")
+        # A finger that stays, but slides over the border to a mine: a flag where it came down, and nothing opens.
+        slip(3, 1, half - 3, half + 7, 1.1)
+        g.until(lambda: g.board["flag"][at(3, 1)] == "K", "a flag where it came down")
+        # A short press that slides as far opens where it came down.
+        slip(3, 4, half - 3, half + 7)
+        g.until(lambda: g.board["open"][at(3, 4)], "what was pressed")
+        assert not g.board["hits"] and sum(g.board["open"]) == 3, g.board
+        # Further away it is taken back, short or long.
+        slip(6, 4, 0, 2 * half)
+        slip(6, 7, 0, 2 * half, 1.1)
+        g.press(kim, *spot(0, 3))
+        g.until(lambda: g.board["open"][at(0, 3)], "the next one")
+        assert not g.board["hits"] and sum(g.board["open"]) == 4 and sum(f is not None for f in g.board["flag"]) == 1, g.board
+        # One sets two flags, and right after that another one the first of them: it stays.
+        g.move(kim, *spot(1, 1))
+        g.move(1, *spot(1, 1))
+        q.cmd("button", 1, "right")
+        g.move(1, *spot(1, 4))
+        q.cmd("button", 1, "right")
+        time.sleep(0.1)
+        q.cmd("button", kim.cursor, "right")
+        g.move(kim, *spot(7, 7))
+        q.cmd("button", kim.cursor, "right")
+        g.until(lambda: g.board["flag"][at(7, 7)] == "K" and g.board["flag"][at(1, 4)] == "1", "the last flag")
+        assert g.board["flag"][at(1, 1)] == "1", "the second one took it away"
+        # Two who open the same number at once: the second does not open what is around it. Nor does a flag that was set meanwhile go.
+        g.move(1, *spot(2, 3))
+        g.move(kim, *spot(2, 3))
+        q.cmd("button", 1, "left", "down")
+        kim.cmd("button", "left", "down")
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        time.sleep(0.1)
+        kim.cmd("button", "left", "up")
+        g.press(kim, *spot(9, 9))
+        g.until(lambda: g.board["open"][at(9, 9)], "the next one")
+        assert g.board["open"][at(2, 3)] and sum(g.board["open"]) == 6, [i for i, o in enumerate(g.board["open"]) if o]
+        # A press that begins on the number does, and it may take its time.
+        slip(2, 3, 0, 1, 1.1)
+        g.until(lambda: all(g.board["open"][at(x, y)] for x, y in ((1, 2), (2, 2), (3, 2), (1, 3), (3, 3), (2, 4), (3, 4))), "all around it")
+        assert not g.board["hits"] and g.board["flag"][at(1, 4)] == "1", g.board
+    # By itself: whoever only opens what can be known never hits one, if it says that it is fair; and most fields are.
+    tell = "(g) => ({hits: g.hits, fair: g.fair, left: g.left, many: g.many})"
+    for share, most in (("Few", 0.9), ("Some", 0.8), ("Many", 0.3)):
+        rounds = by_itself("minefield", tell=tell, settings={"mines": share}, changes=[("open: true,", "bots: 3,")])
+        assert all(r["left"] == 0 and r["text"].startswith("All clear") for r in rounds), rounds
+        assert sum(r["fair"] for r in rounds) >= most * len(rounds), (share, [r["fair"] for r in rounds])
+        assert not any(r["hits"] for r in rounds if r["fair"]), rounds
+        assert all(min(r["each"]) > 0 for r in rounds), [r["each"] for r in rounds]
+
+
+def test_game_wordsearch():
+    """Word search: lines at the same time, backwards, a little too short, and with two presses; what is no word and what somebody has;
+    a letter lights up after a while; going and coming back, a restart, the end; and no word in it that is not kind."""
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject, said: Object.fromEntries(g.players.filter((p) => p.down && p.from >= 0).map((p) => [p.name, said(g, line(g, p.from, p.at.x, p.at.y))])),
+      cell: CELL * g.$.view.k, x: g.$.view.x + PAD * g.$.view.k, y: g.$.view.y + 46 + PAD * g.$.view.k}})"""
+    source = library_source("wordsearch")
+    with Session("game-wordsearch") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["words"], "the letters")
+        def spot(i, more=0):
+            b = g.board
+            return b["x"] + (i % b["cols"] + 0.5) * b["cell"], b["y"] + (i // b["cols"] + 0.5) * b["cell"]
+        def button(who, which):
+            q.cmd("button", getattr(who, "cursor", who), "left", which)
+        def line(who, a, b, hold=False):
+            g.move(who, *spot(a))
+            button(who, "down")
+            g.move(who, *spot(b))
+            if not hold:
+                button(who, "up")
+        word = lambda text: next(w for w in g.board["words"] if w["text"] == text)
+        left = lambda: [w for w in g.board["words"] if not w["by"]]
+        # The words of the list are large (a phone shows all of it at little more than half the size), and end above what is said at the bottom.
+        def listed():
+            image, rows, n = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), [], 0
+            for y in range(round(g.board["y"] + g.board["rows"] * g.board["cell"]), g.w["height"]):
+                ink = any(image.getpixel((x, y))[:3] == (0x4a, 0x46, 0x58) for x in range(20, g.w["width"] - 20))
+                if ink and not n:
+                    rows.append([y, y])
+                n = ink
+                if ink:
+                    rows[-1][1] = y
+            return [(a, b) for a, b in rows if b - a > 5]
+        rows = wait_for(listed, "the list")
+        assert len(rows) in (2, 3) and all(b - a >= 13 for a, b in rows), rows
+        assert rows[-1][1] < g.w["height"] - 14 - 33, rows
+        a, b, c, d = left()[:4]
+        # Two at the same time, one of them from the last letter to the first.
+        line(1, a["from"], a["to"], hold=True)
+        line(kim, b["to"], b["from"], hold=True)
+        g.until(lambda: g.board["said"] == {"1": a["text"], "Kim": b["text"]}, "both of them the right way round")
+        button(1, "up")
+        button(kim, "up")
+        g.until(lambda: word(a["text"])["by"] == "1" and word(b["text"])["by"] == "Kim", "a word each")
+        assert g.one("1")["points"] == g.one("Kim")["points"] == 1, g.players
+        # Its marker stays there: beside the second letter, it is no longer the colour of paper.
+        n = len(a["text"]) - 1
+        x, y = spot(a["from"] + (a["to"] - a["from"]) // n)
+        q.cmd("move", 1, 20, 20)
+        q.cmd("move", kim.cursor, 20, 20)
+        time.sleep(0.8)
+        near = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])).getpixel((round(x + 10), round(y + 3)))[:3]
+        assert max(near) - min(near) > 50, near
+        # One that somebody has, and one that is none.
+        line(1, b["from"], b["to"])
+        line(1, *((0, 2) if not any({w["from"], w["to"]} <= {0, 1, 2, 3} for w in left()) else (g.board["cols"] * (g.board["rows"] - 1), g.board["cols"] * (g.board["rows"] - 1) + 2)))
+        time.sleep(0.4)
+        assert word(b["text"])["by"] == "Kim" and g.one("1")["points"] == 1 and len(left()) == len(g.board["words"]) - 2, g.board["words"]
+        # One letter too few, as a finger does, is good enough.
+        n = len(c["text"]) - 1
+        line(kim, c["from"], c["from"] + (c["to"] - c["from"]) // n * (n - 1))
+        g.until(lambda: word(c["text"])["by"] == "Kim" and word(c["text"])["to"] == c["to"], "a line that is a little too short")
+        # And so are two presses, on the first and the last letter.
+        g.press(1, *spot(d["from"]))
+        time.sleep(0.2)
+        g.press(1, *spot(d["to"]))
+        g.until(lambda: word(d["text"])["by"] == "1", "two presses")
+        # Kim goes and comes back, and all of it is still there when qoo starts anew.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *spot(0))
+        g.until(lambda: (k := g.one("Kim")) and not k["away"] and k["points"] == 2, "Kim to be back")
+        assert g.board["letters"] == before["letters"] and g.board["words"] == before["words"], g.board
+        for w in left():
+            line(kim, w["from"], w["to"])
+            g.until(lambda: word(w["text"])["by"] == "Kim", w["text"])
+        g.until(lambda: g.phase == "lobby", "the end")
+        # A press begins another one, about something else.
+        time.sleep(2)
+        g.press(1, *spot(0))
+        g.until(lambda: g.phase == "play" and len(left()) == len(g.board["words"]) and g.board["subject"] != before["subject"], "other words")
+    with Session("game-wordsearch-2") as q: # (a letter lights up when nobody finds anything)
+        g = Played(q, source.replace("HELP = 50000", "HELP = 1500"), more)
+        g.press(1, 200, 300)
+        g.until(lambda: g.names() == ["1"], "somebody")
+        time.sleep(1.8)
+        g.press(1, 240, 300) # (that it says so)
+        g.until(lambda: g.board["hint"] >= 0, "a letter to light up")
+        assert g.board["hint"] in [w["from"] for w in g.board["words"]], g.board
+    # What is in the letters: every word where it should be, and none that is not kind, in any direction.
+    bad = [codecs.decode(w, "rot13").upper() for w in re.search(r'const NOT = "([^"]*)"', source).group(1).split()]
+    lists = re.findall(r'^  "([^"]+)": "([A-Z ]+)",$', source, re.M)
+    assert len(bad) > 40 and len(lists) > 8
+    for subject, words in lists:
+        words = words.split()
+        assert len(words) == len(set(words)) > 25 and all(4 <= len(w) <= 8 for w in words), subject
+        assert not [w for w in words for n in bad if n in w or n in w[::-1]], subject
+    for ways in ("Across and down", "Aslant, too", "Backwards, too"):
+        for r in by_itself("wordsearch", tell="(g) => ({letters: g.letters.join(''), cols: g.cols, rows: g.rows, words: g.words})", settings={"ways": ways}, changes=[("open: true,", "bots: 3,")]):
+            cols, rows, letters = r["cols"], r["rows"], r["letters"]
+            assert len(letters) == cols * rows and re.fullmatch("[A-Z]+", letters) and len(r["words"]) >= 7, r
+            for w in r["words"]:
+                n = len(w["text"]) - 1
+                x, y, dx, dy = w["from"] % cols, w["from"] // cols, w["to"] % cols - w["from"] % cols, w["to"] // cols - w["from"] // cols
+                there = "".join(letters[(y + dy // n * k) * cols + x + dx // n * k] for k in range(n + 1))
+                assert there == w["text"] or there[::-1] == w["text"], (there, w)
+                assert ways != "Across and down" or not (dx and dy), w
+            lines = ["".join(letters[y * cols + x] for y in range(rows) for x in range(cols) if of(x, y) == k)
+                     for of in (lambda x, y: x, lambda x, y: y, lambda x, y: x - y, lambda x, y: x + y) for k in range(-rows, cols + rows)]
+            assert not [n for n in bad for line in lines if n in line or n in line[::-1]], r
+            assert sum(r["each"]) == len(r["words"]) and r["text"].startswith("All"), r
+
+
+def test_game_jigsaw_finished():
+    """The last piece is not lost if qoo starts anew while everybody looks at the picture: it is still done, and then it ends."""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"')
+    for a, b in (("if (g.fixed.length < c.n) return;", "if (!g.fixed.length) return;"), ("g.later(5000", "g.later(4000")):
+        source = source.replace(a, b)
+    with Session("game-jigsaw-finished") as q:
+        g = Heard(q, source, """(g) => ({board: {done: g.done, fixed: g.fixed, text: g.$.outcome?.text ?? null, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, fx: g.fx, fy: g.fy,
+          one: g.loose.filter((b) => under(g, b.x + W / g.cols * (b.pieces[0] % g.cols + 0.5), b.y + H / g.rows * (Math.floor(b.pieces[0] / g.cols) + 0.5)) === b)[0]}})""")
+        g.until(lambda: g.phase == "play" and g.board["one"], "the pieces")
+        b = g.board
+        i, x, y = b["one"]["pieces"][0], b["one"]["x"], b["one"]["y"]
+        at = lambda x, y: (b["x"] + (x + 80 * (i % 6 + 0.5)) * b["k"], b["y"] + (y + 90 * (i // 6 + 0.5)) * b["k"])
+        g.move(1, *at(x, y))
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.2)
+        g.move(1, *at(b["fx"], b["fy"]))
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: g.board["done"], "the last piece")
+        time.sleep(0.6)
+        assert g.phase == "play", "it has ended already"
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.board["done"] and g.board["fixed"] == [i] and g.phase == "play", "it to be done still")
+        g.until(lambda: g.phase == "lobby" and g.board["text"].startswith("1 pieces"), "the end")
+
+
+def test_game_no_move_after_the_end():
+    """The computer is not asked for a move once the end is being shown, though it was its turn and it was about to be asked again."""
+    source = """
+export const widget = {name: "Ends", size: [480, 420]};
+export default function Ends() {
+  const game = useGame({players: [2, 2], bots: 1, turns: true, start(g) { g.asked = []; }, bot(g) { g.asked.push(!!g.over); }});
+  return <Game of={game} how="Play" />;
+}
+"""
+    r = kit_alone(source, """
+      sit(g, 1);
+      g.later(0, () => { if (!g.turn.bot) g.next(); });
+      for (let k = 0; k < 400 && !g.asked.length; k++) ALONE.on(50);
+      const asked = g.asked.length; // (it thinks, and is to be asked again meanwhile; then it has made the last move)
+      g.over = true;
+      g.later(1400, () => g.end(g.players[0]));
+      for (let k = 0; k < 24; k++) ALONE.on(50);
+      const before = [...g.asked], phase = g.phase;
+      for (let k = 0; k < 12; k++) ALONE.on(50);
+      return { asked, before, phase, after: g.phase };""")
+    assert r["asked"] == 1 and r["before"] == [False] and (r["phase"], r["after"]) == ("play", "lobby"), r
+
+
+def test_game_jigsaw():
+    """A jigsaw: a piece clicks into the frame and to another one and then moves with it, several are held at once but none by two, what is
+    right stays, what is wrong does not click, going, a restart, the last piece; and the pieces of every cut fill the picture."""
+    more = """(g) => ({board: {fx: g.fx, fy: g.fy, cols: g.cols, rows: g.rows, picture: g.picture, fixed: g.fixed, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, w: g.w, h: g.h,
+      held: Object.fromEntries(g.players.filter((p) => p.hold && p.down).map((p) => [p.name, p.hold.id])),
+      loose: g.loose.map((b) => ({...b, grab: b.pieces.flatMap((i) => [[0.5, 0.5], [0.3, 0.4], [0.7, 0.4], [0.3, 0.7], [0.7, 0.7]].map(([u, v]) => [b.x + (i % g.cols + u) * W / g.cols, b.y + (Math.floor(i / g.cols) + v) * H / g.rows])).find(([x, y]) => x > 4 && y > 4 && x < g.w - 4 && y < g.h - 4 && under(g, x, y) === b)}))}})"""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"').replace("g.later(5000", "g.later(700")
+    around = "{ const k = spots.length; best = k < 10 ? [0, k % 2 ? 712 : 60, 45 + (k >> 1) * 114] : [0, 160 + ((k - 10) % 7) * 75, k < 17 ? 45 : 503]; } spots.push("
+    assert source.count("spots.push(") == 1
+    source = source.replace("spots.push(", around) # (all of them around the frame, and it is not left to chance what lies where)
+    with Session("game-jigsaw") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24, "the pieces")
+        def move(who, x, y):
+            b = g.board
+            g.move(who, b["x"] + x * b["k"], b["y"] + y * b["k"])
+        button = lambda who, which: q.cmd("button", getattr(who, "cursor", who), "left", which)
+        of = lambda i: next((b for b in g.board["loose"] if i in b["pieces"]), None)
+        name = lambda who: "Kim" if who is kim else "1"
+        def take(who, i):
+            b = of(i)
+            move(who, *b["grab"])
+            button(who, "down")
+            g.until(lambda: g.board["held"].get(name(who)) == b["id"], f"{i} to be held")
+            return b
+        def bring(who, i, x, y): # so that the corner of the whole picture would be there
+            b = take(who, i)
+            move(who, b["grab"][0] + x - b["x"], b["grab"][1] + y - b["y"])
+            time.sleep(0.05)
+            button(who, "up")
+            g.until(lambda: name(who) not in g.board["held"], "it to be put down")
+        fx, fy, cols, w, h = g.board["fx"], g.board["fy"], g.board["cols"], 480 / g.board["cols"], 360 / g.board["rows"]
+        free = lambda: [i for b in g.board["loose"] if b.get("grab") for i in b["pieces"]] # (that nothing lies over)
+        beside = lambda i, k: (abs(i - k) == 1 and i // cols == k // cols) or abs(i - k) == cols
+        # Into the frame, not quite where it belongs: it clicks, and nobody takes it out again.
+        a = free()[0]
+        bring(1, a, fx + 6, fy - 5)
+        g.until(lambda: g.board["fixed"] == [a] and g.one("1")["points"] == 1, "the first piece")
+        move(1, fx + (a % cols + 0.5) * w, fy + (a // cols + 0.5) * h)
+        over = [b for b in g.board["loose"] if abs(b["x"] - fx) < 60 and abs(b["y"] - fy) < 60]
+        button(1, "down")
+        time.sleep(0.3)
+        assert over or not g.board["held"], g.board["held"]
+        button(1, "up")
+        # Two at the same time, and nobody takes what another one holds.
+        b, c = [i for i in free() if not beside(i, a)][:2]
+        at = take(1, b)
+        take(kim, c)
+        assert g.board["held"] == {"1": b, "Kim": c}, g.board["held"]
+        button(kim, "up")
+        g.until(lambda: list(g.board["held"]) == ["1"], "Kim's to be put down")
+        move(kim, *at["grab"])
+        button(kim, "down")
+        time.sleep(0.2)
+        button(1, "up")
+        time.sleep(0.1)
+        move(kim, at["grab"][0] + (90 if at["grab"][0] < 390 else -90), at["grab"][1])
+        time.sleep(0.1)
+        button(kim, "up")
+        take(kim, c) # (what is told from now on is newer than that)
+        assert g.board["held"] == {"Kim": c} and (of(b)["x"], of(b)["y"]) == (at["x"], at["y"]), ("two had the same one", of(b), at)
+        button(kim, "up")
+        g.until(lambda: not g.board["held"] and g.one("Kim")["points"] == 0, "both of them free")
+        # Where it does not belong it stays, and does not click.
+        n, points = len(g.board["fixed"]), g.one("1")["points"]
+        bring(1, b, fx + w, fy)
+        g.until(lambda: abs(of(b)["x"] - fx - w) < 2, "it to lie there")
+        assert len(g.board["fixed"]) == n and g.one("1")["points"] == points and of(b)["pieces"] == [b], g.board
+        # And one that does not touch it stays by itself, though it lies as far from it as it should.
+        o = next(i for i in free() if i not in (a, b) and not beside(i, b))
+        bring(1, o, fx + w + 3, fy + 2)
+        g.until(lambda: abs(of(o)["x"] - fx - w - 3) < 2, "the other one to lie there")
+        assert of(o)["pieces"] == [o] and of(b)["pieces"] == [b] and g.one("1")["points"] == points, g.board
+        # Two that belong together, but not where they belong: from then on they move as one.
+        d = next(i for i in free() if of(i)["pieces"] == [i] and i not in (b, o) and any(beside(i, k) and i < k and k not in (b, o) for k in free()))
+        e = next(k for k in free() if beside(d, k) and d < k and k not in (b, o))
+        bring(kim, d, fx + (0.5 - d % cols) * w, fy + (0.5 - d // cols) * h)
+        was = of(d)
+        bring(kim, e, was["x"] + 5, was["y"] + 5)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and g.one("Kim")["points"] == 1, "the two to click")
+        assert (of(d)["x"], of(d)["y"]) == (was["x"], was["y"]), (of(d), was)
+        bring(1, e, was["x"] + 150, was["y"] + 100)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and abs(of(d)["x"] - was["x"] - 150) < 2 and abs(of(d)["y"] - was["y"] - 100) < 2, "both of them to move")
+        # Somebody goes with one in the hand: it is put down. And all of it is still there when qoo starts anew.
+        f = next(i for i in free() if len(of(i)["pieces"]) == 1)
+        take(kim, f)
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"] and not g.board["held"], "it to be put down")
+        before = g.board
+        time.sleep(0.5)
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        move(kim, 10, 10)
+        g.until(lambda: (k := g.one("Kim")) and not k["away"] and k["points"] == 1, "Kim to be back")
+        assert all(g.board[k] == before[k] for k in ("picture", "fixed", "loose")), (g.board, before)
+        # All the others.
+        for turn in range(30):
+            if not free() or g.phase != "play":
+                break
+            n, i = len(g.board["fixed"]), free()[0]
+            bring((1, kim)[turn % 2], i, fx, fy)
+            g.until(lambda: len(g.board["fixed"]) > n or g.phase != "play", "the next one")
+        g.until(lambda: g.phase == "lobby" and len(g.board["fixed"]) == 24, "the end")
+        time.sleep(2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24 and g.board["picture"] != before["picture"], "another picture")
+    # By itself, all sizes: it is done in the end, and the pieces leave no gap and do not lie on each other.
+    tell = """(g) => { const c = cutIs(g), all = Array.from({length: c.n}, (_, i) => i), s = c.shape(all), two = c.shape([0, 1, c.cols]);
+      const area = (i) => Math.abs(c.polygon(i).reduce((sum, [x, y], k, p) => { const [u, v] = p[(k + 1) % p.length]; return sum + (x * v - u * y) / 2; }, 0));
+      return {n: c.n, fixed: g.fixed.length, area: all.reduce((sum, i) => sum + area(i), 0), loops: s.loops.length, around: s.loops[0].length, inner: s.inner.length, box: s.box, few: [two.loops.length, two.loops[0].length, two.inner.length], picture: g.picture}; }"""
+    for n, (cols, rows) in ((24, (6, 4)), (48, (8, 6)), (96, (12, 8))):
+        for r in by_itself("jigsaw", rounds=20 if n == 48 else 6, tell=tell, settings={"pieces": str(n)}, changes=[("open: true,", "bots: 3,")]):
+            assert r["n"] == r["fixed"] == n and r["text"].startswith(f"{n} pieces") and min(r["each"]) > 0, r
+            assert abs(r["area"] - 480 * 360) < 60 and r["loops"] == 1 and r["around"] == 2 * (cols + rows) and r["inner"] == cols * (rows - 1) + rows * (cols - 1) and r["box"] == [0, 0, 480, 360], r
+            assert r["few"] == [1, 8, 2], r
+
+
 def test_when_it_was():
     """What is in the lists of what was done says the day, and the time as the clock in the bar has it."""
     import datetime
@@ -5838,7 +8844,7 @@ def test_long_names():
             # (There is no "Yours" before the page knows of the first that was saved: until then "Everyday" is in that place, and longer.)
             gallery_shows(q, w, "Yours", lambda image: image.crop((57, 283, 90, 298)).getextrema()[0][1] > 110 > image.crop((92, 283, 105, 298)).getextrema()[0][1])
             press(70, 290) # Yours
-            see("add", 50, 495, 330, 515)
+            see("add", 50, 529, 330, 549)
             press(266, 58) # History
             see("history", 50, 220, 370, 240)
             q.call(op="do", id=id, what="remove", by=1)

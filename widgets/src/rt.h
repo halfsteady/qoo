@@ -80,6 +80,7 @@ struct node {
 	uint8_t *ops; // a canvas: what its function did
 	size_t nops;
 	JSValue draw;
+	bool live;    // it is drawn again by itself, without the rest (redraw)
 
 	char *hint; // an edit: what stands there when it is empty
 	bool many, mono, given, focus;
@@ -139,7 +140,9 @@ void image_fill(const char *url, const void *data, size_t n);
 
 /* paint.c */
 struct person;
-void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only);
+/* What moves is painted over a picture of all that is under it: that, or the rest. */
+enum part { PART_ALL, PART_UNDER, PART_OVER };
+void paint_tree(cairo_t *cr, struct node *root, const cairo_rectangle_int_t *only, enum part part, struct node *live);
 void paint_card(cairo_t *cr, float w, float h, float radius, bool clear);
 void paint_ops(cairo_t *cr, const uint8_t *ops, size_t n);
 void rounded(cairo_t *cr, float x, float y, float w, float h, const float r[4]);
@@ -155,9 +158,10 @@ struct edit { // where somebody is in a text field
 
 struct person {
 	uint32_t id;
-	char name[64];
+	char name[64], as[20]; // (the second: who they are, also with another number)
 	struct rgba color;
 	bool agent, in;
+	bool named;           // the widget says itself who that is: their name is not beside their pointer
 	float x, y;
 	uint64_t over, press; // what they point at, and what they hold down
 	float press_x, press_y;
@@ -178,10 +182,10 @@ struct scene {
 	JSValue api; // what prelude.js hands back
 	struct node *root;
 	float w, h;
-	bool dirty, clear, trusted, recolored;
+	bool dirty, redraw, clear, trusted, recolored, gamed;
 	struct rgba accent;
 	char *error;
-	cairo_region_t *damage; // in points
+	cairo_region_t *damage, *under; // in points (the second: not what a live canvas alone has changed)
 	struct kept *kept;
 	int nkept;
 	bool animation, smooth; // callbacks or a useSmooth render on the next frame
@@ -200,6 +204,7 @@ struct scene {
 		void (*copy)(void *data, struct person *who, const char *text);
 		void (*paste)(void *data, struct person *who);
 		void (*tip)(void *data, struct person *who, struct node *node);
+		void (*named)(void *data, struct person *who, bool on);
 		void *data;
 	} hooks;
 };
@@ -209,7 +214,8 @@ bool scene_load(struct scene *scene, const char *source, const char *name);
 void scene_start(struct scene *scene, const char *json); // settings, what was saved…
 void scene_size(struct scene *scene, float w, float h);
 bool scene_update(struct scene *scene); // run and lay out what has changed: is there anything to paint?
-void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only);
+void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only, enum part part);
+struct node *scene_live(struct scene *scene); // the first canvas that is drawn by itself, if what is under it can stay
 void scene_tell(struct scene *scene, const char *json); // from the hub
 void scene_wake(struct scene *scene, bool frame);
 void scene_free(struct scene *scene);
@@ -223,11 +229,14 @@ struct person *scene_person(struct scene *scene, uint32_t id);
 void scene_enter(struct scene *scene, struct person *who, float x, float y);
 void scene_leave(struct scene *scene, struct person *who); // (what they held down is not let go of, but gone)
 void scene_gone(struct scene *scene, uint32_t id);
+void scene_known(struct scene *scene, struct person *who); // who that is has been said
+void scene_named(struct scene *scene, struct person *who, bool on);
 bool scene_scrolls(struct scene *scene);
 bool scene_button(struct scene *scene, struct person *who, uint32_t button, bool down, uint32_t time);
 bool scene_scroll(struct scene *scene, struct person *who, float dx, float dy);
 void scene_focus(struct scene *scene, struct person *who, bool on);
 bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char *text, uint32_t mods);
+void scene_key_up(struct scene *scene, struct person *who, uint32_t sym);
 void scene_paste(struct scene *scene, struct person *who, const char *text);
 void scene_warn(struct scene *scene, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
@@ -249,6 +258,7 @@ void scene_damage(struct scene *scene, float x, float y, float w, float h);
 bool sandbox(const char *assets); // from here on: no files but typefaces, no network, no programs
 
 /* main.c */
+extern char *game_js; // js/game.jsx: for a widget that is a game
 void theme_set(struct scene *scene, const char *accent, bool light);
 bool meta_read(struct scene *scene, float *w, float *h, bool *clear);
 int hub_take(struct str *in, struct scene *scene);

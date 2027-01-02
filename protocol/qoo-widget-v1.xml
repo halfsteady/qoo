@@ -21,7 +21,7 @@
     A person is a number that stays theirs for as long as they are here.
   </description>
 
-  <interface name="qoo_widget_manager_v1" version="1">
+  <interface name="qoo_widget_manager_v1" version="2">
     <enum name="error">
       <entry name="too_late" value="0" summary="the window is shown already"/>
       <entry name="twice" value="1" summary="the window is one already"/>
@@ -39,7 +39,7 @@
     </request>
   </interface>
 
-  <interface name="qoo_widget_v1" version="1">
+  <interface name="qoo_widget_v1" version="2">
     <enum name="flag" bitfield="true">
       <entry name="agent" value="1" summary="it is an agent"/>
     </enum>
@@ -185,6 +185,37 @@
         widget does not have.
       </description>
       <arg name="what" type="string"/>
+    </event>
+
+    <!-- Version 2 additions -->
+
+    <request name="set_named" since="2">
+      <description summary="their name is in what it shows, and need not be beside their pointer">
+        As long as they point at it: that ends when they leave, and is said again once they are
+        back. Ignored for who is not in it. An agent's name stays beside its pointer.
+      </description>
+      <arg name="person" type="uint"/>
+      <arg name="on" type="uint"/>
+    </request>
+
+    <event name="key_up" since="2">
+      <description summary="a key that went down in it is not held any more">
+        Once for each `key` that was no repetition, with the same sym, whatever else is held by
+        then. Also if nobody let go of it there: what they type goes elsewhere now, they have
+        left or may no longer use it, the screen is locked, or the keyboard is gone.
+      </description>
+      <arg name="person" type="uint"/>
+      <arg name="sym" type="uint" summary="an xkb keysym"/>
+    </event>
+    <event name="known" since="2">
+      <description summary="who that is, for longer than they have that number">
+        Comes after their first `person`. Somebody who goes and comes back can have another
+        number then, and somebody else theirs: this is the same for them, and for nobody else.
+        For whoever qoo knows by name or by their place at the machine it is so for good, for
+        others until they are forgotten. It says nothing else about them.
+      </description>
+      <arg name="person" type="uint"/>
+      <arg name="as" type="string" summary="16 letters and digits"/>
     </event>
   </interface>
 </protocol>

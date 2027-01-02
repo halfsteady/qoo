@@ -318,7 +318,7 @@ void qoo_cursor_tag(struct qoo_cursor *cursor) {
 	}
 	cursor->quiet = hide;
 	wlr_scene_node_set_enabled(&cursor->tag->node, (!hide || cursor->own) &&
-		cursor->shown && !cursor->tag_off &&
+		cursor->shown && !cursor->tag_off && !qoo_widget_names(cursor) &&
 		!(cursor->tip && !cursor->glass));
 }
 

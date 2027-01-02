@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "ops.h"
 #include "rt.h"
@@ -28,7 +28,7 @@ enum prop { P_NONE, P_W, P_H, P_MINW, P_MAXW, P_MINH, P_MAXH, P_FLEX, P_GROW, P_
 	P_BG, P_ANGLE, P_RADIUS, P_BORDER, P_BORDERW, P_OPACITY, P_SHADOW, P_TOP, P_RIGHT, P_BOTTOM, P_LEFT, P_WRAP,
 	P_COLS, P_FLOW, P_SCROLL, P_CLIP, P_CONTROL, P_RATIO, P_ONCLICK, P_ONHOVER, P_ONDRAG, P_ONMOVE, P_ONCHANGE, P_ONSUBMIT,
 	P_ONSCROLL, P_TIP, P_CURSOR, P_DISABLED, P_QUIET, P_LINES, P_CUT, P_FROM, P_LINEHEIGHT, P_NAME, P_SIZE, P_STROKE, P_FILL, P_SRC,
-	P_FIT, P_DRAW, P_VALUE, P_HINT, P_MANY, P_HUG, P_EACH, P_SECRET, P_HEAVY, P_MONO, P_FOCUS, P_FONTSIZE, P_COLOR, P_IGNORE, PROPS };
+	P_FIT, P_DRAW, P_LIVE, P_VALUE, P_HINT, P_MANY, P_HUG, P_EACH, P_SECRET, P_HEAVY, P_MONO, P_FOCUS, P_FONTSIZE, P_COLOR, P_IGNORE, PROPS };
 
 #define ON(kind) (1 << (kind))
 #define ALL 0x3f
@@ -52,7 +52,7 @@ static const struct { const char *name; enum prop prop; int kinds; } props[] = {
 	{"tip", P_TIP, ALL}, {"title", P_TIP, ALL}, {"cursor", P_CURSOR, ALL}, {"disabled", P_DISABLED, ALL}, {"quiet", P_QUIET, ALL},
 	{"lines", P_LINES, TYPE}, {"cut", P_CUT, TYPE}, {"from", P_FROM, ON(N_BOX)}, {"lineHeight", P_LINEHEIGHT, TYPE}, {"name", P_NAME, ON(N_ICON)}, {"size", P_SIZE, ON(N_ICON) | ON(N_BOX) | ON(N_CANVAS) | ON(N_IMAGE)},
 	{"stroke", P_STROKE, ON(N_ICON)}, {"fill", P_FILL, ON(N_ICON)}, {"src", P_SRC, ON(N_IMAGE)}, {"fit", P_FIT, ON(N_IMAGE)},
-	{"draw", P_DRAW, ON(N_CANVAS)}, {"value", P_VALUE, ON(N_EDIT)}, {"placeholder", P_HINT, ON(N_EDIT)}, {"many", P_MANY, ON(N_EDIT)},
+	{"draw", P_DRAW, ON(N_CANVAS)}, {"live", P_LIVE, ON(N_CANVAS)}, {"value", P_VALUE, ON(N_EDIT)}, {"placeholder", P_HINT, ON(N_EDIT)}, {"many", P_MANY, ON(N_EDIT)},
 	{"mono", P_MONO, ON(N_EDIT)}, {"hug", P_HUG, ON(N_EDIT)}, {"each", P_EACH, ON(N_EDIT)}, {"secret", P_SECRET, ON(N_EDIT)}, {"heavy", P_HEAVY, ON(N_EDIT)}, {"focus", P_FOCUS, ON(N_EDIT)}, {"fontSize", P_FONTSIZE, ON(N_EDIT)}, {"color", P_COLOR, ON(N_EDIT)},
 	/* These have been seen to already (prelude.js). */
 	{"key", P_IGNORE, ALL}, {"children", P_IGNORE, ALL}, {"size", P_IGNORE, TYPE}, {"weight", P_IGNORE, TYPE}, {"color", P_IGNORE, TYPE | ON(N_ICON)},
@@ -160,6 +160,11 @@ static JSValue n_frame(JSContext *ctx, JSValueConst self, int argc, JSValueConst
 	return JS_UNDEFINED;
 }
 
+static JSValue n_redraw(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+	of(ctx)->redraw = true;
+	return JS_UNDEFINED;
+}
+
 static JSValue n_now(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
 	return JS_NewFloat64(ctx, now_ms());
 }
@@ -233,9 +238,58 @@ static JSValue n_zone(JSContext *ctx, JSValueConst this, int argc, JSValueConst 
 	return known ? JS_NewInt32(ctx, ahead) : JS_UNDEFINED;
 }
 
+/* The paths of an icon, as a canvas takes them. */
+static JSValue n_icon(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+	const char *name = JS_ToCString(ctx, argv[0]);
+	if (!name) return JS_EXCEPTION;
+	const char *path = icon_path(name);
+	if (!path) {
+		const char *near = icon_near(name);
+		scene_warn(of(ctx), "there is no icon \"%s\"%s%s%s", name, near ? ": there is \"" : "", near ? near : "", near ? "\"" : "");
+	}
+	JS_FreeCString(ctx, name);
+	return JS_NewString(ctx, path ? path : "");
+}
+
+static JSValue person_js(struct scene *scene, struct person *who);
+
+void scene_named(struct scene *scene, struct person *who, bool on) {
+	if (who->named == on || !scene->hooks.named) return;
+	who->named = on;
+	scene->hooks.named(scene->hooks.data, who, on);
+}
+
+/* Whether the widget says itself who this one is, who points at it. */
+static JSValue n_named(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+	struct scene *scene = of(ctx);
+	uint32_t id;
+	if (JS_ToUint32(ctx, &id, argv[0])) return JS_EXCEPTION;
+	for (int i = 0; i < scene->npeople; i++)
+		if (scene->people[i].id == id && scene->people[i].in) scene_named(scene, &scene->people[i], JS_ToBool(ctx, argv[1]) > 0);
+	return JS_UNDEFINED;
+}
+
+/* Everybody who points at something in it, and where that is. */
+static JSValue n_pointers(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+	struct scene *scene = of(ctx);
+	JSValue all = JS_NewArray(ctx);
+	for (int i = 0, n = 0; i < scene->npeople; i++) {
+		struct person *who = &scene->people[i];
+		if (!who->in) continue;
+		JSValue o = JS_NewObject(ctx);
+		JS_SetPropertyStr(ctx, o, "by", person_js(scene, who));
+		JS_SetPropertyStr(ctx, o, "x", JS_NewFloat64(ctx, who->x));
+		JS_SetPropertyStr(ctx, o, "y", JS_NewFloat64(ctx, who->y));
+		JS_SetPropertyStr(ctx, o, "down", JS_NewBool(ctx, who->press != 0));
+		JS_SetPropertyUint32(ctx, all, n++, o);
+	}
+	return all;
+}
+
 static const JSCFunctionListEntry natives[] = {
 	JS_CFUNC_DEF("say", 1, n_say), JS_CFUNC_DEF("dirty", 0, n_dirty), JS_CFUNC_DEF("frame", 0, n_frame),
 	JS_CFUNC_DEF("now", 0, n_now), JS_CFUNC_DEF("zone", 2, n_zone), JS_CFUNC_DEF("warn", 1, n_warn), JS_CFUNC_DEF("log", 1, n_log), JS_CFUNC_DEF("copy", 1, n_copy), JS_CFUNC_DEF("ink", 1, n_ink),
+	JS_CFUNC_DEF("redraw", 0, n_redraw), JS_CFUNC_DEF("icon", 1, n_icon), JS_CFUNC_DEF("pointers", 0, n_pointers), JS_CFUNC_DEF("named", 2, n_named),
 };
 
 /* ---- the 2D context of a canvas ---- */
@@ -732,6 +786,7 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 	case P_DRAW:
 		if (JS_IsFunction(ctx, v)) n->draw = JS_DupValue(ctx, v);
 		break;
+	case P_LIVE: n->live = JS_ToBool(ctx, v); break;
 	case P_VALUE: n->text = to_text(ctx, v); n->given = true; break;
 	case P_HINT: n->hint = to_text(ctx, v); break;
 	case P_MANY: n->many = JS_ToBool(ctx, v); break;
@@ -967,13 +1022,20 @@ static void sum_up(struct scene *scene, struct node *n, uint64_t above) {
 	for (struct node *c = n->first; c; c = c->next) sum_up(scene, c, in);
 }
 
-void scene_damage(struct scene *scene, float x, float y, float w, float h) {
+static void damage(struct scene *scene, float x, float y, float w, float h, bool live) {
 	cairo_rectangle_int_t r = {floorf(x), floorf(y), 0, 0}, all = {0, 0, ceilf(scene->w), ceilf(scene->h)};
 	r.width = ceilf(x + w) - r.x;
 	r.height = ceilf(y + h) - r.y;
 	if (r.width <= 0 || r.height <= 0) return;
 	cairo_region_union_rectangle(scene->damage, &r);
 	cairo_region_intersect_rectangle(scene->damage, &all);
+	if (live) return;
+	cairo_region_union_rectangle(scene->under, &r);
+	cairo_region_intersect_rectangle(scene->under, &all);
+}
+
+void scene_damage(struct scene *scene, float x, float y, float w, float h) {
+	damage(scene, x, y, w, h, false);
 }
 
 void scene_damage_all(struct scene *scene) {
@@ -1010,6 +1072,20 @@ static size_t alike(const uint8_t *a, size_t na, const uint8_t *b, size_t nb) { 
 	return i;
 }
 
+/* What is to be painted again when a canvas has other things in it than before. */
+static void damage_ops(struct scene *scene, struct node *is, const uint8_t *ops, size_t nops) {
+	if (is->nops == nops && (!nops || !memcmp(is->ops, ops, nops))) return;
+	size_t from = alike(ops, nops, is->ops, is->nops);
+	float x1 = 1e9f, y1 = 1e9f, x2 = -1e9f, y2 = -1e9f;
+	ops_extents(ops, nops, from, &x1, &y1, &x2, &y2);
+	ops_extents(is->ops, is->nops, from, &x1, &y1, &x2, &y2);
+	x1 = fmaxf(is->x + x1 - 2, fmaxf(is->x, is->clip_x));
+	y1 = fmaxf(is->y + y1 - 2, fmaxf(is->y, is->clip_y));
+	x2 = fminf(is->x + x2 + 2, fminf(is->x + is->w, is->clip_x + is->clip_w));
+	y2 = fminf(is->y + y2 + 2, fminf(is->y + is->h, is->clip_y + is->clip_h));
+	damage(scene, x1, y1, x2 - x1, y2 - y1, is->live);
+}
+
 static void compare(struct scene *scene, struct table *old, struct table *new, struct node *was, struct node *is) {
 	if (is) {
 		struct node *before = table_get(old, is->id);
@@ -1017,16 +1093,8 @@ static void compare(struct scene *scene, struct table *old, struct table *new, s
 		if (!same) {
 			damage_node(scene, is);
 			if (before) damage_node(scene, before);
-		} else if (is->kind == N_CANVAS && (is->nops != before->nops || memcmp(is->ops ? is->ops : (void *)"", before->ops ? before->ops : (void *)"", is->nops))) {
-			size_t from = alike(before->ops, before->nops, is->ops, is->nops);
-			float x1 = 1e9f, y1 = 1e9f, x2 = -1e9f, y2 = -1e9f;
-			ops_extents(before->ops, before->nops, from, &x1, &y1, &x2, &y2);
-			ops_extents(is->ops, is->nops, from, &x1, &y1, &x2, &y2);
-			x1 = fmaxf(is->x + x1 - 2, fmaxf(is->x, is->clip_x));
-			y1 = fmaxf(is->y + y1 - 2, fmaxf(is->y, is->clip_y));
-			x2 = fminf(is->x + x2 + 2, fminf(is->x + is->w, is->clip_x + is->clip_w));
-			y2 = fminf(is->y + y2 + 2, fminf(is->y + is->h, is->clip_y + is->clip_h));
-			scene_damage(scene, x1, y1, x2 - x1, y2 - y1);
+		} else if (is->kind == N_CANVAS) {
+			damage_ops(scene, is, before->ops, before->nops);
 		}
 		for (struct node *c = is->first; c; c = c->next) compare(scene, old, new, NULL, c);
 	}
@@ -1045,8 +1113,23 @@ static struct table table_of(struct node *root) {
 	return t;
 }
 
+static void canvas_draw(struct scene *scene, struct node *n, JSValue ctx2d) {
+	struct str out = {0};
+	ops = &out;
+	ctx_font[0] = 10, ctx_font[1] = 400, ctx_font[2] = 0, ctx_font[3] = 0;
+	JSContext *ctx = scene->ctx;
+	JSValue args[] = {n->draw, ctx2d, JS_NewFloat64(ctx, n->w), JS_NewFloat64(ctx, n->h), JS_NewFloat64(ctx, n->x), JS_NewFloat64(ctx, n->y)};
+	JSValue v = api_call(scene, "canvas", 6, args);
+	if (JS_IsException(v)) fail(scene);
+	JS_FreeValue(ctx, v);
+	ops = NULL;
+	free(n->ops);
+	n->ops = (uint8_t *)out.s;
+	n->nops = out.n;
+}
+
 static void canvases(struct scene *scene, struct table *old, struct node *n, JSValue ctx2d) {
-	struct node *was = n->kind == N_CANVAS && !scene->recolored ? table_get(old, n->id) : NULL;
+	struct node *was = n->kind == N_CANVAS && !n->live && !scene->recolored ? table_get(old, n->id) : NULL;
 	if (was && was->kind == N_CANVAS && was->ops && was->w == n->w && was->h == n->h && JS_IsStrictEqual(scene->ctx, was->draw, n->draw)) {
 		/* (The very same function, as useCallback gives it: it draws the same.) */
 		free(n->ops);
@@ -1054,19 +1137,22 @@ static void canvases(struct scene *scene, struct table *old, struct node *n, JSV
 		memcpy(n->ops, was->ops, was->nops);
 		n->nops = was->nops;
 	} else if (n->kind == N_CANVAS && !JS_IsUndefined(n->draw) && n->w >= 1 && n->h >= 1) {
-		struct str out = {0};
-		ops = &out;
-		ctx_font[0] = 10, ctx_font[1] = 400, ctx_font[2] = 0, ctx_font[3] = 0;
-		JSValue args[] = {n->draw, ctx2d, JS_NewFloat64(scene->ctx, n->w), JS_NewFloat64(scene->ctx, n->h)};
-		JSValue v = api_call(scene, "canvas", 4, args);
-		if (JS_IsException(v)) fail(scene);
-		JS_FreeValue(scene->ctx, v);
-		ops = NULL;
-		free(n->ops);
-		n->ops = (uint8_t *)out.s;
-		n->nops = out.n;
+		canvas_draw(scene, n, ctx2d);
 	}
 	for (struct node *c = n->first; c && !scene->error; c = c->next) canvases(scene, old, c, ctx2d);
+}
+
+/* Only the canvases that say they are live: nothing else is run or laid out again. */
+static void redraw(struct scene *scene, struct node *n, JSValue ctx2d) {
+	if (n->live && !JS_IsUndefined(n->draw) && n->w >= 1 && n->h >= 1) {
+		uint8_t *was = n->ops;
+		size_t size = n->nops;
+		n->ops = NULL;
+		canvas_draw(scene, n, ctx2d);
+		damage_ops(scene, n, was, size);
+		free(was);
+	}
+	for (struct node *c = n->first; c && !scene->error; c = c->next) redraw(scene, c, ctx2d);
 }
 
 struct node *scene_node(struct scene *scene, uint64_t id) {
@@ -1161,24 +1247,61 @@ bool scene_update(struct scene *scene) {
 		for (int i = 0; i < scene->npeople; i++) if (scene->people[i].in) look_again(scene, &scene->people[i]);
 		for (int i = 0; i < scene->npeople && !scene->error; i++) drag_on(scene, &scene->people[i]);
 	}
+	if (scene->redraw && scene->root && !scene->error) {
+		slice(scene, true);
+		JSValue ctx2d = JS_GetPropertyStr(ctx, scene->api, "ctx2d");
+		scene->redraw = false; // (what it asks for while it draws is for the next time)
+		redraw(scene, scene->root, ctx2d);
+		JS_FreeValue(ctx, ctx2d);
+		if (scene->error) scene_damage_all(scene);
+		slice(scene, false);
+	}
 	return !cairo_region_is_empty(scene->damage);
 }
 
-void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only) {
+/* (Where something around it is see-through, all of that is painted as one.) */
+static struct node *live_in(struct node *n) {
+	if (n->opacity < 0.999f) return NULL;
+	if (n->live && n->nops) return n;
+	struct node *found = NULL;
+	for (struct node *c = n->first; c && !found; c = c->next) found = live_in(c);
+	return found;
+}
+
+struct node *scene_live(struct scene *scene) {
+	return scene->root && !scene->error ? live_in(scene->root) : NULL;
+}
+
+void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only, enum part part) {
 	if (!scene->root) return;
 	paint_scene = scene;
 	theme.accent = scene->accent;
-	paint_tree(cr, scene->root, only);
+	paint_tree(cr, scene->root, only, part, part == PART_ALL ? NULL : scene_live(scene));
 	paint_scene = NULL;
 }
 
 /* ---- what somebody does ---- */
+
+/* The script hears of a person by their number: `gone`, or `up` with a key (none: all of them). */
+static void tell_id(struct scene *scene, const char *what, uint32_t id, const char *key) {
+	if (scene->error) return;
+	JSContext *ctx = scene->ctx;
+	JSValue args[] = {JS_NewUint32(ctx, id), key ? JS_NewString(ctx, key) : JS_NULL};
+	slice(scene, true);
+	JSValue v = api_call(scene, what, 2, args);
+	if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+	JS_FreeValue(ctx, v);
+	jobs(scene);
+	slice(scene, false);
+	JS_FreeValue(ctx, args[1]);
+}
 
 struct person *scene_person(struct scene *scene, uint32_t id) {
 	for (int i = 0; i < scene->npeople; i++) if (scene->people[i].id == id) return &scene->people[i];
 	int at = scene->npeople;
 	if (at == MOST_PEOPLE) { // the place of one who is not here
 		for (at = 0; at < MOST_PEOPLE - 1 && (scene->people[at].in || scene->people[at].typing);) at++;
+		tell_id(scene, "gone", scene->people[at].id, NULL);
 		free(scene->people[at].path);
 	} else {
 		scene->npeople++;
@@ -1197,7 +1320,24 @@ static JSValue person_js(struct scene *scene, struct person *who) {
 	JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, who->name));
 	JS_SetPropertyStr(ctx, o, "color", JS_NewString(ctx, color));
 	JS_SetPropertyStr(ctx, o, "agent", JS_NewBool(ctx, who->agent));
+	/* (An older qoo does not say it: then somebody of the same name is taken to be them.) */
+	char as[80];
+	snprintf(as, sizeof(as), who->as[0] ? "%s" : "~%s", who->as[0] ? who->as : who->name);
+	JS_SetPropertyStr(ctx, o, "who", JS_NewString(ctx, as));
 	return o;
+}
+
+void scene_known(struct scene *scene, struct person *who) {
+	if (scene->error) return;
+	JSContext *ctx = scene->ctx;
+	JSValue by = person_js(scene, who);
+	slice(scene, true);
+	JSValue v = api_call(scene, "known", 1, &by);
+	if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
+	JS_FreeValue(ctx, v);
+	jobs(scene);
+	slice(scene, false);
+	JS_FreeValue(ctx, by);
 }
 
 /* Calls it with what there is to say, and last of all with who it was. (The arguments are
@@ -1367,7 +1507,7 @@ void scene_enter(struct scene *scene, struct person *who, float x, float y) {
 }
 
 void scene_leave(struct scene *scene, struct person *who) {
-	who->in = false;
+	who->in = who->named = false; // (the second ends with that by itself)
 	uint64_t was = who->press;
 	who->press = 0;
 	if (!scene->root || scene->error) return;
@@ -1397,6 +1537,7 @@ void scene_gone(struct scene *scene, uint32_t id) {
 		free(who->path);
 		for (; i + 1 < scene->npeople; i++) scene->people[i] = scene->people[i + 1];
 		scene->npeople--;
+		tell_id(scene, "gone", id, NULL);
 	}
 }
 
@@ -1440,6 +1581,8 @@ bool scene_button(struct scene *scene, struct person *who, uint32_t button, bool
 			return true;
 		}
 		struct node *d = asks(n, ON_DRAG), *c = asks(n, ON_CLICK);
+		/* (A button on a card that can be dragged is a button.) */
+		for (struct node *up = c && button == 0x110 ? c->parent : NULL; d && up; up = up->parent) if (up == d) d = NULL;
 		if (d && (!c || c == d || d->parent != c)) {
 			who->press = d->id;
 			who->dragging = true;
@@ -1520,6 +1663,7 @@ static struct node *wants_focus(struct node *n) { // the field that is there to 
 }
 
 void scene_focus(struct scene *scene, struct person *who, bool on) {
+	if (!on && who->typing) tell_id(scene, "up", who->id, NULL);
 	who->typing = on;
 	struct node *n = who->edit.node ? scene_node(scene, who->edit.node) : NULL;
 	if (!n && on && scene->root && (n = wants_focus(scene->root))) {
@@ -1528,24 +1672,45 @@ void scene_focus(struct scene *scene, struct person *who, bool on) {
 	if (n) damage_node(scene, n);
 }
 
+/* What a key is called that does not write anything. */
+static const char *key_name(uint32_t sym) {
+	static const struct { uint32_t sym; const char *name; } keys[] = {{XKB_KEY_Left, "ArrowLeft"}, {XKB_KEY_Right, "ArrowRight"},
+		{XKB_KEY_Up, "ArrowUp"}, {XKB_KEY_Down, "ArrowDown"}, {XKB_KEY_Return, "Enter"}, {XKB_KEY_KP_Enter, "Enter"}, {XKB_KEY_Escape, "Escape"},
+		{XKB_KEY_BackSpace, "Backspace"}, {XKB_KEY_Delete, "Delete"}, {XKB_KEY_Tab, "Tab"}, {XKB_KEY_Home, "Home"}, {XKB_KEY_End, "End"},
+		{XKB_KEY_Page_Up, "PageUp"}, {XKB_KEY_Page_Down, "PageDown"}};
+	for (size_t i = 0; i < COUNT(keys); i++) if (keys[i].sym == sym) return keys[i].name;
+	return NULL;
+}
+
+/* And any key, for as long as it is held: the same with Shift as without it. */
+static void key_held(uint32_t sym, char name[16]) {
+	const char *is = key_name(sym);
+	if (is) snprintf(name, 16, "%s", is);
+	else if (xkb_keysym_to_utf8(xkb_keysym_to_lower(sym), name, 16) <= 0) name[0] = '\0';
+}
+
+void scene_key_up(struct scene *scene, struct person *who, uint32_t sym) {
+	char name[16];
+	key_held(sym, name);
+	if (name[0]) tell_id(scene, "up", who->id, name);
+}
+
 bool scene_key(struct scene *scene, struct person *who, uint32_t sym, const char *text, uint32_t mods) {
 	up_to_date(scene);
 	if (!scene->root || scene->error) return false;
 	struct node *n = who->edit.node ? scene_node(scene, who->edit.node) : NULL;
 	if (n && n->kind == N_EDIT && edit_key(scene, who, n, sym, text, mods)) return true;
 	if (n) return false;
-	char name[64] = "";
-	static const struct { uint32_t sym; const char *name; } keys[] = {{XKB_KEY_Left, "ArrowLeft"}, {XKB_KEY_Right, "ArrowRight"},
-		{XKB_KEY_Up, "ArrowUp"}, {XKB_KEY_Down, "ArrowDown"}, {XKB_KEY_Return, "Enter"}, {XKB_KEY_KP_Enter, "Enter"}, {XKB_KEY_Escape, "Escape"},
-		{XKB_KEY_BackSpace, "Backspace"}, {XKB_KEY_Delete, "Delete"}, {XKB_KEY_Tab, "Tab"}, {XKB_KEY_Home, "Home"}, {XKB_KEY_End, "End"},
-		{XKB_KEY_Page_Up, "PageUp"}, {XKB_KEY_Page_Down, "PageDown"}};
-	for (size_t i = 0; i < COUNT(keys); i++) if (keys[i].sym == sym) snprintf(name, sizeof(name), "%s", keys[i].name);
-	if (!name[0] && (mods & MOD_CTRL) && sym > ' ' && sym < 127) snprintf(name, sizeof(name), "%c", (char)sym); // (its text is none that can be read)
+	char name[64] = "", held[16];
+	if (key_name(sym)) snprintf(name, sizeof(name), "%s", key_name(sym));
+	else if ((mods & MOD_CTRL) && sym > ' ' && sym < 127) snprintf(name, sizeof(name), "%c", (char)sym); // (its text is none that can be read)
+	key_held(sym, held);
 	if (!name[0] && text) snprintf(name, sizeof(name), "%s", text);
 	if (!name[0]) return false;
 	JSContext *ctx = scene->ctx;
 	JSValue e = JS_NewObject(ctx), by = person_js(scene, who);
 	JS_SetPropertyStr(ctx, e, "key", JS_NewString(ctx, name));
+	JS_SetPropertyStr(ctx, e, "held", JS_NewString(ctx, held));
 	JS_SetPropertyStr(ctx, e, "shift", JS_NewBool(ctx, mods & MOD_SHIFT));
 	JS_SetPropertyStr(ctx, e, "ctrl", JS_NewBool(ctx, mods & MOD_CTRL));
 	JS_SetPropertyStr(ctx, e, "by", JS_DupValue(ctx, by));
@@ -1577,6 +1742,7 @@ struct scene *scene_new(const char *prelude, bool trusted) {
 	scene->trusted = trusted;
 	scene->accent = (struct rgba){0.42f, 0.62f, 1.0f, 1.0f};
 	scene->damage = cairo_region_create();
+	scene->under = cairo_region_create();
 	scene->rt = JS_NewRuntime();
 	JS_SetMemoryLimit(scene->rt, MEMORY);
 	JS_SetMaxStackSize(scene->rt, 512 * 1024);
@@ -1621,6 +1787,22 @@ bool scene_load(struct scene *scene, const char *source, const char *name) {
 		free(scene->error);
 		scene->error = error.s;
 		return false;
+	}
+	if (game_js && !scene->gamed && strstr(source, "<Game")) { // (few are one, and the others start sooner without)
+		scene->gamed = true;
+		char *kit = jsx_compile(game_js, &error);
+		JSValue make = kit ? JS_Eval(ctx, kit, strlen(kit), "game.jsx", JS_EVAL_TYPE_GLOBAL) : JS_ThrowInternalError(ctx, "game.jsx: %s", error.s);
+		JSValue inside = JS_GetPropertyStr(ctx, scene->api, "inside"), made = JS_IsException(make) ? JS_EXCEPTION : JS_Call(ctx, make, JS_UNDEFINED, 1, &inside);
+		bool well = !JS_IsException(made);
+		if (!well) fail(scene);
+		JS_FreeValue(ctx, made);
+		JS_FreeValue(ctx, inside);
+		JS_FreeValue(ctx, make);
+		free(kit);
+		if (!well) {
+			free(code);
+			return false;
+		}
 	}
 	slice(scene, true);
 	JSValue module = JS_Eval(ctx, code, strlen(code), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
@@ -1880,6 +2062,7 @@ void scene_free(struct scene *scene) {
 	free(scene->error);
 	free(scene->warned.s);
 	cairo_region_destroy(scene->damage);
+	cairo_region_destroy(scene->under);
 	for (size_t i = 0; i < COUNT(props); i++) JS_FreeAtom(scene->ctx, scene->atoms[i]);
 	free(scene->atoms);
 	free(scene->meta);
