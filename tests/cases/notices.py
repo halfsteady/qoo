@@ -87,6 +87,168 @@ def test_notifications(s):
 test_notifications.dbus = True
 
 
+def notice_reply(app, dismissed=False):
+    """The sender hears the token for its own id immediately before default."""
+    sent, = app.heard("sent")
+    number = sent.split()[1]
+    closed = f"NotificationClosed {number}"
+    wait_for(lambda: closed in app.heard("NotificationClosed"), "the reply to the sender", timeout=2)
+    signals = app.heard("ActivationToken", "ActionInvoked", "NotificationClosed")
+    if dismissed:
+        assert signals == [closed], signals
+        return
+    assert len(signals) == 3 and signals[1:] == [f"ActionInvoked {number} default", closed], signals
+    assert signals[0].startswith(f"ActivationToken {number} "), signals
+    return signals[0].split()[2]
+
+
+def open_card(s, app, name="", button="left"):
+    app.do("notice", name)
+    card, = s.notifications()
+    s.cmd("move", 1, card["x"] + 60, card["y"] + 20)
+    s.cmd("button", 1, button)
+    return notice_reply(app, button != "left")
+
+
+def test_notice_open_on_monitor(s):
+    """With just one window, visit it even if the app never asks. Only once."""
+    app = Told(s, 1)
+    mail = app.new("Mail")
+    s.cmd("desktop", 1, 2)
+    open_card(s, app, button="right")
+    assert s.cursors()[1]["desktop"] == 2
+    token = open_card(s, app)
+    assert s.cursors()[1]["focus"] == mail
+    s.cmd("desktop", 1, 2)
+    app.do("activate", "Mail", token)
+    assert s.cursors()[1]["desktop"] == 2
+
+
+def test_notice_open_after_sender_leaves(s):
+    """A helper leaves the bus while its one window stays open."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    for cursor in (alex.cursor, 1):
+        app = Told(s, cursor)
+        mail = app.new("Letters" if cursor == alex.cursor else "Inbox")
+        s.cmd("desktop", cursor, 2)
+        app.do("notice")
+        app.do("leave-bus")
+        if cursor == alex.cursor:
+            alex.cmd("click", 180, 72)
+        else:
+            card, = s.notifications()
+            s.cmd("click", 1, card["x"] + 60, card["y"] + 20)
+        assert s.cursors()[cursor]["focus"] == mail, (cursor, s.cursors())
+
+
+def test_notice_open_on_two_screens(s):
+    """Follow the app's choice to the other screen and restore only that window."""
+    outputs = s.outputs()
+    left, right = sorted(outputs, key=lambda name: outputs[name]["x"])
+    s.cmd("move", 1, 400, 300)
+    app = Told(s, 1)
+    mail, diary = app.new("Mail"), app.new("Diary")
+    s.cmd("send", mail, "screen", right)
+    s.cmd("send", mail, "desktop", 2)
+    s.cmd("minimize", mail)
+    assert s.windows()[mail]["minimized"] and s.cursors()[1]["output"] == left
+    token = open_card(s, app, "Mail")
+    wait_for(lambda: s.cursors()[1]["focus"] == mail, "Mail on the other screen")
+    at = s.cursors()[1]
+    assert (at["output"], at["desktop"]) == (right, 2) and not s.windows()[mail]["minimized"]
+    app.do("activate", "Diary", token)
+    assert s.cursors()[1]["focus"] == mail and s.windows()[diary]["output"] == left
+
+
+test_notice_open_on_two_screens.env = {"WLR_HEADLESS_OUTPUTS": "2"}
+
+
+def test_notice_open_at_home(s):
+    """The banner on a phone opens the right one inside Home."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    app = Told(s, alex.cursor)
+    mail, diary = app.new("Mail"), app.new("Diary")
+    for name, window in (("Mail", mail), ("Diary", diary)):
+        alex.cmd("desktop", 2)
+        before = app_banner(alex.picture())
+        app.do("notice", name)
+        wait_for(lambda: app_banner(alex.picture()) != before, "the banner on the phone")
+        assert not s.notifications()
+        alex.cmd("click", 180, 72)
+        notice_reply(app)
+        wait_for(lambda: s.cursors()[alex.cursor]["focus"] == window, f"{name} at Home")
+        assert where(s, alex) == (alex.who, 1) and s.cursors()[1]["focus"] is None
+
+
+def test_notice_open_from_list(s):
+    """It is the reader who goes, with the access they have when the app replies."""
+    app = Told(s, 1)
+    mail = app.new("Mail")
+    diary = app.new("Diary")
+    s.cmd("focus", 1, diary)
+    alex = Own(s, "Alex")
+    for access in ("nothing", "see", "use"):
+        level(s, alex.cursor, "window", mail, "use")
+        alex.cmd("desktop", 2)
+        app.do("notice")
+        tap(alex, "clock")
+        assert "Mail" in sheet_row(s, "notice-1", alex.cursor)["label"]
+        click_row(s, "notice-1", alex.cursor)
+        token = notice_reply(app)
+        if sheet(s, alex.cursor):
+            alex.cmd("sheet", "close")
+        assert alex.desktop() == 2
+        level(s, alex.cursor, "window", mail, access)
+        app.do("activate", "Mail", token)
+        assert alex.desktop() == (2 if access == "nothing" else 1)
+        assert (s.cursors()[alex.cursor]["focus"] == mail) == (access == "use")
+        assert s.cursors()[1]["focus"] == diary
+
+
+def test_notice_open_only_original_windows(s):
+    """Neither another program with the same app id nor a new opening can use it."""
+    app, other = Told(s, 1), Told(s, 1)
+    app.new("Mail")
+    app.new("Diary")
+    other.new("Other")
+    s.cmd("desktop", 1, 2)
+    token = open_card(s, app)
+    s.cmd("lock")
+    app.do("activate", "Mail", token)
+    s.type(1, "open sesame\n")
+    assert s.cursors()[1]["desktop"] == 2
+    other.do("activate", "Other", open_card(s, app))
+    assert s.cursors()[1]["desktop"] == 2
+    token = open_card(s, app)
+    app.do("hide", "Mail")
+    s.cmd("desktop", 1, 1)
+    app.do("show", "Mail")
+    wait_for(lambda: any(w["title"] == "Mail" for w in s.windows().values()), "Mail to reopen")
+    s.cmd("desktop", 1, 2)
+    app.do("activate", "Mail", token)
+    assert s.cursors()[1]["desktop"] == 2 and s.cursors()[1]["focus"] is None
+
+
+test_notice_open_only_original_windows.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_notice_open_too_late(s):
+    app = Told(s, 1)
+    app.new("Mail")
+    app.new("Diary")
+    s.cmd("desktop", 1, 2)
+    token = open_card(s, app)
+    time.sleep(5.2)
+    app.do("activate", "Mail", token)
+    assert s.cursors()[1]["desktop"] == 2
+
+
+for test in (test_notice_open_on_monitor, test_notice_open_after_sender_leaves,
+             test_notice_open_on_two_screens, test_notice_open_at_home,
+             test_notice_open_from_list, test_notice_open_only_original_windows, test_notice_open_too_late):
+    test.dbus = True
+
+
 def test_recent_notifications(s):
     """What each could see then and still may, also at 320 pixels."""
     alex = Own(s, "Alex", "320x600")

@@ -17,6 +17,8 @@
  *                                  or less with a third x, if that does not fit
  *     modal NAME [off]             it has to be answered before its parent is used
  *     tag NAME VALUE               set a tag on a window already open
+ *     notice [NAME]                send an Open action, show NAME if given on the reply
+ *     leave-bus                    disconnect the sender but keep the windows
  *     activate NAME TOKEN          ask for that window to be shown
  *     next NAME key|click NEW      open NEW when n is typed, or a button is
  *                                  let go, in NAME
@@ -79,6 +81,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#ifdef HAVE_SDBUS
+#include <systemd/sd-bus.h>
+#endif
 #include "activation.h"
 #include "dialog.h"
 #include "fractional.h"
@@ -1212,6 +1217,51 @@ static const struct wl_registry_listener registry_listener = {
 	registry_global, registry_gone,
 };
 
+#ifdef HAVE_SDBUS
+/* One outstanding notification. With no window named, let the test decide
+ * when and where to use the token, if at all. */
+#define NOTICES "org.freedesktop.Notifications"
+#define NOTICE_PATH "/org/freedesktop/Notifications"
+static sd_bus *bus;
+static uint32_t notice_id;
+static char open_name[64], open_token[256];
+
+static int notice_signal(sd_bus_message *m, void *data, sd_bus_error *error) {
+	uint32_t id;
+	const char *member = sd_bus_message_get_member(m), *value;
+	if (sd_bus_message_read(m, "u", &id) <= 0 || id != notice_id) return 0;
+	if (!strcmp(member, "NotificationClosed")) {
+		say("%s %u", member, id);
+	} else if (sd_bus_message_read(m, "s", &value) > 0) {
+		say("%s %u %s", member, id, value);
+		if (!strcmp(member, "ActivationToken")) {
+			snprintf(open_token, sizeof(open_token), "%s", value);
+		} else if (!strcmp(member, "ActionInvoked") && !strcmp(value, "default")) {
+			struct surface *window = by_name(open_name);
+			if (*open_token && window) xdg_activation_v1_activate(activation, open_token, window->wl);
+		}
+	}
+	return 0;
+}
+
+static void notice(const char *name) {
+	sd_bus_message *reply = NULL;
+	snprintf(open_name, sizeof(open_name), "%s", name);
+	*open_token = '\0';
+	if (!bus && (sd_bus_open_user(&bus) < 0 ||
+			sd_bus_match_signal(bus, NULL, NOTICES, NOTICE_PATH, NOTICES, NULL, notice_signal, NULL) < 0)) {
+		say("cannot listen");
+		return;
+	}
+	if (sd_bus_call_method(bus, NOTICES, NOTICE_PATH, NOTICES, "Notify", NULL, &reply,
+			"susssasa{sv}i", app_id, 0U, "", "Mail", "", 2, "default", "Open", 0, 0) >= 0 &&
+			sd_bus_message_read(reply, "u", &notice_id) > 0) {
+		say("sent %u", notice_id);
+	}
+	sd_bus_message_unref(reply);
+}
+#endif
+
 /* ---- being told ----------------------------------------------------------- */
 
 static void obey(struct wl_display *display, char *line) {
@@ -1232,6 +1282,12 @@ static void obey(struct wl_display *display, char *line) {
 		while (first > 2 && strchr(word[first - 1], '=')) first--;
 		window_new(word[1], first > 2 ? word[2] : "", first > 3 ? word[3] : "",
 			word + first, count - first);
+#ifdef HAVE_SDBUS
+	} else if (!strcmp(word[0], "notice")) {
+		notice(word[1]);
+	} else if (!strcmp(word[0], "leave-bus")) {
+		bus = sd_bus_flush_close_unref(bus);
+#endif
 	} else if (!strcmp(word[0], "env")) {
 		const char *value = getenv(word[1]);
 		say("env %s %s", word[1], value ? value : "");
@@ -1480,7 +1536,7 @@ static void obey(struct wl_display *display, char *line) {
 	}
 	/* Another client may paste or click the resized panel as soon as
 	 * this is acknowledged. Wait until qoo has received the change. */
-	if (!strcmp(word[0], "select") || !strcmp(word[0], "later") ||
+	if (!strcmp(word[0], "select") || !strcmp(word[0], "later") || !strcmp(word[0], "activate") ||
 			(!strcmp(word[0], "size") && it->layer)) {
 		wl_display_roundtrip(display);
 	}
@@ -1522,8 +1578,8 @@ int main(int argc, char **argv) {
 	say("ready");
 	char line[1024];
 	size_t length = 0;
-	struct pollfd fds[] = {{wl_display_get_fd(display), POLLIN, 0}, {fifo, POLLIN, 0}};
-	while (wl_display_flush(display) >= 0 && poll(fds, 2, -1) >= 0) {
+	struct pollfd fds[] = {{wl_display_get_fd(display), POLLIN, 0}, {fifo, POLLIN, 0}, {-1, POLLIN, 0}};
+	while (wl_display_flush(display) >= 0 && poll(fds, 3, -1) >= 0) {
 		if (fds[0].revents && wl_display_dispatch(display) < 0) {
 			break;
 		}
@@ -1537,6 +1593,12 @@ int main(int argc, char **argv) {
 			length = 0;
 			obey(display, line);
 		}
+#ifdef HAVE_SDBUS
+		if (bus) {
+			while (sd_bus_process(bus, NULL) > 0) {}
+		}
+		fds[2].fd = bus ? sd_bus_get_fd(bus) : -1;
+#endif
 	}
 	say("gone");
 	return 0;

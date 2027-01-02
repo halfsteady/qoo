@@ -230,6 +230,7 @@ def test_how_to_add_a_site(s):
     assert (rows["site"]["label"], rows["site"]["value"]) == ("mail.example.com/inbox", "Chromium")
     assert "“Cast, save, and share”" in rows["install"]["label"] and "“Install page as app…”" in rows["install"]["label"]
     assert "owner’s browser sign" in rows[""]["label"] and "missing" not in rows
+    assert "from Apps" in rows["find"]["label"] and "restart" in rows["find"]["label"]
     back, go = rows["answer"]["cells"]
     assert (back["name"], go["name"]) == ("Back", "Open in Chromium")
     s.cmd("click", 1, *middle(back))

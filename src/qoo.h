@@ -1544,6 +1544,8 @@ void qoo_lock_describe(struct qoo_server *server, FILE *out);
 void qoo_lock_set_after(struct qoo_server *server, double minutes);
 
 /* notify.c: notifications */
+struct wlr_xdg_activation_token_v1;
+void qoo_notify_activate(struct qoo_toplevel *w, struct wlr_xdg_activation_token_v1 *token);
 void qoo_notify_init(struct qoo_server *server);
 void qoo_history_free(struct qoo_history *h);
 uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
