@@ -581,6 +581,7 @@ def test_picture_size_at_the_door(s):
         fence(0)
         for width in (viewer.width, viewer.width // 2):
             line.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, width, viewer.height))
+            fence(0)  # (nothing else is on its way: how long that takes)
             kind, count = struct.unpack("!BxH", viewer._read(4))
             assert kind == 0, kind
             # The rectangle headers count too, but the update header does not.
@@ -595,6 +596,52 @@ def test_picture_size_at_the_door(s):
                     received += len(viewer._read(min(65536, pixels - offset)))
             assert received > 300000, received
             fence(received)
+    s.alive()
+
+
+def test_a_long_line_at_the_door(s):
+    """The greeting is answered by the door, and all after it comes from far away.
+    The pictures come as often as there are new ones, and not one for each round trip."""
+    _, port = the_door(s)
+    way = 0.12
+    with contextlib.closing(Browser(port, "screen=main&rfb=3.8")) as line:
+        viewer, answers, pictures, stop = line.viewer(), [], [], threading.Event()
+        line.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+        line.sendall(struct.pack("!BxHiii", 2, 3, 0, -312, -313))  # raw, fence and continuous
+        line.sendall(struct.pack("!BBHHHH", 150, 1, 0, 0, 200, 200))
+        line.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, 200, 200))
+
+        def moves():
+            at = 0
+            while not stop.wait(0.016):
+                at += 1
+                s.cmd("move", 1, 40 + at % 100, 60)
+                while answers and answers[0][0] <= time.monotonic():
+                    line.sendall(answers.pop(0)[1])
+
+        moving = threading.Thread(target=moves)
+        moving.start()
+        try:
+            until = time.monotonic() + 3
+            while time.monotonic() < until:
+                kind = viewer._read(1)[0]
+                if kind == 248:
+                    flags, length = struct.unpack("!xxxIB", viewer._read(8))
+                    answers.append((time.monotonic() + way, struct.pack(
+                        "!BxxxIB", 248, flags & 0x7fffffff, length) + viewer._read(length)))
+                elif kind == 0:
+                    for _ in range(struct.unpack("!xH", viewer._read(3))[0]):
+                        _, _, w, h, encoding = struct.unpack("!HHHHi", viewer._read(12))
+                        assert encoding == 0, encoding
+                        viewer._read(w * h * 4)
+                    pictures.append(time.monotonic())
+                else:
+                    assert kind == 150, kind
+        finally:
+            stop.set()
+            moving.join()
+        came = sum(at > until - 2 for at in pictures)
+        assert came > 2 * 2 / way, f"{came} pictures in 2 s, over {way} s"
     s.alive()
 
 
