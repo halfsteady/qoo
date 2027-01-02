@@ -5385,6 +5385,124 @@ def test_game_pairs():
         assert all(max(r["each"]) < cards / 2 for r in rounds), [r["each"] for r in rounds]
 
 
+def test_game_minefield():
+    """Minefield: the first press is no mine and opens some, flags of who set them, with a finger that stays and with the switch, opening
+    around a number, who hits a mine sits out for a while and the others go on, going and coming back, a restart, and the end."""
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, open: g.open, near: g.near, mine: g.mine, flag: g.flag.map((f) => f?.letter ?? null), boom: g.boom.map((f) => f?.letter ?? null),
+      left: g.left, hits: g.hits, many: g.many, fair: g.fair, cell: CELL * g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, w: g.$.view.k * g.w, flagging: g.players.filter((p) => p.flagging).map((p) => p.name)}})"""
+    source = library_source("minefield").replace("DIZZY = 6000", "DIZZY = 3000")
+    with Session("game-minefield") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["left"] > 0, "a field")
+        def spot(i):
+            b = g.board
+            return b["x"] + (i % b["cols"] + 0.5) * b["cell"], b["y"] + (i // b["cols"] + 0.5) * b["cell"]
+        def near(i):
+            n, x, y = g.board["cols"], i % g.board["cols"], i // g.board["cols"]
+            return [b * n + a for b in range(y - 1, y + 2) for a in range(x - 1, x + 2) if (a, b) != (x, y) and 0 <= a < n and 0 <= b < g.board["rows"]]
+        cells = lambda what: [i for i in range(len(g.board["open"])) if what(i)]
+        shut = lambda i: not g.board["open"][i] and not g.board["flag"][i] and not g.board["boom"][i]
+        def hold(who, i, seconds=0.6):
+            g.move(who, *spot(i))
+            who.cmd("button", "left", "down")
+            time.sleep(seconds)
+            who.cmd("button", "left", "up")
+        g.press(1, *spot(30))
+        g.until(lambda: g.names() == ["1"] and g.board["open"][30], "the first press")
+        b = g.board
+        assert b["near"][30] == 0 and sum(b["mine"]) == b["many"] and all(b["open"][i] for i in near(30)) and not b["hits"], b
+        assert all(b["near"][i] == sum(b["mine"][k] for k in near(i)) for i in cells(lambda i: True))
+        # Flags: with the right button, and with a finger that stays. What has one does not open.
+        edge = cells(lambda i: b["mine"][i] and any(b["open"][k] for k in near(i)))
+        first, second = edge[0], edge[-1]
+        g.move(1, *spot(first))
+        g.move(kim, *spot(first))
+        q.cmd("button", 1, "right")
+        q.cmd("button", kim.cursor, "right") # (at the same moment: it does not take the other one's away)
+        g.until(lambda: g.board["flag"][first] == "1", "a flag")
+        time.sleep(0.5)
+        assert g.board["flag"][first] == "1", "two at once took it away"
+        hold(kim, second)
+        g.until(lambda: g.board["flag"][second] == "K", "Kim's flag")
+        g.press(kim, *spot(first))
+        time.sleep(0.3)
+        assert g.board["flag"][first] == "1" and not g.board["boom"][first] and g.board["left"] == b["left"], "what has a flag has been opened"
+        # The switch is each one's own.
+        g.press(kim, b["x"] + b["w"] - 31 * b["cell"] / 40, spot(0)[1] + (b["rows"] - 0.5) * b["cell"] + 24 * b["cell"] / 40)
+        g.until(lambda: g.board["flagging"] == ["Kim"], "Kim's switch")
+        third = next(i for i in cells(lambda i: b["mine"][i]) if shut(i))
+        g.press(kim, *spot(third))
+        g.until(lambda: g.board["flag"][third] == "K", "a flag with a short press")
+        safe = next(i for i in cells(lambda i: not b["mine"][i]) if shut(i))
+        g.press(1, *spot(safe))
+        g.until(lambda: g.board["open"][safe], "the other one still opens")
+        g.press(kim, b["x"] + b["w"] - 93 * b["cell"] / 40, spot(0)[1] + (b["rows"] - 0.5) * b["cell"] + 24 * b["cell"] / 40)
+        g.until(lambda: g.board["flagging"] == [], "Kim's switch back")
+        # Around a number: only when all of its flags are there.
+        mines_of = lambda i: [k for k in near(i) if g.board["mine"][k]]
+        number = next(i for i in cells(lambda i: g.board["open"][i] and g.board["near"][i]) if any(shut(k) and not g.board["mine"][k] for k in near(i)) and any(shut(k) for k in mines_of(i)))
+        g.press(1, *spot(number))
+        time.sleep(0.3)
+        rest = [k for k in near(number) if shut(k) and not g.board["mine"][k]]
+        assert rest, "it opened without the flags"
+        for k in mines_of(number):
+            if shut(k):
+                g.move(1, *spot(k))
+                q.cmd("button", 1, "right")
+                g.until(lambda: g.board["flag"][k] == "1", "a flag there")
+        g.press(1, *spot(number))
+        g.until(lambda: all(g.board["open"][k] for k in rest), "what is around the number")
+        assert not g.board["hits"]
+        # Kim hits one: out for a while, and the others are not.
+        bad = next(i for i in cells(lambda i: g.board["mine"][i]) if shut(i))
+        g.press(kim, *spot(bad))
+        g.until(lambda: g.board["boom"][bad] == "K" and g.board["hits"] == 1, "a mine")
+        at = time.monotonic()
+        one, other = [i for i in cells(lambda i: not g.board["mine"][i] and g.board["near"][i]) if shut(i)][:2] # (each opens only itself)
+        hold(kim, one)
+        g.press(kim, *spot(one))
+        g.press(1, *spot(other))
+        g.until(lambda: g.board["open"][other], "the other one goes on")
+        assert not g.board["flag"][one] and not g.board["open"][one] and g.phase == "play", "Kim was not out"
+        time.sleep(max(0, at + 3.2 - time.monotonic()))
+        one = next(i for i in cells(lambda i: not g.board["mine"][i]) if shut(i))
+        g.press(kim, *spot(one))
+        g.until(lambda: g.board["open"][one], "Kim is back at it")
+        # Kim goes and comes back, with what they had. And all of it is still there when qoo starts anew.
+        had = g.one("Kim")["points"]
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        before = g.board
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.move(kim, *spot(30))
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] == had, "Kim to be back")
+        assert all(g.board[k] == before[k] for k in ("open", "flag", "boom", "mine", "left", "hits")), g.board
+        # And the rest of it.
+        for _ in range(200):
+            todo = [i for i in cells(lambda i: not g.board["mine"][i]) if shut(i)]
+            if not todo or g.phase != "play":
+                break
+            left = g.board["left"]
+            g.press((1, kim)[_ % 2], *spot(todo[0]))
+            g.until(lambda: g.board["left"] < left, "the next one")
+        g.until(lambda: g.phase == "lobby", "the end")
+        # A press begins a new one, and the same press does not open any.
+        time.sleep(2)
+        g.press(1, *spot(30))
+        g.until(lambda: g.phase == "play" and g.board["hits"] == 0 and not any(g.board["boom"]), "a new field")
+    # By itself: whoever only opens what can be known never hits one, if it says that it is fair; and most fields are.
+    tell = "(g) => ({hits: g.hits, fair: g.fair, left: g.left, many: g.many})"
+    for share, most in (("Few", 0.9), ("Some", 0.8), ("Many", 0.3)):
+        rounds = by_itself("minefield", tell=tell, settings={"mines": share}, changes=[("open: true,", "bots: 3,")])
+        assert all(r["left"] == 0 and r["text"].startswith("All clear") for r in rounds), rounds
+        assert sum(r["fair"] for r in rounds) >= most * len(rounds), (share, [r["fair"] for r in rounds])
+        assert not any(r["hits"] for r in rounds if r["fair"]), rounds
+        assert all(min(r["each"]) > 0 for r in rounds), [r["each"] for r in rounds]
+
+
 def main():
     """Each in a process of its own, a few at the same time."""
     os.makedirs(OUT, exist_ok=True)
