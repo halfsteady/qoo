@@ -6722,10 +6722,11 @@ def test_game_fireflies():
     source = library_source("fireflies")
     with Session("game-fireflies") as q:
         known = (source.replace("1 + Math.floor(Math.random() * 6)", "(DICE.shift() ?? 1 + Math.floor(Math.random() * 6))")
-                 .replace("p.lights = Array(LIGHTS).fill(0);", "{ p.lights = g.round > 1 ? [0, 0, 0, 0] : [[0, 10, 25, 25], [0, 2, 25, 25]][p.seat]; p.points = p.lights.filter((n) => n === HOME).length; }")
-                 + "\nconst DICE = [4, 6, 4, 2, 1, 6, 5, 1, 6, 6, 6, 6, 1];\n")
+                 .replace("p.lights = [1, ...Array(LIGHTS - 1).fill(0)];", "{ p.lights = g.round > 1 ? [1, ...Array(LIGHTS - 1).fill(0)] : [[0, 10, 25, 25], [0, 2, 25, 25]][p.seat]; p.points = p.lights.filter((n) => n === HOME).length; }")
+                 + "\nconst DICE = [4, 6, 4, 2, 1, 6, 5, 1, 6, 6, 6, 6, 1, 1];\n")
         assert known.count("DICE.shift()") == 1 and "[0, 10, 25, 25]" in known
-        g = Heard(q, known, """(g) => ({board: {step: g.step, die: g.die?.n, lights: g.players.map((p) => p.lights),
+        known = known.replace("function draw(c, g) {", "function draw(c, g) { console.log('says ' + (sign(g)?.text ?? ''));")
+        g = Heard(q, known, """(g) => ({board: {step: g.step, die: g.die?.n, lights: g.players.map((p) => p.lights), flower: LEAVES[15], sign: [lantern(1)[1] + 37, SIGN - 14, SIGN + 14, DIE - 30],
             can: choices(g, g.turn).map((c) => [c.n, ...(c.n ? spot(g, g.turn, c.i, c.n) : grass(corner(g, g.turn)))])}})""")
         k = min((460 - 24) / 480, (560 - 70) / 550)
         at = lambda x, y: (230 + (x - 240) * k, 46 + 257 + (y - 275) * k)
@@ -6739,21 +6740,34 @@ def test_game_fireflies():
                 time.sleep(0.65) # (it comes to rest)
         def now(turn, *lights):
             g.until(lambda: g.turn == turn and g.board["step"] == "roll" and g.board["lights"] == list(lights), f"{turn}: {lights}", timeout=4)
+        def says(text, timeout=1):
+            told = lambda: [x for x in open(q.log).read().split("\n")[:-1] if x.startswith("widget: says ")][-1][13:]
+            wait_for(lambda: told() == text, lambda: f"{text}: {told()}", timeout=timeout)
+        def ring(): # (a light on that flower is in a ring of gold)
+            red, green, blue = g.picture().getpixel(tuple(round(v) for v in at(g.board["flower"][0], g.board["flower"][1] - 29)))
+            return red > 210 and green > 170 and blue < 160
         for one in (ana, kim, ana):
             g.press(one)
             time.sleep(0.2)
         g.until(lambda: g.phase == "play" and g.turn == "Ana", "it to begin")
         g.press(kim, *at(240, 275))
         g.stays("it is not their turn")
+        says("Press to throw")
+        assert sorted(g.board["sign"]) == g.board["sign"], ("what is said goes across the lanterns, or the die", g.board["sign"])
         throw(ana, 4, 0, 10)
         g.press(ana, *at(240, 275))
         g.stays("nobody is there")
+        says("Tap a light")
+        assert not ring()
         q.shot("game-fireflies")
         g.press(ana, *where(10))
         now("Kim", [0, 14, 25, 25], [0, 0, 25, 25]) # (Kim’s was there: caught)
+        says("Ana caught Kim")
+        says("Press to throw", timeout=3)
         # With nothing to choose it goes by itself. After a six it is theirs again.
         throw(kim, 6)
         now("Kim", [0, 14, 25, 25], [0, 6, 25, 25])
+        says("Six: once more")
         throw(kim, 4, 0, 6)
         # Kim goes and comes back, puts a finger on one of them, and thinks better of it.
         q.cmd("audience", kim.id, "end")
@@ -6767,10 +6781,13 @@ def test_game_fireflies():
         g.stays("the finger is still down")
         q.cmd("button", kim.cursor, "left", "up")
         now("Ana", [0, 14, 25, 25], [4, 6, 25, 25])
-        # On a flower nobody is caught.
+        # On a flower nobody is caught, and one can see that. (Kim’s is on it now.)
+        time.sleep(0.2)
+        assert ring()
         throw(ana, 2, 0, 14)
         g.press(ana, *where(14))
         now("Kim", [0, 16, 25, 25], [4, 6, 25, 25])
+        says("Flowers are safe")
         # qoo starts anew while Kim chooses: the die lies as it lay.
         throw(kim, 1, 4, 6)
         q.again()
@@ -6803,18 +6820,19 @@ def test_game_fireflies():
         time.sleep(0.2)
         g.press(ana)
         g.until(lambda: g.phase == "play" and g.turn == "Ana" and g.names(bot=True), "the computer")
-        for _ in range(12): # (as often as she has a six)
-            if g.turn != "Ana":
-                break
-            g.press(ana, *at(240, 275))
-            time.sleep(0.8)
-            if len(g.board["can"]) > 1:
-                g.press(ana, *where(0))
-            time.sleep(0.9)
-        g.until(lambda: g.turn == "Ana" and sum(g.board["lights"][1]) > 0, "its turn to be over", timeout=3.5)
+        # (It begins this time, and has had its one.) One of each is out already, so there is something to choose at once: also with
+        # a one, that brings another one to the same leaf.
+        assert g.board["lights"][0] == [1, 0, 0, 0] and sum(g.board["lights"][1]) == 2, g.board
+        throw(ana, 1, 0, 1)
+        g.press(ana, *where(0))
+        g.until(lambda: sorted(g.board["lights"][0]) == [0, 0, 1, 1], "two on one leaf")
+        g.until(lambda: g.turn == "Ana" and sum(g.board["lights"][1]) > 2, "its turn to be over", timeout=6)
     more = "(g) => ({lights: g.players.map((p) => p.lights), throws: g.throws})"
     counted = source.replace("  g.step = \"go\";\n", "  g.step = \"go\"; g.throws = (g.throws ?? 0) + 1;\n")
     assert counted != source
+    # (Every flight that there is to choose goes ahead, and there is always one.)
+    counted, was = counted.replace("function pick(g, p, all) {", "function pick(g, p, all) { if (!all.length || all.some((c) => !(c.n < HOME && c.to > c.n && c.to <= HOME))) throw new Error('nothing comes of it');"), counted
+    assert counted != was
     told = alone(counted, 30, more=more)
     for x in told:
         assert x["points"][x["won"][0]] == 4 and sorted(x["points"])[-2] < 4 and all(0 <= n <= 25 for l in x["lights"] for n in l), x
