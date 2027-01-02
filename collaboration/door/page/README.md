@@ -125,8 +125,8 @@ While **Type** has focus, tap **Esc**, **Tab** or an arrow to send that key. Tap
 To bring a picture back, copy it in the remote app and open **Clipboard**. When the door advertises `getPicture`, the page asks which formats are available. It checks again after you send text or a picture. No clipboard contents are fetched until you press a button.
 
 - **Copy to this device** copies a PNG over HTTPS when the screen offers a picture alone and the browser allows it. When both text and a PNG are available, it copies the text.
-- **Get picture** retrieves a PNG without writing to the device clipboard. This works over HTTP too.
-- Both ways of getting a PNG show the picture, its dimensions and file size. Choose **Save to this device** to download it, even if the browser refused to copy it. The suggested name is `qoo-YYYY-MM-DD-HHmm.png` in local time.
+- **Save picture…** appears only when there is a PNG on the clipboard. It shows the picture without changing the device clipboard. This works over HTTP too.
+- Both ways of getting a PNG show the picture, its dimensions and file size. Choose **Save to this device** to download it, even if the browser refused to copy it. The suggested name is `qoo-YYYY-MM-DD-HHmm.png` in local time. Choose **Back** to return to the button you used.
 
 The page requests one piece at a time, up to 48 KiB each and 8 MiB in all. **Cancel** stops the transfer. Closing **Clipboard**, hiding the page or disconnecting stops an unfinished transfer and clears the preview and download link.
 

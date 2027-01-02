@@ -336,7 +336,7 @@ async function formats(session, text = false) {
   reply({ to: 'get-picture', id, ok: true, text, png: true });
   await page.waitForSelector('#get-picture:enabled');
   await page.waitForSelector('#copy-device:enabled', { state: 'attached' });
-  assert.equal(await page.innerText('#get-picture'), 'Get picture');
+  assert.equal(await page.innerText('#get-picture'), 'Save picture…');
 }
 
 async function receive(session, png, { direct = false, copied = false, name }) {
@@ -381,6 +381,18 @@ async function receive(session, png, { direct = false, copied = false, name }) {
   } else if (direct) {
     await page.locator('#get-picture-status').filter({ hasText: /couldn.t copy/i }).waitFor();
   }
+  for (const selector of ['#direct', '#get-picture', '#pick-picture', '#manual-reason', '#by-hand']) {
+    assert(await page.isHidden(selector), selector + ' stays out of the preview');
+  }
+  assert.equal(await page.innerText('#get-picture-back'), 'Back');
+  assert(await page.locator('#transfer').evaluate(dialog => {
+    const save = dialog.querySelector('#save-picture').getBoundingClientRect();
+    const back = dialog.querySelector('#get-picture-back').getBoundingClientRect();
+    const bounds = dialog.getBoundingClientRect();
+    return save.right < back.left && save.top === back.top && save.height >= 44 &&
+      bounds.top >= 0 && bounds.bottom <= innerHeight && !dialog.scrollTop &&
+      dialog.scrollHeight <= dialog.clientHeight && dialog.scrollWidth <= dialog.clientWidth;
+  }), 'The whole picture preview and both actions fit at ' + page.viewportSize().width);
   if (name) await shot(name);
   assert(await page.evaluate(async ({ encoded, url, copied }) => {
     const bytes = atob(encoded);
@@ -393,6 +405,13 @@ async function receive(session, png, { direct = false, copied = false, name }) {
       (copied ? await same(window.copied) : !window.copied);
   }, { encoded: png.toString('base64'), url, copied }), 'Save and clipboard match the original PNG');
   if (!direct) assert.equal(await page.evaluate(() => calls.length), writes, 'Manual retrieval never writes');
+  if (name) {
+    await page.click('#get-picture-back');
+    assert.equal(await page.evaluate(() => document.activeElement.id), direct ? 'copy-device' : 'get-picture');
+    assert(await page.isHidden('#get-picture-review') && await page.isHidden('#save-picture'));
+    assert(await page.isVisible('#get-picture') && await page.isVisible('#pick-picture'));
+    assert(await page.evaluate(url => fetch(url).then(() => false, () => true), url), 'Back releases the blob URL');
+  }
   await page.click('#done');
   assert(await page.evaluate(url => fetch(url).then(() => false, () => true), url), 'Closing releases the blob URL');
   assert.equal(sent.length, 0);
@@ -419,6 +438,10 @@ async function cancelGet(session, png) {
   reply({ to: 'get-picture', id: second, ok: false, error: 'Screen locked.' });
   await page.locator('#get-picture-status').filter({ hasText: 'Screen locked.' }).waitFor();
   assert.equal(sent.length, 0, 'Ignore late chunks and stop after a refusal');
+  await page.click('#get-picture');
+  const gone = await request(session, 'start');
+  reply({ to: 'get-picture', id: gone, ok: false, error: 'there is no PNG on that clipboard' });
+  await page.locator('#get-picture-status').filter({ hasText: 'There is no picture on the clipboard.' }).waitFor();
   for (const bad of [{ size: 8 * 1024 * 1024 + 1 },
     { data: png.subarray(0, 48 * 1024 + 1).toString('base64') }]) {
     await page.click('#get-picture');
@@ -442,6 +465,16 @@ async function getPictures(browser, width, height, png) {
 
   await page.evaluate(() => { window.copied = null; calls.length = 0; });
   if (width === 390) {
+    for (const text of [false, true]) {
+      await clipboard();
+      const id = await request(session, 'formats');
+      assert(await page.isHidden('#get-picture'));
+      reply({ to: 'get-picture', id, ok: true, text, png: false });
+      await page.waitForSelector('#copy-device:enabled');
+      assert(await page.isHidden('#from-screen'));
+      await shot(text ? 'get-text' : 'get-empty');
+      await page.click('#done');
+    }
     await clipboard();
     await formats(session, true);
     await page.click('#copy-device');
@@ -452,19 +485,12 @@ async function getPictures(browser, width, height, png) {
     assert.equal(await page.evaluate(() => copied.text()), 'Tea 🍵');
     await page.evaluate(() => { window.copied = null; });
     await receive(session, png, { name: 'get-mixed' });
-  } else if (width === 700) {
+  } else if (width === 700 || width === 740) {
     await page.evaluate(() => { window.refuse = true; });
     await clipboard();
     await formats(session);
     await receive(session, png, { direct: true, name: 'get-refused' });
-  } else if (width === 800) {
-    const http = await open(browser, width, height, features, 'http');
-    await formats(http);
-    assert(await http.page.isHidden('#copy-device'));
-    await receive(http, png, { name: 'get-http' });
-    assert.deepEqual(http.errors, []);
-    await http.page.close();
-  } else {
+  } else if (width === 1280) {
     await clipboard();
     await formats(session);
     await cancelGet(session, png);
@@ -476,10 +502,17 @@ async function getPictures(browser, width, height, png) {
   }
   assert.deepEqual(errors, []);
   await page.close();
+  const http = await open(browser, width, height, features, 'http');
+  await formats(http);
+  assert(await http.page.isHidden('#copy-device'));
+  await http.shot('http-before');
+  await receive(http, png, { name: 'get-http' });
+  assert.deepEqual(http.errors, []);
+  await http.page.close();
 }
 
 async function run(browser) {
-  for (const [width, height] of [[390, 750], [700, 800], [800, 700], [1280, 800]]) {
+  for (const [width, height] of [[390, 750], [700, 800], [740, 360], [800, 700], [1280, 800]]) {
     const old = await open(browser, width, height);
     assert(await old.page.isHidden('#get-picture'));
     assert(await old.page.isHidden('#pick-picture'));
