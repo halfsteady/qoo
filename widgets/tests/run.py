@@ -3229,6 +3229,11 @@ def test_board_drag():
             q.cmd("move", who, *q.at(w, end, 74))
             q.cmd("button", who, "left", "up")
             in_column(col)
+        # The cross on it is not taken for the card.
+        q.cmd("move", 1, *q.at(w, 60, 74))
+        time.sleep(0.2)
+        q.cmd("click", 1, *q.at(w, 169, 74))
+        wait_for(lambda: q.data(id).get("cards") == [], lambda: q.data(id))
 
 
 def test_textpad_remove():

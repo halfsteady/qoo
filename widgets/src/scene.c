@@ -1421,6 +1421,8 @@ bool scene_button(struct scene *scene, struct person *who, uint32_t button, bool
 			return true;
 		}
 		struct node *d = asks(n, ON_DRAG), *c = asks(n, ON_CLICK);
+		/* (A button on a card that can be dragged is a button.) */
+		for (struct node *up = c && button == 0x110 ? c->parent : NULL; d && up; up = up->parent) if (up == d) d = NULL;
 		if (d && (!c || c == d || d->parent != c)) {
 			who->press = d->id;
 			who->dragging = true;
