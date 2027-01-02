@@ -2335,10 +2335,10 @@ def test_gallery_phone():
         wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
         press(40, 58)  # Add
         library_shown(q, w)
-        press(337, 285)  # Numbers
-        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((309, 285))[2] > 75)
+        press(49, 314)  # Numbers, in a second row
+        gallery_shows(q, w, "Numbers selected", lambda image: image.getpixel((20, 314))[2] > 75)
         q.shot("gallery-phone-numbers")
-        press(230, 405)
+        press(230, 434)
         added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
         assert added["name"] == "This computer", added
 
@@ -5134,6 +5134,124 @@ export default function Later() {
         r = subprocess.run([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--sample", f"{dir}/later.jsx"],
                            env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, capture_output=True, text=True, timeout=30)
     assert "widget: Ana+Kim+Ana+Kim+Ana" in r.stderr and not json.loads(r.stdout)["error"], (r.stdout, r.stderr)
+
+
+BY_ITSELF = """
+function useByItself(g, seed, most, tell) {
+  const [n, set] = useState(0), e = g.$, { rules } = e;
+  if (!n) {
+    let k = seed * 7919 + 17;
+    Math.random = () => { k = (k * 48271) % 2147483647; return k / 2147483647; };
+    for (let i = 0; i < 5; i++) Math.random();
+    g.later = (ms, fn) => { g.now += ms; fn(); };
+    g.round = seed;
+    e.stop();
+    g.phase = "play";
+  }
+  let steps = n;
+  for (; steps < n + 600 && g.phase === "play"; steps++) {
+    g.now += 1000 / 30;
+    if (rules.turns) rules.bot(g, g.turn, 0);
+    else for (const p of g.players) if (!p.out) rules.bot(g, p, 1 / 30);
+    rules.step?.(g, 1 / 30);
+  }
+  const over = g.phase !== "play" || steps >= most * 30;
+  useEffect(() => { if (over) console.log("by itself " + JSON.stringify({over: g.phase !== "play", seconds: Math.round(steps / 30), points: g.points, text: e.outcome?.text, won: (e.outcome?.won ?? []).map((p) => p.seat), each: g.players.map((p) => p.points), ...tell?.(g)})); else set(steps); }, [steps]);
+}
+"""
+
+
+def by_itself(name, rounds=20, most=900, tell="null", settings={}, changes=()):
+    """The computer plays a game with itself, without a window and as quickly as it goes, always the
+    same way for the same number. Any mistake in it, and one that does not end, is said by name."""
+    source = library_source(name)
+    for a, b in changes:
+        assert a in source, a
+        source = source.replace(a, b)
+    assert source.count("return <Game") == 1
+    said, running = [], []
+    with tempfile.TemporaryDirectory() as dir:
+        for seed in range(1, rounds + 1):
+            with open(f"{dir}/{seed}.jsx", "w") as f:
+                f.write(source.replace("return <Game", f"useByItself(game, {seed}, {most}, {tell}); return <Game") + BY_ITSELF)
+        for seed in range(1, rounds + 1):
+            running.append(subprocess.Popen([os.environ.get("QOO_WIDGET_BIN", f"{ROOT}/widgets/build/qoo-widget"), "--check", "--settings", json.dumps(settings), f"{dir}/{seed}.jsx"],
+                                            env={**os.environ, "QOO_WIDGETS_JS": f"{HERE}/../js", "QOO_WIDGET_LOG": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            if len(running) == 3 or seed == rounds: # (a few at a time)
+                for one in running:
+                    out, err = one.communicate(timeout=60)
+                    found = re.search(r"by itself (.*)", err)
+                    assert found and not json.loads(out)["error"], f"round {len(said) + 1}: {out[:600]} {err[-600:]}"
+                    said.append(json.loads(found.group(1)))
+                    assert said[-1]["over"], f"round {len(said)} does not end: {said[-1]}"
+                running = []
+    return said
+
+
+def test_game_nightwatch():
+    """Night watch: who shoots what, lights that go out, who is out comes back after the wave, what is caught helps all,
+    the computer flies for who goes away, the end of a night and the next one, and how hard it is."""
+    waves = """WAVES.splice(0, 8,
+      ["one", (g) => come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300})],
+      ["through", (g) => come(g, 0, "beetle", {from: 0.5, hp: 1, in: 400})],
+      ["out", (g) => { g.players[1].shield = 1; come(g, 0, "beetle", {from: 0.8, hp: 90, in: 300}); }],
+      ["gift", (g) => { g.out(g.players[1]); g.players[0].shield = 1; come(g, 0, "beetle", {from: 0.5, hp: 90, in: 300}); g.gifts.push({kind: "shield", x: g.w * 0.8, y: 200, t: 0}); }],
+      LAST);
+export default function"""
+    both = """["all out", (g) => { for (const p of g.players) { p.shield = 1; come(g, 3, "beetle", {from: 0.2 + 0.6 * p.seat, hp: 90, in: 300}); } }]"""
+    more = "(g) => ({board: {wave: g.wave, lit: g.lit.filter((on) => on).length, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 480), Math.round(p.y / g.h * 534), p.shield, p.out]]))}})"
+    source = library_source("nightwatch").replace("fps: 60", "fps: 30")
+    with Session("game-nightwatch") as q:
+        g = Played(q, source.replace("export default function", waves.replace("LAST", both)), more)
+        kim = Own(q.s, "Kim", "1000x800")
+        g.press(1)
+        time.sleep(0.2)
+        g.press(kim)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and g.names() == ["1", "Kim"], "the two of them")
+        # A ship is a little over the pointer, where a finger does not cover it.
+        g.press(1, 96, 500)
+        g.press(kim, 384, 500)
+        time.sleep(1)
+        g.press(1, 96, 500)
+        x, y, *_ = g.until(lambda: g.board["at"]["1"][0] < 130 and g.board["at"]["1"], "the ship to be there")
+        assert abs(x - 96) < 8 and 30 < 500 - 46 - y < 80, (x, y)
+        g.until(lambda: g.one("1")["points"] == 40, "what has come over the first one's ship")
+        assert g.one("Kim")["points"] == 0 and g.board["lit"] == 10, g.board
+        # Nobody is where the next one comes: a light goes out.
+        g.until(lambda: g.board["lit"] == 9 and g.board["wave"] == 2, "a light to go out")
+        # Kim is hit, and is there again once the others are through with it.
+        g.until(lambda: g.one("Kim")["out"] and g.board["wave"] == 3, "Kim to be out")
+        g.until(lambda: not g.one("Kim")["out"], "Kim to be back")
+        assert g.board["at"]["Kim"][2] == 2, g.board
+        # Out again, but still able to catch something for both of them.
+        g.until(lambda: g.one("Kim")["out"] and g.board["wave"] == 4, "Kim to be out again")
+        g.until(lambda: g.one("Kim")["out"] and g.one("Kim")["points"] == 25 and g.board["at"]["1"][2] == 2, "a shield for the other one")
+        # One goes: the computer flies on with that ship. And is back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 384, 480)
+        g.until(lambda: not g.one("Kim")["away"], "Kim to be back")
+        g.until(lambda: g.phase == "lobby", "the end, with all of them out", timeout=25)
+        data = wait_for(lambda: (d := q.data(g.id)).get("best") and d.get("nights") and d, "the best")
+        assert data["best"]["points"] == g.points and set(data["best"]["names"]) == {"1", "Kim"} and data["nights"]["night"] == 1, data
+    with Session("game-nightwatch-2") as q: # (one alone, with the computer's, makes it to the morning)
+        g = Played(q, source.replace("export default function", waves[:waves.index('["through"')] + ");\nexport default function"), more)
+        g.press(1)
+        time.sleep(0.2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.names(bot=True)) == 1, "the computer's ship")
+        g.until(lambda: g.phase == "lobby", "the morning", timeout=25)
+        assert g.points >= 40 + 100 + 500, g.points
+        assert wait_for(lambda: q.data(g.id).get("nights"), "the next night")["night"] == 2
+    # And all of the night, by the computer: two make it mostly in the first, and not any more in the fifth.
+    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length})"
+    first = by_itself("nightwatch", tell=tell)
+    fifth = by_itself("nightwatch", tell=tell, rounds=12, changes=[("nights.night : 1", "nights.night : 5")])
+    won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
+    assert won(first) >= 0.5 and won(fifth) <= 0.4, (first, fifth)
+    assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
 
 
 def main():
