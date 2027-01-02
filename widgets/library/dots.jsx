@@ -143,7 +143,7 @@ function line(g, p, e) {
   g.last = { ...g.last, [p.seat]: e };
   g.fresh = { e, since: g.now };
   g.got = g.got.filter((x) => g.now - x.since < 600);
-  g.animate(700);
+  g.animate(1100);
   if (!closed.length) { g.row = 0; return g.next(); }
   for (const b of closed) {
     const [x, y] = corner(s, b);
@@ -152,7 +152,7 @@ function line(g, p, e) {
     p.points++;
     g.row++;
     g.burst(x + CELL / 2, y + CELL / 2, p.color, 6 + Math.min(g.row, 10));
-    if (g.row > 1) g.float(x + CELL / 2, y + 14, g.row + (g.row > 3 ? " in a row" : ""), "#ffffff");
+    if (g.row > 2) g.run = { n: g.row, b, since: g.now };
   }
   if (g.boxes.some((v) => v === FREE)) return;
   const most = Math.max(...g.players.map((o) => o.points)), won = g.players.filter((o) => o.points === most);
@@ -163,8 +163,8 @@ function line(g, p, e) {
 
 function bot(g, p) {
   line(g, p, choose(g));
-  // (What else there is to close follows quickly: nobody likes to wait for that.)
-  if (g.turn === p && !g.won) g.later(210, () => { if (g.turn === p && (p.bot || p.away)) bot(g, p); });
+  // (What else there is to close follows soon, but so that one can see it happen.)
+  if (g.turn === p && !g.won) g.later(330, () => { if (g.turn === p && (p.bot || p.away)) bot(g, p); });
 }
 
 /* By the keys: to the next free line that way. */
@@ -255,6 +255,15 @@ function draw(c, g) {
     const [x1, y1, x2, y2] = s.ends[e], r = turn.down ? 13 : 9;
     for (const [x, y] of [[x1, y1], [x2, y2]]) { c.fillStyle = turn.color; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.fillStyle = "#ffffff"; c.beginPath(); c.arc(x, y, r - 4, 0, 7); c.fill(); }
   }
+  const run = g.run, age = run ? g.now - run.since : -1;
+  if (age >= 0 && age < 1000 && by(g.boxes[run.b])) { // how many so far: one sign, that goes along with them
+    const [x, y] = corner(s, run.b), text = `${run.n} in a row`, half = 52, at = Math.min(Math.max(x + CELL / 2, half + 4), g.w - half - 4);
+    c.globalAlpha = Math.min(1, (1000 - age) / 250);
+    c.fillStyle = "#0d1220/85"; c.beginPath(); c.roundRect(at - half, y - 13, 2 * half, 27, 13.5); c.fill();
+    c.strokeStyle = by(g.boxes[run.b]).color; c.lineWidth = 2; c.stroke();
+    c.fillStyle = "#ffffff"; c.font = "700 15px sans"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, at, y + 1);
+    c.globalAlpha = 1;
+  }
 }
 
 export default function Dots({ settings }) {
@@ -270,6 +279,7 @@ export default function Dots({ settings }) {
       g.boxes = Array(n * n).fill(FREE);
       g.got = [];
       g.row = 0;
+      g.run = null;
       g.sly = Math.random() < 0.7; // (now and then it only sees what is there)
     },
     release(g, p, x, y, e) { const at = aim(g, p, x, y); if (at >= 0 && !e.cancelled) line(g, p, at); },
