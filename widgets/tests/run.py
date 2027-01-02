@@ -8306,7 +8306,8 @@ def test_long_names():
             see("page", 20, 515, 370, 570)
             q.call(op="do", id=id, what="save", by=1)
             press(40, 58) # Add
-            time.sleep(0.5)
+            # (There is no "Yours" before the page knows of the first that was saved: until then "Everyday" is in that place, and longer.)
+            gallery_shows(q, w, "Yours", lambda image: image.crop((57, 283, 90, 298)).getextrema()[0][1] > 110 > image.crop((92, 283, 105, 298)).getextrema()[0][1])
             press(70, 290) # Yours
             see("add", 50, 529, 330, 549)
             press(266, 58) # History
