@@ -1840,9 +1840,15 @@ def test_sharing_without_docker(s):
     assert good and not Serving.free(port), said
     with urllib.request.urlopen(f"http://127.0.0.1:{port + 180}/", timeout=5) as page:
         assert b"page.js" in page.read()
+    first = leads()
+    assert not any("wayvnc" in read(f"/proc/{pid}/cmdline") for pid in group(first)), "a server for nobody"
+    plain = Vnc(port)
+    plain.frame()
+    assert any("wayvnc" in read(f"/proc/{pid}/cmdline") for pid in group(first))
     # A screen that is not there.
-    good, said = share(*port_is, "HEADLESS-7")
-    assert not good and "did not start" in said and not notes(), said
+    for how in (), ("--door",):
+        good, said = share(*port_is, *how, "HEADLESS-7")
+        assert not good and "did not start" in said and not notes(), (how, said)
     s.alive()
 
 

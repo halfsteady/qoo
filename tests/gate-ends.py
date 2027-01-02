@@ -212,7 +212,7 @@ async def mac(on):
 
     on.touch()
     changed = []
-    chosen = SimpleNamespace(watch=on, listen=[], gate=None, slow=1)
+    chosen = SimpleNamespace(watch=on, listen=[], vnc=None, gate=None, slow=1)
 
     async def connect(self, path):
         os.utime(on, ns=(2, 2))

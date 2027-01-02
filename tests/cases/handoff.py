@@ -2,12 +2,13 @@
 import contextlib
 import os
 import shutil
+import socket
 import subprocess
 import time
 
 from support import (
-    Guest, Own, Session, Told, Wire, click_row, lend, near, no_admin, person, plugged, read, refused, row_in_view, settled,
-    sheet, sheet_row, shot_image, titled, wait_for,
+    Guest, Own, Session, Told, Vnc, Wire, click_row, lend, near, no_admin, person, plugged, read, refused, row_in_view, settled,
+    sheet, sheet_row, shot_image, started_by, the_door, titled, wait_for,
 )
 from cases.cliplink import SPICE, VM, hands, press
 from cases.sites import Computer, on_it
@@ -1320,6 +1321,51 @@ def test_a_number_while_pictures_come_and_go(s):
 
 
 test_a_number_while_pictures_come_and_go.env = {**HERE, "QOO_MATCH_MS": "12000"}
+
+
+def test_a_number_while_the_main_screen_is_shared(s):
+    """A VNC port that is open, and that nobody is at, hides nothing. It is hidden while somebody is there."""
+    wires = hands_on(s)  # (they are there for as long as this is)
+    app = Shower(s)
+    app.new("under", "size=900x600")
+    door, _ = the_door(s, "--main", "HEADLESS-1", "--vnc", "127.0.0.1:0", "--slow", "3", "--most", "2")
+    port = int(door.stdout.readline().rsplit(":", 1)[1])
+    app.do("number", "-", "042317")
+    for times in range(2):
+        for _ in range(10):  # (a server that waits has it hidden at once, and for as long as it runs)
+            wait_for(lambda: how(s) == "up", "the number, with nobody there", 5)
+            time.sleep(0.05)
+        assert not started_by(door)
+        one = Vnc(port)
+        one.frame()
+        assert how(s) == "hidden" and (one.width, one.height) == (1600, 900), (how(s), one.width, one.height)
+        two = Vnc(port)
+        two.frame()
+        # There is no room for a third, and those who are there do not notice.
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as third:
+            assert third.recv(12) == b""
+        one.close()
+        wait_for(lambda: len(started_by(door)) == 1, "the server of the one who left to go")
+        two.frame()
+        assert how(s) == "hidden"
+        two.close()
+    wait_for(lambda: how(s) == "up", "the number, after they have left", 5)
+    # Somebody who never answers does not keep the screen.
+    with socket.create_connection(("127.0.0.1", port), timeout=8) as silent:
+        assert silent.recv(12) == b"RFB 003.008\n" and silent.recv(12) == b""
+    wait_for(lambda: how(s) == "up" and not started_by(door), "the number, after one who said nothing", 5)
+    # The door goes, and what it had started for somebody with it.
+    last = Vnc(port)
+    last.frame()
+    [server] = started_by(door)
+    door.terminate()
+    door.wait(10)
+    assert not os.path.exists(f"/proc/{server}")
+    last.close()
+    wait_for(lambda: how(s) == "up", "the number, without the door", 5)
+
+
+test_a_number_while_the_main_screen_is_shared.env = {**HERE, "QOO_MATCH_MS": "90000"}
 
 
 def arm(keys):

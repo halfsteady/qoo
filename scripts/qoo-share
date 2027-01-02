@@ -531,8 +531,10 @@ if [ -n "$DOOR" ]; then
 		[ -z "$MACS" ] || LISTEN="$LISTEN --macs-beside"
 		PORTS="$VNC --network $PREFIX-net -v $GATE:$GATE"
 	fi
-	SERVE='wayvnc -S /tmp/wayvnc.ctl -o "$SCREEN" -f 60 -t 0.0.0.0 5900 &
-		exec python3 -B /door/qoo-door $LISTEN --page /door/page --main "$SCREEN" $NAMES'
+	# (The VNC port is the door's, too: it starts a server for whoever comes there.
+	# One that waits for them has pictures taken of the screen all the time, and
+	# then qoo never shows a number to compare on it.)
+	SERVE='exec python3 -B /door/qoo-door $LISTEN --vnc 0.0.0.0:5900 --page /door/page --main "$SCREEN" $NAMES'
 	WHERE=/
 	set -- -v "$RUNTIME:$RUNTIME:ro" -v "$SELF/qoo-door:/door/qoo-door:ro" \
 		-v "$(readlink -f "$PAGE"):/door/page:ro" -e NAMES="$NAMES" -e LISTEN="$LISTEN" \
@@ -561,7 +563,7 @@ if [ -n "$HERE" ]; then
 		keep_log door.log door
 		SERVE="$SERVE; kill 0"
 	elif [ -n "$DOOR" ]; then
-		SERVE="$VNC & $SERVE; kill 0"
+		SERVE="$SERVE --vnc \"127.0.0.1:\$PORT\"; kill 0"
 	else
 		SERVE='PYTHONPATH="$SELF" PYTHONDONTWRITEBYTECODE=1 websockify --web "$NOVNC" \
 			--auth-plugin qoo_origin.OwnPage --auth-source "$NAMES" "127.0.0.1:$WEB" "127.0.0.1:$PORT" & '"$VNC; kill 0"

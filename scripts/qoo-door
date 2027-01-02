@@ -1146,6 +1146,7 @@ class Door:
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
         self.ending = set()
         self.count = 0
+        self.plain_ones = 0  # (VNC programs)
 
     # ---- who they are
 
@@ -1749,8 +1750,7 @@ class Door:
         self.count += 1
         at = os.path.join(self.folder, str(self.count))
         whose, name = f"audience={screen.id}" if screen else "", "qoo-viewer-" + os.urandom(12).hex()
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
-               "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display}
+        env = self.surroundings(display)
         # At the main screen there are others, with cursors of their own: qoo knows
         # which is this one's by the name of the line that its server has to qoo.
         fresh = screen and screen.ours and screen.fresh
@@ -1771,15 +1771,7 @@ class Door:
             ended = asyncio.ensure_future(server.wait())
             tasks.append(ended)
             until = web.came + self.options.slow
-            while writer is None:
-                if ended.done():
-                    raise Refused("The screen could not be shown.")
-                elif time.monotonic() > until:
-                    raise Late()
-                try:
-                    reader, writer = await asyncio.open_unix_connection(at)
-                except OSError:
-                    await asyncio.sleep(0.02)
+            reader, writer = await self.reach(at, ended, until)
             web.at = {"screen": "main"}
             if screen:
                 web.at = {"screen": "own", "visit": screen.visit, "key": web.key, "touchSizes": True, **web.personal}
@@ -1826,6 +1818,71 @@ class Door:
             line.close()
             raise Refused("The screen could not be shown.") from None
         return line
+
+    def surroundings(self, display):
+        return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
+                "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display}
+
+    @staticmethod
+    async def reach(at, ended, until):
+        """The VNC server that was started, as soon as it listens there."""
+        while True:
+            if ended.done():
+                raise Refused("The screen could not be shown.")
+            if time.monotonic() > until:
+                raise Late()
+            try:
+                return await asyncio.open_unix_connection(at)
+            except OSError:
+                await asyncio.sleep(0.02)
+
+    async def by_vnc(self, reader, writer):
+        """A VNC program at the main screen. It too has a server to itself, for as long as
+        it is there. One that waited for it would have pictures taken of that screen
+        all the time, and qoo shows no number to compare while somebody does that
+        (src/match.c)."""
+        server, near, tasks = None, None, []
+        self.count += 1
+        at = os.path.join(self.folder, str(self.count))
+        self.plain_ones += 1
+        try:
+            if self.plain_ones > self.options.most:
+                return
+            screen = ["-o", self.options.main] if self.options.main else []
+            server = await asyncio.create_subprocess_exec(
+                self.options.wayvnc, "-f", "60", "-t", *screen, "-S", at + ".ctl", "-u", at,
+                env=self.surroundings(self.options.display),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+            tasks.append(asyncio.ensure_future(server.wait()))
+            far, near = await self.reach(at, tasks[0], time.monotonic() + self.options.slow)
+            # (Who says nothing to the greeting only holds the screen.)
+            tasks += [asyncio.ensure_future(one) for one in (
+                self.pass_on(reader, near, self.options.slow), self.pass_on(far, writer))]
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except (Refused, Late, OSError) as error:
+            print(f"qoo-door: a VNC viewer did not get the screen: {error or 'it took too long'}", file=sys.stderr)
+        finally:
+            self.plain_ones -= 1
+            for task in tasks:
+                task.cancel()
+            writer.close()
+            if server:
+                ending = asyncio.ensure_future(self.put_away(server, near, (at, at + ".ctl")))
+                self.ending.add(ending)
+                ending.add_done_callback(self.ending.discard)
+                await asyncio.shield(ending)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await asyncio.wait_for(writer.wait_closed(), 5)
+            except (OSError, asyncio.TimeoutError):
+                writer.transport.abort()  # (it does not read what is left for it)
+
+    @staticmethod
+    async def pass_on(reader, writer, first=None):
+        while data := await asyncio.wait_for(reader.read(65536), first):
+            first = None
+            writer.write(data)
+            await writer.drain()
 
     async def put_away(self, server, writer, paths):
         """A VNC server that nobody looks at any more, whatever it is at."""
@@ -2037,6 +2094,7 @@ def options(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      usage=argparse.SUPPRESS)
     parser.add_argument("--listen", type=address, action="append", help=argparse.SUPPRESS)
+    parser.add_argument("--vnc", type=address, help=argparse.SUPPRESS)
     parser.add_argument("--name", type=str.lower, action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--no-main", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--main", default="", help=argparse.SUPPRESS)
@@ -2065,6 +2123,8 @@ def options(argv):
                         ("noVNC", os.path.join(chosen.novnc, "core", "rfb.js"))):
         if not os.path.exists(where) and not (chosen.macs and what == "noVNC"):
             sys.exit(f"qoo-door: {what} is not there ({where})")
+    if chosen.macs and chosen.vnc:
+        sys.exit("qoo-door: --vnc is not for the door for Macs")
     if not chosen.macs and not shutil.which(chosen.wayvnc):
         sys.exit("qoo-door: wayvnc is not installed")
     return chosen
@@ -2116,6 +2176,16 @@ async def serve(chosen, stop, running):
             listening.append(server)
             at = server.sockets[0].getsockname()
             print(f"qoo-door: http://{'[%s]' % at[0] if ':' in at[0] else at[0]}:{at[1]}/", flush=True)
+
+        if chosen.vnc:
+            # (Nobody is told at that port why there is nothing to see. So whoever
+            # starts this is told at once.)
+            screens = (await qoo.cmd("outputs")).get("outputs", [])
+            if chosen.main and not any(one["name"] == chosen.main for one in screens):
+                raise OSError(f"there is no screen {chosen.main}")
+            server = await asyncio.start_server(door.by_vnc, *chosen.vnc)
+            listening.append(server)
+            print("qoo-door: VNC at %s:%d" % server.sockets[0].getsockname()[:2], flush=True)
 
         if chosen.gate:
             os.umask(0o177)
