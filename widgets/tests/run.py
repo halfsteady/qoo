@@ -2343,6 +2343,30 @@ def test_gallery_phone():
         assert added["name"] == "This computer", added
 
 
+def test_too_much_stays_scrolled():
+    """What does not fit can be scrolled to, and it stays where it is when something in it changes."""
+    long = HEARS.replace("300, 260", "220, 120").replace("""    <Box h={40} bg="fill" r={8} onClick={(e) => note(["click", e.by.name, Math.round(e.x), e.by.agent])}><Text>Press</Text></Box>
+""", """    {Array.from({length: 14}, (_, i) => <Box key={i} minH={40} bg="fill" r={8} onClick={() => note(["row", i])}><Text>{"Row " + i}</Text></Box>)}
+""")
+    with Session("too_much") as q:
+        id = q.source(long)
+        w = q.kept(id)
+        rows = lambda: [h[1] for h in q.heard(id, "row")]
+        q.cmd("click", 1, *q.at(w, 100, 90))
+        wait_for(lambda: rows() == [1], rows)
+        q.cmd("scroll", 1, 20)
+        time.sleep(0.5)
+        q.cmd("click", 1, *q.at(w, 100, 90))
+        wait_for(lambda: len(rows()) == 2, rows)
+        down = rows()[1]
+        assert down > 3, rows()
+        time.sleep(0.3)
+        q.shot("too-much")
+        q.cmd("click", 1, *q.at(w, 100, 90))
+        wait_for(lambda: len(rows()) == 3, rows)
+        assert rows()[2] == down, rows()
+
+
 def test_gallery_sideways():
     """On a phone's side the widgets have most of the page, and all of it moves: what one looks for does not stay in the way."""
     with Session("gallery_sideways", env={"QOO_HEADLESS_SIZE": "844x390"}) as q:
