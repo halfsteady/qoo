@@ -1250,6 +1250,7 @@ def test_a_yes_on_the_page_after_a_no(s):
     s.alive()
 
 
+test_a_yes_on_the_page_after_a_no.settings = CONTROLPLAINE_HERE
 test_a_yes_on_the_page_after_a_no.env = {"QOO_AGENT_WINDOWS": None}
 
 
