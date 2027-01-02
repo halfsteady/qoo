@@ -7432,10 +7432,30 @@ def test_game_results_in_sight():
       const now = (ms) => { ALONE.on(ms); g.$.names(); all.push([1, 2, 7].map((id) => (on[id] ? "-" : "N")).join("")); };
       now(0);
       g.players[0].points = 3; g.end(g.players[0]);
-      now(10); now(7800);
-      ALONE.on(300); all.push([1, 2, 7].map((id) => (on[id] ? "-" : "N")).join("")); // (nobody has done anything)
+      const later = (ms) => { ALONE.on(ms); all.push([1, 2, 7].map((id) => (on[id] ? "-" : "N")).join("")); }; // (nobody has done anything)
+      now(10); now(7800); later(300);
+      sit(g, 2);
+      g.end(); // (nobody has points: there is only who has won)
+      now(10); now(2900); later(200);
       return all;""", '{"others": 2}')
-    assert r == ["NNN", "--N", "--N", "NNN"], r
+    assert r == ["NNN", "--N", "--N", "NNN", "--N", "--N", "NNN"], r
+
+
+def test_game_who_is_told():
+    """What is said in a game with turns is true then: a place can be taken once it is not kept any more, and of two with the same name it says which one."""
+    r = kit_alone(library_source("fourinarow"), """const { around } = ALONE, all = [], e = g.$, by = (id, name) => ({ id, name, who: "w" + (id - 1), color: "#4299ff" });
+      const press = (id) => e.drag({ phase: "start", by: around.get(id), x: 200, y: 200, dx: 0, dy: 0, button: 0 }), said = () => { all.push(e.hint?.text ?? ""); ALONE.on(2600); };
+      sit(g, 2);
+      around.set(2, by(2, "Ana")); e.ear.known(around.get(2));
+      around.set(3, by(3, "Sam"));
+      const [first, second] = g.turn.id === 1 ? [1, 2] : [2, 1];
+      press(second); said();
+      around.delete(first); e.ear.gone(first); ALONE.on(1000);
+      e.goOn({ by: around.get(3) }); said();
+      ALONE.on(2600); e.goOn({ by: around.get(3) }); said();
+      press(3); said();
+      return all;""", "{}")
+    assert r == ["It is Ana’s turn, not Ana 2’s", "Ana 2 can choose that.", "Ana 2 can choose that.\nPress below to play for Ana", "Sam goes on for Ana"], r
 
 
 KIT_ALONE = """

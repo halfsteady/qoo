@@ -181,8 +181,9 @@ function engine() {
 		tick();
 		native.dirty();
 	}
+	const given = (p) => p.away && native.now() - handOf(p).gone > 5000; // (so long their place is kept for them)
 	function come(by) { // the same in the middle of a round
-		const free = g.players.find((p) => (rules.turns && p.bot) || (p.away && native.now() - handOf(p).gone > 5000));
+		const free = g.players.find((p) => (rules.turns && p.bot) || given(p));
 		const [, max] = limits();
 		if (rules.turns && free) {
 			say(`${by.name} goes on for ${free.name}`, by.color);
@@ -465,7 +466,7 @@ function engine() {
 	function act(p, fn, tells) { // (with turns: only if it is theirs)
 		if (p.out) return;
 		if (rules.turns && g.turn !== p) {
-			if (tells && g.turn && (!g.turn.away || g.turn.auto)) say(`It is ${g.turn.name}’s turn`, g.turn.color); // (that they are away is there already)
+			if (tells && g.turn && (!g.turn.away || g.turn.auto)) say(`It is ${g.turn.name}’s turn${g.turn.said === p.said ? `, not ${p.name}’s` : ""}`, g.turn.color); // (that they are away is there already)
 			return;
 		}
 		if (rules.turns && waits.length) return;
@@ -558,7 +559,7 @@ function engine() {
 				s.set({ at: Date.now(), by: all });
 			}
 			if (kept()) part("game", null).set(null);
-			if (ranked()) later(names, READ + 50);
+			later(names, reads() + 50);
 			if (!sample()) {
 				const colors = outcome.won.length ? outcome.won.map((p) => p.color) : outcome.best || typeof result === "string" ? g.players.map((p) => p.color) : [];
 				for (let i = 0; i < (colors.length ? 70 : 0); i++) effect({ x: Math.random() * g.w, y: -Math.random() * g.h * 0.5, vx: (Math.random() - 0.5) * 60, vy: 90 + Math.random() * 120, fall: 90, life: 3, spin: (Math.random() - 0.5) * 12, turn: Math.random() * 6, size: 4 + Math.random() * 4, color: i % 4 ? colors[i % colors.length] : "#ffffff", flat: true });
@@ -671,15 +672,15 @@ function engine() {
 		writes = null;
 		names();
 	}
-	/* (The same for a moment with who has how many points at the end: their pointers are right there.) */
+	/* (And at the end for a moment, while they see how it has come out: their pointers are right there.) */
 	const ranked = () => g.phase === "lobby" && !!outcome && !rules.together && g.players.some((p) => p.points);
-	const READ = 8000;
+	const reads = () => (ranked() ? 8000 : 3000);
 	function names() {
 		if (!native.named) return;
-		const on = (g.phase === "play" || g.phase === "ready") && !paused, end = ranked() && native.now() < outcome.at + READ;
+		const on = (g.phase === "play" || g.phase === "ready") && !paused, end = g.phase === "lobby" && !!outcome && native.now() < outcome.at + reads();
 		for (const { by } of native.pointers()) {
 			const p = on || end ? of(by) : null;
-			native.named(by.id, !!p && p.color === by.color && (end || !!written.back?.has(p) || !!written.draw?.has(p)));
+			native.named(by.id, !!p && (end || (p.color === by.color && (!!written.back?.has(p) || !!written.draw?.has(p)))));
 		}
 	}
 	function drawEffects(c) {
@@ -753,7 +754,7 @@ function engine() {
 		goOn({ by }) { // for the one who is left to say, and not by a press that was for the field
 			if (!asks || e.gap?.p !== asks.p || native.now() < asks.at + 900) return;
 			if (of(by)) goOn(asks.p);
-			else say(`${g.players.find((o) => !o.bot && !o.away).name} can choose that.\nPress below to play for ${asks.p.name}`, by.color, 2500, true);
+			else say(`${g.players.find((o) => !o.bot && !o.away).name} can choose that.` + (given(asks.p) ? `\nPress below to play for ${asks.p.name}` : ""), by.color, 2500, true);
 		},
 		alone(by) { // the button for that
 			if (!ins.some((q) => q.id === by.id)) return enter(by);
