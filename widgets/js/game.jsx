@@ -219,7 +219,7 @@ function engine() {
 		else if (asks?.p !== p) asks = { p, at: native.now() };
 		if (thinks && (!due || thinks.p !== p || thinks.now !== now)) { never(thinks.id); thinks = null; }
 		if (!due || thinks || waits.length) return;
-		if (now) thinks = { p, now, id: after(Math.max(until - native.now() + 250, 650), () => { thinks = null; rules.bot(g, p, 0); }) };
+		if (now) thinks = { p, now, id: after(Math.max(until - native.now() + 250, 650), () => { thinks = null; if (!waits.length) rules.bot(g, p, 0); }) }; // (what it thought of can have been the end)
 		else { thinks = { p, now, at: Math.max(handOf(p).gone + 25000, native.now() + 5000) }; wait(); }
 	}
 	function wait() { // (its seconds are to be seen)
@@ -556,6 +556,8 @@ function engine() {
 			ticking = later(countdown, 700);
 			native.dirty();
 		},
+		/* What is there is kept although something waits: for an end that is shown for a while before it counts. */
+		keep() { if (kept()) keep(); },
 		later(ms, fn) { const id = after(ms, () => { waits = waits.filter((x) => x !== id); fn(); }); waits.push(id); },
 		animate(ms) { until = Math.max(until, native.now() + ms); native.dirty(); },
 		repaint() { repaint++; native.dirty(); },

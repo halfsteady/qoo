@@ -889,6 +889,23 @@ def test_room():
         assert (now["x"], now["y"]) == (40, 60), now
 
 
+def test_nowhere_free():
+    """Where no place is free a new one hides as little of the others as it can: never one of them altogether, nor what its top says."""
+    with Session("nowhere_free", env={"QOO_HEADLESS_SIZE": "1920x1080"}) as q:
+        place = {"output": "HEADLESS-1", "desktop": 1, "x": 300, "y": 300}
+        for i in range(6):
+            q.call(op="try", source=HEARS.replace("300, 260", "480, 560"), by=1, place=place)
+            wait_for(lambda: len(q.run("list")["widgets"]) == i + 1 and all(w["state"] == "trial" for w in q.run("list")["widgets"]), lambda: q.run("list"))
+            time.sleep(0.4)
+        q.shot("nowhere_free")
+        all_ = [q.window(w["id"]) for w in q.run("list")["widgets"]]
+        assert len({(a["x"], a["y"]) for a in all_}) == 6, all_
+        for n, a in enumerate(all_): # (the later ones are above it)
+            assert a["x"] >= 0 and a["x"] + a["width"] <= 1920 and a["y"] + a["height"] <= 1080, a
+            seen = [x for x in range(a["x"] + 4, a["x"] + a["width"], 8) if not any(b["x"] <= x < b["x"] + b["width"] and b["y"] <= a["y"] + 20 < b["y"] + b["height"] for b in all_[n + 1:])]
+            assert len(seen) * 8 > a["width"] / 2, (n, len(seen) * 8, [(b["x"], b["y"]) for b in all_])
+
+
 def test_links():
     """A part of a text that can be pressed by itself, and the rest of it that cannot."""
     with Session("links") as q:
@@ -2418,29 +2435,74 @@ def test_gallery_window():
         assert n["widget"] and n["on_top"] is False, n
 
 
+def said_in_gallery(after, before, what, **given):
+    """What that is, with the functions of the page of the widgets between those two lines. `given`: what else it goes by."""
+    with open(f"{HERE}/../js/gallery.jsx") as f:
+        code = f.read().split(after)[1].split(before)[0]
+    given = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in given.items())
+    with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+        f.write('export const widget = {name: "Said", size: [100, 100]};\nexport default function S() { return <Text>s</Text>; }\n//' + code + "\n" + given + f"console.log('said ' + JSON.stringify({what}));")
+        f.flush()
+        own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        r = subprocess.run([own, "--check", f.name], capture_output=True, text=True, env={"QOO_WIDGETS_JS": f"{HERE}/../js", **os.environ, "QOO_WIDGET_LOG": "1"})
+    said = re.search("said (.*)", r.stderr)
+    assert r.returncode == 0 and said, (r.stdout[-600:], r.stderr[-600:])
+    return json.loads(said[1])
+
+
 def test_search():
     """What is typed in the page of the widgets finds by all of its words, however short; a whole sentence finds what is nearest to it."""
     with open(f"{HERE}/../js/gallery.jsx") as f:
         code = f.read().split("// ---- finding one by what somebody types")[1].split("\n// ----\n")[0]
     names = ["Clock", "To-do", "Weather", "Currencies", "World clocks", "\u6771\u4eac", "Sitzung am Donnerstag mit allen A", "Sitzung am Donnerstag mit allen B", "\u00dcbersicht", "Caf\u00e9 \u00e0 midi", "Budget"]
     about = {"Clock": "The time, on a face you choose.", "Weather": "The sky now, the hours to come and the week, for any place.", "Currencies": "What one is worth in the others, with the exchange rate of today.", "World clocks": "What time it is where the others are."}
-    def found(text, sentence=True):
-        source = ('export const widget = {name: "Search", size: [100, 100]};\nexport default function S() { return <Text>s</Text>; }\n' + code
-                  + f"\nconst all = {json.dumps([{'name': n, 'about': about.get(n), 'by': 'Kim' if n == 'Budget' else None} for n in names])};\n"
-                  + f"console.log('found ' + JSON.stringify(search(all, {json.dumps(text)}, {{ more: (w) => [w.about, w.by], sentence: {json.dumps(sentence)} }}).map((w) => w.name)));")
-        with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
-            f.write(source)
-            f.flush()
-            own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
-            r = subprocess.run([own, "--check", f.name], capture_output=True, text=True, env={"QOO_WIDGETS_JS": f"{HERE}/../js", **os.environ, "QOO_WIDGET_LOG": "1"})
-        said = re.search("found (.*)", r.stderr)
-        assert r.returncode == 0 and said, (r.stdout[-600:], r.stderr[-600:])
-        return json.loads(said[1])
+    def found(text, sentence=True, names=names):
+        return said_in_gallery("// ---- finding one by what somebody types", "\n// ----\n", "search(all, text, { more: (w) => [w.about, w.by], sentence }).map((w) => w.name)", text=text, sentence=sentence,
+                               all=[{"name": n, "about": about.get(n), "by": "Kim" if n == "Budget" else None} for n in names])
     for text, want in ((" ", names), ("\u6771\u4eac", names[5:6]), ("\u6771", names[5:6]), ("sitzung b", names[7:8]), ("Sitzung", names[6:8]), ("c", ["Clock", "Currencies", "World clocks", "Caf\u00e9 \u00e0 midi", "Weather"]),
                        ("ubersicht", names[8:9]), ("\u00fcber", names[8:9]), ("cafe midi", names[9:10]), ("clock", ["Clock", "World clocks"]), ("time", ["Clock", "World clocks"]), ("kim", ["Budget"]), ("to-do", ["To-do"]),
                        ("the exchange rate cad to eur", ["Currencies"]), ("World clocks for my team", ["World clocks"]), ("a whiteboard", [])):
         assert found(text) == want, (text, found(text), want)
     assert found("world clocks for my team", sentence=False) == [], "where no new one can be asked for it is only a search"
+    # The one that is called that first, then those that have it in their name as it is, then those with all of the words, and then the rest.
+    many = ["Time for clocks", "World clock", "Weather", "Clock", "My budget clock", "Budget"]
+    for text, want in (("clock", ["Clock", "Time for clocks", "World clock", "My budget clock"]), ("CLOCK ", ["Clock", "Time for clocks", "World clock", "My budget clock"]), ("budget", ["Budget", "My budget clock"]),
+                       ("clock budget", ["My budget clock"]), ("budget clock", ["My budget clock"]), ("clock my", ["My budget clock"]), ("kim", ["Budget"]), ("time", ["Time for clocks", "Clock"])):
+        assert found(text, names=many) == want, (text, found(text, names=many), want)
+    assert found("my clock", names=["A clock of my own", "Say my clock"]) == ["Say my clock", "A clock of my own"]
+    assert found("todo") == ["To-do"] and found("to do") == ["To-do"], "nobody minds how that is written"
+
+
+def test_pictures_soon():
+    """The pictures in the list are there soon: none waits for an answer to what it has not asked. One that does something later is waited for."""
+    import asyncio
+    import tempfile
+    from unittest.mock import patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run(folder):
+        h = hub.Hub()
+        h.built_in, h.few = folder, asyncio.Semaphore(1) # (one after the other)
+        for n in range(8):
+            with open(os.path.join(folder, f"w{n}.jsx"), "w") as f:
+                f.write(f"export default () => <Text>{n}</Text>")
+        try:
+            start = time.time()
+            for n in range(8):
+                assert (await h.preview(f"w{n}"))[:4] == b"\x89PNG", n
+            took = time.time() - start
+            assert took < 3, f"eight pictures took {took:.1f} s"
+            late = "export default () => { useEffect(() => { const id = setTimeout(() => { throw new Error('later'); }, 250); return () => clearTimeout(id); }, []); return null; }"
+            said = await h.command({"op": "check", "source": late})
+            assert "later" in json.dumps(said), said
+        finally:
+            h.threads.shutdown()
+
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, HOME=folder,
+            XDG_RUNTIME_DIR=folder, XDG_CACHE_HOME=folder,
+            QOO_WIDGETS_DATA=folder, QOO_SOCKET=os.path.join(folder, "none")):
+        asyncio.run(run(folder))
 
 
 def test_found():
@@ -3004,14 +3066,14 @@ def test_history_numbers():
 
         press(gallery["width"] - 190, 58) # History
         gallery_shows(q, gallery, "Clear…", lambda image:
-                      image.crop((image.width - 86, 163, image.width - 26, 181)).getextrema()[0][1] > 115)
-        press(gallery["width"] - 58, 171) # Clear…
-        gallery_shows(q, gallery, "the question whether that is meant", lambda image: image.crop((100, 268, 170, 288)).getextrema()[0][1] > 180)
+                      image.crop((image.width - 86, 103, image.width - 26, 121)).getextrema()[0][1] > 115)
+        press(gallery["width"] - 58, 111) # Clear…
+        gallery_shows(q, gallery, "the question whether that is meant", lambda image: image.crop((100, 212, 170, 232)).getextrema()[0][1] > 180)
         q.shot("history-clear")
-        press(gallery["width"] - 58, 171) # (once more in the same place is no yes)
+        press(gallery["width"] - 58, 111) # (once more in the same place is no yes)
         time.sleep(0.3)
         assert q.run("history")["history"]
-        press(250, 278) # (the widget on trial lies over the rest of it)
+        press(250, 222) # (the widget on trial lies over the rest of it)
         wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
         q.stop()
         q.serve()
@@ -5017,7 +5079,7 @@ def test_named_by_touch():
         click(75, 280) # Yours
         time.sleep(2)
         click(343 + 14, 538 - 16)
-        wait_for(lambda: picture().crop((20, 130, 120, 170)).getextrema()[1] > 200, "the page")
+        wait_for(lambda: picture().crop((52, 425, 112, 443)).getextrema()[1] > 200, "the page") # ("Your own...": its picture comes later)
         time.sleep(0.6)
         q.cmd("shot", "audience", alex.id, f"{OUT}/touch-page.png")
         assert q.window_of("qoo.widgets") and len(q.run("list")["widgets"]) == 1, "it was added"
@@ -5576,7 +5638,7 @@ def test_off_the_list():
         press(690, 61) # History
         time.sleep(1)
         q.shot("off-history")
-        press(780, 223)
+        press(780, 185)
         wait_for(lambda: saved() == ["Hears"], "it to be on the list again")
         assert not os.listdir(f"{q.dir}/data/off")
     async def run(hub, h):
@@ -7885,7 +7947,7 @@ def test_game_nightwatch():
     """Night watch: who shoots what, lights that go out, who is out comes back after the wave, what is caught helps all,
     the computer flies for who goes away, the end of a night and the next one, and how hard it is."""
     waves = """WAVES.splice(0, 8,
-      ["one", (g) => come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300})],
+      ["one", (g) => { g.players[1] && (g.players[1].safe = 5); come(g, 0, "beetle", {from: 0.2, hp: 1, in: 300}); }],
       ["through", (g) => come(g, 0, "beetle", {from: 0.5, hp: 1, in: 400})],
       ["out", (g) => { g.players[1].shield = 1; come(g, 0, "beetle", {from: 0.8, hp: 90, in: 300}); }],
       ["gift", (g) => { g.out(g.players[1]); g.players[0].shield = 1; come(g, 0, "beetle", {from: 0.5, hp: 90, in: 300}); g.gifts.push({kind: "shield", x: g.w * 0.8, y: 200, t: 0}); }],
@@ -7905,10 +7967,15 @@ export default function"""
         # A ship is a little over the pointer, where a finger does not cover it.
         g.press(1, 96, 500)
         g.press(kim, 384, 500)
+        def named(): # (who it is stands over the ship, as long as nothing can touch it)
+            image, (x, y, *_) = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), g.board["at"]["Kim"]
+            return sum(image.getpixel((round(x + dx), round(y + 46 - 37)))[:3] == image.getpixel((round(x), round(y + 46 - 11)))[:3] for dx in (-14, 14))
+        wait_for(lambda: named() == 2, "the name over the ship")
         time.sleep(1)
         g.press(1, 96, 500)
         x, y, *_ = g.until(lambda: g.board["at"]["1"][0] < 130 and g.board["at"]["1"], "the ship to be there")
         assert abs(x - 96) < 8 and 30 < 500 - 46 - y < 80, (x, y)
+        wait_for(lambda: named() == 0, "nothing over the ship, when one has to look there")
         g.until(lambda: g.one("1")["points"] == 40, "what has come over the first one's ship")
         assert g.one("Kim")["points"] == 0 and g.board["lit"] == 10, g.board
         # Nobody is where the next one comes: a light goes out.
@@ -7939,11 +8006,14 @@ export default function"""
         assert g.points >= 40 + 100 + 500, g.points
         assert wait_for(lambda: q.data(g.id).get("nights"), "the next night")["night"] == 2
     # And all of the night, by the computer: two make it mostly in the first, and not any more in the fifth.
-    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length})"
-    first = by_itself("nightwatch", tell=tell)
+    tell = "(g) => ({wave: g.wave, lit: g.lit.filter((on) => on).length, lost: g.losses ?? 0})"
+    lost = [("  g.lit[best] = false;\n", "  g.lit[best] = false;\n  g.losses = (g.losses ?? 0) + 1;\n")]
+    first = by_itself("nightwatch", tell=tell, changes=lost)
+    second = by_itself("nightwatch", tell=tell, changes=[*lost, ("nights.night : 1", "nights.night : 2")])
     fifth = by_itself("nightwatch", tell=tell, rounds=12, changes=[("nights.night : 1", "nights.night : 5")])
     won = lambda all: sum(r["text"].startswith("Morning") for r in all) / len(all)
-    assert won(first) >= 0.5 and won(fifth) <= 0.4, (first, fifth)
+    assert won(first) >= 0.7 and won(second) <= won(first) - 0.15 and won(fifth) <= 0.4, (first, second, fifth)
+    assert sum(r["lost"] for r in first) >= 1.2 * len(first), f"the lights are in no danger: {first}"
     assert all(20 < r["seconds"] < 300 for r in first) and all(min(r["each"]) > 0 for r in first), first
 
 
@@ -8148,6 +8218,71 @@ def test_game_minefield():
         time.sleep(2)
         g.press(1, *spot(30))
         g.until(lambda: g.phase == "play" and g.board["hits"] == 0 and not any(g.board["boom"]), "a new field")
+    # Slips, and two who are at the same one, where it is known what lies where: a mine in every third cell of every third row.
+    laid = """function lay(g, first) {
+  g.mine = g.open.map((_, i) => +(i % g.cols % 3 === 1 && Math.floor(i / g.cols) % 3 === 1));
+  g.near = g.mine.map((_, i) => touching(g)[i].reduce((a, k) => a + g.mine[k], 0));
+  return;"""
+    with Session("game-minefield-2") as q:
+        g = Played(q, source.replace("function lay(g, first) {", laid).replace("HOLD = 380", "HOLD = 900"), more)
+        kim = Own(q.s, "Kim", "1000x800", touch=True)
+        g.until(lambda: g.phase == "play" and g.board["left"] > 0, "a field")
+        at = lambda x, y: y * g.board["cols"] + x
+        def spot(x, y, dx=0):
+            b = g.board
+            return b["x"] + (x + 0.5) * b["cell"] + dx, b["y"] + (y + 0.5) * b["cell"]
+        def slip(x, y, dx, to, wait=0.0):
+            g.move(kim, *spot(x, y, dx))
+            kim.cmd("button", "left", "down")
+            time.sleep(0.06)
+            g.move(kim, *spot(x, y, to))
+            time.sleep(0.06 + wait)
+            kim.cmd("button", "left", "up")
+        half = g.board["cell"] / 2
+        g.press(1, *spot(0, 0))
+        g.press(kim, *spot(11, 0))
+        g.until(lambda: g.board["open"][at(0, 0)] and g.board["open"][at(11, 0)] and sum(g.board["open"]) == 2, "one each")
+        # A finger that stays, but slides over the border to a mine: a flag where it came down, and nothing opens.
+        slip(3, 1, half - 3, half + 7, 1.1)
+        g.until(lambda: g.board["flag"][at(3, 1)] == "K", "a flag where it came down")
+        # A short press that slides as far opens where it came down.
+        slip(3, 4, half - 3, half + 7)
+        g.until(lambda: g.board["open"][at(3, 4)], "what was pressed")
+        assert not g.board["hits"] and sum(g.board["open"]) == 3, g.board
+        # Further away it is taken back, short or long.
+        slip(6, 4, 0, 2 * half)
+        slip(6, 7, 0, 2 * half, 1.1)
+        g.press(kim, *spot(0, 3))
+        g.until(lambda: g.board["open"][at(0, 3)], "the next one")
+        assert not g.board["hits"] and sum(g.board["open"]) == 4 and sum(f is not None for f in g.board["flag"]) == 1, g.board
+        # One sets two flags, and right after that another one the first of them: it stays.
+        g.move(kim, *spot(1, 1))
+        g.move(1, *spot(1, 1))
+        q.cmd("button", 1, "right")
+        g.move(1, *spot(1, 4))
+        q.cmd("button", 1, "right")
+        time.sleep(0.1)
+        q.cmd("button", kim.cursor, "right")
+        g.move(kim, *spot(7, 7))
+        q.cmd("button", kim.cursor, "right")
+        g.until(lambda: g.board["flag"][at(7, 7)] == "K" and g.board["flag"][at(1, 4)] == "1", "the last flag")
+        assert g.board["flag"][at(1, 1)] == "1", "the second one took it away"
+        # Two who open the same number at once: the second does not open what is around it. Nor does a flag that was set meanwhile go.
+        g.move(1, *spot(2, 3))
+        g.move(kim, *spot(2, 3))
+        q.cmd("button", 1, "left", "down")
+        kim.cmd("button", "left", "down")
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        time.sleep(0.1)
+        kim.cmd("button", "left", "up")
+        g.press(kim, *spot(9, 9))
+        g.until(lambda: g.board["open"][at(9, 9)], "the next one")
+        assert g.board["open"][at(2, 3)] and sum(g.board["open"]) == 6, [i for i, o in enumerate(g.board["open"]) if o]
+        # A press that begins on the number does, and it may take its time.
+        slip(2, 3, 0, 1, 1.1)
+        g.until(lambda: all(g.board["open"][at(x, y)] for x, y in ((1, 2), (2, 2), (3, 2), (1, 3), (3, 3), (2, 4), (3, 4))), "all around it")
+        assert not g.board["hits"] and g.board["flag"][at(1, 4)] == "1", g.board
     # By itself: whoever only opens what can be known never hits one, if it says that it is fair; and most fields are.
     tell = "(g) => ({hits: g.hits, fair: g.fair, left: g.left, many: g.many})"
     for share, most in (("Few", 0.9), ("Some", 0.8), ("Many", 0.3)):
@@ -8161,7 +8296,7 @@ def test_game_minefield():
 def test_game_wordsearch():
     """Word search: lines at the same time, backwards, a little too short, and with two presses; what is no word and what somebody has;
     a letter lights up after a while; going and coming back, a restart, the end; and no word in it that is not kind."""
-    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject,
+    more = """(g) => ({board: {cols: g.cols, rows: g.rows, letters: g.letters.join(""), words: g.words.map((w) => ({...w, by: w.by?.name ?? null})), hint: g.hint, subject: g.subject, said: Object.fromEntries(g.players.filter((p) => p.down && p.from >= 0).map((p) => [p.name, said(g, line(g, p.from, p.at.x, p.at.y))])),
       cell: CELL * g.$.view.k, x: g.$.view.x + PAD * g.$.view.k, y: g.$.view.y + 46 + PAD * g.$.view.k}})"""
     source = library_source("wordsearch")
     with Session("game-wordsearch") as q:
@@ -8181,10 +8316,25 @@ def test_game_wordsearch():
                 button(who, "up")
         word = lambda text: next(w for w in g.board["words"] if w["text"] == text)
         left = lambda: [w for w in g.board["words"] if not w["by"]]
+        # The words of the list are large (a phone shows all of it at little more than half the size), and end above what is said at the bottom.
+        def listed():
+            image, rows, n = qoo_tests.shot_image(q.cmd("shot", "window", g.w["id"])), [], 0
+            for y in range(round(g.board["y"] + g.board["rows"] * g.board["cell"]), g.w["height"]):
+                ink = any(image.getpixel((x, y))[:3] == (0x4a, 0x46, 0x58) for x in range(20, g.w["width"] - 20))
+                if ink and not n:
+                    rows.append([y, y])
+                n = ink
+                if ink:
+                    rows[-1][1] = y
+            return [(a, b) for a, b in rows if b - a > 5]
+        rows = wait_for(listed, "the list")
+        assert len(rows) in (2, 3) and all(b - a >= 13 for a, b in rows), rows
+        assert rows[-1][1] < g.w["height"] - 14 - 33, rows
         a, b, c, d = left()[:4]
         # Two at the same time, one of them from the last letter to the first.
         line(1, a["from"], a["to"], hold=True)
         line(kim, b["to"], b["from"], hold=True)
+        g.until(lambda: g.board["said"] == {"1": a["text"], "Kim": b["text"]}, "both of them the right way round")
         button(1, "up")
         button(kim, "up")
         g.until(lambda: word(a["text"])["by"] == "1" and word(b["text"])["by"] == "Kim", "a word each")
@@ -8259,6 +8409,610 @@ def test_game_wordsearch():
                      for of in (lambda x, y: x, lambda x, y: y, lambda x, y: x - y, lambda x, y: x + y) for k in range(-rows, cols + rows)]
             assert not [n for n in bad for line in lines if n in line or n in line[::-1]], r
             assert sum(r["each"]) == len(r["words"]) and r["text"].startswith("All"), r
+
+
+def test_game_jigsaw_finished():
+    """The last piece is not lost if qoo starts anew while everybody looks at the picture: it is still done, and then it ends."""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"')
+    for a, b in (("if (g.fixed.length < c.n) return;", "if (!g.fixed.length) return;"), ("g.later(5000", "g.later(4000")):
+        source = source.replace(a, b)
+    with Session("game-jigsaw-finished") as q:
+        g = Heard(q, source, """(g) => ({board: {done: g.done, fixed: g.fixed, text: g.$.outcome?.text ?? null, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, fx: g.fx, fy: g.fy,
+          one: g.loose.filter((b) => under(g, b.x + W / g.cols * (b.pieces[0] % g.cols + 0.5), b.y + H / g.rows * (Math.floor(b.pieces[0] / g.cols) + 0.5)) === b)[0]}})""")
+        g.until(lambda: g.phase == "play" and g.board["one"], "the pieces")
+        b = g.board
+        i, x, y = b["one"]["pieces"][0], b["one"]["x"], b["one"]["y"]
+        at = lambda x, y: (b["x"] + (x + 80 * (i % 6 + 0.5)) * b["k"], b["y"] + (y + 90 * (i // 6 + 0.5)) * b["k"])
+        g.move(1, *at(x, y))
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.2)
+        g.move(1, *at(b["fx"], b["fy"]))
+        time.sleep(0.1)
+        q.cmd("button", 1, "left", "up")
+        g.until(lambda: g.board["done"], "the last piece")
+        time.sleep(0.6)
+        assert g.phase == "play", "it has ended already"
+        q.again()
+        g.w = q.window(g.id)
+        g.until(lambda: g.board["done"] and g.board["fixed"] == [i] and g.phase == "play", "it to be done still")
+        g.until(lambda: g.phase == "lobby" and g.board["text"].startswith("1 pieces"), "the end")
+
+
+def test_game_no_move_after_the_end():
+    """The computer is not asked for a move once the end is being shown, though it was its turn and it was about to be asked again."""
+    source = """
+export const widget = {name: "Ends", size: [480, 420]};
+export default function Ends() {
+  const game = useGame({players: [2, 2], bots: 1, turns: true, start(g) { g.asked = []; }, bot(g) { g.asked.push(!!g.over); }});
+  return <Game of={game} how="Play" />;
+}
+"""
+    r = kit_alone(source, """
+      sit(g, 1);
+      g.later(0, () => { if (!g.turn.bot) g.next(); });
+      for (let k = 0; k < 400 && !g.asked.length; k++) ALONE.on(50);
+      const asked = g.asked.length; // (it thinks, and is to be asked again meanwhile; then it has made the last move)
+      g.over = true;
+      g.later(1400, () => g.end(g.players[0]));
+      for (let k = 0; k < 24; k++) ALONE.on(50);
+      const before = [...g.asked], phase = g.phase;
+      for (let k = 0; k < 12; k++) ALONE.on(50);
+      return { asked, before, phase, after: g.phase };""")
+    assert r["asked"] == 1 and r["before"] == [False] and (r["phase"], r["after"]) == ("play", "lobby"), r
+
+
+def test_game_jigsaw():
+    """A jigsaw: a piece clicks into the frame and to another one and then moves with it, several are held at once but none by two, what is
+    right stays, what is wrong does not click, going, a restart, the last piece; and the pieces of every cut fill the picture."""
+    more = """(g) => ({board: {fx: g.fx, fy: g.fy, cols: g.cols, rows: g.rows, picture: g.picture, fixed: g.fixed, k: g.$.view.k, x: g.$.view.x, y: g.$.view.y + 46, w: g.w, h: g.h,
+      held: Object.fromEntries(g.players.filter((p) => p.hold && p.down).map((p) => [p.name, p.hold.id])),
+      loose: g.loose.map((b) => ({...b, grab: b.pieces.flatMap((i) => [[0.5, 0.5], [0.3, 0.4], [0.7, 0.4], [0.3, 0.7], [0.7, 0.7]].map(([u, v]) => [b.x + (i % g.cols + u) * W / g.cols, b.y + (Math.floor(i / g.cols) + v) * H / g.rows])).find(([x, y]) => x > 4 && y > 4 && x < g.w - 4 && y < g.h - 4 && under(g, x, y) === b)}))}})"""
+    source = library_source("jigsaw").replace('value: "As it fits"', 'value: "24"').replace("g.later(5000", "g.later(700")
+    around = "{ const k = spots.length; best = k < 10 ? [0, k % 2 ? 712 : 60, 45 + (k >> 1) * 114] : [0, 160 + ((k - 10) % 7) * 75, k < 17 ? 45 : 503]; } spots.push("
+    assert source.count("spots.push(") == 1
+    source = source.replace("spots.push(", around) # (all of them around the frame, and it is not left to chance what lies where)
+    with Session("game-jigsaw") as q:
+        g = Played(q, source, more)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24, "the pieces")
+        def move(who, x, y):
+            b = g.board
+            g.move(who, b["x"] + x * b["k"], b["y"] + y * b["k"])
+        button = lambda who, which: q.cmd("button", getattr(who, "cursor", who), "left", which)
+        of = lambda i: next((b for b in g.board["loose"] if i in b["pieces"]), None)
+        name = lambda who: "Kim" if who is kim else "1"
+        def take(who, i):
+            b = of(i)
+            move(who, *b["grab"])
+            button(who, "down")
+            g.until(lambda: g.board["held"].get(name(who)) == b["id"], f"{i} to be held")
+            return b
+        def bring(who, i, x, y): # so that the corner of the whole picture would be there
+            b = take(who, i)
+            move(who, b["grab"][0] + x - b["x"], b["grab"][1] + y - b["y"])
+            time.sleep(0.05)
+            button(who, "up")
+            g.until(lambda: name(who) not in g.board["held"], "it to be put down")
+        fx, fy, cols, w, h = g.board["fx"], g.board["fy"], g.board["cols"], 480 / g.board["cols"], 360 / g.board["rows"]
+        free = lambda: [i for b in g.board["loose"] if b.get("grab") for i in b["pieces"]] # (that nothing lies over)
+        beside = lambda i, k: (abs(i - k) == 1 and i // cols == k // cols) or abs(i - k) == cols
+        # Into the frame, not quite where it belongs: it clicks, and nobody takes it out again.
+        a = free()[0]
+        bring(1, a, fx + 6, fy - 5)
+        g.until(lambda: g.board["fixed"] == [a] and g.one("1")["points"] == 1, "the first piece")
+        move(1, fx + (a % cols + 0.5) * w, fy + (a // cols + 0.5) * h)
+        over = [b for b in g.board["loose"] if abs(b["x"] - fx) < 60 and abs(b["y"] - fy) < 60]
+        button(1, "down")
+        time.sleep(0.3)
+        assert over or not g.board["held"], g.board["held"]
+        button(1, "up")
+        # Two at the same time, and nobody takes what another one holds.
+        b, c = [i for i in free() if not beside(i, a)][:2]
+        at = take(1, b)
+        take(kim, c)
+        assert g.board["held"] == {"1": b, "Kim": c}, g.board["held"]
+        button(kim, "up")
+        g.until(lambda: list(g.board["held"]) == ["1"], "Kim's to be put down")
+        move(kim, *at["grab"])
+        button(kim, "down")
+        time.sleep(0.2)
+        button(1, "up")
+        time.sleep(0.1)
+        move(kim, at["grab"][0] + (90 if at["grab"][0] < 390 else -90), at["grab"][1])
+        time.sleep(0.1)
+        button(kim, "up")
+        take(kim, c) # (what is told from now on is newer than that)
+        assert g.board["held"] == {"Kim": c} and (of(b)["x"], of(b)["y"]) == (at["x"], at["y"]), ("two had the same one", of(b), at)
+        button(kim, "up")
+        g.until(lambda: not g.board["held"] and g.one("Kim")["points"] == 0, "both of them free")
+        # Where it does not belong it stays, and does not click.
+        n, points = len(g.board["fixed"]), g.one("1")["points"]
+        bring(1, b, fx + w, fy)
+        g.until(lambda: abs(of(b)["x"] - fx - w) < 2, "it to lie there")
+        assert len(g.board["fixed"]) == n and g.one("1")["points"] == points and of(b)["pieces"] == [b], g.board
+        # And one that does not touch it stays by itself, though it lies as far from it as it should.
+        o = next(i for i in free() if i not in (a, b) and not beside(i, b))
+        bring(1, o, fx + w + 3, fy + 2)
+        g.until(lambda: abs(of(o)["x"] - fx - w - 3) < 2, "the other one to lie there")
+        assert of(o)["pieces"] == [o] and of(b)["pieces"] == [b] and g.one("1")["points"] == points, g.board
+        # Two that belong together, but not where they belong: from then on they move as one.
+        d = next(i for i in free() if of(i)["pieces"] == [i] and i not in (b, o) and any(beside(i, k) and i < k and k not in (b, o) for k in free()))
+        e = next(k for k in free() if beside(d, k) and d < k and k not in (b, o))
+        bring(kim, d, fx + (0.5 - d % cols) * w, fy + (0.5 - d // cols) * h)
+        was = of(d)
+        bring(kim, e, was["x"] + 5, was["y"] + 5)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and g.one("Kim")["points"] == 1, "the two to click")
+        assert (of(d)["x"], of(d)["y"]) == (was["x"], was["y"]), (of(d), was)
+        bring(1, e, was["x"] + 150, was["y"] + 100)
+        g.until(lambda: of(d)["pieces"] == sorted([d, e]) and abs(of(d)["x"] - was["x"] - 150) < 2 and abs(of(d)["y"] - was["y"] - 100) < 2, "both of them to move")
+        # Somebody goes with one in the hand: it is put down. And all of it is still there when qoo starts anew.
+        f = next(i for i in free() if len(of(i)["pieces"]) == 1)
+        take(kim, f)
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"] and not g.board["held"], "it to be put down")
+        before = g.board
+        time.sleep(0.5)
+        q.again()
+        g.w = q.window(g.id)
+        kim = Own(q.s, "Kim", "1100x900", touch=True)
+        move(kim, 10, 10)
+        g.until(lambda: (k := g.one("Kim")) and not k["away"] and k["points"] == 1, "Kim to be back")
+        assert all(g.board[k] == before[k] for k in ("picture", "fixed", "loose")), (g.board, before)
+        # All the others.
+        for turn in range(30):
+            if not free() or g.phase != "play":
+                break
+            n, i = len(g.board["fixed"]), free()[0]
+            bring((1, kim)[turn % 2], i, fx, fy)
+            g.until(lambda: len(g.board["fixed"]) > n or g.phase != "play", "the next one")
+        g.until(lambda: g.phase == "lobby" and len(g.board["fixed"]) == 24, "the end")
+        time.sleep(2)
+        g.press(1)
+        g.until(lambda: g.phase == "play" and len(g.board["loose"]) == 24 and g.board["picture"] != before["picture"], "another picture")
+    # By itself, all sizes: it is done in the end, and the pieces leave no gap and do not lie on each other.
+    tell = """(g) => { const c = cutIs(g), all = Array.from({length: c.n}, (_, i) => i), s = c.shape(all), two = c.shape([0, 1, c.cols]);
+      const area = (i) => Math.abs(c.polygon(i).reduce((sum, [x, y], k, p) => { const [u, v] = p[(k + 1) % p.length]; return sum + (x * v - u * y) / 2; }, 0));
+      return {n: c.n, fixed: g.fixed.length, area: all.reduce((sum, i) => sum + area(i), 0), loops: s.loops.length, around: s.loops[0].length, inner: s.inner.length, box: s.box, few: [two.loops.length, two.loops[0].length, two.inner.length], picture: g.picture}; }"""
+    for n, (cols, rows) in ((24, (6, 4)), (48, (8, 6)), (96, (12, 8))):
+        for r in by_itself("jigsaw", rounds=20 if n == 48 else 6, tell=tell, settings={"pieces": str(n)}, changes=[("open: true,", "bots: 3,")]):
+            assert r["n"] == r["fixed"] == n and r["text"].startswith(f"{n} pieces") and min(r["each"]) > 0, r
+            assert abs(r["area"] - 480 * 360) < 60 and r["loops"] == 1 and r["around"] == 2 * (cols + rows) and r["inner"] == cols * (rows - 1) + rows * (cols - 1) and r["box"] == [0, 0, 480, 360], r
+            assert r["few"] == [1, 8, 2], r
+
+
+def test_when_it_was():
+    """What is in the lists of what was done says the day, and the time as the clock in the bar has it."""
+    import datetime
+    today = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    at = lambda days, h, m: today - datetime.timedelta(days=days) + datetime.timedelta(hours=h, minutes=m)
+    times = [at(0, 0, 0), at(1, 14, 38), at(2, 9, 5), at(6, 12, 15), at(400, 15, 15)]
+    said = lambda twelve: said_in_gallery("// The day, and the time as", "\nconst since", "times.map((t) => [day(t), when(t, twelve)])", times=[int(t.timestamp()) for t in times], twelve=twelve)
+    long, short = (lambda t: f"{t:%A} {t.day} {t:%B}"), (lambda t: f"{t:%a} {t.day} {t:%b}")
+    assert said(False) == [["Today", "Today 00:00"], ["Yesterday", "Yesterday 14:38"], [long(times[2]), short(times[2]) + ", 09:05"], [long(times[3]), short(times[3]) + ", 12:15"],
+                           [f"{long(times[4])} {times[4].year}", f"{short(times[4])} {times[4].year}, 15:15"]], said(False)
+    assert [w for _, w in said(True)][:4] == ["Today 12:00 AM", "Yesterday 2:38 PM", short(times[2]) + ", 9:05 AM", short(times[3]) + ", 12:15 PM"], said(True)
+
+
+def test_cut_in_the_middle():
+    """A name that is too long is cut there, so two that differ at their end are told apart; and nothing in it looks like a space that is none."""
+    rows = [*[(f'cut="{how}" lines={{1}}', "m" * 40 + end, 180) for how in ("middle", "end") for end in "AB"], *[('cut="middle"', "n" * 60, 180 + i) for i in range(9)]]
+    source = 'export const widget = {name: "Cut", size: [300, 440]};\nexport default function Cut() { return <Col align="start" p={16}>' + "".join(f'<Box h={{30}} w={{{w}}} bg="#101010"><Text color="white" {how}>{text}</Text></Box>' for how, text, w in rows) + "</Col>; }"
+    with Session("cut") as q:
+        path = f"{OUT}/cut.png"
+        r = q.call(op="check", source=source, shot=path)
+        assert r["ok"] and not r["report"]["warnings"], r
+        r = q.call(op="check", source=source.replace('"middle"', '"centre"'))
+        assert any("middle or end" in w for w in r["report"]["warnings"]), r
+    from PIL import Image
+    image = Image.open(path).convert("L").point(lambda v: 255 if v > 110 else 0)
+    k = image.width / 300
+    row = lambda i: image.crop((round(16 * k), round((17 + 30 * i) * k), round(196 * k), round((45 + 30 * i) * k)))
+    assert row(0).tobytes() != row(1).tobytes() and row(2).tobytes() == row(3).tobytes(), path
+    for i in range(4, 13):
+        inked = [x for x in range(row(i).width) if row(i).crop((x, 0, x + 1, row(i).height)).getextrema()[1]]
+        wide = max(b - a for a, b in zip(inked, inked[1:]))
+        assert len(inked) > 60 and wide <= 5 * k, (i, wide, path)
+
+
+def test_long_names():
+    """Two names that differ at their end only are told apart on a phone: on the desktops, on the page of one, among those to add, in the history and when they have gone."""
+    seen = {}
+    for letter in "AB":
+        with Session("long_names" + letter, env={"QOO_HEADLESS_SIZE": "390x844"}) as q:
+            id = q.call(op="add", id="note", by=1)["id"]
+            q.window(id)
+            q.run("name", id, "Besprechungsunterlagen f\u00fcr die Sitzung " + letter)
+            w = gallery_of(q)
+            press = lambda x, y: q.cmd("click", 1, w["x"] + x, w["y"] + y)
+
+            def see(what, *box):
+                time.sleep(0.9)
+                image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+                image.save(f"{OUT}/long-{letter}-{what}.png")
+                seen.setdefault(what, []).append(image.crop(box).convert("L").point(lambda v: 255 if v > 150 else 0))
+            press(112, 58) # On the desktops
+            see("on", 50, 318, 325, 338)
+            press(347, 335) # …
+            see("page", 20, 515, 370, 570)
+            q.call(op="do", id=id, what="save", by=1)
+            press(40, 58) # Add
+            time.sleep(0.5)
+            press(70, 290) # Yours
+            see("add", 50, 529, 330, 549)
+            press(266, 58) # History
+            see("history", 50, 220, 370, 240)
+            q.call(op="do", id=id, what="remove", by=1)
+            press(112, 58)
+            see("gone", 48, 214, 262, 232)
+    for what, (a, b) in seen.items():
+        assert a.getextrema()[1], what
+        assert a.tobytes() != b.tobytes(), what
+
+
+def test_from_the_top():
+    """A list is where it was scrolled to, until what it is of is something else."""
+    rows = """export const widget = {name: "Rows", size: [220, 120]};
+export default function Rows() {
+  const [heard, set] = useStore("heard", []);
+  return <Scroll flex={1} from={heard.length > 2 ? "others" : "these"}>{Array.from({length: 14}, (_, i) => <Box key={i} minH={40} bg="fill" onClick={() => set((h) => [...h, i])}><Text>{"Row " + i}</Text></Box>)}</Scroll>;
+}
+"""
+    with Session("from_the_top") as q:
+        id = q.source(rows)
+        w = q.kept(id)
+        heard = lambda: q.data(id).get("heard", [])
+        def press(n):
+            q.cmd("click", 1, *q.at(w, 100, 90))
+            wait_for(lambda: len(heard()) == n, heard)
+            time.sleep(0.3)
+        press(1)
+        q.cmd("scroll", 1, 20)
+        time.sleep(0.5)
+        press(2)
+        press(3)
+        press(4)
+        first, down, same, top = heard()
+        assert down > first + 2 and same == down and top == first, heard()
+
+
+def test_lists_begin_at_their_top():
+    """Another search or another category begins at the top of the list, wherever somebody was in the one before."""
+    with Session("lists_top") as q:
+        for n in range(8):
+            q.window(q.call(op="add", id="score", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 40 + 60 * n, "y": 60})["id"])
+        first = next(w["name"] for w in q.run("library")["widgets"] if w.get("kind") == "Numbers")
+        w = gallery_of(q)
+        def scrolled(to):
+            q.cmd("move", 1, w["x"] + 430, w["y"] + 500)
+            time.sleep(0.3)
+            q.cmd("scroll", 1, to)
+            time.sleep(0.5)
+        part = lambda *box: qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).crop(box).tobytes()
+        q.cmd("click", 1, w["x"] + ON[0], w["y"] + ON[1])
+        time.sleep(1)
+        place = lambda: part(27, 146, 120, 166) # what the desktop is called, over those on it
+        top = place()
+        scrolled(9000)
+        assert place() != top
+        q.cmd("type", 1, text="score")
+        wait_for(lambda: place() == top, "the top of what was found")
+        q.cmd("click", 1, w["x"] + 70, w["y"] + 58) # Add one
+        library_shown(q, w)
+        scrolled(9000)
+        q.cmd("click", 1, w["x"] + 800, w["y"] + 264) # Numbers
+        time.sleep(0.5)
+        q.cmd("click", 1, w["x"] + 158, w["y"] + 370)
+        came = lambda: [w["name"] for w in q.run("list")["widgets"]]
+        wait_for(lambda: first in came(), lambda: (first, came()))
+    with Session("lists_top_low", env={"QOO_HEADLESS_SIZE": "844x390"}) as q:
+        q.call(op="open", by=1)
+        w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and w["height"] <= 360 and w, lambda: q.window_of("qoo.widgets"))
+        gallery_shows(q, w, "the first row of them", lambda image: image.getpixel((32, 215))[2] > 75)
+        def typed(text):
+            q.cmd("type", 1, text=text)
+            time.sleep(0.5)
+            return qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).crop((710, 85, 800, 125)).tobytes() # Make it
+        top = typed("c")
+        q.cmd("move", 1, w["x"] + 400, w["y"] + 250)
+        q.cmd("scroll", 1, 30)
+        time.sleep(0.5)
+        assert typed("l") == top
+
+
+def gallery_part(script):
+    """A widget that shows something of the gallery by itself, with what it is told (`hub`: what it asks for)."""
+    with open(os.path.join(FROM, "js", "gallery.jsx")) as f:
+        page = re.sub(r"^export const widget = .*$", "", f.read(), flags=re.M).replace("export default function Gallery", "function Gallery")
+    return page + "\nconst Field = Input;" + script
+
+
+def test_bar_stays():
+    """What is over the history stays in its place when the history arrives: a press that is on its way then is for what was there."""
+    with Session("bar_stays") as q:
+        id = q.source(gallery_part("""
+const hub = () => {};
+const THERE = { history: [{ n: 1, at: 1767000000, what: "added", who: "Robin", name: "Lantern", id: "x" }], sums: {} };
+export const widget = { name: "Early", size: [860, 400] };
+export default function Early() {
+  const [now, setNow] = useState({});
+  return <Col flex={1}><Box h={40} bg="accent" onClick={() => setNow(THERE)} /><Past now={now} width={812} /></Col>;
+}
+"""))
+        w = q.kept(id)
+        def switch():
+            q.cmd("move", 1, *q.at(w, 300, 20))
+            time.sleep(0.5)
+            image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+            image.save(f"{OUT}/bar-stays.png")
+            return image.crop((500, 44, 780, 82)), image.crop((790, 44, 856, 82)).getextrema()[0][1]
+        q.cmd("click", 1, *q.at(w, 820, 60)) # (Clear…, which there is nothing for yet)
+        before, grey = switch()
+        q.cmd("click", 1, *q.at(w, 300, 20)) # (now it arrives)
+        after, lit = switch()
+        assert before.getextrema()[0][1] > 150 and before.tobytes() == after.tobytes(), "it moved"
+        assert grey + 40 < lit, (grey, lit)
+
+
+def test_enter_waits():
+    """Enter before the page knows what there is: it waits for that, and does not ask for what is there already."""
+    with Session("enter_waits") as q:
+        id = q.source(gallery_part("""
+let heard = () => {};
+const hub = (m) => heard(m.op + " " + (m.id ?? m.text));
+const THERE = { widgets: [{ id: "weather", name: "Weather", icon: "cloud", kind: "Everyday", size: [300, 200] }], maker: true };
+export const widget = { name: "Early", size: [860, 600] };
+export default function Early() {
+  const [now, setNow] = useState({ widgets: [], waiting: true }), [, setHeard] = useStore("heard", []), [at, set] = useState({});
+  heard = (what) => setHeard((was) => [...was, what]);
+  return <Col flex={1}><Box h={40} bg="accent" onClick={() => setNow(THERE)} /><Add now={now} width={812} at={{ ...at, set }} /></Col>;
+}
+"""))
+        w = q.kept(id)
+        def typed(text):
+            q.cmd("click", 1, *q.at(w, 300, 120))
+            time.sleep(0.4)
+            q.cmd("type", 1, text=text)
+            q.cmd("key", 1, "Return")
+            time.sleep(0.6)
+        typed("weather")
+        assert not q.heard(id), q.heard(id)
+        q.cmd("click", 1, *q.at(w, 300, 20)) # (now it is known)
+        wait_for(lambda: q.heard(id) == ["add weather"], lambda: q.heard(id))
+        typed(" in my garden")
+        wait_for(lambda: q.heard(id) == ["add weather", "ask weather in my garden"], lambda: q.heard(id))
+
+
+def test_enter_adds():
+    """What is there by that name already is added with Enter, and not made again; "Make it" makes one."""
+    with Session("enter_adds") as q:
+        put(q.answers + "/1", HEARS)
+        put(q.answers + "/2", HEARS)
+        came = lambda: [w["from"] or w["name"] for w in q.run("list")["widgets"]]
+        def typed(text, n, press=None):
+            w = gallery_of(q)
+            if press:
+                q.cmd("click", 1, w["x"] + press[0], w["y"] + press[1])
+                time.sleep(0.3)
+                q.cmd("click", 1, w["x"] + 200, w["y"] + 166)
+            q.cmd("type", 1, text=text)
+            time.sleep(0.5)
+            q.cmd("shot", "window", w["id"], f"{OUT}/enter-{n}.png")
+            return w
+        typed("TODO", 1)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: came() == ["todo"], came)
+        typed("clock", 2, (800, 264)) # (among the numbers there is none)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: sorted(came()) == ["clock", "todo"], came)
+        assert not os.path.exists(q.answers + "/asked1"), "a new one was asked for"
+        w = typed("clock", 3)
+        q.cmd("click", 1, w["x"] + 770, w["y"] + 166) # Make it
+        wait_for(lambda: os.path.exists(q.answers + "/asked1"), "a new one")
+        wait_for(lambda: len(came()) == 3, came)
+        typed("clocks", 4)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: os.path.exists(q.answers + "/asked2"), "one that is called something else")
+        wait_for(lambda: len(came()) == 4, came)
+        # Where none can be made, it can still be added.
+        q.stop()
+        q.env["QOO_WIDGETS_MAKER"] = f"{q.dir}/missing"
+        q.serve()
+        typed("score", 5)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: "score" in came(), came)
+
+
+def test_taken_away_found():
+    """Somebody looks for one that was taken away: it comes first, before others that are on a desktop called like that, and Enter does not go to one of those."""
+    with Session("taken_away_found") as q:
+        place = lambda d, y: {"output": "HEADLESS-1", "desktop": d, "x": 20, "y": y} # (beside that window)
+        q.cmd("desktop-name", "HEADLESS-1", 2, text="Voyages")
+        ids = [q.call(op="add", id=what, by=1, place=place(d, y))["id"] for what, d, y in (("note", 1, 60), ("score", 1, 480), ("clock", 2, 60), ("todo", 2, 480))]
+        for id, name in zip(ids, ("Voyage", "Quartier", "Clock", "To-do")):
+            q.window(id)
+            q.run("name", id, name)
+        for id in ids[:2]:
+            q.call(op="do", id=id, what="remove", by=1)
+        there = lambda: [w["name"] for w in q.run("list")["widgets"]]
+        wait_for(lambda: there() == ["Clock", "To-do"], there)
+        here = lambda: q.s.cursors()[1]["desktop"]
+        q.cmd("desktop", 1, 1)
+        w = gallery_of(q)
+        press = lambda x, y: q.cmd("click", 1, w["x"] + x, w["y"] + y)
+        def look_for(text):
+            press(120, 111)
+            q.cmd("key", 1, "ctrl+a")
+            q.cmd("type", 1, text=text)
+            time.sleep(0.6)
+            q.cmd("shot", "window", w["id"], f"{OUT}/taken-{text}.png")
+        press(*ON)
+        gallery_shows(q, w, "those on the desktops", lambda image: image.getpixel((32, 180))[2] > 75)
+        look_for("voyage")
+        q.cmd("key", 1, "Return")
+        time.sleep(0.6)
+        assert here() == 1 and q.window_of("qoo.widgets"), "Enter went to another one"
+        press(780, 195) # Put it back
+        wait_for(lambda: "Voyage" in there(), there)
+        # Nothing at all is called that, but one that was taken away: nothing says that there is none.
+        look_for("quartier")
+        press(780, 195)
+        wait_for(lambda: "Quartier" in there(), there)
+        # It is there again: that is where Enter goes, and not to those on the desktop.
+        q.cmd("send", q.window(ids[0])["id"], "desktop", 3)
+        time.sleep(2)
+        look_for("voyage")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: here() == 3, here)
+        q.cmd("desktop", 1, 1)
+        w = gallery_of(q)
+        press(*ON)
+        time.sleep(0.6)
+        look_for("voyage")
+        press(158, 230) # the first of them
+        wait_for(lambda: here() == 3, here)
+
+
+def test_desktops_told():
+    """What the desktops are called is told as far as somebody may know it."""
+    with Session("desktops_told") as q:
+        for d, name in ((1, "Studio"), (2, "Secrets")):
+            q.cmd("desktop-name", "HEADLESS-1", d, text=name)
+        q.cmd("output-add", "1200x800", "DOCK")
+        alex, robin = qoo_tests.Own(q.s, "Alex"), qoo_tests.Own(q.s, "Robin")
+        q.cmd("person", robin.who, "desktop", "HEADLESS-1", 2, "nothing")
+        def told(cursor):
+            return {(d.get("output") or "home", d.get("desktop")): d["where"] for d in q.cmd("widgets", cursor)["desktops"]}
+        for who in (alex, robin):
+            who.cmd("desktop", 1)
+        all_ = told(1)
+        assert all_["HEADLESS-1", 1] == "Studio" and all_["HEADLESS-1", 2] == "Secrets" and "DOCK" in all_["DOCK", 1], all_
+        assert told(alex.cursor)["HEADLESS-1", 2] == "Secrets" and told(alex.cursor)["home", None] == "Your own desktop", told(alex.cursor)
+        its = told(robin.cursor)
+        assert ("HEADLESS-1", 2) not in its and its["HEADLESS-1", 1] == "Studio" and its["home", None] == "Your own desktop", its
+        # They go by what is kept of a widget that is on one.
+        id = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 60, "y": 80})["id"]
+        q.window(id)
+        kept = dict(line.split("=", 1) for line in wait_for(lambda: q.about(id).get("kept"), "its place").splitlines())
+        assert all_[kept["output"], int(kept["desktop"])] == "Secrets", kept
+
+
+def test_told_apart_when_gone():
+    """Two that were taken away can have one name: so each says where it was, who took it and when; to whoever may know."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    people = [somebody(1, "Ana", admin=True), somebody(2, "Kim"), {"id": 3, "cursor": 3, "name": "Pine", "agent": True, "here": True}]
+    names = [{"output": "S", "desktop": 1, "where": "Studio"}, {"output": "S", "desktop": 2, "where": "Secrets"}, {"home": "00000000000000ab", "where": "Ana’s own desktop"}]
+    may, clock = {1: 3, 2: 1, 3: 1}, {}
+
+    async def run(hub, h):
+        from hub import library
+        plain = h.qoo.cmd.side_effect
+        h.qoo.cmd.side_effect = lambda what, *a, **k: {"ok": True, "widgets": [], "desktops": names[:may[a[0]]]} if what == "widgets" else {"ok": True, "settings": clock} if what == "settings" else plain(what, *a, **k)
+        async def take(by, kept):
+            new = library.Kept.new({"version": 1, "name": "Budget", "kept": kept})
+            w = h.widgets[new.id] = SimpleNamespace(id=new.id, kept=new, about=new.about, end=AsyncMock())
+            await h.take(w, by)
+            return new.id
+        taken = [await take(by, kept) for by, kept in ((1, "output=S\ndesktop=1\n"), (2, "output=S\ndesktop=1\n"), (2, "output=S\ndesktop=2\n"), (3, "output=S\ndesktop=2\nevery=1\n"), (1, "output=S\ndesktop=9\n"), (2, "home=00000000000000ab\n"))]
+        async def listed(who):
+            g = hub.Gallery(h, who, who, None)
+            g.view, g.send = "on", lambda line: None
+            await g.put()
+            return {w["id"]: (w["name"], w.get("where"), w.get("by")) for w in g.told["gone"]}, g.told
+        rows, told = await listed(1)
+        assert [rows[id] for id in taken] == [("Budget", "Studio", "you"), ("Budget", "Studio", "Kim"), ("Budget", "Secrets", "Kim"), ("Budget", "On every desktop", "Pine"), ("Budget", None, "you"), ("A widget of somebody’s own", None, None)], rows
+        assert all(w["at"] and not {"kept", "took", "taker"} & set(w) for w in told["gone"]) and "twelve" not in told, told
+        rows, _ = await listed(2)
+        assert [rows.get(id) for id in taken] == [None, ("Budget", "Studio", "you"), ("Budget", None, "you"), None, None, ("Budget", None, "you")], rows
+        rows, _ = await listed(3) # (who is known for no longer than they are here)
+        assert rows == {taken[3]: ("Budget", "On every desktop", "you")}, rows
+        # Who that was goes by what they are called now; and it goes when it is put back.
+        people[1]["name"] = "Kim Bell"
+        clock["clock"] = "12"
+        people.pop(2)
+        rows, told = await listed(1)
+        assert [rows[id][2] for id in taken[1:4]] == ["Kim Bell", "Kim Bell", "Pine"] and told["twelve"], rows
+        back = library.Kept.back(taken[1])
+        assert "took" not in back.about and "taker" not in back.about, back.about
+        # The same of those that were taken off the list.
+        for by, why in ((people[0], None), (people[1], "replaced"), ({"name": "Pine"}, None)):
+            kept = library.Kept.new({"version": 0})
+            kept.add_version(HEARS)
+            library.save_mine(kept, by={"key": "n:Ana", "name": "Ana"})[0].off(hub.key_of(by), why, by["name"])
+        g = hub.Gallery(h, 1, 1, None)
+        g.send = lambda line: None
+        await g.fill()
+        assert sorted((w["by"], w["why"]) for w in g.told["off"] if w["why"]) == [("Kim Bell", "replaced")] and sorted(w["by"] for w in g.told["off"]) == ["Kim Bell", "Pine", "you"], g.told["off"]
+    hub_alone(run, people)
+
+
+def test_newest_first():
+    """Of those that were saved, the one saved last comes first. And of what was done, those that are not sent are counted."""
+    async def run(hub, h):
+        from hub import library
+        for name, at in (("Apples", 100), ("Zebras", 300), ("Maps", 200), ("Older", None)):
+            kept = library.Kept.new({"version": 0})
+            kept.add_version(HEARS)
+            new, _ = library.save_mine(kept, name)
+            new.about["saved"] = at
+            new.save()
+        g = hub.Gallery(h, 1, 1, None)
+        g.send = lambda line: None
+        await g.fill()
+        assert [w["name"] for w in g.told["widgets"] if w.get("mine")] == ["Zebras", "Maps", "Apples", "Older"], g.told["widgets"]
+        for n in range(203):
+            h.history.add("shared", name=str(n))
+        g.view = "history"
+        await g.put()
+        assert g.told["older"] == 3 and len(g.told["history"]) == 200 and g.told["history"][0]["name"] == "202", g.told["older"]
+    hub_alone(run, [somebody(1, "Ana", admin=True)])
+
+
+def test_history_searched():
+    """What was done is found by its name, by who it was and by what it was; the numbers are with what was asked for; and a list is where it was until it is of something else."""
+    with Session("history_searched") as q:
+        q.cmd("desktop", 1, 1)
+        id = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 60, "y": 80})["id"]
+        q.window(id)
+        q.stop()
+        now = int(time.time())
+        said = [{"n": n, "at": now - (240 - n) * 1800, "what": "shared", "who": "Robin", "name": f"Lantern {n}", "id": "x"} for n in range(1, 231)]
+        said[99].update(what="added", who="Kim", name="Lantern", id=id)
+        put(f"{q.dir}/data/history.jsonl", "".join(json.dumps(a) + "\n" for a in said))
+        q.serve()
+        w = gallery_of(q)
+        press = lambda x, y: q.cmd("click", 1, w["x"] + x, w["y"] + y)
+        def look(name):
+            time.sleep(0.5)
+            image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+            image.save(f"{OUT}/searched-{name}.png")
+            return image
+        tile = lambda image: image.getpixel((33, 180))[0] - image.getpixel((12, 180))[0] > 6
+        press(w["width"] - 190, 58) # History
+        gallery_shows(q, w, "what was done", lambda image: image.crop((60, 165, 300, 215)).getextrema()[0][1] > 180)
+        assert not tile(look("all"))
+        press(716, 111) # Asked for
+        assert tile(look("asked"))
+        press(608, 111) # Everything
+        q.cmd("move", 1, w["x"] + 300, w["y"] + 420)
+        time.sleep(0.3)
+        q.cmd("scroll", 1, 9000)
+        older = lambda image: image.crop((205, 440, 222, 660)).getextrema()[1][1] > 90 # (what it says at the end is longer than a day and than any other line)
+        assert older(look("end")), "nothing says that there are older ones"
+        q.call(op="add", id="clock", by=1, place={"output": "HEADLESS-1", "desktop": 3, "x": 60, "y": 80})
+        time.sleep(2.2)
+        q.cmd("scroll", 1, 12) # (it is at the top of the list, so the end went down by that much)
+        assert older(look("more")), "it went to another place by itself"
+        press(300, 111)
+        q.cmd("type", 1, text="robin")
+        assert not older(look("another")), "it is not at its top"
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text="kim added")
+        look("found")
+        press(300, 185)
+        look("open")
+        press(780, 222) # Go to it
+        wait_for(lambda: q.s.cursors()[1]["desktop"] == 2, lambda: q.s.cursors()[1])
 
 
 def main():

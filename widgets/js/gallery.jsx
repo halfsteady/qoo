@@ -15,13 +15,19 @@ const wordsOf = (text) => plain(text).split(/\s+/).filter(Boolean);
 const begins = (text, x) => (" " + text.replace(/[^\p{L}\p{N}]+/gu, " ")).includes(" " + x);
 const has = (text, x) => (x.length > 2 || !/^[a-z0-9]+$/.test(x) ? text.includes(x) : begins(text, x));
 const FILLING = new Set("the and for with that this what when where which who how from into over are all one some next new want would like please make show tell give have can you".split(" "));
-// All that have each of the words, in the name first. Where there is none, and it can be a whole sentence that
-// says what somebody would like: those that are nearest to that.
+const bare = (text) => plain(text).replace(/[^\p{L}\p{M}\p{N}]+/gu, "") || plain(text).trim(); // ("todo" is To-do)
+// How well a name is what was typed: 0 it is that, 1 that is in it as it is, 2 all of the words are, 3 not.
+function fit(name, text) {
+  const words = wordsOf(text), n = plain(name);
+  return bare(name) === bare(text) ? 0 : !words.every((x) => has(n, x)) ? 3 : n.includes(words.join(" ")) ? 1 : 2;
+}
+// All that have each of the words, those first whose name it is. Where there is none, and it can be a whole
+// sentence that says what somebody would like: those that are nearest to that.
 function search(all, text, { more = () => [], sentence } = {}) {
   const words = wordsOf(text);
   if (!words.length) return all;
-  const those = all.map((w) => ({ w, name: plain(w.name), rest: plain(more(w).filter(Boolean).join(" ")) }));
-  const named = those.filter((o) => words.every((x) => has(o.name, x))), found = [...named, ...those.filter((o) => !named.includes(o) && words.every((x) => has(o.name + " " + o.rest, x)))];
+  const those = all.map((w) => ({ w, name: plain(w.name), rest: plain(more(w).filter(Boolean).join(" ")), fit: fit(w.name, text) }));
+  const found = those.filter((o) => o.fit < 3 || words.every((x) => has(o.name + " " + o.rest, x))).sort((a, b) => a.fit - b.fit);
   if (found.length || !sentence) return found.map((o) => o.w);
   for (const o of those) o.near = words.reduce((n, x) => n + (x.length < 3 || FILLING.has(x) ? 0 : begins(o.name, x) ? 3 : begins(o.rest, x) ? 1 : 0), 0);
   const most = Math.max(0, ...those.map((o) => o.near));
@@ -52,6 +58,11 @@ function Face({ own, src, size, icon, w, h, pad = 12, radius, children }) {
 }
 
 const ago = (at) => { const t = format.ago(at * 1000); return t === "now" ? "just now" : /^\d+\w$/.test(t) ? t + " ago" : "on " + t; };
+// The day, and the time as the clock in the bar has it (`twelve`: with am and pm).
+const clock = (at, twelve) => format.date(at * 1000, twelve ? "h:mm a" : "HH:mm");
+const daysAgo = (at) => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at * 1000).setHours(0, 0, 0, 0)) / 864e5);
+const day = (at, how = "EEEE d MMMM") => ["Today", "Yesterday"][daysAgo(at)] ?? format.date(at * 1000, how + (daysAgo(at) > 300 ? " yyyy" : ""));
+const when = (at, twelve) => day(at, "EEE d MMM") + (daysAgo(at) > 1 ? ", " : " ") + clock(at, twelve);
 const since = (...words) => words.filter(Boolean).join("  ·  ");
 // What there is to say of one: what somebody wrote of it, or else what was last asked of it.
 const told = (w) => (!w.described && w.last ? "“" + w.last + "”" : w.about);
@@ -83,12 +94,16 @@ function Undo({ now, tap }) {
 
 const Well = ({ children }) => <Row gap={8} align="center"><Icon name="check" size={15} color="good" /><Text size="sm" flex={1} lines={2}>{children}</Text></Row>;
 
-// Those that have gone, and can come back.
-function Gone({ all, tap, title, op }) {
+// Those that have gone, and can come back. (Two can have one name: so where each was, who took it and when.
+// If that is too much for the place there is, it is the desktop that gets shorter.)
+function Gone({ all, tap, title, op, width, twelve }) {
+  const narrow = width < 560, Facts = narrow ? Col : Row, size = narrow ? "xs" : "sm", dot = narrow ? " · " : "  ·  ";
   return all.length > 0 && <Col gap={2} pt={10}><Head more="kept for a week">{title}</Head>
-    {all.map((w) => <Row key={w.id} h={tap ? 46 : 38} gap={9} pl={8} align="center"><Icon name={w.icon} size={15} color="dim" /><Text lines={1} color="dim">{w.name}</Text>
-      <Text size="sm" color="faint" flex={1} lines={1}>{(w.why ? w.why + " " : "") + ago(w.at)}</Text>
-      <Button size="sm" h={tap ? 40 : 26} icon="undo-2" onClick={() => hub({ op, id: w.id })}>Put it back</Button></Row>)}</Col>;
+    {all.map((w) => <Row key={w.id} h={narrow ? 54 : tap ? 46 : 38} gap={9} pl={8} align="center"><Icon name={w.icon} size={15} color="dim" />
+      <Facts flex={1} gap={narrow ? 1 : 10} align={narrow ? undefined : "center"}><Text cut="middle" color="dim">{w.name}</Text>
+        <Row shrink={narrow ? 1 : 0} maxW={narrow ? undefined : 420}>{w.where && <Text size={size} color="faint" lines={1}>{w.where}</Text>}
+          <Text size={size} color="faint" lines={1} shrink={0}>{(w.where ? dot : "") + [[w.why, w.by && "by " + w.by].filter(Boolean).join(" "), when(w.at, twelve)].filter(Boolean).join(dot)}</Text></Row></Facts>
+      <Button size="sm" h={tap ? 40 : 26} shrink={0} icon="undo-2" onClick={() => hub({ op, id: w.id })}>Put it back</Button></Row>)}</Col>;
 }
 
 function Card({ w, width, tap }) {
@@ -97,7 +112,7 @@ function Card({ w, width, tap }) {
     <Col w={width} radius={14} bg={over ? "text/9" : "text/5"} border={over ? "accent/60" : "text/8"} onHover={setOver} onClick={() => hub({ op: "add", id: w.id })} quiet>
       <Face own={w.picture} src={"preview:" + w.id} size={w.size} icon={w.icon} w={width} h={158} radius={[14, 14, 0, 0]} />
       <Col px={12} py={10} gap={2}>
-        <Row gap={7} align="center" h={24}><Icon name={w.icon ?? "square"} size={15} color="accent" /><Text weight="semibold" lines={1} flex={1}>{w.name}</Text>
+        <Row gap={7} align="center" h={24}><Icon name={w.icon ?? "square"} size={15} color="accent" /><Text weight="semibold" cut="middle" flex={1}>{w.name}</Text>
           {over && !tap && <Row h={22} px={9} radius={11} bg="accent" align="center"><Text size="xs" weight="semibold" color="#10131a">Add</Text></Row>}
           {w.may && <More id={w.id} tap={tap} />}
         </Row>
@@ -148,18 +163,23 @@ function Add({ now, width, compact, low, tap, at }) {
   const all = tab === "All" ? now.widgets : tab === "Yours" ? mine : tab === OTHERS ? others : now.widgets.filter((w) => w.kind === tab);
   const tabs = ["All", ...(mine.length || off.length ? ["Yours"] : []), ...(others.length ? [OTHERS] : []), ...new Set(now.widgets.filter((w) => !w.mine && w.kind).map((w) => w.kind))];
   const found = shared ? all : search(all, text, { more: (w) => [w.about, w.mine && w.last, w.mine && w.by, w.id], sentence: true });
-  const wide = cardWidth(width, 250);
+  // What is there by that name already is not made again: Enter adds it.
+  const called = (those) => those.filter((w) => fit(w.name, text) === 0), same = words.length ? called(found) : [], exact = same[0] ?? (words.length ? called(now.widgets)[0] : undefined);
+  const [early, setEarly] = useState(false), enter = () => (now.waiting ? setEarly(true) : exact ? hub({ op: "add", id: exact.id }) : go());
+  useEffect(() => { if (early && !now.waiting) { setEarly(false); enter(); } }, [early, now.waiting]); // (pressed before it was known what there is)
+  const wide = cardWidth(width, 250), from = tab + " " + words.join(" ");
   const Categories = compact ? Col : Row, Page = low ? Scroll : Col, List = low ? Col : Scroll; // (on a phone's side all of it moves, and the widgets have the room)
   return (
-    <Page flex={1} gap={low ? 10 : 16}>
+    <Page flex={1} gap={low ? 10 : 16} from={from}>
       <Col gap={12} p={low ? 0 : 4}>
         {!low && <Text size="2xl" weight="semibold">What do you want here?</Text>}
-        <Field focus size={16} h={52} minH={52} px={16} radius={16} icon={none ? "search" : "sparkles"} value={text} onChange={setText} onSubmit={go} border={none ? "text/16" : "accent/55"}
+        <Field focus size={16} h={52} minH={52} px={16} radius={16} icon={none ? "search" : "sparkles"} value={text} onChange={setText} onSubmit={enter} border={none ? "text/16" : "accent/55"}
           placeholder={none ? (width < 650 ? "Find or paste one" : "Find one below, or paste one that somebody shared") : width < 650 ? "Describe or paste" : "Say it in your own words, or paste one that somebody shared"}>
           {(shared || !none) && <Button kind="primary" icon="arrow-up" disabled={!ready} onClick={go}>{shared ? "Preview" : "Make it"}</Button>}
         </Field>
         {now.trouble ? <Text color="warn">{now.trouble}</Text>
           : shared ? <Text size="sm" color="dim">Review the widget before adding it.</Text>
+          : exact ? <Row minH={26} align="center"><Text size="sm" color="dim" lines={2}>Enter adds {same.length > 1 ? "the first of these" : <Text weight="medium" color="text">{exact.name}</Text>}.{!none && " "}{!none && <Text weight="medium" color="text">Make it</Text>}{!none && " makes a new one."}</Text></Row>
           : none ? <Needs needs={now.needs} compact={compact} />
           : low ? null : now.maker === undefined || now.maker === null ? <Box h={26} />
           : <Row gap={8} align="center" clip><Text size="sm" color="faint">Such as</Text>{ideas.slice(0, Math.max(1, Math.floor((width - 58) / 215))).map((t) => <Row key={t} h={26} px={11} radius={13} bg="text/7" align="center" onClick={() => setText(t)}><Text size="sm" color="dim" lines={1}>{t}</Text></Row>)}</Row>}
@@ -174,11 +194,11 @@ function Add({ now, width, compact, low, tap, at }) {
           </Row>
         </Categories>
         <Undo now={now} tap={tap} />
-        <List flex={low ? undefined : 1} pb={24}>
-          {found.length === 0 && !now.waiting && <Text color="dim">{tab === "Yours" && !mine.length ? "There are none now. “Save to my widgets” in the menu of a widget puts it here." : !words.length ? "No widgets in this category." : none ? "No matches. Try another search or clear the field to see all widgets." : "No matches. Press Enter to request a new widget."}</Text>}
+        <List flex={low ? undefined : 1} pb={24} from={from}>
+          {found.length === 0 && !now.waiting && <Text color="dim">{tab === "Yours" && !mine.length ? "There are none now. “Save to my widgets” in the menu of a widget puts it here." : !words.length ? "No widgets in this category." : exact ? "It is not in this category." : none ? "No matches. Try another search or clear the field to see all widgets." : "No matches. Press Enter to request a new widget."}</Text>}
           <Row wrap gap={14}>{found.map((w) => <Card key={w.id} w={w} width={wide} tap={tap} />)}</Row>
           {now.said && <Well>{now.said}</Well>}
-          {tab === "Yours" && !words.length && <Gone all={off} tap={tap} title="Taken off the list" op="list-again" />}
+          {tab === "Yours" && !words.length && <Gone all={off} title="Taken off the list" op="list-again" {...{ tap, width }} twelve={now.twelve} />}
         </List></>}
     </Page>
   );
@@ -202,7 +222,7 @@ function There({ w, width, tap }) {
       <Row pl={12} pr={12} h={62} gap={8} align="center">
         <Icon name={w.icon} size={15} color="accent" />
         <Col flex={1} gap={1}>
-          <Text weight="medium" lines={1}>{w.name}</Text>
+          <Text weight="medium" cut="middle">{w.name}</Text>
           {more && <Text size="xs" color="dim" lines={1}>{more}</Text>}
           {(w.by || w.agent || w.at) && <Text size="xs" color="faint" lines={1} tip={w.agent && "Made by agent " + w.agent}>{(w.changed ? "Changed" : "Added") + (w.agent || w.by ? " by " + (w.agent || w.by) + "," : "") + (w.at ? " " + ago(w.at) : "")}</Text>}
         </Col>
@@ -215,26 +235,33 @@ function There({ w, width, tap }) {
 }
 
 function On({ now, width, tap }) {
-  const [text, setText] = useState(""), all = now.on, words = wordsOf(text);
-  const found = search(all ?? [], text, { more: (w) => [w.where, w.agent, w.by] });
-  const wide = cardWidth(width, 200);
-  const places = [...new Set(found.map((w) => w.where))], gone = search(now.gone ?? [], text, { more: (w) => [w.why] }), held = search(now.held ?? [], text);
+  const [text, setText] = useState(""), all = now.on, words = wordsOf(text), wide = cardWidth(width, 200);
+  const found = search(all ?? [], text, { more: (w) => [w.where, w.agent, w.by] }), gone = search(now.gone ?? [], text, { more: (w) => [w.where, w.by] }), held = search(now.held ?? [], text);
+  const isIt = (w) => words.length > 0 && fit(w.name, text) < 3, named = found.filter(isIt), others = found.filter((w) => !isIt(w));
+  // It is the name of one that was taken away, and of none that is there: that one is meant, and not
+  // those that are on a desktop called like that.
+  const lost = !named.length && [...gone, ...held].some(isIt);
+  const places = (those, more) => [...new Set(those.map((w) => w.where))].map((p) => {
+    const there = those.filter((w) => w.where === p);
+    return <Col key={more + p} gap={8}><Head more={named !== those && named.some((w) => w.where === p) ? more : there[0].here ? "you are here" : undefined}>{p}</Head>
+      <Row wrap gap={14}>{there.map((w) => <There key={w.window} w={w} width={wide} tap={tap} />)}</Row></Col>;
+  });
+  const away = <>
+    {held.length > 0 && <Col gap={2} pt={6}><Head more="the desktop they were on is not known here">Kept back</Head>
+      {held.map((w) => <Row key={w.id} h={tap ? 46 : 36} gap={9} px={8} align="center"><Icon name={w.icon} size={15} color="dim" /><Text cut="middle" color="dim" flex={1}>{w.name}</Text>
+        <Button size="sm" h={tap ? 40 : 26} shrink={0} icon="arrow-down-to-line" onClick={() => hub({ op: "put-here", id: w.id })}>Put it here</Button></Row>)}</Col>}
+    <Gone all={gone} title="Taken away" op="put-back" {...{ tap, width }} twelve={now.twelve} /></>;
   return (
     <Col flex={1} gap={12}>
-      <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => found[0] && hub({ op: "go", window: found[0].window })} placeholder={width < 480 ? "Name, desktop or person" : "Find one by its name, its desktop, or who made it"} />
+      <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => !lost && found[0] && hub({ op: "go", window: found[0].window })} placeholder={width < 480 ? "Name, desktop or person" : "Find one by its name, its desktop, or who made it"} />
       {now.trouble && <Text color="warn">{now.trouble}</Text>}
       <Undo now={now} tap={tap} />
-      <Scroll flex={1} pb={24} gap={10}>
-        {all && !found.length && <Text color="dim">{words.length ? "There is none called that on a desktop you can see." : "There are none on the desktops."}</Text>}
-        {places.map((p) => {
-          const those = found.filter((w) => w.where === p);
-          return <Col key={p} gap={8}><Head more={those[0].here ? "you are here" : undefined}>{p}</Head>
-            <Row wrap gap={14}>{those.map((w) => <There key={w.window} w={w} width={wide} tap={tap} />)}</Row></Col>;
-        })}
-        {held.length > 0 && <Col gap={2} pt={6}><Head more="the desktop they were on is not known here">Kept back</Head>
-          {held.map((w) => <Row key={w.id} h={36} gap={9} px={8} align="center"><Icon name={w.icon} size={15} color="dim" /><Text lines={1} color="dim" flex={1}>{w.name}</Text>
-            <Button size="sm" icon="arrow-down-to-line" onClick={() => hub({ op: "put-here", id: w.id })}>Put it here</Button></Row>)}</Col>}
-        <Gone all={gone} tap={tap} title="Taken away" op="put-back" />
+      <Scroll flex={1} pb={24} gap={10} from={words.join(" ")}>
+        {all && !found.length && !(words.length && (gone.length || held.length)) && <Text color="dim">{words.length ? "There is none called that on a desktop you can see." : "There are none on the desktops."}</Text>}
+        {lost && away}
+        {places(named, "")}
+        {places(others, "the others there")}
+        {!lost && away}
       </Scroll>
     </Col>
   );
@@ -349,7 +376,7 @@ function Said({ one, tap, setPart, first }) { // (what is typed is kept with eve
   const put = (what, set, most) => (t) => { t = t.replace(/\n/g, " ").slice(0, most); set(t); hub({ op: "call", id: one.id, [what]: t }); };
   return <>
     <Col gap={6}><Label more={one.twin ? TWIN : "Kept as you type"}>Name</Label>
-      <Field focus={!tap && first} h={44} px={13} size={17} weight="semibold" value={name} onChange={put("name", setName, 40)} placeholder={one.says.name} /></Col>
+      <Field many hug focus={!tap && first} minH={44} px={13} size={17} weight="semibold" value={name} onChange={put("name", setName, 40)} placeholder={one.says.name} /></Col>
     <Col gap={6}><Label>Description</Label>
       <Field many minH={66} px={13} value={about} onChange={put("about", setAbout, 200)} placeholder={one.says.about || "What is it for? This is in the lists, under its name."} /></Col>
     <Col gap={6}><Label>Icon</Label>
@@ -407,7 +434,8 @@ const ENDS = { kept: ["Kept", "good"], trial: ["On trial", "accent"], dismissed:
 const money = (c) => (c >= 0.1 ? "$" + c.toFixed(2) : "$" + c.toFixed(3));
 const Sum = ({ children, label, tip }) => <Col px={10} py={10} radius={12} bg="text/5" gap={1} tip={tip}><Text size="lg" weight="semibold" tabular lines={1}>{children}</Text><Text size="sm" color="dim" lines={1}>{label}</Text></Col>;
 
-function Entry({ a, there, open, onOpen, tap }) {
+const nobody = "The command line";
+function Entry({ a, there, open, onOpen, tap, twelve }) {
   const [icon, did] = DID[a.what] ?? ["circle", a.what], asked = a.model !== undefined, end = ENDS[a.end];
   const facts = asked ? [a.waited && a.waited + " s", a.model + ", " + a.effort, a.cost > 0 && money(a.cost), a.times > 1 && `took ${a.times} tries`].filter(Boolean).join("  ·  ") : "";
   return (
@@ -415,8 +443,9 @@ function Entry({ a, there, open, onOpen, tap }) {
       <Row gap={11} align="center">
         <Icon name={icon} size={16} color={asked ? "accent" : "dim"} />
         <Col flex={1} gap={1}>
-          <Text lines={open ? 12 : 1}>{asked ? a.text : `${a.name ?? "Widgets"}${a.text ? ": " + a.text : ""}`}</Text>
-          <Text size="sm" color="dim" lines={1}>{[(a.who ?? "The command line") + " " + did + (asked && a.name ? " “" + a.name + "”" : ""), format.ago(a.at * 1000)].join("  ·  ")}</Text>
+          <Text {...(open ? { lines: 12 } : asked ? { lines: 1 } : { cut: "middle" })}>{asked ? a.text : `${a.name ?? "Widgets"}${a.text ? ": " + a.text : ""}`}</Text>
+          <Row gap={4}><Text size="sm" color="dim" lines={1} tabular {...(asked && a.name ? { shrink: 0, maxW: "75%" } : {})}>{since(clock(a.at, twelve), (a.who ?? nobody) + " " + did)}</Text>
+            {asked && a.name && <Text size="sm" color="dim" cut="middle">{"“" + a.name + "”"}</Text>}</Row>
         </Col>
         {end && <Text size="sm" weight="medium" color={end[1]}>{end[0]}</Text>}
         {a.undo && <Button size="sm" h={tap ? 40 : 26} icon="undo-2" onClick={() => hub({ op: a.undo, id: a.undo === "put-back" ? a.id : a.off })}>Put it back</Button>}
@@ -427,23 +456,31 @@ function Entry({ a, there, open, onOpen, tap }) {
   );
 }
 
-function Past({ now, width, tap }) {
-  const [only, setOnly] = useState("Everything"), [open, setOpen] = useState(null), [sure, setSure] = useState(false), all = now.history, sums = now.sums ?? {};
-  const shown = (all ?? []).filter((a) => only === "Everything" || a.model !== undefined);
+function Past({ now, width, compact, low, tap }) {
+  const [only, setOnly] = useState("Everything"), [text, setText] = useState(""), [open, setOpen] = useState(null), [sure, setSure] = useState(false), all = now.history, sums = now.sums ?? {}, words = wordsOf(text);
+  const shown = search((all ?? []).filter((a) => only === "Everything" || a.model !== undefined), text, { more: (a) => [a.who ?? nobody, DID[a.what]?.[1], a.text, ENDS[a.end]?.[0]] });
+  if (words.length) shown.sort((a, b) => b.n - a.n); // (it stays what came after what)
+  const days = new Map(), from = only + " " + words.join(" "), Bar = compact ? Col : Row, Page = low ? Scroll : Col, List = low ? Col : Scroll;
+  for (const a of shown) { const d = day(a.at); days.get(d)?.push(a) ?? days.set(d, [a]); }
   return (
-    <Col flex={1} gap={12}>
-      <Grid cols={width < 680 ? 2 : 4} gap={10}>
+    <Page flex={1} gap={low ? 10 : 12} from={from}>
+      <Bar gap={compact ? 10 : 12} align={compact ? undefined : "center"}>
+        <Field focus={!tap} flex={compact ? undefined : 1} h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} placeholder={width < 480 ? "Name, person or what was done" : "Find it by its name, who it was, or what was done"} />
+        <Row gap={6} align="center"><Choice size="sm" w={200} options={["Everything", "Asked for"]} value={only} onChange={setOnly} />{compact && <Spacer />}
+          <Button size="sm" h={tap ? 40 : undefined} kind="quiet" disabled={sure || !all?.length} onClick={() => setSure(true)}>Clear…</Button></Row>
+      </Bar>
+      {only !== "Everything" && <Grid cols={width < 680 ? 2 : 4} gap={10}>
         <Sum label="asked for">{sums.asked ?? "…"}</Sum><Sum label="kept">{sums.kept ?? "…"}</Sum><Sum label="the usual wait">{sums.seconds ? sums.seconds + " s" : "…"}</Sum>
         <Sum label="at the prices of the API" tip="With an account that claude is signed in to it is not charged: it counts on what that account may use">{sums.cost === undefined ? "…" : money(sums.cost)}</Sum>
-      </Grid>
-      <Row align="center"><Choice size="sm" w={200} options={["Everything", "Asked for"]} value={only} onChange={setOnly} /><Spacer />
-        {shown.length > 0 && !sure && <Button size="sm" h={tap ? 40 : undefined} kind="quiet" onClick={() => setSure(true)}>Clear…</Button>}</Row>
+      </Grid>}
       {sure && <Sure tap={tap} yes="Forget it" no="Keep it" onNo={() => setSure(false)} onYes={() => { setSure(false); hub({ op: "forget-history" }); }} more="The widgets stay as they are. This cannot be undone.">Forget all that is in the history?</Sure>}
-      <Scroll flex={1} pb={24} gap={1}>
-        {all && !shown.length && <Text color="dim">Nothing yet. What is asked for from now on is here, with who it was and what became of it.</Text>}
-        {shown.map((a) => <Entry key={a.n} a={a} tap={tap} there={(now.there ?? {})[a.id]} open={open === a.n} onOpen={() => setOpen(open === a.n ? null : a.n)} />)}
-      </Scroll>
-    </Col>
+      <List flex={low ? undefined : 1} pb={24} gap={1} from={from}>
+        {all && !shown.length && <Text color="dim">{words.length || now.older > 0 ? "There is nothing like that." : "Nothing yet. What is asked for from now on is here, with who it was and what became of it."}</Text>}
+        {[...days].map(([d, those], i) => <Col key={d} gap={1} pt={i ? 14 : 0}><Text size="sm" weight="semibold" color="dim" px={10} pb={3}>{d}</Text>
+          {those.map((a) => <Entry key={a.n} a={a} tap={tap} twelve={now.twelve} there={(now.there ?? {})[a.id]} open={open === a.n} onOpen={() => setOpen(open === a.n ? null : a.n)} />)}</Col>)}
+        {now.older > 0 && <Text size="sm" color="faint" px={shown.length ? 10 : 0} pt={14}>{(now.older > 1 ? format.number(now.older) + " older ones are" : "One older one is") + (words.length ? " not looked through." : " not in this list.")}</Text>}
+      </List>
+    </Page>
   );
 }
 

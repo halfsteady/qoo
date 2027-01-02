@@ -91,7 +91,7 @@ function start(g, share) {
   g.cols = Math.round(g.w / CELL);
   g.rows = Math.round((g.h - BAR) / CELL);
   const n = g.cols * g.rows;
-  Object.assign(g, { many: Math.round(n * share), mine: null, near: null, open: Array(n).fill(0), flag: Array(n).fill(null), boom: Array(n).fill(null), hits: 0, left: 0, lifts: [], rings: [] });
+  Object.assign(g, { many: Math.round(n * share), mine: null, near: null, open: Array(n).fill(0), flag: Array(n).fill(null), boom: Array(n).fill(null), hits: 0, left: 0, lifts: [], rings: [], stuck: [] });
   g.left = n - g.many;
 }
 
@@ -127,10 +127,10 @@ function blow(g, p, i) {
 }
 function mark(g, p, i) {
   if (i < 0 || g.open[i] || g.boom[i]) return;
-  const age = g.now - (g.stuck?.at ?? 0);
-  if (g.flag[i] && g.stuck?.i === i && g.stuck.by !== p.seat && age >= 0 && age < 900) return; // (two who set one on the same at once)
+  g.stuck = g.stuck.filter((s) => s.at <= g.now && g.now - s.at < 900);
+  if (g.stuck.some((s) => s.i === i && s.by !== p.seat)) return; // (two who do the same there at once: the second does not undo it)
   g.flag[i] = g.flag[i] ? null : mine(p);
-  g.stuck = { i, at: g.now, by: p.seat };
+  g.stuck = [...g.stuck.filter((s) => s.i !== i), { i, at: g.now, by: p.seat }];
   g.animate(220);
   g.repaint();
 }
@@ -147,18 +147,18 @@ function press(g, p, x, y, e) {
   if (dizzy(g, p)) return;
   if (i < 0) { if (y > g.rows * CELL && x > g.w - 2 * SIDE) { p.flagging = x > g.w - SIDE; g.repaint(); } return; }
   if (e.button === 2) return mark(g, p, i);
-  const held = (p.held = { i, at: g.now });
-  g.later(HOLD, () => { // (still on the same one, and not let go of)
-    if (p.held !== held || !p.down || cell(g, p.at.x, p.at.y) !== i || g.open[i]) return;
-    p.held = null;
-    mark(g, p, i);
-  });
+  const held = (p.held = { i, x, y, at: g.now, was: state(g, i) });
+  g.later(HOLD, () => { if (p.held === held && p.down && still(g, p, p.at.x, p.at.y) && !g.open[i]) { p.held = null; mark(g, p, i); } });
 }
+const state = (g, i) => (g.open[i] ? "open" : g.boom[i] ? "boom" : g.flag[i] ? "flag" : "shut");
+/* What counts is where it came down and what was there then: fingers slip, and others are quick. Whoever goes further away has changed their mind. */
+const still = (g, p, x, y) => state(g, p.held.i) === p.held.was && Math.hypot(x - p.held.x, y - p.held.y) < Math.max(CELL / 2, 13 / (g.$?.view.k ?? 1));
 function release(g, p, x, y, e) {
-  const held = p.held, i = cell(g, x, y);
+  const { held } = p, yes = held && !e.cancelled && !dizzy(g, p) && still(g, p, x, y);
   p.held = null;
-  if (!held || e.cancelled || i < 0 || dizzy(g, p)) return;
-  if (p.flagging && !g.open[i]) return mark(g, p, i);
+  if (!yes) return;
+  const { i } = held;
+  if (!g.open[i] && (p.flagging || g.now - held.at >= HOLD)) return mark(g, p, i); // (after so long nobody means to open it)
   const n = g.open[i] ? around(g, p, i) : open(g, p, i);
   if (n) p.points++;
   g.repaint();
@@ -219,7 +219,7 @@ function ground(c, g) {
     if (g.boom[i]) {
       c.fillStyle = g.boom[i].color + "/40"; c.beginPath(); c.rect(x - CELL / 2, y - CELL / 2, CELL, CELL); c.fill();
       bomb(c, x, y, g.boom[i].color);
-    } else if (g.flag[i] && g.stuck?.i !== i) flag(c, g.flag[i], x, y);
+    } else if (g.flag[i] && !g.stuck.some((s) => s.i === i)) flag(c, g.flag[i], x, y);
   }
   bar(c, g);
 }
@@ -272,9 +272,9 @@ function draw(c, g) {
       c.beginPath(); shut(c, (i % g.cols) * CELL, Math.floor(i / g.cols) * CELL - d * 0.6, d); c.fill();
     }
   }
-  if (g.stuck && g.flag[g.stuck.i]) { // a flag comes down
-    const [x, y] = middle(g, g.stuck.i), k = clamp((g.now - g.stuck.at) / 190, 0, 1);
-    flag(c, g.flag[g.stuck.i], x, y - 14 * (1 - k) * (1 - k), k < 1 ? 1.5 - 0.5 * k : 1);
+  for (const { i, at } of g.stuck) if (g.flag[i]) { // a flag comes down
+    const [x, y] = middle(g, i), k = clamp((g.now - at) / 190, 0, 1);
+    flag(c, g.flag[i], x, y - 14 * (1 - k) * (1 - k), k < 1 ? 1.5 - 0.5 * k : 1);
   }
   for (const r of g.rings) {
     const k = (g.now - r.at) / 600;
@@ -286,7 +286,7 @@ function draw(c, g) {
   // Where each of them is.
   for (const p of g.players) {
     if (p.away) continue;
-    const i = cell(g, p.at.x, p.at.y);
+    const on = p.down && p.held && still(g, p, p.at.x, p.at.y), i = on ? p.held.i : cell(g, p.at.x, p.at.y);
     if (dizzy(g, p)) {
       const [x, y] = i < 0 ? [p.at.x, p.at.y] : middle(g, i), left = (p.until - g.now) / DIZZY, a = g.now / 260;
       c.fillStyle = "#0b0e15/72"; c.beginPath(); c.arc(x, y, 21, 0, 7); c.fill();
@@ -297,8 +297,8 @@ function draw(c, g) {
     }
     if (i < 0) continue;
     const x = (i % g.cols) * CELL, y = Math.floor(i / g.cols) * CELL, off = (p.seat % 3) * 1.2;
-    c.strokeStyle = p.color; c.lineWidth = p.down ? 4 : 2.4;
-    if (p.down) { c.fillStyle = p.color + "/30"; c.beginPath(); c.roundRect(x + 1, y + 1, CELL - 2, CELL - 2, 7); c.fill(); }
+    c.strokeStyle = p.color; c.lineWidth = on ? 4 : 2.4;
+    if (on) { c.fillStyle = p.color + "/30"; c.beginPath(); c.roundRect(x + 1, y + 1, CELL - 2, CELL - 2, 7); c.fill(); }
     c.beginPath(); c.roundRect(x + 1 + off, y + 1 + off, CELL - 2 - 2 * off, CELL - 2 - 2 * off, 7); c.stroke();
     if (p.flagging) { c.fillStyle = p.color; c.beginPath(); c.moveTo(x + CELL - 13, y + 3); c.lineTo(x + CELL - 2, y + 7); c.lineTo(x + CELL - 13, y + 12); c.fill(); }
   }

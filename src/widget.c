@@ -47,6 +47,7 @@
 #define MOST_PIXELS (16 << 20) // of a picture of one: 64 MB
 #define SHOWN_MS 4000      // what somebody looked for is in front, at least
 #define ROOM 16            // between one widget and the next
+#define TOP 44             // of a widget: there it says what it is
 #define PULL 9             // so near they are drawn to where they line up
 #define MOST_DOWN 16       // keys that somebody holds down in it
 #define DOWN_MS 100        // how often it is looked whether they still do
@@ -1059,8 +1060,26 @@ static void at_pointer(struct qoo_toplevel *toplevel, struct qoo_cursor *by, str
 	box->y = (int)y - box->height / 2;
 }
 
+/* How much of the others it would hide there: what part of each, and of its top once more,
+ * as that says what it is. */
+static double hides(struct qoo_toplevel *toplevel, struct wlr_box at) {
+	double all = 0;
+	struct qoo_toplevel *other;
+	wl_list_for_each(other, &toplevel->server->toplevels, link) {
+		struct wlr_box part, its;
+		qoo_toplevel_frame_box(other, &its);
+		for (int i = 0; i < 2 && other_widget(other, toplevel); i++) {
+			if (wlr_box_intersection(&part, &at, &its)) {
+				all += (double)part.width * part.height / its.width / its.height;
+			}
+			its.height = its.height < TOP ? its.height : TOP;
+		}
+	}
+	return all;
+}
+
 /* The place nearest to (x, y) where it is not over another widget. The places tried are
- * around that in ever larger squares; where there are none, it is where it was asked for. */
+ * around that in ever larger squares; where none is free, it is where it hides the least. */
 static void find_room(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 	struct qoo_output *output = toplevel->output;
 	struct wlr_box within = output->usable;
@@ -1092,6 +1111,19 @@ static void find_room(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 				}
 				best = at;
 				least = far;
+			}
+		}
+	}
+	if (edges && least == INFINITY) {
+		double most = hides(toplevel, start);
+		for (int y = within.y; y + box->height <= within.y + within.height; y += step) {
+			for (int x = within.x; x + box->width <= within.x + within.width; x += step) {
+				struct wlr_box at = {x, y, box->width, box->height};
+				double much = hides(toplevel, at) + hypot(x - start.x, y - start.y) / 1e5;
+				if (much < most) { // (of two that are as good it is the nearer one)
+					most = much;
+					best = at;
+				}
 			}
 		}
 	}
@@ -1570,6 +1602,15 @@ bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	return true;
 }
 
+/* The gallery groups by this label. Two screens can both have a Desktop 1, but only one of
+ * them is `here`. */
+static void write_where(FILE *out, struct qoo_output *here, struct qoo_output *output,
+		const char *where) {
+	char place[256];
+	snprintf(place, sizeof(place), "%s · %s", where, output->wlr_output->name);
+	qoo_json_string(out, output == here || output->home ? where : place);
+}
+
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
 static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
 	struct qoo_output *here = NULL;
@@ -1580,23 +1621,52 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		if (!toplevel->widget || qoo_widget_asks(toplevel) || !qoo_may_find(by, toplevel)) {
 			continue;
 		}
-		/* The gallery groups by this label. Two screens can both
-		 * have a Desktop 1, but only one of them is here. */
-		char where[176], place[256];
-		bool away = toplevel->output != here && !toplevel->output->home;
+		char where[176];
 		qoo_found_where(by, toplevel, where, sizeof(where));
-		if (away) {
-			snprintf(place, sizeof(place), "%s · %s", where, toplevel->output->wlr_output->name);
-		}
 		fprintf(out, "%s{\"window\":%u,\"pid\":%d,\"title\":", first ? "" : ",", toplevel->id,
 			(int)toplevel->cseat->pid);
 		qoo_json_string(out, qoo_toplevel_title(toplevel));
 		fputs(",\"where\":", out);
-		qoo_json_string(out, away ? place : where);
+		write_where(out, here, toplevel->output, where);
 		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
 			qoo_toplevel_with(toplevel, by) ? "true" : "false",
 			qoo_may(by, toplevel, QOO_CLOSE) ? "true" : "false");
 		first = false;
+	}
+}
+
+/* What the desktops are called, as far as that is for them to know: for what has been
+ * taken away from one. They go by what is kept of a widget (kept_words). */
+static void write_desktops(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
+	if (server->locked || (by->guest && !by->own)) {
+		return;
+	}
+	struct qoo_output *here = NULL, *output;
+	struct wl_list *lists[] = {&server->outputs, &server->homes};
+	bool first = true;
+	qoo_cursor_desktop(by, &here);
+	for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++) {
+		wl_list_for_each(output, lists[i], link) {
+			for (int d = 0; d < output->ndesktops; d++) {
+				char where[176];
+				if (output->desktop_owner[d] || !qoo_desktop_named_to(output, d, by)) {
+					continue;
+				}
+				qoo_desktop_where(by, output, d, where, sizeof(where));
+				fputs(first ? "{" : ",{", out);
+				if (output->home) {
+					fprintf(out, "\"home\":\"%016" PRIx64 "\"", output->home);
+				} else {
+					fputs("\"output\":", out);
+					qoo_json_string(out, output->wlr_output->name);
+					fprintf(out, ",\"desktop\":%d", qoo_ordinary_number(output, d) + 1);
+				}
+				fputs(",\"where\":", out);
+				write_where(out, here, output, where);
+				fputc('}', out);
+				first = false;
+			}
+		}
 	}
 }
 
@@ -1607,6 +1677,8 @@ void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const ch
 	if (!what[0]) {
 		fputs("{\"ok\":true,\"widgets\":[", out);
 		write_found(server, by, out);
+		fputs("],\"desktops\":[", out);
+		write_desktops(server, by, out);
 		fputs("]}", out);
 		return;
 	}

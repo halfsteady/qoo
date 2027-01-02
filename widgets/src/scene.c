@@ -27,7 +27,7 @@ enum prop { P_NONE, P_W, P_H, P_MINW, P_MAXW, P_MINH, P_MAXH, P_FLEX, P_GROW, P_
 	P_JUSTIFY, P_GAP, P_GAPX, P_GAPY, P_P, P_PX, P_PY, P_PT, P_PR, P_PB, P_PL, P_M, P_MX, P_MY, P_MT, P_MR, P_MB, P_ML,
 	P_BG, P_ANGLE, P_RADIUS, P_BORDER, P_BORDERW, P_OPACITY, P_SHADOW, P_TOP, P_RIGHT, P_BOTTOM, P_LEFT, P_WRAP,
 	P_COLS, P_FLOW, P_SCROLL, P_CLIP, P_CONTROL, P_RATIO, P_ONCLICK, P_ONHOVER, P_ONDRAG, P_ONMOVE, P_ONCHANGE, P_ONSUBMIT,
-	P_ONSCROLL, P_TIP, P_CURSOR, P_DISABLED, P_QUIET, P_LINES, P_LINEHEIGHT, P_NAME, P_SIZE, P_STROKE, P_FILL, P_SRC,
+	P_ONSCROLL, P_TIP, P_CURSOR, P_DISABLED, P_QUIET, P_LINES, P_CUT, P_FROM, P_LINEHEIGHT, P_NAME, P_SIZE, P_STROKE, P_FILL, P_SRC,
 	P_FIT, P_DRAW, P_LIVE, P_VALUE, P_HINT, P_MANY, P_HUG, P_EACH, P_SECRET, P_HEAVY, P_MONO, P_FOCUS, P_FONTSIZE, P_COLOR, P_IGNORE, PROPS };
 
 #define ON(kind) (1 << (kind))
@@ -50,7 +50,7 @@ static const struct { const char *name; enum prop prop; int kinds; } props[] = {
 	{"ratio", P_RATIO, ALL}, {"aspect", P_RATIO, ALL}, {"onClick", P_ONCLICK, ALL}, {"onHover", P_ONHOVER, ALL}, {"onDrag", P_ONDRAG, ALL},
 	{"onMove", P_ONMOVE, ALL}, {"onChange", P_ONCHANGE, ON(N_EDIT)}, {"onSubmit", P_ONSUBMIT, ON(N_EDIT)}, {"onScroll", P_ONSCROLL, ON(N_BOX)},
 	{"tip", P_TIP, ALL}, {"title", P_TIP, ALL}, {"cursor", P_CURSOR, ALL}, {"disabled", P_DISABLED, ALL}, {"quiet", P_QUIET, ALL},
-	{"lines", P_LINES, TYPE}, {"lineHeight", P_LINEHEIGHT, TYPE}, {"name", P_NAME, ON(N_ICON)}, {"size", P_SIZE, ON(N_ICON) | ON(N_BOX) | ON(N_CANVAS) | ON(N_IMAGE)},
+	{"lines", P_LINES, TYPE}, {"cut", P_CUT, TYPE}, {"from", P_FROM, ON(N_BOX)}, {"lineHeight", P_LINEHEIGHT, TYPE}, {"name", P_NAME, ON(N_ICON)}, {"size", P_SIZE, ON(N_ICON) | ON(N_BOX) | ON(N_CANVAS) | ON(N_IMAGE)},
 	{"stroke", P_STROKE, ON(N_ICON)}, {"fill", P_FILL, ON(N_ICON)}, {"src", P_SRC, ON(N_IMAGE)}, {"fit", P_FIT, ON(N_IMAGE)},
 	{"draw", P_DRAW, ON(N_CANVAS)}, {"live", P_LIVE, ON(N_CANVAS)}, {"value", P_VALUE, ON(N_EDIT)}, {"placeholder", P_HINT, ON(N_EDIT)}, {"many", P_MANY, ON(N_EDIT)},
 	{"mono", P_MONO, ON(N_EDIT)}, {"hug", P_HUG, ON(N_EDIT)}, {"each", P_EACH, ON(N_EDIT)}, {"secret", P_SECRET, ON(N_EDIT)}, {"heavy", P_HEAVY, ON(N_EDIT)}, {"focus", P_FOCUS, ON(N_EDIT)}, {"fontSize", P_FONTSIZE, ON(N_EDIT)}, {"color", P_COLOR, ON(N_EDIT)},
@@ -617,6 +617,13 @@ static char *to_text(JSContext *ctx, JSValue v) {
 	return copy;
 }
 
+static uint64_t mix(uint64_t sum, const void *data, size_t n) {
+	const uint8_t *p = data;
+	while (n--) sum = (sum ^ *p++) * 0x100000001b3ull;
+	return sum;
+}
+#define SEED 0xcbf29ce484222325ull
+
 static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v, const char *name) {
 	JSContext *ctx = scene->ctx;
 	switch (p) {
@@ -709,6 +716,19 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 	case P_DISABLED: n->off = JS_ToBool(ctx, v); break;
 	case P_QUIET: n->quiet = JS_ToBool(ctx, v); break;
 	case P_LINES: n->lines = to_num(ctx, v); break;
+	case P_CUT: {
+		const char *s = JS_ToCString(ctx, v);
+		n->middle = s && !strcmp(s, "middle");
+		if (s && !n->middle && strcmp(s, "end")) scene_warn(scene, "cut=\"%s\": it is middle or end", s);
+		if (s) JS_FreeCString(ctx, s);
+		break;
+	}
+	case P_FROM: {
+		const char *s = JS_ToCString(ctx, v);
+		if (s) n->from = mix(SEED, s, strlen(s));
+		if (s) JS_FreeCString(ctx, s);
+		break;
+	}
 	case P_LINEHEIGHT: n->line_h = to_num(ctx, v); if (n->line_h > 4) n->line_h = 0; break;
 	case P_NAME: {
 		const char *s = JS_ToCString(ctx, v);
@@ -781,13 +801,6 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 	}
 }
 
-static uint64_t mix(uint64_t sum, const void *data, size_t n) {
-	const uint8_t *p = data;
-	while (n--) sum = (sum ^ *p++) * 0x100000001b3ull;
-	return sum;
-}
-#define SEED 0xcbf29ce484222325ull
-
 static void props_read(struct scene *scene, struct node *n, JSValue from) {
 	JSContext *ctx = scene->ctx;
 	JSPropertyEnum *own;
@@ -833,6 +846,7 @@ static void props_read(struct scene *scene, struct node *n, JSValue from) {
 		}
 	}
 	JS_FreePropertyEnum(ctx, own, count);
+	if (n->middle) n->lines = 1;
 }
 
 static double prop_num(JSContext *ctx, JSValue o, const char *name) {
@@ -958,7 +972,7 @@ static uint64_t words_sum(struct node *n) {
 		sum = mix(sum, v, sizeof(v));
 		sum = mix(sum, &r->color, sizeof(r->color));
 	}
-	float v[] = {n->lines, n->halign, n->line_h};
+	float v[] = {n->lines, n->halign, n->line_h, n->middle};
 	return mix(sum, v, sizeof(v));
 }
 
@@ -966,7 +980,7 @@ static uint64_t words_sum(struct node *n) {
 static void inherit(struct table *old, struct node *n) {
 	struct node *was = table_get(old, n->id);
 	if (was && was->kind == n->kind) {
-		if (n->scroll || was->scroll) n->scrolled = was->scrolled; // (that all of it scrolls turns out with its layout only)
+		if ((n->scroll || was->scroll) && n->from == was->from) n->scrolled = was->scrolled; // (that all of it scrolls turns out with its layout only)
 		if (n->kind == N_TEXT && was->layout && words_sum(was) == words_sum(n)) {
 			n->layout = was->layout;
 			n->layout_w = was->layout_w;

@@ -63,6 +63,7 @@ struct node {
 	float pad[4], mar[4], gap, gap2, grow, shrink, ratio;
 	int cols;
 	bool wrap, scroll, clip, control, quiet, off, blocks;
+	uint64_t from; // it scrolls from its top again when this is another
 	struct rgba bg[3], edge;
 	int nbg;
 	float bg_angle, radius[4], edge_w, opacity, shadow;
@@ -70,6 +71,7 @@ struct node {
 	char *text;
 	struct run *runs;
 	int nruns, lines;
+	bool middle; // what does not fit is left out there, and not at the end
 	PangoAlignment halign;
 	float size, stroke, line_h;
 	const char *icon;
