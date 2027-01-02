@@ -47,6 +47,22 @@ static void attr(PangoAttrList *list, PangoAttribute *a, const struct run *run) 
 	pango_attr_list_insert(list, a);
 }
 
+/* What is left of the line Pango puts behind the "…", which looks like a space in a name
+ * that has none there. So the line is made shorter by that. */
+static void close_up(PangoLayout *layout) {
+	PangoLayoutLine *line = pango_layout_is_ellipsized(layout) ? pango_layout_get_line_readonly(layout, 0) : NULL;
+	for (GSList *l = line ? line->runs : NULL; l; l = l->next) {
+		PangoGlyphItem *run = l->data;
+		if (!(run->item->analysis.flags & PANGO_ANALYSIS_FLAG_IS_ELLIPSIS) || !run->glyphs->num_glyphs) continue;
+		PangoGlyphInfo *last = &run->glyphs->glyphs[run->glyphs->num_glyphs - 1];
+		PangoRectangle box;
+		pango_font_get_glyph_extents(run->item->analysis.font, last->glyph, NULL, &box);
+		int more = last->geometry.width - box.width;
+		if (more > 0) pango_layout_set_width(layout, pango_layout_get_width(layout) - more);
+		return;
+	}
+}
+
 PangoLayout *text_layout(struct node *n, float width) {
 	if (n->layout && n->layout_w == width) return n->layout;
 	if (!n->layout) {
@@ -72,12 +88,15 @@ PangoLayout *text_layout(struct node *n, float width) {
 		pango_layout_set_alignment(n->layout, n->halign);
 		pango_layout_set_wrap(n->layout, PANGO_WRAP_WORD_CHAR);
 		if (n->line_h > 0) pango_layout_set_line_spacing(n->layout, n->line_h);
-		if (n->lines > 0) {
+		if (n->middle) {
+			pango_layout_set_ellipsize(n->layout, PANGO_ELLIPSIZE_MIDDLE); // (of one line: Pango does no more)
+		} else if (n->lines > 0) {
 			pango_layout_set_ellipsize(n->layout, PANGO_ELLIPSIZE_END);
 			pango_layout_set_height(n->layout, -n->lines);
 		}
 	}
 	pango_layout_set_width(n->layout, width < 0 ? -1 : (int)ceilf(width * PANGO_SCALE));
+	if (n->middle) close_up(n->layout);
 	n->layout_w = width;
 	return n->layout;
 }

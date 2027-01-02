@@ -272,21 +272,27 @@ static const struct qoo_app *window_app(struct qoo_launcher *launcher, const cha
 	return NULL;
 }
 
+/* What a desktop is called in a list, for somebody who may know that. */
+void qoo_desktop_where(struct qoo_cursor *cursor, struct qoo_output *output, int desktop,
+		char *where, size_t size) {
+	char label[160];
+	if (output->home) {
+		qoo_desktop_words(output, desktop, cursor, where, size, true);
+		return;
+	}
+	qoo_button_label(output, desktop, cursor->own ? cursor : NULL, label, sizeof(label));
+	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
+	snprintf(where, size, "%s%s", number ? "Desktop " : "", label);
+}
+
 /* Which desktop it is on, in words, for somebody who may find it. */
 void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *w, char *where,
 		size_t size) {
-	char label[160];
 	if (w->widget && w->sticky) {
 		snprintf(where, size, "On every desktop");
-		return;
+	} else {
+		qoo_desktop_where(cursor, w->output, w->desktop, where, size);
 	}
-	if (w->output->home) {
-		qoo_desktop_words(w->output, w->desktop, cursor, where, size, true);
-		return;
-	}
-	qoo_button_label(w->output, w->desktop, cursor->own ? cursor : NULL, label, sizeof(label));
-	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
-	snprintf(where, size, "%s%s", number ? "Desktop " : "", label);
 }
 
 /* What is said of that window, as it is now. False if it is not there for them. */

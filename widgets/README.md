@@ -57,16 +57,20 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 - **Find them**: *Widgets* in Apps, *On the desktops*, has every one that you may see, with a
   picture of how it looks now. Go to one and it comes before the windows until you turn to
   something else; bring it to the desktop you are on; take it away, or put back what was taken
-  away in the last week. The search in Apps finds them by name, too. That window is for whoever
-  opened it: on the screens of others it is not there, except for admins. (At the main screen,
-  whoever stands before it sees what is on it.)
+  away in the last week: each says where it was, if you may know that desktop, who took it and
+  when. What you type finds them by name, desktop or person, and a name that fits comes first; if
+  it is only that of one that was taken away, that one does. In *Add one*, Enter adds the one that
+  is called exactly that, and *Make it* makes a new one. The search in Apps finds them by name,
+  too. That window is for whoever opened it: on the screens of others it is not there, except for
+  admins. (At the main screen, whoever stands before it sees what is on it.)
 - **On a desktop of your own** a widget is there for you, and for whoever you let in; it comes back
   there and nowhere else, and what it has to say (`notify`) is for you and them. In the lists that
   admins have, one on somebody's own desktop has no name. If somebody is forgotten, theirs
   wait where they are, for admins. One whose desktop cannot be told any more is not shown on
   another in its place: it is under *Kept back*, for an admin to put somewhere.
-- **What was asked for**, by whom, what became of it, how long it took and what it cost is in
-  *History* there, for admins. (With an account the cost is what it would be with a key.)
+- **What was done**, by whom and when, is in *History* there, by day, for admins. It is searched by
+  name, by person and by what was done. *Asked for* has what became of that, how long it took and
+  what it cost. (With an account that is what it would be with a key.)
 - **Any window** can lie on the desktop like a widget, such as a terminal with a log:
   `qooctl widget WINDOW on`. *A window again* in its menu undoes that.
 - **A game** is for several people at once, each with their own pointer: who takes part, colours and

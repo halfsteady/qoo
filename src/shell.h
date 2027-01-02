@@ -340,6 +340,8 @@ struct qoo_launcher {
 void qoo_launcher_slide(struct qoo_launcher *launcher);
 void qoo_launcher_again(struct qoo_cursor *cursor);
 bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window);
+void qoo_desktop_where(struct qoo_cursor *cursor, struct qoo_output *output, int desktop,
+	char *where, size_t size);
 void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *window, char *where,
 	size_t size);
 void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor *own,

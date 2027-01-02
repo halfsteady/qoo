@@ -48,9 +48,11 @@ Layout is flexbox, as in React Native. The root fills the widget.
   place (`top` `left` `right` `bottom`). For something in the middle of a ring, a badge.
 - `Grid cols={3} gap={8}`: equal columns.
 - `Scroll`: a column that scrolls. Give it `flex={1}`. Use it for every list that can grow.
+  `from={what}`: it begins at its top again when that changes, such as the words searched for.
 - `Spacer`: takes the room that is left. `Divider`: a thin line.
 - `Text`: `size` (xs sm md lg xl 2xl 3xl 4xl, or points), `weight` (normal medium semibold bold),
   `color`, `font` (sans mono serif), `align` (left center right), `lines={2}` (cut off with …),
+  `cut="middle"` (one line, with the … in the middle: for names that differ at their end),
   `strike`, `italic`, `upper`. Numbers that change: `tabular`. Text may be nested in Text.
 - `Icon name="cloud-rain" size={20} color="dim" stroke={2}`: any Lucide icon.
 - `Image src={url} fit="cover" radius={8}`: needs w/h or flex.
