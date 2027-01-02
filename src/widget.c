@@ -1441,6 +1441,15 @@ bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	return true;
 }
 
+/* The gallery groups by this label. Two screens can both have a Desktop 1, but only one of
+ * them is `here`. */
+static void write_where(FILE *out, struct qoo_output *here, struct qoo_output *output,
+		const char *where) {
+	char place[256];
+	snprintf(place, sizeof(place), "%s · %s", where, output->wlr_output->name);
+	qoo_json_string(out, output == here || output->home ? where : place);
+}
+
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
 static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
 	struct qoo_output *here = NULL;
@@ -1451,23 +1460,52 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		if (!toplevel->widget || qoo_widget_asks(toplevel) || !qoo_may_find(by, toplevel)) {
 			continue;
 		}
-		/* The gallery groups by this label. Two screens can both
-		 * have a Desktop 1, but only one of them is here. */
-		char where[176], place[256];
-		bool away = toplevel->output != here && !toplevel->output->home;
+		char where[176];
 		qoo_found_where(by, toplevel, where, sizeof(where));
-		if (away) {
-			snprintf(place, sizeof(place), "%s · %s", where, toplevel->output->wlr_output->name);
-		}
 		fprintf(out, "%s{\"window\":%u,\"pid\":%d,\"title\":", first ? "" : ",", toplevel->id,
 			(int)toplevel->cseat->pid);
 		qoo_json_string(out, qoo_toplevel_title(toplevel));
 		fputs(",\"where\":", out);
-		qoo_json_string(out, away ? place : where);
+		write_where(out, here, toplevel->output, where);
 		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
 			qoo_toplevel_with(toplevel, by) ? "true" : "false",
 			qoo_may(by, toplevel, QOO_CLOSE) ? "true" : "false");
 		first = false;
+	}
+}
+
+/* What the desktops are called, as far as that is for them to know: for what has been
+ * taken away from one. They go by what is kept of a widget (kept_words). */
+static void write_desktops(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
+	if (server->locked || (by->guest && !by->own)) {
+		return;
+	}
+	struct qoo_output *here = NULL, *output;
+	struct wl_list *lists[] = {&server->outputs, &server->homes};
+	bool first = true;
+	qoo_cursor_desktop(by, &here);
+	for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++) {
+		wl_list_for_each(output, lists[i], link) {
+			for (int d = 0; d < output->ndesktops; d++) {
+				char where[176];
+				if (output->desktop_owner[d] || !qoo_desktop_named_to(output, d, by)) {
+					continue;
+				}
+				qoo_desktop_where(by, output, d, where, sizeof(where));
+				fputs(first ? "{" : ",{", out);
+				if (output->home) {
+					fprintf(out, "\"home\":\"%016" PRIx64 "\"", output->home);
+				} else {
+					fputs("\"output\":", out);
+					qoo_json_string(out, output->wlr_output->name);
+					fprintf(out, ",\"desktop\":%d", qoo_ordinary_number(output, d) + 1);
+				}
+				fputs(",\"where\":", out);
+				write_where(out, here, output, where);
+				fputc('}', out);
+				first = false;
+			}
+		}
 	}
 }
 
@@ -1478,6 +1516,8 @@ void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const ch
 	if (!what[0]) {
 		fputs("{\"ok\":true,\"widgets\":[", out);
 		write_found(server, by, out);
+		fputs("],\"desktops\":[", out);
+		write_desktops(server, by, out);
 		fputs("]}", out);
 		return;
 	}

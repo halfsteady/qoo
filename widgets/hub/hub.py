@@ -129,6 +129,12 @@ def key_of(who):
     return f"c:{who['cursor']}" if who.get("cursor") and not any(who.get(k) for k in ("agent", "audience", "share")) else None
 
 
+def named(key, people, otherwise=None):
+    """What somebody is called now, of whom that was kept."""
+    who = next((p for p in people if key and key_of(p) == key), None)
+    return who["name"] if who else key[2:] if str(key).startswith("n:") else otherwise
+
+
 def words(said):
     return "".join(f"{k}={v}\n" for k, v in said.items() if v is not None and "\n" not in str(v))
 
@@ -1500,6 +1506,7 @@ class Gallery(Runner):
         self.called = {} # (who, which one) → what they have just called it
         self.files = {} # what the pictures on this computer that it shows are called here → where they are
         self.on, self.sent = {}, set() # what the list of those on the desktops says; which pictures it has
+        self.desktops, self.people = {}, [] # what the desktops are called that they may know of; who there is
         self.left = None # since when they are not here
         # (What it lists is what they may see, and not what others on their desktop may: so nobody
         # else has it on their screen, but for admins.)
@@ -1544,7 +1551,7 @@ class Gallery(Runner):
         """What is said once is said until something else happens."""
         self.more = more
         self.ready = [{k: v for k, v in w.items() if k != "file"} for w in library.library(self.hub.built_in) if not w["mine"]]
-        self.saved = library.saved()
+        self.saved = sorted(library.saved(), key=lambda w: w.about.get("saved") or 0, reverse=True)
         await self.put()
 
     async def here(self):
@@ -1571,8 +1578,11 @@ class Gallery(Runner):
             now["tap"] = True
         if self.undone and time.monotonic() - self.undone["since"] < 30:
             now["undo"] = {k: self.undone[k] for k in ("n", "text")}
+        if view in ("add", "on", "history") and ((await self.hub.qoo.cmd("settings")).get("settings") or {}).get("clock", os.environ.get("QOO_CLOCK")) == "12":
+            now["twelve"] = True
         if view == "add":
-            now["off"] = [{"id": w.slug, **{k: w.called()[k] for k in ("name", "icon")}, "why": w.about["off"].get("why"), "at": int(os.stat(w.dir).st_mtime)} for w in self.hub.off_the_list(who)]
+            now["off"] = [{"id": w.slug, **{k: w.called()[k] for k in ("name", "icon")}, "why": w.about["off"].get("why"), "by": self.taker(who, w.about["off"].get("key"), w.about["off"].get("name")),
+                           "at": int(os.stat(w.dir).st_mtime)} for w in self.hub.off_the_list(who)]
         if view == "one":
             now["one"] = await self.about_one(who)
             if not now["one"] and (await self.hub.qoo.cmd("locked")).get("locked"): # (then none is found, and nobody sees this)
@@ -1588,18 +1598,26 @@ class Gallery(Runner):
             def mine(id):
                 return self.hub.is_theirs(id, who)
 
-            now["gone"] = self.removed.recent(admin, mine)
-            for row in now["gone"]:
-                if not mine(row["id"]) and library.own(row["id"]):
-                    row.update(private)
+            now["gone"] = [{**{k: row[k] for k in ("id", "name", "icon", "at")}, **(private if library.own(row["id"]) and not mine(row["id"]) else
+                            {"where": self.where_was(row["kept"]), "by": "you" if mine(row["id"]) else self.taker(who, row["took"], row["taker"])})}
+                           for row in self.removed.recent(admin, mine)]
             now["held"] = [{"id": id, **private} for id in self.hub.held] if admin else []
         elif view == "history" and admin:
-            now.update(history=self.still(self.hub.history.told(who.get("name"))), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
+            history = self.still(self.hub.history.told(who.get("name")))
+            now.update(history=history, older=len(self.hub.history.all) - len(history), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
         elif view == "settings" and admin:
             now.update(making=self.hub.maker.describe(), only_admins=await self.hub.only_admins())
         if view == self.view and now != self.told: # (and nobody has gone on to something else meanwhile)
             self.told = now
             self.send("B" + json.dumps(now))
+
+    def where_was(self, kept):
+        """What the desktop is called that it was on, and comes back to; if whoever reads this may know."""
+        said = where(kept)
+        return "On every desktop" if said.get("every") else self.desktops.get(said.get("home") or (said.get("output"), said.get("desktop")))
+
+    def taker(self, who, key, name):
+        return "you" if key and key == key_of(who) else named(key, self.people, name)
 
     def card(self, w, who):
         """One that was saved, in the list of those that can be added."""
@@ -1659,8 +1677,10 @@ class Gallery(Runner):
         ours = {w.process.pid: w for w in self.hub.widgets.values() if w.process}
         pages = {w.window: w for w in self.hub.widgets.values() if isinstance(w, Page) and w.window}
         found = []
-        people = await self.hub.people()
-        for f in (await self.hub.qoo.cmd("widgets", self.by)).get("widgets", []):
+        people = self.people = await self.hub.people()
+        there = await self.hub.qoo.cmd("widgets", self.by)
+        self.desktops = {d.get("home") or (d["output"], d["desktop"]): d["where"] for d in there.get("desktops", [])}
+        for f in there.get("widgets", []):
             w = pages.get(f["window"]) or ours.get(f["pid"])
             state = (getattr(w, "chrome", None) or {}).get("state")
             found.append({"window": f["window"], "id": w and w.id, "name": library.plain(w.about.get("name") or f["title"]) if w else library.plain(f["title"]), "icon": w.about.get("icon", "square") if isinstance(w, Widget) else w and library.given(w.about).get("icon") or "globe",
@@ -1674,8 +1694,8 @@ class Gallery(Runner):
     def what_of(self, w, people):
         """What tells one on a desktop from another of the same name."""
         owner, asked = where(w.about.get("kept")).get("owner") or "", w.about.get("asks") or []
-        me, who = (next((p for p in people if test(p)), None) for test in (lambda p: p["id"] == self.person, lambda p: key_of(p) == owner))
-        name = asked[-1].get("by") if asked else who["name"] if who else owner[2:] if owner.startswith("n:") else None
+        me = next((p for p in people if p["id"] == self.person), None)
+        name = asked[-1].get("by") if asked else named(owner, people)
         return {"about": library.given(w.about).get("about"), "last": library.last_asked(w.about), "picture": self.face(w.id, w.kept), "changed": len(asked) > 0,
                 "by": name if not me or name != me["name"] else None, "at": asked[-1]["at"] if asked else w.about.get("made")}
 
@@ -1876,7 +1896,8 @@ class Gallery(Runner):
             if not w:
                 return await self.fill(trouble="That one is not yours to take off the list")
             name = w.name
-            off = w.off(key_of(await self.hub.requester(by)))
+            who = await self.hub.requester(by)
+            off = w.off(key_of(who), name=who.get("name"))
             self.hub.note("forgotten", by, name=name, off=off)
             self.can_undo("list-again", off, f"“{name}” is off the list")
             await self.show("add")
@@ -2267,7 +2288,7 @@ class Hub:
         over = next((s for s in library.saved() if s.name.casefold() == called), None)
         key, off = key_of(who), None
         whose = over.by if over and over.by else {**({"key": key} if key else {}), **({"name": who["name"]} if who.get("name") else {})}
-        new, off = library.save_mine(w.kept, name, whose, over, key)
+        new, off = library.save_mine(w.kept, name, whose, over, key, who.get("name"))
         if not key and who.get("id") and not over:
             self.whose[new.id] = who["id"]
         if name and by:
@@ -2650,7 +2671,7 @@ class Hub:
             self.took_by[w.id] = key
         if where_it_was != "dismissed":
             self.note("removed", by, id=w.id, name=name)
-        await self.remove(w, key)
+        await self.remove(w, key, who.get("name"))
         if window and window.get("kept"):
             undone = Undone(self, w, window, library.plain(name))
             undone.touch, undone.show_to = bool(who.get("touch")), by
@@ -2672,14 +2693,14 @@ class Hub:
             w.trial()
         return w
 
-    async def remove(self, w, key=None):
+    async def remove(self, w, key=None, name=None):
         if self.widgets.get(w.id) is not w:
             return
         if isinstance(w, Widget):
             w.decided("dismissed") # (what was on trial)
         self.widgets.pop(w.id, None)
         await w.end()
-        w.kept.remove(key)
+        w.kept.remove(key, name)
         for id in library.expire_removed():
             self.took.pop(id, None), self.took_by.pop(id, None)
 

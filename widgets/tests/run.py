@@ -2415,29 +2415,42 @@ def test_gallery_window():
         assert n["widget"] and n["on_top"] is False, n
 
 
+def said_in_gallery(after, before, what, **given):
+    """What that is, with the functions of the page of the widgets between those two lines. `given`: what else it goes by."""
+    with open(f"{HERE}/../js/gallery.jsx") as f:
+        code = f.read().split(after)[1].split(before)[0]
+    given = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in given.items())
+    with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
+        f.write('export const widget = {name: "Said", size: [100, 100]};\nexport default function S() { return <Text>s</Text>; }\n//' + code + "\n" + given + f"console.log('said ' + JSON.stringify({what}));")
+        f.flush()
+        own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        r = subprocess.run([own, "--check", f.name], capture_output=True, text=True, env={"QOO_WIDGETS_JS": f"{HERE}/../js", **os.environ, "QOO_WIDGET_LOG": "1"})
+    said = re.search("said (.*)", r.stderr)
+    assert r.returncode == 0 and said, (r.stdout[-600:], r.stderr[-600:])
+    return json.loads(said[1])
+
+
 def test_search():
     """What is typed in the page of the widgets finds by all of its words, however short; a whole sentence finds what is nearest to it."""
     with open(f"{HERE}/../js/gallery.jsx") as f:
         code = f.read().split("// ---- finding one by what somebody types")[1].split("\n// ----\n")[0]
     names = ["Clock", "To-do", "Weather", "Currencies", "World clocks", "\u6771\u4eac", "Sitzung am Donnerstag mit allen A", "Sitzung am Donnerstag mit allen B", "\u00dcbersicht", "Caf\u00e9 \u00e0 midi", "Budget"]
     about = {"Clock": "The time, on a face you choose.", "Weather": "The sky now, the hours to come and the week, for any place.", "Currencies": "What one is worth in the others, with the exchange rate of today.", "World clocks": "What time it is where the others are."}
-    def found(text, sentence=True):
-        source = ('export const widget = {name: "Search", size: [100, 100]};\nexport default function S() { return <Text>s</Text>; }\n' + code
-                  + f"\nconst all = {json.dumps([{'name': n, 'about': about.get(n), 'by': 'Kim' if n == 'Budget' else None} for n in names])};\n"
-                  + f"console.log('found ' + JSON.stringify(search(all, {json.dumps(text)}, {{ more: (w) => [w.about, w.by], sentence: {json.dumps(sentence)} }}).map((w) => w.name)));")
-        with tempfile.NamedTemporaryFile("w", suffix=".jsx") as f:
-            f.write(source)
-            f.flush()
-            own = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
-            r = subprocess.run([own, "--check", f.name], capture_output=True, text=True, env={"QOO_WIDGETS_JS": f"{HERE}/../js", **os.environ, "QOO_WIDGET_LOG": "1"})
-        said = re.search("found (.*)", r.stderr)
-        assert r.returncode == 0 and said, (r.stdout[-600:], r.stderr[-600:])
-        return json.loads(said[1])
+    def found(text, sentence=True, names=names):
+        return said_in_gallery("// ---- finding one by what somebody types", "\n// ----\n", "search(all, text, { more: (w) => [w.about, w.by], sentence }).map((w) => w.name)", text=text, sentence=sentence,
+                               all=[{"name": n, "about": about.get(n), "by": "Kim" if n == "Budget" else None} for n in names])
     for text, want in ((" ", names), ("\u6771\u4eac", names[5:6]), ("\u6771", names[5:6]), ("sitzung b", names[7:8]), ("Sitzung", names[6:8]), ("c", ["Clock", "Currencies", "World clocks", "Caf\u00e9 \u00e0 midi", "Weather"]),
                        ("ubersicht", names[8:9]), ("\u00fcber", names[8:9]), ("cafe midi", names[9:10]), ("clock", ["Clock", "World clocks"]), ("time", ["Clock", "World clocks"]), ("kim", ["Budget"]), ("to-do", ["To-do"]),
                        ("the exchange rate cad to eur", ["Currencies"]), ("World clocks for my team", ["World clocks"]), ("a whiteboard", [])):
         assert found(text) == want, (text, found(text), want)
     assert found("world clocks for my team", sentence=False) == [], "where no new one can be asked for it is only a search"
+    # The one that is called that first, then those that have it in their name as it is, then those with all of the words, and then the rest.
+    many = ["Time for clocks", "World clock", "Weather", "Clock", "My budget clock", "Budget"]
+    for text, want in (("clock", ["Clock", "Time for clocks", "World clock", "My budget clock"]), ("CLOCK ", ["Clock", "Time for clocks", "World clock", "My budget clock"]), ("budget", ["Budget", "My budget clock"]),
+                       ("clock budget", ["My budget clock"]), ("budget clock", ["My budget clock"]), ("clock my", ["My budget clock"]), ("kim", ["Budget"]), ("time", ["Time for clocks", "Clock"])):
+        assert found(text, names=many) == want, (text, found(text, names=many), want)
+    assert found("my clock", names=["A clock of my own", "Say my clock"]) == ["Say my clock", "A clock of my own"]
+    assert found("todo") == ["To-do"] and found("to do") == ["To-do"], "nobody minds how that is written"
 
 
 def test_found():
@@ -3001,14 +3014,14 @@ def test_history_numbers():
 
         press(gallery["width"] - 190, 58) # History
         gallery_shows(q, gallery, "Clear…", lambda image:
-                      image.crop((image.width - 86, 163, image.width - 26, 181)).getextrema()[0][1] > 115)
-        press(gallery["width"] - 58, 171) # Clear…
-        gallery_shows(q, gallery, "the question whether that is meant", lambda image: image.crop((100, 268, 170, 288)).getextrema()[0][1] > 180)
+                      image.crop((image.width - 86, 103, image.width - 26, 121)).getextrema()[0][1] > 115)
+        press(gallery["width"] - 58, 111) # Clear…
+        gallery_shows(q, gallery, "the question whether that is meant", lambda image: image.crop((100, 212, 170, 232)).getextrema()[0][1] > 180)
         q.shot("history-clear")
-        press(gallery["width"] - 58, 171) # (once more in the same place is no yes)
+        press(gallery["width"] - 58, 111) # (once more in the same place is no yes)
         time.sleep(0.3)
         assert q.run("history")["history"]
-        press(250, 278) # (the widget on trial lies over the rest of it)
+        press(250, 222) # (the widget on trial lies over the rest of it)
         wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
         q.stop()
         q.serve()
@@ -5563,7 +5576,7 @@ def test_off_the_list():
         press(690, 61) # History
         time.sleep(1)
         q.shot("off-history")
-        press(780, 223)
+        press(780, 185)
         wait_for(lambda: saved() == ["Hears"], "it to be on the list again")
         assert not os.listdir(f"{q.dir}/data/off")
     async def run(hub, h):
@@ -5667,6 +5680,378 @@ def test_named_at_home():
         put(os.path.join(kept.dir, "versions", "2.jsx"), kept.source(1))
         new, _ = library.save_mine(kept)
         assert "last" not in new.about and "Kim" not in json.dumps(new.about), new.about
+
+
+def test_when_it_was():
+    """What is in the lists of what was done says the day, and the time as the clock in the bar has it."""
+    import datetime
+    today = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    at = lambda days, h, m: today - datetime.timedelta(days=days) + datetime.timedelta(hours=h, minutes=m)
+    times = [at(0, 0, 0), at(1, 14, 38), at(2, 9, 5), at(6, 12, 15), at(400, 15, 15)]
+    said = lambda twelve: said_in_gallery("// The day, and the time as", "\nconst since", "times.map((t) => [day(t), when(t, twelve)])", times=[int(t.timestamp()) for t in times], twelve=twelve)
+    long, short = (lambda t: f"{t:%A} {t.day} {t:%B}"), (lambda t: f"{t:%a} {t.day} {t:%b}")
+    assert said(False) == [["Today", "Today 00:00"], ["Yesterday", "Yesterday 14:38"], [long(times[2]), short(times[2]) + ", 09:05"], [long(times[3]), short(times[3]) + ", 12:15"],
+                           [f"{long(times[4])} {times[4].year}", f"{short(times[4])} {times[4].year}, 15:15"]], said(False)
+    assert [w for _, w in said(True)][:4] == ["Today 12:00 AM", "Yesterday 2:38 PM", short(times[2]) + ", 9:05 AM", short(times[3]) + ", 12:15 PM"], said(True)
+
+
+def test_cut_in_the_middle():
+    """A name that is too long is cut there, so two that differ at their end are told apart; and nothing in it looks like a space that is none."""
+    rows = [*[(f'cut="{how}" lines={{1}}', "m" * 40 + end, 180) for how in ("middle", "end") for end in "AB"], *[('cut="middle"', "n" * 60, 180 + i) for i in range(9)]]
+    source = 'export const widget = {name: "Cut", size: [300, 440]};\nexport default function Cut() { return <Col align="start" p={16}>' + "".join(f'<Box h={{30}} w={{{w}}} bg="#101010"><Text color="white" {how}>{text}</Text></Box>' for how, text, w in rows) + "</Col>; }"
+    with Session("cut") as q:
+        path = f"{OUT}/cut.png"
+        r = q.call(op="check", source=source, shot=path)
+        assert r["ok"] and not r["report"]["warnings"], r
+        r = q.call(op="check", source=source.replace('"middle"', '"centre"'))
+        assert any("middle or end" in w for w in r["report"]["warnings"]), r
+    from PIL import Image
+    image = Image.open(path).convert("L").point(lambda v: 255 if v > 110 else 0)
+    k = image.width / 300
+    row = lambda i: image.crop((round(16 * k), round((17 + 30 * i) * k), round(196 * k), round((45 + 30 * i) * k)))
+    assert row(0).tobytes() != row(1).tobytes() and row(2).tobytes() == row(3).tobytes(), path
+    for i in range(4, 13):
+        inked = [x for x in range(row(i).width) if row(i).crop((x, 0, x + 1, row(i).height)).getextrema()[1]]
+        wide = max(b - a for a, b in zip(inked, inked[1:]))
+        assert len(inked) > 60 and wide <= 5 * k, (i, wide, path)
+
+
+def test_long_names():
+    """Two names that differ at their end only are told apart on a phone: on the desktops, on the page of one, among those to add, in the history and when they have gone."""
+    seen = {}
+    for letter in "AB":
+        with Session("long_names" + letter, env={"QOO_HEADLESS_SIZE": "390x844"}) as q:
+            id = q.call(op="add", id="note", by=1)["id"]
+            q.window(id)
+            q.run("name", id, "Besprechungsunterlagen f\u00fcr die Sitzung " + letter)
+            w = gallery_of(q)
+            press = lambda x, y: q.cmd("click", 1, w["x"] + x, w["y"] + y)
+
+            def see(what, *box):
+                time.sleep(0.9)
+                image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+                image.save(f"{OUT}/long-{letter}-{what}.png")
+                seen.setdefault(what, []).append(image.crop(box).convert("L").point(lambda v: 255 if v > 150 else 0))
+            press(112, 58) # On the desktops
+            see("on", 50, 318, 325, 338)
+            press(347, 335) # …
+            see("page", 20, 515, 370, 570)
+            q.call(op="do", id=id, what="save", by=1)
+            press(40, 58) # Add
+            time.sleep(0.5)
+            press(70, 290) # Yours
+            see("add", 50, 495, 330, 515)
+            press(266, 58) # History
+            see("history", 50, 220, 370, 240)
+            q.call(op="do", id=id, what="remove", by=1)
+            press(112, 58)
+            see("gone", 48, 214, 262, 232)
+    for what, (a, b) in seen.items():
+        assert a.getextrema()[1], what
+        assert a.tobytes() != b.tobytes(), what
+
+
+def test_from_the_top():
+    """A list is where it was scrolled to, until what it is of is something else."""
+    rows = """export const widget = {name: "Rows", size: [220, 120]};
+export default function Rows() {
+  const [heard, set] = useStore("heard", []);
+  return <Scroll flex={1} from={heard.length > 2 ? "others" : "these"}>{Array.from({length: 14}, (_, i) => <Box key={i} minH={40} bg="fill" onClick={() => set((h) => [...h, i])}><Text>{"Row " + i}</Text></Box>)}</Scroll>;
+}
+"""
+    with Session("from_the_top") as q:
+        id = q.source(rows)
+        w = q.kept(id)
+        heard = lambda: q.data(id).get("heard", [])
+        def press(n):
+            q.cmd("click", 1, *q.at(w, 100, 90))
+            wait_for(lambda: len(heard()) == n, heard)
+            time.sleep(0.3)
+        press(1)
+        q.cmd("scroll", 1, 20)
+        time.sleep(0.5)
+        press(2)
+        press(3)
+        press(4)
+        first, down, same, top = heard()
+        assert down > first + 2 and same == down and top == first, heard()
+
+
+def test_lists_begin_at_their_top():
+    """Another search or another category begins at the top of the list, wherever somebody was in the one before."""
+    with Session("lists_top") as q:
+        for n in range(8):
+            q.window(q.call(op="add", id="score", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 40 + 60 * n, "y": 60})["id"])
+        first = next(w["name"] for w in q.run("library")["widgets"] if w.get("kind") == "Together")
+        w = gallery_of(q)
+        def scrolled(to):
+            q.cmd("move", 1, w["x"] + 430, w["y"] + 500)
+            time.sleep(0.3)
+            q.cmd("scroll", 1, to)
+            time.sleep(0.5)
+        part = lambda *box: qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).crop(box).tobytes()
+        q.cmd("click", 1, w["x"] + ON[0], w["y"] + ON[1])
+        time.sleep(1)
+        place = lambda: part(27, 146, 120, 166) # what the desktop is called, over those on it
+        top = place()
+        scrolled(9000)
+        assert place() != top
+        q.cmd("type", 1, text="score")
+        wait_for(lambda: place() == top, "the top of what was found")
+        q.cmd("click", 1, w["x"] + 70, w["y"] + 58) # Add one
+        library_shown(q, w)
+        scrolled(9000)
+        q.cmd("click", 1, w["x"] + 639, w["y"] + 264) # Together
+        time.sleep(0.5)
+        q.cmd("click", 1, w["x"] + 158, w["y"] + 370)
+        came = lambda: [w["name"] for w in q.run("list")["widgets"]]
+        wait_for(lambda: first in came(), lambda: (first, came()))
+    with Session("lists_top_low", env={"QOO_HEADLESS_SIZE": "844x390"}) as q:
+        q.call(op="open", by=1)
+        w = wait_for(lambda: (w := q.window_of("qoo.widgets")) and w["height"] <= 360 and w, lambda: q.window_of("qoo.widgets"))
+        gallery_shows(q, w, "the first row of them", lambda image: image.getpixel((32, 215))[2] > 75)
+        def typed(text):
+            q.cmd("type", 1, text=text)
+            time.sleep(0.5)
+            return qoo_tests.shot_image(q.cmd("shot", "window", w["id"])).crop((710, 85, 800, 125)).tobytes() # Make it
+        top = typed("c")
+        q.cmd("move", 1, w["x"] + 400, w["y"] + 250)
+        q.cmd("scroll", 1, 30)
+        time.sleep(0.5)
+        assert typed("l") == top
+
+
+def test_enter_adds():
+    """What is there by that name already is added with Enter, and not made again; "Make it" makes one."""
+    with Session("enter_adds") as q:
+        put(q.answers + "/1", HEARS)
+        put(q.answers + "/2", HEARS)
+        came = lambda: [w["from"] or w["name"] for w in q.run("list")["widgets"]]
+        def typed(text, n, press=None):
+            w = gallery_of(q)
+            if press:
+                q.cmd("click", 1, w["x"] + press[0], w["y"] + press[1])
+                time.sleep(0.3)
+                q.cmd("click", 1, w["x"] + 200, w["y"] + 166)
+            q.cmd("type", 1, text=text)
+            time.sleep(0.5)
+            q.cmd("shot", "window", w["id"], f"{OUT}/enter-{n}.png")
+            return w
+        typed("TODO", 1)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: came() == ["todo"], came)
+        typed("clock", 2, (800, 264)) # (among the numbers there is none)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: sorted(came()) == ["clock", "todo"], came)
+        assert not os.path.exists(q.answers + "/asked1"), "a new one was asked for"
+        w = typed("clock", 3)
+        q.cmd("click", 1, w["x"] + 770, w["y"] + 166) # Make it
+        wait_for(lambda: os.path.exists(q.answers + "/asked1"), "a new one")
+        wait_for(lambda: len(came()) == 3, came)
+        typed("clocks", 4)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: os.path.exists(q.answers + "/asked2"), "one that is called something else")
+        wait_for(lambda: len(came()) == 4, came)
+        # Where none can be made, it can still be added.
+        q.stop()
+        q.env["QOO_WIDGETS_MAKER"] = f"{q.dir}/missing"
+        q.serve()
+        typed("score", 5)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: "score" in came(), came)
+
+
+def test_taken_away_found():
+    """Somebody looks for one that was taken away: it comes first, before others that are on a desktop called like that, and Enter does not go to one of those."""
+    with Session("taken_away_found") as q:
+        place = lambda d, y: {"output": "HEADLESS-1", "desktop": d, "x": 20, "y": y} # (beside that window)
+        q.cmd("desktop-name", "HEADLESS-1", 2, text="Voyages")
+        ids = [q.call(op="add", id=what, by=1, place=place(d, y))["id"] for what, d, y in (("note", 1, 60), ("score", 1, 480), ("clock", 2, 60), ("todo", 2, 480))]
+        for id, name in zip(ids, ("Voyage", "Quartier", "Clock", "To-do")):
+            q.window(id)
+            q.run("name", id, name)
+        for id in ids[:2]:
+            q.call(op="do", id=id, what="remove", by=1)
+        there = lambda: [w["name"] for w in q.run("list")["widgets"]]
+        wait_for(lambda: there() == ["Clock", "To-do"], there)
+        here = lambda: q.s.cursors()[1]["desktop"]
+        q.cmd("desktop", 1, 1)
+        w = gallery_of(q)
+        press = lambda x, y: q.cmd("click", 1, w["x"] + x, w["y"] + y)
+        def look_for(text):
+            press(120, 111)
+            q.cmd("key", 1, "ctrl+a")
+            q.cmd("type", 1, text=text)
+            time.sleep(0.6)
+            q.cmd("shot", "window", w["id"], f"{OUT}/taken-{text}.png")
+        press(*ON)
+        gallery_shows(q, w, "those on the desktops", lambda image: image.getpixel((32, 180))[2] > 75)
+        look_for("voyage")
+        q.cmd("key", 1, "Return")
+        time.sleep(0.6)
+        assert here() == 1 and q.window_of("qoo.widgets"), "Enter went to another one"
+        press(780, 195) # Put it back
+        wait_for(lambda: "Voyage" in there(), there)
+        # Nothing at all is called that, but one that was taken away: nothing says that there is none.
+        look_for("quartier")
+        press(780, 195)
+        wait_for(lambda: "Quartier" in there(), there)
+        # It is there again: that is where Enter goes, and not to those on the desktop.
+        q.cmd("send", q.window(ids[0])["id"], "desktop", 3)
+        time.sleep(2)
+        look_for("voyage")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: here() == 3, here)
+        q.cmd("desktop", 1, 1)
+        w = gallery_of(q)
+        press(*ON)
+        time.sleep(0.6)
+        look_for("voyage")
+        press(158, 230) # the first of them
+        wait_for(lambda: here() == 3, here)
+
+
+def test_desktops_told():
+    """What the desktops are called is told as far as somebody may know it."""
+    with Session("desktops_told") as q:
+        for d, name in ((1, "Studio"), (2, "Secrets")):
+            q.cmd("desktop-name", "HEADLESS-1", d, text=name)
+        q.cmd("output-add", "1200x800", "DOCK")
+        alex, robin = qoo_tests.Own(q.s, "Alex"), qoo_tests.Own(q.s, "Robin")
+        q.cmd("person", robin.who, "desktop", "HEADLESS-1", 2, "nothing")
+        def told(cursor):
+            return {(d.get("output") or "home", d.get("desktop")): d["where"] for d in q.cmd("widgets", cursor)["desktops"]}
+        for who in (alex, robin):
+            who.cmd("desktop", 1)
+        all_ = told(1)
+        assert all_["HEADLESS-1", 1] == "Studio" and all_["HEADLESS-1", 2] == "Secrets" and "DOCK" in all_["DOCK", 1], all_
+        assert told(alex.cursor)["HEADLESS-1", 2] == "Secrets" and told(alex.cursor)["home", None] == "Your own desktop", told(alex.cursor)
+        its = told(robin.cursor)
+        assert ("HEADLESS-1", 2) not in its and its["HEADLESS-1", 1] == "Studio" and its["home", None] == "Your own desktop", its
+        # They go by what is kept of a widget that is on one.
+        id = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 60, "y": 80})["id"]
+        q.window(id)
+        kept = dict(line.split("=", 1) for line in wait_for(lambda: q.about(id).get("kept"), "its place").splitlines())
+        assert all_[kept["output"], int(kept["desktop"])] == "Secrets", kept
+
+
+def test_told_apart_when_gone():
+    """Two that were taken away can have one name: so each says where it was, who took it and when; to whoever may know."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    people = [somebody(1, "Ana", admin=True), somebody(2, "Kim"), {"id": 3, "cursor": 3, "name": "Pine", "agent": True, "here": True}]
+    names = [{"output": "S", "desktop": 1, "where": "Studio"}, {"output": "S", "desktop": 2, "where": "Secrets"}, {"home": "00000000000000ab", "where": "Ana’s own desktop"}]
+    may, clock = {1: 3, 2: 1, 3: 1}, {}
+
+    async def run(hub, h):
+        from hub import library
+        plain = h.qoo.cmd.side_effect
+        h.qoo.cmd.side_effect = lambda what, *a, **k: {"ok": True, "widgets": [], "desktops": names[:may[a[0]]]} if what == "widgets" else {"ok": True, "settings": clock} if what == "settings" else plain(what, *a, **k)
+        async def take(by, kept):
+            new = library.Kept.new({"version": 1, "name": "Budget", "kept": kept})
+            w = h.widgets[new.id] = SimpleNamespace(id=new.id, kept=new, about=new.about, end=AsyncMock())
+            await h.take(w, by)
+            return new.id
+        taken = [await take(by, kept) for by, kept in ((1, "output=S\ndesktop=1\n"), (2, "output=S\ndesktop=1\n"), (2, "output=S\ndesktop=2\n"), (3, "output=S\ndesktop=2\nevery=1\n"), (1, "output=S\ndesktop=9\n"), (2, "home=00000000000000ab\n"))]
+        async def listed(who):
+            g = hub.Gallery(h, who, who, None)
+            g.view, g.send = "on", lambda line: None
+            await g.put()
+            return {w["id"]: (w["name"], w.get("where"), w.get("by")) for w in g.told["gone"]}, g.told
+        rows, told = await listed(1)
+        assert [rows[id] for id in taken] == [("Budget", "Studio", "you"), ("Budget", "Studio", "Kim"), ("Budget", "Secrets", "Kim"), ("Budget", "On every desktop", "Pine"), ("Budget", None, "you"), ("A widget of somebody’s own", None, None)], rows
+        assert all(w["at"] and not {"kept", "took", "taker"} & set(w) for w in told["gone"]) and "twelve" not in told, told
+        rows, _ = await listed(2)
+        assert [rows.get(id) for id in taken] == [None, ("Budget", "Studio", "you"), ("Budget", None, "you"), None, None, ("Budget", None, "you")], rows
+        rows, _ = await listed(3) # (who is known for no longer than they are here)
+        assert rows == {taken[3]: ("Budget", "On every desktop", "you")}, rows
+        # Who that was goes by what they are called now; and it goes when it is put back.
+        people[1]["name"] = "Kim Bell"
+        clock["clock"] = "12"
+        people.pop(2)
+        rows, told = await listed(1)
+        assert [rows[id][2] for id in taken[1:4]] == ["Kim Bell", "Kim Bell", "Pine"] and told["twelve"], rows
+        back = library.Kept.back(taken[1])
+        assert "took" not in back.about and "taker" not in back.about, back.about
+        # The same of those that were taken off the list.
+        for by, why in ((people[0], None), (people[1], "replaced"), ({"name": "Pine"}, None)):
+            kept = library.Kept.new({"version": 0})
+            kept.add_version(HEARS)
+            library.save_mine(kept, by={"key": "n:Ana", "name": "Ana"})[0].off(hub.key_of(by), why, by["name"])
+        g = hub.Gallery(h, 1, 1, None)
+        g.send = lambda line: None
+        await g.fill()
+        assert sorted((w["by"], w["why"]) for w in g.told["off"] if w["why"]) == [("Kim Bell", "replaced")] and sorted(w["by"] for w in g.told["off"]) == ["Kim Bell", "Pine", "you"], g.told["off"]
+    hub_alone(run, people)
+
+
+def test_newest_first():
+    """Of those that were saved, the one saved last comes first. And of what was done, those that are not sent are counted."""
+    async def run(hub, h):
+        from hub import library
+        for name, at in (("Apples", 100), ("Zebras", 300), ("Maps", 200), ("Older", None)):
+            kept = library.Kept.new({"version": 0})
+            kept.add_version(HEARS)
+            new, _ = library.save_mine(kept, name)
+            new.about["saved"] = at
+            new.save()
+        g = hub.Gallery(h, 1, 1, None)
+        g.send = lambda line: None
+        await g.fill()
+        assert [w["name"] for w in g.told["widgets"] if w.get("mine")] == ["Zebras", "Maps", "Apples", "Older"], g.told["widgets"]
+        for n in range(203):
+            h.history.add("shared", name=str(n))
+        g.view = "history"
+        await g.put()
+        assert g.told["older"] == 3 and len(g.told["history"]) == 200 and g.told["history"][0]["name"] == "202", g.told["older"]
+    hub_alone(run, [somebody(1, "Ana", admin=True)])
+
+
+def test_history_searched():
+    """What was done is found by its name, by who it was and by what it was; the numbers are with what was asked for; and a list is where it was until it is of something else."""
+    with Session("history_searched") as q:
+        q.cmd("desktop", 1, 1)
+        id = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 60, "y": 80})["id"]
+        q.window(id)
+        q.stop()
+        now = int(time.time())
+        said = [{"n": n, "at": now - (240 - n) * 1800, "what": "shared", "who": "Robin", "name": f"Lantern {n}", "id": "x"} for n in range(1, 231)]
+        said[99].update(what="added", who="Kim", name="Lantern", id=id)
+        put(f"{q.dir}/data/history.jsonl", "".join(json.dumps(a) + "\n" for a in said))
+        q.serve()
+        w = gallery_of(q)
+        press = lambda x, y: q.cmd("click", 1, w["x"] + x, w["y"] + y)
+        def look(name):
+            time.sleep(0.5)
+            image = qoo_tests.shot_image(q.cmd("shot", "window", w["id"]))
+            image.save(f"{OUT}/searched-{name}.png")
+            return image
+        tile = lambda image: image.getpixel((33, 180))[0] - image.getpixel((12, 180))[0] > 6
+        press(w["width"] - 190, 58) # History
+        gallery_shows(q, w, "what was done", lambda image: image.crop((60, 165, 300, 215)).getextrema()[0][1] > 180)
+        assert not tile(look("all"))
+        press(716, 111) # Asked for
+        assert tile(look("asked"))
+        press(608, 111) # Everything
+        q.cmd("move", 1, w["x"] + 300, w["y"] + 420)
+        time.sleep(0.3)
+        q.cmd("scroll", 1, 9000)
+        older = lambda image: image.crop((56, 400, 62, 660)).getextrema()[1][1] > 90 # (only what it says at the end begins at the side)
+        assert older(look("end")), "nothing says that there are older ones"
+        q.call(op="add", id="clock", by=1, place={"output": "HEADLESS-1", "desktop": 3, "x": 60, "y": 80})
+        time.sleep(2.2)
+        q.cmd("scroll", 1, 12) # (it is at the top of the list, so the end went down by that much)
+        assert older(look("more")), "it went to another place by itself"
+        press(300, 111)
+        q.cmd("type", 1, text="robin")
+        assert not older(look("another")), "it is not at its top"
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text="kim added")
+        look("found")
+        press(300, 185)
+        look("open")
+        press(780, 222) # Go to it
+        wait_for(lambda: q.s.cursors()[1]["desktop"] == 2, lambda: q.s.cursors()[1])
 
 
 def main():
