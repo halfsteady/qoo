@@ -5221,6 +5221,111 @@ def alone(source, script, settings="{}"):
     return json.loads(said[1])
 
 
+def test_game_airhockey():
+    """Air hockey: a hand hits whatever it is moved through, as hard as it is moved; nothing stays in a corner; each side can
+    win. Then two, a third one in the middle of it, somebody who goes and comes back, a finger, and the end."""
+    source = library_source("airhockey")
+    r = alone(source, """
+      const { on } = sit(g, 2), p = g.players[0], t = g.table, x0 = t.cx, y0 = t.cy + t.hh * 0.5, r = { through: 0, missed: 0, held: 0, hard: [], over: 0 };
+      const put = (x, y, hx, hy, vx = 0, vy = 0) => {
+        for (const o of g.players) o.points = 0;
+        g.pucks = [];
+        g.calm = 0;
+        serve(g);
+        Object.assign(p, { x: hx, y: hy, vx: 0, vy: 0 });
+        return Object.assign(g.pucks[0], { x, y, vx, vy, wait: 0 });
+      };
+      const go = (x, y, dt) => on((g, q) => { q.at = q === p ? { x, y } : { x: t.cx, y: 0 }; }, dt);
+      for (let i = 0; i < 300; i++) { // as fast as can be, from everywhere, while it lies there or flies
+        const a = Math.random() * 7, c = Math.cos(a), s = Math.sin(a), far = 60 + Math.random() * 90, off = (Math.random() - 0.5) * 60, v = i % 2 ? 1400 : 0;
+        const b = put(x0, y0, x0 - c * far - s * off, y0 - s * far + c * off, (Math.random() - 0.5) * v, (Math.random() - 0.5) * v);
+        let least = 1e9;
+        for (let k = 0; k < 16 && g.pucks.includes(b); k++) { go(x0 + c * 300, y0 + s * 300, i % 3 ? 0.05 : undefined); least = Math.min(least, Math.hypot(b.x - p.x, b.y - p.y)); }
+        if (least < BOTH - 3) r.through++;
+        if (!v && !b.by) r.missed++;
+      }
+      yield;
+      for (const [dx, dy] of [[1, 1], [-1, 1], [0.6, 1], [1, 0.5], [-1, 0.3]]) { // held against the edge
+        const x = x0 + dx * (t.hw - 30), y = t.cy + dy * (t.hh - 30), b = put(x, y, x - dx * 80, y - dy * 80);
+        let n = 0;
+        while (n < 600 && g.pucks.includes(b) && Math.hypot(b.x - x, b.y - y) < 90) { n++; go(x + dx * 60, y + dy * 60); }
+        r.held = Math.max(r.held, n / 60);
+      }
+      for (const fast of [100, 400, 1400]) {
+        const b = put(x0, y0, x0, y0 + 90);
+        let most = 0;
+        for (let k = 0, y = y0 + 90; k < 90 && b.y > t.cy; k++) { y = Math.max(y - fast / 60, y0 - 60); go(x0, y); most = Math.max(most, Math.hypot(b.vx, b.vy)); }
+        r.hard.push(Math.round(most));
+      }
+      for (let k = 0; k < 60; k++) go(x0, 0);
+      r.over = t.cy - p.y;
+      const far = put(x0, t.cy, x0, t.cy + 200); // (where nobody moves it)
+      for (let k = 0; k < 200; k++) go(x0, t.cy + 200);
+      r.moved = Math.hypot(far.x - x0, far.y - t.cy);
+      return r;""")
+    assert r["through"] == 0 and r["missed"] == 0 and r["held"] < 1, r
+    assert 100 < r["hard"][0] < 260 and 350 < r["hard"][1] < 650 and r["hard"][1] + 60 < r["hard"][2] <= 760, r
+    assert r["over"] < -30 and r["moved"] > 20, r
+    for people in (2, 3, 4):
+        rounds = alone(source, """const all = [];
+          for (let i = 0; i < 20; i++) {
+            let calm = 0, longest = 0, out = 0, was = 0;
+            all.push({...yield* round(g, { people: PEOPLE, seed: 50 + i, watch(g) {
+              const { cx, cy, hw, hh } = g.table, sum = g.players.reduce((a, p) => a + p.points, 0);
+              if (g.pucks.some((b) => Math.abs(b.x - cx) > hw + 30 || Math.abs(b.y - cy) > hh + 30)) out++;
+              calm = g.pucks.some((b) => b.wait > 0 || Math.hypot(b.vx, b.vy) > 60) ? 0 : calm + 1 / 60;
+              longest = Math.max(longest, calm);
+            } }), longest, out, table: g.table.two });
+          }
+          return all;""".replace("PEOPLE", str(people)))
+        assert {w for x in rounds for w in x["won"]} == set(range(people)), rounds
+        assert all(20 < x["seconds"] < 300 and max(x["points"]) >= 5 and x["longest"] < 4 and not x["out"] and x["table"] == (people == 2) for x in rounds), rounds
+
+    straight = source.replace('value: 5 }', 'value: 9 }').replace("(Math.random() - 0.5) * 0.9", "0").replace("* 130, vy", "* 300, vy").replace("* 130, wait", "* 300, wait")
+    with Session("game-airhockey") as q:
+        g = Played(q, straight, "(g) => ({board: {two: g.table.two, at: Object.fromEntries(g.players.map((p) => [p.name, [Math.round(p.x / g.w * 20), Math.round(p.y / g.h * 20)]]))}})", often=True)
+        ana, kim = Own(q.s, "Ana", "1000x800"), Own(q.s, "Kim", "1000x800")
+        for one in (ana, kim):
+            g.press(one)
+            time.sleep(0.2)
+        g.press(ana)
+        g.until(lambda: g.phase == "play" and g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two")
+        g.move(kim, 240, 110) # (both stand in their goals)
+        g.move(ana, 240, 500)
+        near = lambda who, x, y: who in g.board["at"] and abs(g.board["at"][who][0] - x) <= 1 and abs(g.board["at"][who][1] - y) <= 1
+        g.until(lambda: near("Ana", 10, 17) and near("Kim", 10, 3), "the hands to go where they point")
+        g.move(ana, 100, 90)
+        g.until(lambda: g.board["at"]["Ana"][1] == 11, "a hand to stay in its part")
+        g.move(ana, 240, 500)
+        # A finger: it comes down, slides and goes.
+        for what, x in (("down", 100), (None, 300), ("up", 300)):
+            q.cmd("move", kim.cursor, *g.spot(kim, x, 130))
+            if what:
+                q.cmd("button", kim.cursor, "left", what)
+        g.until(lambda: near("Kim", 12, 4), "a hand to be where the finger was")
+        # Somebody else comes in: now each has a side.
+        robin = q.s.new_cursor("Robin")
+        g.press(robin, 60, 300)
+        g.until(lambda: not g.board["two"] and g.names() == ["Ana", "Kim", "Robin"], "a table with a place for Robin")
+        # One goes: the computer's hand, and their points, until they are back.
+        q.cmd("audience", kim.id, "end")
+        g.until(lambda: g.one("Kim")["away"], "Kim to be away")
+        had = g.one("Kim")["points"]
+        seen = set()
+        g.until(lambda: seen.add(tuple(g.board["at"]["Kim"])) or len(seen) > 2, "the computer to go on for Kim")
+        kim = Own(q.s, "Kim", "1000x800")
+        g.move(kim, 420, 90)
+        g.until(lambda: not g.one("Kim")["away"] and g.one("Kim")["points"] >= had, "Kim to be back")
+        # Robin has had enough, and Ana and Kim let everything in: every puck is a point, and nine of them are enough.
+        for _ in range(2):
+            g.press(robin, 205, 22)
+            time.sleep(0.2)
+        g.until(lambda: g.names() == ["Ana", "Kim"] and g.board["two"], "a table for two again")
+        g.move(ana, 30, 320)
+        g.until(lambda: g.phase == "lobby", "the end", timeout=60)
+        most = max(p["points"] for p in g.players)
+        assert most == 9 and {x["name"]: x["won"] for x in q.data(g.id)["standings"]["by"].values()} == {p["name"]: int(p["points"] == 9) for p in g.players}, g.players
+
 
 def main():
     """Each in a process of its own, a few at the same time."""
