@@ -1569,9 +1569,12 @@ class Gallery(Runner):
             now["off"] = [{"id": w.slug, **{k: w.called()[k] for k in ("name", "icon")}, "why": w.about["off"].get("why"), "at": int(os.stat(w.dir).st_mtime)} for w in self.hub.off_the_list(who)]
         if view == "one":
             now["one"] = await self.about_one(who)
+            if not now["one"] and (await self.hub.qoo.cmd("locked")).get("locked"): # (then none is found, and nobody sees this)
+                return
             if not now["one"]: # (somebody took it away meanwhile)
                 self.view, self.one = "add" if str(self.one).startswith("mine/") else "on", None
                 return await self.fill(trouble="It is not there any more")
+            now["copied"] = await self.hub.has_copied(self.by)
         if view == "on":
             now["on"] = list(self.on.values())
             private = {"name": "A widget of somebody’s own", "icon": "lock"} # (others may be looking at this, too)
@@ -1911,11 +1914,16 @@ class Gallery(Runner):
             self.files = {f"file:{hashlib.sha256(f'{path} {at}'.encode('utf-8', 'replace')).hexdigest()[:16]}": path for path, at in found}
             await self.fill(pictures=[{"url": url, "name": library.plain(os.path.basename(path), 60)} for url, path in self.files.items()])
         elif op == "own-picture":
+            if "taking" in self.more: # (they pressed twice, or hold the keys down)
+                return
             said = {k: v for k, v in self.more.items() if k == "pictures"}
+            await self.fill(**said, taking=True)
             try:
                 await self.hub.own_picture(kept, await self.hub.picture_from(str(m.get("from", "")), by, self.files))
             except (ValueError, net.Refused, net.NotAllowed) as e:
                 return await self.fill(**said, trouble=str(e), of="own")
+            finally:
+                self.more.pop("taking", None)
             await self.fill(took=time.time_ns())
             self.hub.tell_others(self)
         elif op == "ask-picture":
@@ -2290,7 +2298,9 @@ class Hub:
         return self._icons
 
     async def picture_from(self, said, by, files):
-        """The bytes of a picture that somebody chose: one of `files`, or from an address. (By the path it has here: that is for admins.)"""
+        """The bytes of a picture that somebody chose: one of `files`, what they copied, or from an address. (By the path it has here: that is for admins.)"""
+        if said == "copied":
+            return await self.copied(by)
         path = files.get(said)
         if not path and (said.startswith(("/", "~/", "file://"))):
             if not await self.is_admin(by) or await self.is_lent(by):
@@ -2309,6 +2319,31 @@ class Hub:
             raise ValueError("That is an address in the network at home, which widgets do not reach by themselves") from None
         except net.Unreachable:
             raise ValueError("There was no answer from there. Check the address and the connection.") from None
+
+    async def has_copied(self, by):
+        """Is there a picture on that one's clipboard? (None: it is an agent's, or qoo does not say.) Nothing of it is read for this."""
+        return None if await self.is_lent(by) else (await self.qoo.cmd("clip", by, "formats")).get("png")
+
+    not_copied = {"that picture is too large": "That picture is too large: 8 MB, at most", "incomplete or invalid PNG picture": "That is no picture that can be shown",
+                  "the app it was copied in does not answer": "The app it was copied in does not answer", "too many pictures being read": "Other pictures are on their way. Try again in a moment."}
+
+    async def copied(self, by):
+        """The picture on the clipboard of whoever pressed. It comes in pieces, on a line of its own: whatever else is asked on one gives up the rest."""
+        if not by or await self.is_lent(by):
+            raise ValueError("Only a person can use what they copied")
+        line, data, what = qoo.Qoo(), bytearray(), "png-read"
+        try:
+            if (await line.cmd("clip", by, "formats")).get("png") is False:
+                raise ValueError("There is no picture on your clipboard")
+            while what:
+                r = await line.cmd("clip", by, what, patience=20) # (qoo waits for the app, for 15 seconds at most)
+                if not r.get("ok"):
+                    raise ValueError(self.not_copied.get(r.get("error"), "It could not be read to its end. Try it again."))
+                data += base64.b64decode(r["data"])
+                what = r["more"] and "png-next"
+            return bytes(data)
+        finally:
+            line.drop()
 
     async def drawn(self, data, most, cut=None):
         """That picture, drawn by a process of its own and as large as it is wanted: (data, size), or None if it cannot be."""

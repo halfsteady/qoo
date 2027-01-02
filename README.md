@@ -703,9 +703,9 @@ ready-made widget. People allowed to use it can work together with
 separate pointers.
 
 Right-click a widget and choose *Name and picture…* to call it what you
-like, or give it another icon or picture in the lists. *Duplicate* makes a
-copy with a name of its own, and *Save to my widgets* keeps it for later.
-What you take away can be put back for a week.
+like, or give it another icon or picture in the lists, such as one you copied.
+*Duplicate* makes a copy with a name of its own, and *Save to my widgets*
+keeps it for later. What you take away can be put back for a week.
 
 Describing a new widget or asking for changes requires Claude Code
 (`claude`) and uses the account configured for Widgets. Ready-made widgets

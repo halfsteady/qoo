@@ -4893,7 +4893,7 @@ def test_picture_from_here():
         press(90, 418)
         time.sleep(2)
         q.shot("from-here")
-        press(460, 290)
+        press(460, 340)
         picture = wait_for(lambda: q.about(id).get("picture"), lambda: q.about(id))
         assert picture["kind"] == "own", picture
 
@@ -4925,6 +4925,217 @@ def test_picture_from_here():
 
 async def asyncio_done(what):
     return what
+
+
+def copies(q, by, colour):
+    """Somebody copies a picture. (In their own qoo it is put together from pieces, and read in pieces.)"""
+    import base64
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (310, 200), colour).save(buf, "PNG", compress_level=0)
+    for i in range(0, len(buf.getvalue()), 12000):
+        assert q.cmd("clip", by, "png-more", base64.b64encode(buf.getvalue()[i:i + 12000]).decode())["ok"]
+    assert q.cmd("clip", by, "png-set", len(buf.getvalue()))["ok"]
+
+
+def own_page(q, id):
+    """"Your own…" on its page: (how to press something there, whether the button to use what was copied is there, whether it says what is wrong)."""
+    press = page_of_one(q, id)
+    press(90, 418)
+    image = lambda: qoo_tests.shot_image(q.cmd("shot", "window", q.window_of("qoo.widgets")["id"])).convert("RGB")
+
+    def button():
+        r, g, b = image().getpixel((420, 185))
+        return b > 180 and b > r + 60
+    line = lambda: image().crop((385, 262, 830, 290)).tobytes()
+    return press, button, lambda: any(r > 190 and b < 130 for r, b in (lambda all_: zip(all_[::3], all_[2::3]))(line()))
+
+
+def test_use_copied():
+    """What whoever presses it has copied becomes the picture: theirs and nobody else's, and nothing of it is read before."""
+    from PIL import Image
+    with Session("use_copied", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        path, kim = os.path.join(q.dir, "data", "on", id, "picture.png"), q.s.new_cursor("Kim")
+
+        def is_now(colour):
+            want = tuple(bytes.fromhex(colour[1:]))
+            wait_for(lambda: os.path.exists(path) and max(abs(a - b) for a, b in zip(Image.open(path).convert("RGB").getpixel((60, 60)), want)) < 4, lambda: (colour, q.about(id).get("picture")))
+        none = lambda: "picture" not in q.about(id) and not os.path.exists(path)
+        app = qoo_tests.Told(q.s, 1)
+        window = app.new("app")
+
+        def in_an_app(*how):
+            q.cmd("focus", 1, window)
+            q.cmd("key", 1, "a")
+            app.do("copy", "app", *how)
+            q.cmd("minimize", window)
+            app.listen()
+
+        # Somebody else has one: that is not theirs, who have the page open.
+        copies(q, kim, "#e07a5f")
+        press, button, wrong = own_page(q, id)
+        time.sleep(2)
+        q.shot("copied-none")
+        assert not button()
+        press(600, 195)
+        time.sleep(0.5)
+        assert none() and not wrong()
+        # What an app says is a picture is asked for when they press, and is looked at then.
+        in_an_app("words", "text/plain,image/png")
+        wait_for(button, "the button")
+        time.sleep(2)
+        assert not app.heard("asked-for"), "it was read before they pressed"
+        press(600, 195)
+        wait_for(wrong, "why not")
+        q.shot("copied-no-picture")
+        assert app.heard("asked-for") == ["asked-for image/png"] and none()
+        in_an_app(8 * 1024 * 1024 + 1, "image/png", "many")
+        press(90, 374) # (what was wrong is not said for ever)
+        time.sleep(0.3)
+        press(90, 418)
+        wait_for(lambda: button() and not wrong(), "the button")
+        press(600, 195)
+        wait_for(wrong, "why not")
+        q.shot("copied-too-large")
+        assert none()
+        # It is locked while the app takes its time: what comes then is for nobody. The page is not left waiting.
+        app.do("slowly", "app")
+        in_an_app("half", "image/png")
+        press(90, 374)
+        time.sleep(0.3)
+        press(90, 418)
+        wait_for(lambda: button() and not wrong(), "the button")
+        press(600, 195)
+        wait_for(lambda: app.heard("sending"), "the app to send it")
+        q.cmd("lock")
+        app.do("rest", "app", "late")
+        q.cmd("type", 1, text="open sesame\n")
+        wait_for(lambda: not q.cmd("locked")["locked"], "it to be open")
+        copies(q, 1, "#81b29a")
+        q.shot("copied-locked")
+        wait_for(wrong, "why not")
+        assert none()
+        wait_for(button, "the button")
+        press(600, 195)
+        is_now("#81b29a")
+        # Somebody else presses it on that page: then it is what they have.
+        time.sleep(0.5)
+        press(90, 418)
+        wait_for(button, "the button")
+        at = q.window_of("qoo.widgets")
+        q.cmd("click", kim, at["x"] + 600, at["y"] + 195)
+        is_now("#e07a5f")
+        # The keys that paste do the same, for whoever presses them.
+        time.sleep(0.5)
+        press(90, 418)
+        wait_for(button, "the button")
+        q.cmd("key", 1, "ctrl+v")
+        is_now("#81b29a")
+
+
+def test_use_copied_who_may():
+    """Everybody may use what is on their own clipboard, and no agent; why one cannot be used is said in plain words."""
+    import asyncio
+    import base64
+    from unittest.mock import patch
+
+    async def run(hub, h):
+        from hub import library
+        kept = library.Kept.new({"version": 0, "name": "Notes"})
+        kept.add_version(HEARS)
+        w = h.widgets[kept.id] = hub.Widget(h, kept)
+        await h.save(w, 2, {})
+        people_, there, asked, took = h.qoo.cmd, {2: b"Ana's" * 9, 4: None}, [], []
+
+        async def cmd(line, *words, **how):
+            if words[0] != "clip":
+                return await people_(*words)
+            _, by, what = words
+            asked.append((line, by, what))
+            await asyncio.sleep(0.01)
+            if what == "formats":
+                return {"ok": True, "png": bool(there.get(by)), "text": False}
+            if isinstance(there[by], str):
+                return {"ok": False, "error": there[by]}
+            assert how["patience"] > 15, "qoo waits for the app for that long"
+            at = 0 if what == "png-read" else line.at
+            line.at = at + 20
+            return {"ok": True, "size": 45, "data": base64.b64encode(there[by][at:line.at]).decode(), "more": line.at < 45}
+        h.qoo.cmd = lambda *words, **how: cmd(h.qoo, *words, **how)
+        h.own_picture = lambda kept, data: asyncio_done(took.append(data))
+        with patch.object(hub.qoo.Qoo, "cmd", cmd):
+            for by, has in ((2, True), (4, False), (3, None)):
+                g = hub.Gallery(h, by, by, None)
+                told = []
+                g.send = lambda line, data=b"": told.append(json.loads(line[1:])) if line[0] == "B" else None
+                await g.show("one", w.saved)
+                one = told[-1]
+                assert ("one" in one) == (by != 4) and one.get("copied") == (has if by != 4 else None), (by, one)
+                assert await h.has_copied(by) is has, by
+            # Nothing but what there is was asked for; on a line of its own each time, from its start to its end.
+            assert {what for _, _, what in asked} == {"formats"} and not [by for _, by, _ in asked if by == 3], asked
+            asked.clear()
+            g = hub.Gallery(h, 2, 2, None)
+            g.send = lambda line, data=b"": None
+            g.view, g.one = "one", w.saved
+            await asyncio.gather(*(g.pressed(2, {"op": "own-picture", "id": w.saved, "from": "copied"}) for _ in range(2))) # (pressed twice: once is enough)
+            assert took == [b"Ana's" * 9] and g.more.get("took") and "taking" not in g.more, (took, g.more)
+            own = [(line, what) for line, by, what in asked if line is not h.qoo]
+            assert [what for _, what in own] == ["formats", "png-read", "png-next", "png-next"] and len({line for line, _ in own}) == 1, own
+            for by, has, why in ((3, b"x" * 45, "Only a person"), (None, b"x" * 45, "Only a person"), (4, None, "There is no picture on your clipboard"), (2, "that picture is too large", "8 MB"),
+                                 (2, "incomplete or invalid PNG picture", "no picture that can be shown"), (2, "the app it was copied in does not answer", "The app"), (2, "there is no PNG on that clipboard", "Try it again")):
+                there[by] = has
+                try:
+                    await h.picture_from("copied", by, {})
+                except ValueError as e:
+                    assert why in str(e), (by, has, e)
+                    continue
+                raise AssertionError((by, has))
+            await g.pressed(2, {"op": "own-picture", "id": w.saved, "from": "copied"})
+            assert "Try it again" in g.more["trouble"] and "taking" not in g.more and len(took) == 1, g.more
+    hub_alone(run, [somebody(1, admin=True), somebody(2, "Ana"), somebody(3, "Helper", admin=True, agent=True), somebody(4, "Kim")])
+
+
+def test_use_copied_older():
+    """A qoo that cannot say what is on a clipboard: then there is no button, and nothing that says to copy something."""
+    import threading
+    with Session("use_copied_older") as q:
+        there, older = q.env["QOO_SOCKET"], os.path.join(q.dir, "older.sock")
+        door = socket.socket(socket.AF_UNIX)
+        door.bind(older)
+        door.listen()
+
+        def line(one):
+            other = socket.socket(socket.AF_UNIX)
+            other.connect(there)
+            threading.Thread(target=lambda: [one.sendall(said) for said in iter(lambda: other.recv(1 << 16), b"")], daemon=True).start()
+            for said in one.makefile("rb"):
+                if said.split()[0] == b"clip":
+                    one.sendall(b'{"ok":false,"error":"usage: clip CURSOR | clip CURSOR set|more TEXT"}\n')
+                else:
+                    other.sendall(said)
+            other.shutdown(socket.SHUT_RDWR)
+
+        def lines():
+            while True:
+                threading.Thread(target=line, args=(door.accept()[0],), daemon=True).start()
+        threading.Thread(target=lines, daemon=True).start()
+        id = q.source(HEARS)
+        q.kept(id)
+        copies(q, 1, "#81b29a")
+        q.stop()
+        q.env["QOO_SOCKET"] = older
+        q.serve()
+        wait_for(lambda: q.window(id), "the widget")
+        _, button, _ = own_page(q, id)
+        time.sleep(2)
+        q.shot("copied-older")
+        # The field for an address is in first place, as it was before.
+        field = qoo_tests.shot_image(q.cmd("shot", "window", q.window_of("qoo.widgets")["id"])).convert("RGB")
+        assert not button() and 30 < field.getpixel((420, 185))[0] < 60 and field.getpixel((420, 185)) != field.getpixel((420, 420)), (field.getpixel((420, 185)), field.getpixel((420, 420)))
 
 
 def test_asked_picture():

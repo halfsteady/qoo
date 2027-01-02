@@ -144,7 +144,9 @@ Each is one file in [`library/`](library), and a good place to start your own fr
   and hands it to a process like that of a widget, which can open nothing; what comes back is a
   new, small PNG, and that is what is kept. So nothing of a file stays that is not to be seen, such
   as where a photo was taken. The pictures in Pictures and Downloads, and paths, are for admins
-  who sit there themselves. Others give an address, and one in the network at home is refused.
+  who sit there themselves. Everybody can give an address (one in the network at home is refused)
+  or use what they have copied. That is the clipboard of whoever presses, also on a page that
+  somebody else has open. Nothing is read from it before, and an agent cannot do it.
 
 What is saved is in `~/.local/share/qoo/widgets`: a folder for each widget with its versions and
 its data (`on`, and `gone` for a week), those to be added again (`mine`, and `off` for a week), what
@@ -152,11 +154,11 @@ was set for making them, and the history. What somebody called one is `own` in i
 beside what older versions read, and its picture is `picture.png`.
 
 A picture from somewhere else comes by the hub's socket: `{"op": "picture", "id": ID, "data":
-BASE64}`, one line of at most 8 MB, or `qoo-widgets picture ID FILE`. That is the place for one
-sent from a phone. What is missing for that is in the web page and not here: a button that
-opens the phone's own chooser, a way for the file through `qoo-share` to qoo, and that qoo says whose
-it is, so that the hub can ask `theirs` as it does for a press. Today that socket is for whoever
-runs qoo.
+BASE64}`, one line of at most 8 MB, or `qoo-widgets picture ID FILE`. That socket is for whoever
+runs qoo. From a phone one comes by the clipboard: *Clipboard → Send a picture…* in the browser puts
+it there, and *Use what you copied*, under *Your own…* on the page of a widget, takes it. The hub asks
+qoo whether there is one (`clip CURSOR formats`), and for its pieces once somebody has pressed
+(`png-read`, then `png-next`; 8 MB, at most). A qoo that does not know these has no such button.
 
 | Variable | |
 |---|---|
@@ -169,8 +171,8 @@ runs qoo.
 ## Not there yet
 
 Sound, video and 3D; light colours chosen by themselves; a page of the network where shared
-widgets can be looked through; one widget that several machines have at the same time; a picture for
-one sent from a phone, dropped on its page or pasted there (what is copied reaches a widget as text).
+widgets can be looked through; one widget that several machines have at the same time; a picture that
+is dropped on a page; a copied picture in a widget itself (what is copied reaches one as text).
 
 ## Licences
 
