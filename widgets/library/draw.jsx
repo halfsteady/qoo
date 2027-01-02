@@ -30,7 +30,7 @@ function line(c, s) {
   c.strokeStyle = c.fillStyle = s.c;
   c.lineWidth = s.s;
   c.beginPath();
-  if (p.length < 5) {
+  if (p.length < 4) { // (one place)
     c.arc(p[0], p[1], s.s / 2, 0, 7);
     c.fill();
     return;

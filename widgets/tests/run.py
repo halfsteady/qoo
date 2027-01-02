@@ -8451,6 +8451,29 @@ def test_cut_in_the_middle():
         assert len(inked) > 60 and wide <= 5 * k, (i, wide, path)
 
 
+def test_draw_short():
+    """A stroke of one movement, as a finger makes it that goes only a little way, is a line from where it began. A tap is a dot."""
+    from PIL import Image
+    with Session("draw-short") as q:
+        id = q.call(op="add", id="draw", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 40, "y": 60})["id"]
+        w = wait_for(lambda: q.window(id), "the drawing")
+        q.cmd("move", 1, *q.at(w, 90, 90))
+        q.cmd("button", 1, "left", "down")
+        q.cmd("move", 1, *q.at(w, 118, 90))
+        q.cmd("button", 1, "left", "up")
+        q.cmd("click", 1, *q.at(w, 90, 130))
+        q.cmd("move", 1, *q.at(w, 200, 200))
+        made = wait_for(lambda: (all := q.data(id).get("strokes")) and len(all) == 2 and all, lambda: q.data(id))
+        assert [len(s["p"]) for s in made] == [4, 2], made
+        time.sleep(0.3)
+        q.shot("draw-short")
+        picture = Image.open(f"{OUT}/draw-short.png").convert("L")
+        def wide(y): # (how much of that row is drawn on)
+            row = picture.crop((*q.at(w, 80, y), q.at(w, 130, y)[0], q.at(w, 80, y)[1] + 1))
+            return sum(v > 90 for v in row.tobytes())
+        assert 27 <= wide(90) <= 36 and 1 <= wide(130) <= 8, (wide(90), wide(130))
+
+
 def test_text_that_grows():
     """A size that is new in each picture is one of a few, so that the fonts that are kept do not become many. The usual ones are as they were asked for."""
     source = """

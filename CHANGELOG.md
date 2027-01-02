@@ -105,7 +105,7 @@
 
 ### Screens, performance and commands
 
-- **A short stroke with a finger counts.** On a phone or tablet, a drag begins after 12 points instead of 50. So you can dot an *i* in *Draw*, or move a window or a piece of a jigsaw by just a little. Until now that arrived as a tap. Two fingers scroll and zoom as before.
+- **A short stroke with a finger counts.** On a phone or tablet, a drag begins after 12 points instead of 50. So you can make a short stroke in *Draw*, or move a window or a piece of a jigsaw by just a little. Until now that arrived as a tap, and *Draw* made a dot of it. Two fingers scroll and zoom as before.
 - **Smooth from far away again.** Since the greeting is done on qoo's own side, it took every line for one without a delay, and sent one picture for each round trip: 12 a second at 80 ms. Now it asks the browser itself how long the line takes. At 80 ms a game is at 60 pictures a second again, and a page that scrolls at 20 Mbit/s at 13 instead of 7. Typing is no slower for it. It also notices when a phone leaves the house and the way gets longer.
 - **Type with your phone on its side.** The picture keeps its full width above the keyboard, and the line you write slides into sight as you go. Move it with two fingers. Beside the keys it says which app you’re typing in. *Done* brings the whole picture back.
 - **Text that grows or shrinks in a widget takes less memory.** Each size that it had on the way was kept, up to 50 MB for one widget. Now it goes by steps that are too small to see, and it stays below 7 MB.
